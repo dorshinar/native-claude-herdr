@@ -50,7 +50,7 @@ import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
-import { AGENT_STATES, flowAgent } from './workflow.js';
+import { AGENT_STATES, flowAgent, taskWaits } from './workflow.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -272,8 +272,11 @@ const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id =
 // Whether an entry's clock goes: it runs, and is not held. A paused task has not ended
 // (tasks.js) and nothing of it works: its line says "paused" where the clock would count
 // (`held`: an agent of a paused run, which stands as it stood).
+// (Nor does a run that waits for the usage limit, nor an agent of it: "waiting" there.
+// workflow.js `taskWaits`; `waits`: an agent of such a run.)
+const waitingFor = task => Boolean(task.waits || taskWaits(task));
 const ticking = task =>
-  Boolean(task.live || task.running) && !task.held && !taskPaused(task.status);
+  Boolean(task.live || task.running) && !task.held && !taskPaused(task.status) && !waitingFor(task);
 
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
@@ -311,6 +314,7 @@ function flowEntry(v) {
     live: false,
     running: agent.running,
     held: agent.running && taskPaused(task.status),
+    waits: agent.running && !taskPaused(task.status) && Boolean(taskWaits(task)),
     status: agent.status,
     // (How it ended as its line on the run's row says it, in that line's colour: of the
     // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)
@@ -689,7 +693,7 @@ function taskHead(v, t, task, index, open) {
             .flex_none()
             .text_size(SIZE.tiny)
             .text_color(going ? t.dim : tone)
-            .child(going ? 'paused' : state)
+            .child(going ? (task.held || taskPaused(task.status) ? 'paused' : 'waiting') : state)
     )
     .child(
       textButton(

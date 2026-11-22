@@ -3,7 +3,7 @@
 // what it returned. Pure: no host calls. It reads format.js and tasks.js and nothing else
 // of the pane, so tools.js (the row's line) and rowparts.js (the row's body) both read it
 // and neither reads the other for it.
-import { duration, modelName, oneLine, plural, tokens } from './format.js';
+import { duration, modelName, oneLine, plural, span, tokens } from './format.js';
 import { taskRuns } from './tasks.js';
 
 // What a run's file and the wire say is checked where it is read: a word, an amount.
@@ -15,6 +15,47 @@ const AGENT_ID = /^[A-Za-z0-9_-]{1,80}$/;
 const RUN_ID = /^[\w.-]{1,120}$/;
 const named = (value, rule) => (typeof value === 'string' && rule.test(value) ? value : '');
 export const runNamed = value => (/^\.+$/.test(value) ? '' : named(value, RUN_ID));
+
+// A run that waits: Claude Code holds a workflow whose agents ran into the usage limit
+// until the limit resets, and goes on with it by itself. It says so with every word of
+// the run, about one a minute, and stops saying it when the run goes on (store.js
+// `limitWait`: when the limit resets, in seconds since 1970 as Claude Code counts them:
+// 2.1.328 writes `new Date(resetsAt * 1000)`; `true` where it names no time). Nothing of
+// the run works meanwhile, and its status stays "running": the row says "waiting" and
+// until when, no clock counts for it or for its agents, and "Background work" says the
+// same (tools.js, `workflowGroups`, sheets.js: all ask here). Null where the run does
+// not wait, or is over. Else:
+//   login  it is held because the login changed (Claude Code's summary alone says so:
+//          "Paused · login changed · continue it from the terminal", where the other
+//          reads "Paused · continues after the usage limit resets at …"): no reset
+//          brings it back, and the time it still names is the old one
+//   until  when the limit resets, in ms; null where no time is named, or for a login.
+//          (Whether that is still ahead is asked where it is said: `resetsIn`.)
+const LOGIN_HOLD = /\blogin changed\b/i;
+export function taskWaits(task) {
+  if (!task?.limitWait || !taskRuns(task.status)) return null;
+  const login = LOGIN_HOLD.test(word(task.summary));
+  const at = Number.isFinite(task.limitWait) && task.limitWait !== true ? task.limitWait * 1000 : 0;
+  return { login, until: !login && at > 0 ? at : null };
+}
+
+// What a run's row says of its wait under its line; where `until` is known, how long
+// that is from now stands beside it (`resetsIn`).
+export const waitSays = wait =>
+  wait.login
+    ? 'the login changed: continue it from the terminal'
+    : wait.until
+      ? 'waits for the usage limit'
+      : 'waits for the usage limit to reset';
+
+// "resets in 2h 5m", as every reset of a limit is said (states.js `limitNote`, the usage
+// sheet); nothing once the moment is past, or for one further off than any limit's
+// window is long (the longest is a week): a number that is no such time.
+const WINDOW_MS = 8 * 86400 * 1000;
+export function resetsIn(until, now = Date.now()) {
+  const left = until - now;
+  return left > 0 && left <= WINDOW_MS ? `resets in ${span(left)}` : '';
+}
 
 // How one agent of a workflow stands. The wire has four words for it (`state`: start,
 // progress, done, error) and says the rest in what rides with them; the terminal tells
@@ -70,7 +111,8 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   result: what it answered, cut short;
 //   agent: its own id, where it has one that names its file (it began: one that waits
 //     has none yet): what a click on the line opens its steps by.
-// `held`: the run is paused: an agent at work stands as "running", and no clock counts.
+// `held`: the run is paused, or waits for the usage limit (`taskWaits`): an agent at
+// work stands as "running", and no clock counts.
 function agentLine(a, live, held = false) {
   const state = agentState(a, live);
   const model = modelName(word(a.model));
@@ -221,7 +263,7 @@ export function workflowGroups(d) {
       const blocked = states.filter(state => state === 'blocked').length;
       const agents = all
         .filter((_, i) => (states[i] === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0))
-        .map(a => agentLine(a, live, Boolean(d.paused)));
+        .map(a => agentLine(a, live, Boolean(d.paused || d.waits)));
       const left = all.length - agents.length;
       return {
         title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',

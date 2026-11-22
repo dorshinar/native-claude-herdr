@@ -74,7 +74,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 3157, python 1086; python takes about 220 s of its 300 s
+  whole suite is green (node 3174, python 1086; python takes about 220 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:
@@ -99,3 +99,14 @@
   answer in a state a person reaches; low: the rest) and how you confirmed it (ran it,
   a test, read only). Last line: what you looked at and found sound, and what you did
   not get to. If you found nothing real, say "clean" and what you checked.
+- Already found in this pass and being fixed while you read (do not report them again;
+  their sections `15H`, `15D`, `15B`, `15A` are in the ledger): 15H1 (an action handed
+  on with `cx.propagate()` is run by the app as a command: commands.js `keyedOn`,
+  keyboard.js `takes`; fixer keys15), 15D1, 15D2, 15B1, 15B2, 15A1 (fixer low15). A
+  LIVE FACT that 15H1 taught, which the stubs do not show: a key the mod binds in a key
+  context around a kit field is the mod's before the field sees it, and an action no
+  handler takes is not the field's afterwards: the app carries it out as the mod's
+  command of that name (or says "… failed"). Judge by it where your lens meets a key.
+- "Left by bang25" is in the ledger (the shell line's mark; and what the main session
+  changed after it: Enter in an empty shell line sends nothing, `backBang`).
+

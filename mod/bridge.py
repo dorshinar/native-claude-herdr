@@ -120,17 +120,25 @@ def read_json(path, default=None):
         return default
 
 
-def opened_new(path):
+def opened_new(path, how="w"):
     """A file of the helper's own, opened to be written from nothing, for the person
-    alone to read. What stands under the name goes first, and the file is made there
-    or not at all: a temporary file's name can be told beforehand, and opened with
-    "w" a link planted under it was followed, so the helper's words were written over
-    whatever file of the person's the link named."""
+    alone to read (`how`: "w" for text, "wb" for bytes). What stands under the name
+    goes first, and the file is made there or not at all: a temporary file's name can
+    be told beforehand, and opened with "w" a link planted under it was followed, so
+    the helper's words were written over whatever file of the person's the link
+    named. Every temporary under the state folder is opened here (the state file and
+    the log's number: write_json, Log.next_gen; the list of a folder's files and the
+    fetched release notes: files_raw, cmd_notes)."""
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
-    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w", encoding="utf-8")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        return os.fdopen(fd, how) if "b" in how else os.fdopen(fd, how, encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 class Linked(OSError):
@@ -3082,7 +3090,7 @@ def files_raw(cwd, max_age=120, trusted=None, env=None):
     try:
         os.makedirs(cache_dir, exist_ok=True)
         tmp = "%s.%d" % (cache, os.getpid())
-        with open(tmp, "wb") as f:
+        with opened_new(tmp, "wb") as f:
             f.write(raw)
         os.replace(tmp, cache)
     except OSError:
@@ -3511,7 +3519,7 @@ def cmd_notes(args):
                 raise ValueError("not a changelog")
             os.makedirs(os.path.dirname(mine), exist_ok=True)
             tmp = "%s.%d" % (mine, os.getpid())
-            with open(tmp, "wb") as f:
+            with opened_new(tmp, "wb") as f:
                 f.write(body)
             os.replace(tmp, mine)
         except Exception as e:

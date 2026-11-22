@@ -37,6 +37,7 @@ import {
 import { limitNote, linkSays } from './states.js';
 import {
   earlierFor,
+  againSays,
   earlierLine,
   flowCall,
   keepEarlier,
@@ -704,6 +705,8 @@ function agentSteps(v, t, task, index) {
   const body = agentBody(v, row);
   const line = back && !row.children?.length ? earlierLine(v, back) : null;
   const says = line?.says ?? (body ? null : '(nothing yet)');
+  // (A workflow's agent that could not be read again: the steps are not its newest.)
+  const stale = againSays(back)?.says ?? null;
   return div()
     .id(`${v.key}-task-steps-${index}`)
     .w_full()
@@ -711,6 +714,16 @@ function agentSteps(v, t, task, index) {
     .px(12)
     .pb(10)
     .when(Boolean(body), el => el.child(body))
+    .when(Boolean(stale), el =>
+      el.child(
+        div()
+          .id(`${v.key}-task-stale-${index}`)
+          .pt(4)
+          .text_size(SIZE.tiny)
+          .text_color(t.warn)
+          .child(stale)
+      )
+    )
     .when(Boolean(says), el =>
       el.child(
         line?.ask
@@ -737,8 +750,18 @@ function tasksActions(v, t) {
   if (!row) return [];
   const going = entry.live || entry.running ? entry : null;
   const again = flowSteps(v, entry);
+  const failed = againSays(again);
   return [
     going ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
+    failed
+      ? div()
+          .id(`${v.key}-task-again-failed`)
+          .min_w(0)
+          .truncate()
+          .text_size(SIZE.tiny)
+          .text_color(t.warn)
+          .child(failed.why)
+      : null,
     // (A workflow's agent says nothing of its steps while it works: its file is read.)
     again
       ? textButton(`${v.key}-task-again`, again.reading ? 'Reading…' : 'Read again', t, (_e, cx) =>

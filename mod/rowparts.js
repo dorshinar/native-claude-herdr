@@ -395,7 +395,8 @@ function agentLine(a, live, held = false) {
 // it ended). `task`: the run's task as the store keeps it; `run`: the run's own id (the
 // call's answer has it: tools.js); `agent`: the agent's id. Null where the run does not
 // have such an agent or the ids are no plain names.
-//   label, state, running; status: as a task's is said (completed, failed, stopped)
+//   label, state, running; status: as a task's is said (completed, failed, stopped), for
+//     what asks how a task ended; the word it shows is its state's (`AGENT_STATES`)
 //   kind: what the entry says it is; usage, startedAt: as a task's
 //   preview: what it was told, cut at 400 by Claude Code (its file has it whole)
 //   error: why it failed, for its row

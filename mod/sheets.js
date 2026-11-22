@@ -21,7 +21,7 @@ import {
 } from './format.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
-import { flowAgent } from './rowparts.js';
+import { AGENT_STATES, flowAgent } from './rowparts.js';
 import {
   askSheet,
   closeSheet,
@@ -312,6 +312,9 @@ function flowEntry(v) {
     running: agent.running,
     held: agent.running && taskPaused(task.status),
     status: agent.status,
+    // (How it ended as its line on the run's row says it, in that line's colour: of the
+    // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)
+    ...AGENT_STATES[agent.state],
     startedAt: agent.startedAt,
     usage: agent.usage,
     flow: agent,
@@ -637,8 +640,13 @@ function taskHead(v, t, task, index, open) {
   const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
   const going = task.live || task.running;
   const steps = task.kind === 'local_agent' && Boolean(task.row);
-  const state = task.status === 'completed' ? 'finished' : (task.status ?? 'ended');
-  const tone = going ? t.accent : task.status === 'completed' ? t.ok : t.bad;
+  // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`.)
+  const state = task.status === 'completed' ? 'finished' : (task.word ?? task.status ?? 'ended');
+  const tone = going
+    ? t.accent
+    : task.status === 'completed'
+      ? t.ok
+      : ((task.tone && t[task.tone]) ?? t.bad);
   const detail = [
     task.agent ?? kind,
     task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,

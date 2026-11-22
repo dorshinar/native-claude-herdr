@@ -171,7 +171,9 @@ def begins(f):
     return 0
 
 
-LISTS = ("workflow_progress",)  # what a line of a workflow's progress holds its phases and agents under
+# What a line of a workflow's progress holds its phases and agents under: the whole list,
+# or the rows that changed since the list before it (bridge.py Daemon.on_task_progress).
+LISTS = ("workflow_progress", "workflow_progress_delta")
 
 
 def lists_once(lines, at):
@@ -181,6 +183,9 @@ def lists_once(lines, at):
     run goes), all sent to a pane that opened. Of the lines `at` (those that may be
     such: looked at whole here), each that has a later whole list of the same task
     among them is given without its list: {its place: the line as it goes out}.
+    The daemon of today writes a task's first list whole and after it the rows that
+    changed: those lines are given without their rows the same way, up to the last
+    whole list, and each that follows it stands, to be laid over it.
 
     The line itself stays, with its number and all else it says (what the run does
     now, what it used, that it waits for a usage limit): the pane keeps of each of

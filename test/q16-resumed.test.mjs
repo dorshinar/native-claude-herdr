@@ -101,7 +101,7 @@ const DRIVER = [
   'out = [{"k": "h", "d": bridge.said_whole(e), "t": None} for e in entries]',
   'bridge.Daemon.replay_workflows(None, path, entries, lambda kind, data, limit=None, t=None: out.append({"k": kind, "d": data, "t": t}))',
   'class Daemon:',
-  '    session_id, flows = "sess", {task: run}',
+  '    session_id, flows, lists = "sess", {task: run}, {}',
   '    transcript = lambda self, session: path',
   '    flow_returned = bridge.Daemon.flow_returned',
   'bridge.RUN_WAIT = 0.05',

@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { flowAgent, runNamed } = await import('../mod/workflow.js');
@@ -416,7 +417,8 @@ function madeUpProgress(rnd, task) {
           copy(rnd.of(rows) ?? {}),
         ])
       ); // what is no row, a row twice
-    else if (what < 0.98) Object.assign(a, { state: a.state, model: a.model }); // nothing new
+    else if (what < 0.97) Object.assign(a, { state: a.state, model: a.model }); // nothing new
+    else if (what < 0.98) a.cached = rnd.of([1, true, '1']); // one value for another that looks like it
     else waits = 1 + rnd.below(4);
     const d = {
       type: 'system',
@@ -493,6 +495,23 @@ function held(log) {
 }
 // What the pane holds after a log: the whole state, and what "Background work" lists of it.
 const view = state => ({ state, shown: tasksShown(state) });
+// Two such are the same, in every part. Where they are not, which parts differ and each
+// task's list in short: not node's own account of two whole states (it took a quarter of
+// an hour to write one, and no limit of a test ends it).
+function same(got, want, what = '') {
+  if (isDeepStrictEqual(got, want)) return;
+  const parts = Object.keys(want.state).filter(
+    key => !isDeepStrictEqual(got.state[key], want.state[key])
+  );
+  const lists = state =>
+    [...state.tasks.values()].map(task => [
+      task.id,
+      (task.workflow ?? []).map(row => `${row?.type}:${row?.index}:${row?.state}`).join(' '),
+    ]);
+  assert.fail(
+    `${what}: the pane does not hold the same in ${parts.join(', ') || 'what is listed'}: ${JSON.stringify(lists(got.state))} for ${JSON.stringify(lists(want.state))}`.slice(0, 3000)
+  );
+}
 const tasksOf = state =>
   [...state.tasks.values()].map(task => [
     task.id,
@@ -564,7 +583,7 @@ test('16P1: a pane that opens on the real run made larger is sent one list and h
   const whole = held(log);
   assert.equal(whole.tasks.get(TASK).workflow.length, 63);
   assert.equal(whole.tasks.get(TASK).status, 'completed');
-  assert.deepEqual(view(held(got.log)), view(whole));
+  same(view(held(got.log)), view(whole));
 });
 
 test('16P1: over made-up runs a pane that opens holds what the whole log would have left it with', () => {
@@ -576,7 +595,7 @@ test('16P1: over made-up runs a pane that opens holds what the whole log would h
   let many = 0;
   logs.forEach((log, n) => {
     const whole = held(log);
-    assert.deepEqual(view(held(got[n].log)), view(whole), `seed ${1000 + n}`);
+    same(view(held(got[n].log)), view(whole), `seed ${1000 + n}`);
     assert.deepEqual(
       got[n].log.map(line => line.s),
       log.map(line => line.s),
@@ -601,4 +620,178 @@ test('16P1: over made-up runs a pane that opens holds what the whole log would h
     ends.some(tasks => tasks.length === 3) &&
       ends.some(tasks => tasks.some(([, rows]) => rows > 12))
   );
+});
+
+// ------------------------------------------------------- 16P1: the rows that changed
+
+// Each conversation as the daemon writes it into its log: every message through the
+// handler its subtype has (bridge.py `ON_SYSTEM`), on what stands in for a daemon (the
+// handlers read of it the lists they remember, the log's state, the Claude Code that
+// runs). `over`: before the message of that place the log starts over, or another Claude
+// Code runs: what a reader has from there on begins there.
+const WRITES = `
+bridge = load(sys.argv[1])
+out = []
+for said, over in json.load(sys.stdin):
+    d = types.SimpleNamespace(lists={}, flows={}, proc="claude 1", log=types.SimpleNamespace(overs=0, short=False, dropped=0))
+    wrote = []
+    for n, msg in enumerate(said):
+        if n == over:
+            if n % 2:
+                d.log.overs += 1
+            else:
+                d.proc = "claude 2"
+        told = msg.get("type") == "system" and msg.get("subtype") in ("task_progress", "task_notification")
+        wrote.append(bridge.Daemon.ON_SYSTEM[msg["subtype"]](d, msg)[0] if told else msg)
+    out.append(wrote)
+json.dump(out, sys.stdout)
+`;
+const written = (conversations, overs = []) =>
+  python(
+    WRITES,
+    [MOD('bridge.py')],
+    conversations.map((said, n) => [said, overs[n] ?? null])
+  );
+const size = log =>
+  log.reduce((sum, line) => sum + JSON.stringify(line).length + 1, 0);
+const withRows = log =>
+  log.filter(
+    line => isProgress(line.d) && Array.isArray(line.d.workflow_progress_delta)
+  );
+
+test('16P1: the real run made larger is one whole list in the log and the pane holds the same', () => {
+  const said = realRun(60);
+  const [wrote] = written([said]);
+  assert.equal(wrote.length, said.length);
+  const log = lines(wrote);
+  // The first list whole, the 119 after it by their rows: the one agent that began or
+  // ended, and where a phase begins its twenty agents, new.
+  assert.equal(withList(log).length, 1);
+  assert.equal(withRows(log).length, 119);
+  const counts = withRows(log).map(line => line.d.workflow_progress_delta.length);
+  assert.deepEqual([...new Set(counts)].sort((a, b) => a - b), [1, 20]);
+  assert.equal(counts.filter(count => count === 20).length, 2);
+  assert.ok(size(lines(said)) > 2_000_000 && size(log) < 200_000, `${size(log)}`);
+  // What is no list is written as it came.
+  said.forEach((d, n) => {
+    if (!Array.isArray(d.workflow_progress)) assert.deepEqual(wrote[n], d);
+  });
+  const whole = held(lines(said));
+  assert.equal(whole.tasks.get(TASK).workflow.length, 63);
+  same(view(held(log)), view(whole));
+});
+
+test('16P1: over made-up runs the store ends in the same state from the rows that changed as from whole lists', () => {
+  const runs = Array.from({ length: 160 }, (_, n) => madeUp(5000 + n));
+  const wrote = written(runs);
+  let rows = 0;
+  let again = 0;
+  runs.forEach((said, n) => {
+    const log = lines(wrote[n]);
+    assert.equal(log.length, said.length);
+    same(view(held(log)), view(held(lines(said))), `seed ${5000 + n}`);
+    rows += withRows(log).length;
+    // (A list whole again in a run's middle: a row gone, rows in another order, a row
+    // with no name, a new one among the others.)
+    const tasks = new Set(withList(log).map(line => line.d.task_id));
+    if (withList(log).length > tasks.size) again += 1;
+    assert.ok(size(log) <= size(lines(said)), `seed ${5000 + n}`);
+  });
+  assert.ok(rows > 1500, `${rows}`);
+  assert.ok(again > 40 && again < 160, `${again}`);
+});
+
+test('16P1: step by step the pane holds the list Claude Code said last', () => {
+  // Not at a run's end alone: after every line, each task's list as the whole lists
+  // would have left it.
+  const runs = Array.from({ length: 40 }, (_, n) => madeUp(7000 + n));
+  const wrote = written(runs);
+  runs.forEach((said, n) => {
+    const whole = createState();
+    const byRows = createState();
+    const log = lines(wrote[n]);
+    lines(said).forEach((line, i) => {
+      apply(whole, copy(line));
+      apply(byRows, copy(log[i]));
+      assert.ok(
+        isDeepStrictEqual(
+          [...byRows.tasks.values()].map(task => [task.id, task.workflow]),
+          [...whole.tasks.values()].map(task => [task.id, task.workflow])
+        ),
+        `seed ${7000 + n}, line ${i}`
+      );
+    });
+  });
+});
+
+test('16P1: a reader that begins where the log started over, or another Claude Code, is given a whole list first', () => {
+  const runs = Array.from({ length: 120 }, (_, n) => madeUp(9000 + n));
+  // (Somewhere behind the lines that start the runs, so that their calls have rows.)
+  const starts = runs.map(said => said.findIndex(isProgress));
+  const overs = runs.map(
+    (said, n) => starts[n] + 1 + ((n * 7) % Math.max(1, said.length - starts[n] - 1))
+  );
+  const wrote = written(runs, overs);
+  let midway = 0;
+  runs.forEach((said, n) => {
+    const head = lines(said).slice(0, starts[n]);
+    const from = log => [...head, ...log.slice(overs[n])];
+    const log = lines(wrote[n]);
+    same(view(held(from(log))), view(held(from(lines(said)))), `seed ${9000 + n}`);
+    // …and one that read all of it holds the same as ever.
+    same(view(held(log)), view(held(lines(said))), `seed ${9000 + n}`);
+    const first = new Map();
+    for (const line of log.slice(overs[n]))
+      if (isProgress(line.d) && !first.has(line.d.task_id)) {
+        if (Array.isArray(line.d.workflow_progress)) first.set(line.d.task_id, 'whole');
+        else if (Array.isArray(line.d.workflow_progress_delta)) first.set(line.d.task_id, 'rows');
+      }
+    assert.ok(![...first.values()].includes('rows'), `seed ${9000 + n}`);
+    if (withRows(log.slice(0, overs[n])).length && first.size) midway += 1;
+  });
+  assert.ok(midway > 60, `${midway}`);
+});
+
+test('16P1: a pane that opens on a log of rows that changed holds what the whole lists would have left it with', () => {
+  const runs = Array.from({ length: 140 }, (_, n) => madeUp(3000 + n));
+  runs.push(realRun(60));
+  const logs = written(runs).map(lines);
+  const got = opened(logs, n => [4 << 20, 3000, 12000, 700, 40000][n % 5]);
+  let lean = 0;
+  logs.forEach((log, n) => {
+    same(view(held(got[n].log)), view(held(lines(runs[n]))), `run ${n}`);
+    assert.deepEqual(got[n].log.map(line => line.s), log.map(line => line.s), `run ${n}`);
+    if (withRows(got[n].log).length < withRows(log).length) lean += 1;
+  });
+  // (Rows before a task's last whole list are left out of some: the lists that came
+  // whole again in a run's middle.)
+  assert.ok(lean > 30, `${lean}`);
+});
+
+test('16P1: a log of whole lists, as a daemon of before wrote it, reads as it did', () => {
+  // The store tells the rows that changed from a list by their key alone: a list is a
+  // list however few its rows, and a line with both is the list.
+  const A = (index, state) => ({ type: 'workflow_agent', index, label: `ag${index}`, state });
+  const state = createState();
+  const say = (n, more) =>
+    apply(state, { s: n, t: NOW + n, k: 'c', d: { type: 'system', subtype: 'task_progress', task_id: 'w1', ...more } });
+  const rows = () => state.tasks.get('w1').workflow;
+  say(1, { workflow_progress: [A(1, 'start'), A(2, 'start'), A(3, 'start')] });
+  say(2, { workflow_progress: [A(2, 'done')] });
+  assert.deepEqual(rows(), [A(2, 'done')]);
+  say(3, { workflow_progress: [A(1, 'start'), A(2, 'done')], workflow_progress_delta: [A(9, 'start')] });
+  assert.deepEqual(rows(), [A(1, 'start'), A(2, 'done')]);
+  say(4, { workflow_progress_delta: [A(1, 'done'), A(3, 'start')] });
+  assert.deepEqual(rows(), [A(1, 'done'), A(2, 'done'), A(3, 'start')]);
+  // A row is taken whole: what it no longer says is gone.
+  say(5, { workflow_progress_delta: [{ type: 'workflow_agent', index: 2 }] });
+  assert.deepEqual(rows(), [A(1, 'done'), { type: 'workflow_agent', index: 2 }, A(3, 'start')]);
+  // No rows, and what is no list: the list stands.
+  say(6, { workflow_progress_delta: [] });
+  say(7, { workflow_progress_delta: 'rows', usage: { tool_uses: 3 } });
+  assert.deepEqual(rows(), [A(1, 'done'), { type: 'workflow_agent', index: 2 }, A(3, 'start')]);
+  assert.deepEqual(state.tasks.get('w1').usage, { tool_uses: 3 });
+  // Rows for a task that never said a list (a reader of before the first): they stand alone.
+  apply(state, { s: 8, t: NOW, k: 'c', d: { type: 'system', subtype: 'task_progress', task_id: 'w2', workflow_progress_delta: [A(4, 'start')] } });
+  assert.deepEqual(state.tasks.get('w2').workflow, [A(4, 'start')]);
 });

@@ -851,6 +851,7 @@ FILE_NAP = 1.0  # seconds between two looks at the session's file (see Daemon.wa
 NEWS_NAP = 0.1  # and for NEWS_SOON seconds after the news of a workflow's end (see Daemon.file_nap)
 NEWS_SOON = 2.0
 RUNS_KNOWN = 200  # of this Claude Code's workflows, the last so many are known by their task
+LISTS_KNOWN = 8  # …and of so many the last list is remembered: what the next is told against (see Daemon.on_task_progress)
 
 
 def whole(value):
@@ -890,6 +891,20 @@ def run_named(run_id):
     """Whether a word is a run's id as a file is named by it: letters, digits, "_", "-"
     and ".", and not dots alone."""
     return isinstance(run_id, str) and bool(RUN_ID.fullmatch(run_id)) and bool(run_id.strip("."))
+
+
+def row_named(row):
+    """What a row of a workflow's list goes by where a later word on it is laid over an
+    earlier one: its `type` and its `index`, a word and a whole number; None for a row
+    that has no such name. (The pane's store names a row the same: store.js `laidOver`.
+    A number it would not hold exactly, or one that is no whole number, is no name:
+    two rows the daemon tells apart must be two to the pane.)"""
+    if not isinstance(row, dict):
+        return None
+    kind, index = row.get("type"), row.get("index")
+    if not isinstance(kind, str) or isinstance(index, bool) or not isinstance(index, int) or abs(index) > 2 ** 53:
+        return None
+    return kind, index
 
 
 def run_file(path, run_id):
@@ -4350,6 +4365,7 @@ class Log:
         # each then, whether it holds yet (the daemon's: see Daemon.still_owed).
         self.late = []
         self.still = None
+        self.overs = 0  # how often it started over under this daemon (see again): what a line says against an earlier one holds within one
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -4513,6 +4529,7 @@ class Log:
             self.f.close()
             self.f = f
             self.seq = since + len(lines)
+            self.overs += 1
             self.size = self.began = len(raw)
             self.written = time.time()
             # (A new file, whole: nothing is missing from it, and it ends in no half line.)
@@ -4923,6 +4940,7 @@ class Daemon:
         self.news_lock = threading.Lock()
         self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
         self.news_until = 0.0  # until then the session's file is looked at often: a workflow just ended (see file_nap)
+        self.lists = {}  # the last list of each workflow that runs, as it stands in the log: see on_task_progress
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -6553,6 +6571,44 @@ class Daemon:
             self.flow_known(msg.get("task_id"))
         return msg, False
 
+    def on_task_progress(self, msg):
+        """A workflow's word on where its phases and agents stand (`workflow_progress`).
+        Claude Code says the whole list each time, with every agent's start and every
+        end: written as said, the log grew with the square of the agents while a run
+        went (60 agents 2.8 MB, 300: 65 MB, 1,000: 687 MB), and it cannot start over
+        under background work. A task's first list goes into the log whole; of each
+        one after it only the rows that changed or are new (`workflow_progress_delta`,
+        another key: a reader that knows only the whole list keeps the last one it
+        has), which the pane lays over the list it holds, each row by its name
+        (row_named; store.js `laidOver`). A list that says nothing new leaves no key.
+
+        Whole again whenever the rows alone would not give the pane this list: a row
+        with no name or two of one name, a row gone, or the rows that were there in
+        another order (a new one stands behind the others: one in their middle is
+        such a change). And whenever what a reader has before this line may not hold
+        the list these rows are told against: the first of a task in this log (a
+        daemon's start, a log that started over) and under this Claude Code (a pane
+        that opens reads from the last start), and while lines are missing from the
+        log (one of them may have been a list). tail.py `lists_once` counts on that:
+        it gives a pane that opens a task's last whole list and what follows it."""
+        rows, task = msg.get("workflow_progress"), msg.get("task_id")
+        if not isinstance(rows, list) or not isinstance(task, str):
+            return msg, False
+        names = [row_named(row) for row in rows]
+        had = self.lists.pop(task, None)
+        if None in names or len(set(names)) != len(names):
+            return msg, False
+        # (Each row as text: 1 and 1.0 and true are one value to python and three to the pane.)
+        now = ((self.log.overs, self.proc), names, [repr(row) for row in rows])
+        self.lists[task] = now
+        for old in list(self.lists)[:-LISTS_KNOWN]:
+            del self.lists[old]
+        if not had or had[0] != now[0] or self.log.short or self.log.dropped or names[:len(had[1])] != had[1]:
+            return msg, False
+        changed = [row for n, row in enumerate(rows) if n >= len(had[2]) or now[2][n] != had[2][n]]
+        return {("workflow_progress_delta" if key == "workflow_progress" else key): (changed if key == "workflow_progress" else value)
+                for key, value in msg.items() if key != "workflow_progress" or changed}, False
+
     def on_task_notification(self, msg):
         """The news that a task ended. A workflow's says how it ended and not what it
         returned: Claude Code tells that to Claude, in a message that is not on the
@@ -6562,6 +6618,8 @@ class Daemon:
         see replay_workflows)."""
         known = isinstance(msg.get("task_id"), str) and msg["task_id"] in self.flows
         run_id = self.flows.get(msg["task_id"]) if known else None
+        if isinstance(msg.get("task_id"), str):
+            self.lists.pop(msg["task_id"], None)  # (see on_task_progress: one that speaks again says its list whole)
         if run_id and msg.get("status") == "completed" and "workflow_result" not in msg:
             result = self.flow_returned(run_id, msg["task_id"])
             if result:
@@ -6797,7 +6855,7 @@ class Daemon:
         "init": on_init, "status": on_status, "session_state_changed": on_session_state_changed,
         "session_title_changed": on_session_title_changed, "compact_boundary": on_compact_boundary,
         "session_writes_lost": on_session_writes_lost, "background_tasks_changed": on_background_tasks_changed,
-        "task_started": on_task_started, "task_notification": on_task_notification,
+        "task_started": on_task_started, "task_progress": on_task_progress, "task_notification": on_task_notification,
     }
 
     def holds_back(self, msg):

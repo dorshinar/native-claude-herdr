@@ -25,9 +25,9 @@ copy of the repo.
 
 | Where | What it has |
 |---|---|
-| The Mac's live Herdr: the pane you use | The eleventh install: commit e282bf2, installed 2026-11-19 at 22:59 by the Mac's clock |
-| The helpers behind your panes on the cloudtop | The same build: a pane brings its helper to Claude's machine |
-| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | About 640 commits newer. Everything under "What changed" is here and nowhere you work |
+| The Mac's live Herdr: the pane you use | The twelfth install: commit 123717d, installed 2026-11-22 at 14:45 by the Mac's clock, at your word ("update the mac to have the latest build"), before a review pass came back clean |
+| The helpers behind your panes on the cloudtop | The new build from a pane's next start on (a pane brings its helper to Claude's machine); one helper was alive at the install, idle, with nothing pending |
+| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | The source of the twelfth install; a few commits newer by now |
 | The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build. Only I look at it |
 | The second test window on the Mac (`tools/mac.sh`) | A build of 2026-11-21 (757472b) |
 | The backup on GitHub | Only what you pushed yourself: the session has not pushed since 2026-11-21 |
@@ -38,7 +38,7 @@ The tests pass on the cloudtop: 3281 node tests, 1142 python tests, lint clean.
 
 ### What changed since the installed build
 
-All of it is in the repo only, none of it in your panes. One line each; the longer
+All of it is in your panes since the twelfth install (2026-11-22). One line each; the longer
 list is under "More that waits for the twelfth install".
 
 The text box and the "!" shell line:
@@ -87,9 +87,12 @@ The helper and its files:
 
 ### Waiting for you
 
-1. **The twelfth install: nothing to do yet.** Nothing since the build of 2026-11-19
-   (e282bf2) is installed. The next install waits for a review pass that comes back
-   clean and for a moment when none of your conversations runs.
+1. **The twelfth install is done (2026-11-22, 14:45): look at it.** You asked for it
+   before a review pass came back clean: pass 15 found no high finding, its mediums
+   and lows are fixed, its tests lens was still at work, pass 16 has not run. `herdr-app
+   check` passed and the live app's `errors` stayed empty. What you may meet first is
+   under "What changed since the installed build" below, which now reads "what is new
+   in your panes". If something is off, the build before it is commit e282bf2.
 2. **Run the backup, or say that the session may.** For most of 2026-11-22 the session
    could not (ssh was denied in its sandbox). The sandbox was switched off that afternoon;
    the session has not pushed without your word.

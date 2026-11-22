@@ -660,7 +660,10 @@ class TheTrustThatWasNotRead(unittest.TestCase):
         d, claude = self.started("d23q")
         self.assertIn("workspaceTrust", tb.hello(claude))
         tb.answer_to(d, claude, "initialize", {"commands": [], "session_state": "idle"})
-        self.assertEqual([note["text"].partition(":")[0] for note in tb.notes(d, "error")], ["Claude Code did not keep that this folder is trusted"])
+        # (13W5: a line of its own. A terminal's question cures nothing of it.)
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], [
+            "Claude Code did not read that this folder is trusted: the project's MCP servers, plugins and agent hooks "
+            "may stay off in this conversation. /restart tells it again."])
         self.assertEqual(d.state, "idle")
 
     def test_where_none_was_told_or_it_was_recorded_nothing_is_said(self):

@@ -4833,13 +4833,20 @@ class Daemon:
         self.say("the folder's trust was told to Claude Code: %s" % {True: "recorded", False: "not recorded", None: "no answer"}[kept])
         return kept
 
-    def unkept(self):
+    def unkept(self, read=True):
         """Claude Code did not keep the person's yes (it could not write its record, or
-        takes the folder for another than the one named): said in the pane, once."""
+        takes the folder for another than the one named): said in the pane, once.
+        `read` False: it did not read it at all, and its record may be whole: asking in
+        a terminal cures nothing then, telling it again may."""
         if not self.said_unkept:
             self.said_unkept = True
-            self.note("error", text="Claude Code did not keep that this folder is trusted: the project's MCP servers, plugins and "
-                                    "agent hooks may stay off here. Start claude in a terminal in this folder once and answer its question.")
+            off = "the project's MCP servers, plugins and agent hooks may stay off"
+            if read:
+                self.note("error", text="Claude Code did not keep that this folder is trusted: %s here. "
+                                        "Start claude in a terminal in this folder once and answer its question." % off)
+            else:
+                self.note("error", text="Claude Code did not read that this folder is trusted: %s in this conversation. "
+                                        "/restart tells it again." % off)
 
     def end_leftover(self):
         """The Claude Code of the daemon that held this slot before, when it still runs: a
@@ -5118,10 +5125,10 @@ class Daemon:
             # No word of a trust that was told: Claude Code did not read it (it reads
             # it from the first thing it is told, and something stood before
             # `initialize`), and this session runs as in a folder nobody trusted, the
-            # home folder too. Said as a trust that was not kept is (and as `vouch`
-            # takes such an answer).
+            # home folder too. Said in a line of its own (as `vouch` takes such an
+            # answer: not kept).
             self.say("the folder's trust was told to Claude Code: not read")
-            self.unkept()
+            self.unkept(read=False)
         self.save()
 
     def settings_read(self, resp):

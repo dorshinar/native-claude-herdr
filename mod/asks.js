@@ -1406,6 +1406,7 @@ const HEAD = 34; // the pane's header (main.js `header`)
 const STAYS = 8; // px more than a whole card needs before a snug one is drawn whole again
 const HELD_MS = 2500; // longer than any system lets a held key wait before it repeats
 const APART_MS = 100; // between letting a key go and pressing it again, for a person
+const REPEATS_MOST_MS = 1000; // twice the slowest a held key is taken to repeat by: past this a key goes down anew
 const LINE = 19; // a line of a card's box: what stays in sight when a key turns its page
 // Said where an answer failed and no card came back to give it again: Claude Code ended,
 // or took its question back (`respond`, `wordsBack`).
@@ -1712,12 +1713,16 @@ export class Asks {
   // But a key that is known to repeat (its last repeat came a moment ago, sooner than a
   // person presses again) goes on repeating whatever the chord: Shift let go under a
   // held Shift+Enter, and the next repeat came plain and sent the half-written draft.
+  // "A moment ago" goes by how the key has repeated (`gap`: between its last two
+  // repeats), where that is known: a system that repeats every 90 ms or slower (a Mac
+  // by default; 33 ms on this X11) is past APART_MS between any two of them.
   repeat(key, chord = null) {
     const was = this.down;
     if (was?.key !== key) return false;
     const now = Date.now();
     const other = chord !== null && was.chord !== null && was.chord !== undefined && chord !== was.chord;
-    if (other && !(was.sure && now - was.at < APART_MS)) {
+    const beat = Math.max(APART_MS, Math.min(2 * (was.gap ?? 0), REPEATS_MOST_MS));
+    if (other && !(was.sure && now - was.at < beat)) {
       this.down = null;
       return false;
     }
@@ -1727,7 +1732,9 @@ export class Asks {
       this.down = null;
       return false;
     }
-    this.down = { key, at: now, sure: true, chord: was.chord ?? null };
+    // (Between two repeats only: from the key going down to its first repeat is the
+    // system's delay, several times longer.)
+    this.down = { key, at: now, sure: true, chord: was.chord ?? null, gap: was.sure ? now - was.at : null };
     return true;
   }
 

@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, logged, realPane, settled } from './stubs/pane.mjs';
+import { holdClock, letGo, logged, realPane, settled } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 import { given, texts } from './stubs/tree.mjs';
 
@@ -27,6 +27,7 @@ holdClock();
 const key = async (v, cx, name) => {
   given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0]({ key: name, modifiers: {} }, cx);
   await settled();
+  letGo(v, cx, name);
 };
 const SESSIONS = [
   { id: 'aaaa1111-0000-4000-8000-000000000001', title: 'The newest one', modified: 1700000000 },

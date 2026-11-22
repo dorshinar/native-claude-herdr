@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, holdClock, letGo, realPane } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -85,6 +85,7 @@ test('the folder question takes Enter alone too', async () => {
   const press = async e => {
     given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](e, cx);
     await cx.settle();
+    letGo(v, cx, e.key);
   };
   for (const held of HELD) {
     await press(enter(held));

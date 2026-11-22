@@ -49,6 +49,21 @@ const { keep, kept } = await import('../../mod/kept.js');
 // A clock the test moves by hand, for a test file that asks for one (each file is a process
 // of its own): `Date.now()` stands still until `cx.elapse(ms)`.
 let held = null;
+// A key is let go, a moment after it went down, and the person's next key comes no
+// sooner than a person presses again: what the pane hears wherever the keyboard is
+// (main.js `letGo`). A key that picks in a sheet or answers a card is taken for held
+// until then (asks.js `repeat`). With a clock that is not held, the moment is taken
+// from the time the key went down.
+export function letGo(v, cx, key, ms = 120) {
+  if (globalThis.__held) {
+    (v.letGo ??= {})[key] = Date.now();
+    cx.elapse(ms);
+  } else if (v.asks.down?.key === key) {
+    v.asks.down.at -= 2 * ms;
+    (v.letGo ??= {})[key] = Date.now() - ms;
+  }
+}
+
 export function holdClock(at = 1_700_000_000_000) {
   held = { now: at };
   globalThis.__held = held; // the far side's waits move it too (far.mjs)

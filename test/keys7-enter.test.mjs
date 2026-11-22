@@ -424,3 +424,41 @@ test('Enter held after it sent: its repeats on the empty box are still no Enter 
   await repeats(pane);
   assert.deepEqual(sent(pane.far), ['hello'], 'the held Enter sends nothing more');
 });
+
+// 13H5. The same on a system that repeats slower than a person presses again (a Mac's
+// default is about 90 ms between repeats, its slow settings 180 ms and more): the key
+// is known to repeat by its own cadence, not by 100 ms.
+for (const every of [90, 180, 400])
+  test(`Shift+Enter held on a system that repeats every ${every} ms, Shift let go first: the plain repeats send nothing; let go and pressed anew, Enter sends`, async () => {
+    const pane = await boxed();
+    types(pane, 'half a thought');
+    await shiftEnter(pane);
+    pane.cx.elapse(500);
+    for (let i = 0; i < 3; i += 1) {
+      await shiftEnter(pane);
+      pane.cx.elapse(every);
+    }
+    for (let i = 0; i < 3; i += 1) {
+      await enter(pane);
+      pane.cx.elapse(every);
+    }
+    assert.deepEqual(sent(pane.far), [], 'a repeat is nobody\'s Enter');
+    // (No word that it was let go, as under Shift: by the time a person presses again
+    // the key's own cadence has passed twice over.)
+    pane.cx.elapse(2 * every + 50);
+    await enter(pane);
+    assert.equal(sent(pane.far).length, 1);
+  });
+
+test('a Shift+Enter that repeated once only tells no cadence: the Enter a moment later sends, as before', async () => {
+  const pane = await boxed();
+  types(pane, 'one');
+  await shiftEnter(pane);
+  pane.cx.elapse(FIRST);
+  await shiftEnter(pane);
+  types(pane, 'two');
+  pane.cx.elapse(150);
+  await enter(pane);
+  assert.equal(sent(pane.far).length, 1);
+});
+

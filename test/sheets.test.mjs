@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import { LOST, REFUSED, farSide } from './stubs/far.mjs';
 import { ANSWERS, BRIDGE, OPENED, OPS, STATES } from './stubs/sheet-data.mjs';
-import { realPane, stood } from './stubs/pane.mjs';
+import { letGo, realPane, stood } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 // Times in the drawings ("3h ago", "resets in 2h") are told from one fixed moment.
@@ -25,7 +25,10 @@ const shown = v => v.sheet?.what ?? null;
 const pickOf = v => v.sheet.pick;
 
 const said = v => texts(sheetView(v, theme));
-const key = (v, cx, name) => sheetKey(stood(v), { key: name }, cx);
+const key = (v, cx, name) => {
+  sheetKey(stood(v), { key: name }, cx);
+  letGo(v, cx, name);
+};
 // Each sheet's command, as typed.
 const COMMANDS = [
   'resume',

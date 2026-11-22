@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, letGo, realPane } from './stubs/pane.mjs';
 import { click, given, texts } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -45,6 +45,7 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
       const e = { key, key_char: key.length === 1 ? key : undefined, modifiers: {} };
       given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](e, cx);
       await cx.settle();
+      letGo(v, cx, key);
     },
     // Enter in the box, pressed and let go (the pane hears a key let go wherever the
     // keyboard is; one that stays down: cardkeys.test.mjs).

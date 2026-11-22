@@ -758,7 +758,10 @@ const keyed = run => (v, arg, cx) =>
 // They go out in the order the commands came (main.js `inTurn`): what the box holds
 // when its turn comes is what is looked at, and sent.
 const words = send => (v, _arg, cx) =>
-  v.inTurn(() => {
+  v.inTurn(async () => {
+    // (A paste under way is part of what is asked about: the send waits for it, and
+    // what it brought ("!touch …", "/mode bypass") was read as Enter reads the box.)
+    await v.composer.pasting;
     if (!v.composer.plain())
       v.error = 'Not sent: press Enter in the pane for a command or a shell line';
     else if (v.session.state.asks.length && !v.composer.empty())

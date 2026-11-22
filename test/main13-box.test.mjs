@@ -1,0 +1,235 @@
+// tools/test.sh node test/main13-box.test.mjs
+// Pass 13: words the pane puts in the box are never a shell line or a command with what
+// stands under them (composer.js `withAbove`: 13H1, 13H3, 13R1; 12T7 was the first of
+// the class). Each case ends with what Enter sends: never `op: bash`, never a command
+// with the person's draft for its arguments.
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { farSide } from './stubs/far.mjs';
+import { holdClock, lifecycle, logged, realPane, storage } from './stubs/pane.mjs';
+
+await import('../mod/main.js');
+const { apply } = await import('../mod/store.js');
+
+holdClock();
+
+const LOG = [
+  "! LaTeX Error: File `foo.sty' not found.",
+  ...Array.from({ length: 30 }, (_, i) => `l.${i} of the log`),
+  'rm -rf build',
+].join('\n');
+const BUSY = { fixture: 'interrupt.jsonl', until: 172 }; // a turn runs
+const types = (v, cx, text) => {
+  v.composer.input.text = text;
+  v.composer.input.set_selected_range({ start: text.length, end: text.length });
+  v.composer.changed(cx);
+};
+// Lines arrive in the pane's log, in one read.
+const reads = (v, cx, ...lines) => {
+  const st = v.session.state;
+  for (const [k, d] of lines) apply(st, { s: st.seq + 1, t: Date.now(), k, d });
+  v.session.settle();
+  v.changed(cx);
+};
+const enter = async (v, cx) => {
+  await v.composer.submit(cx, { person: true });
+  await cx.settle();
+};
+const ops = (far, op) => far.asked.filter(a => a.op === op);
+const NO_ANSWER = { ok: false, error: 'no answer (sending)' };
+// The files are taken off, and Enter: what went, by op.
+async function sendsBare(far, v, cx) {
+  for (const f of [...v.composer.files]) v.composer.detach(f.id, cx);
+  const before = far.asked.length;
+  await enter(v, cx);
+  return far.asked.slice(before).map(a => a.op).filter(Boolean);
+}
+const noCommand = (c, what) => {
+  assert.notEqual(c.mode, 'bash', `${what}: the box is no "!" line`);
+  assert.equal(/^[!/]/.test(c.text()), false, `${what}: and begins as no command`);
+};
+
+test('13H1: a pasted log behind its token, sent with a picture, not sent: still a token; the picture taken off, Enter sends words', async t => {
+  let fail = true;
+  const far = farSide({ ops: { user: () => (fail ? NO_ANSWER : { ok: true }), bash: { ok: true } } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
+  types(v, cx, LOG);
+  assert.match(c.text(), /^\[Pasted text #1 \+32 lines\]$/);
+  await enter(v, cx);
+  noCommand(c, 'not sent');
+  assert.equal(c.said(), LOG);
+  fail = false;
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+test('13H1: "!ls" typed with a picture, no answer, words typed since: a token above them; the picture off, Enter sends words', async t => {
+  let fail = true;
+  const far = farSide({ ops: { user: () => (fail ? NO_ANSWER : { ok: true }), bash: { ok: true } } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
+  types(v, cx, '!ls');
+  const going = c.submit(cx, { person: true });
+  types(v, cx, 'and the tests');
+  await going;
+  await cx.settle();
+  assert.equal(c.said(), '!ls\nand the tests');
+  noCommand(c, 'above what he typed');
+  fail = false;
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+test('13H1: a pasted log with a file, given back by a Stop above a draft, or left by a pane that closed: a token', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  types(v, cx, 'my draft');
+  logged(v, cx, 'u', { type: 'user', uuid: 'elsewhere-1', text: LOG, images: ['/far/shot.png'], files: [] });
+  logged(v, cx, 'c', lifecycle('elsewhere-1', 'cancelled'));
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  assert.equal(v.composer.said(), `${LOG}\nmy draft`);
+  noCommand(v.composer, 'given back');
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  // Left by a pane that closed.
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('sending:t', JSON.stringify([{ text: LOG, files: [{ path: '/w/a.txt', there: '/far/a.txt' }] }]));
+  const next = await realPane();
+  t.after(() => next.v.session.close());
+  noCommand(next.v.composer, 'left by a pane');
+  assert.equal(next.v.composer.said(), LOG);
+  assert.deepEqual(await sendsBare(far, next.v, next.cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+test("13H3: a Claude Code command whose send got no answer, above what was typed since: a token, and Enter says it as words, not as the command with his draft for its arguments", async t => {
+  let fail = true;
+  const far = farSide({ ops: { user: () => (fail ? NO_ANSWER : { ok: true }) } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  types(v, cx, '/deploy');
+  c.picks.closed = 'slash|/deploy';
+  const going = c.submit(cx, { person: true });
+  types(v, cx, 'and then tell me what changed');
+  await going;
+  await cx.settle();
+  noCommand(c, 'above what he typed');
+  fail = false;
+  await enter(v, cx);
+  const said = ops(far, 'user').at(-1).text;
+  assert.equal(said.startsWith('/'), false, JSON.stringify(said));
+  assert.match(said, /\/deploy\nand then tell me what changed$/);
+  // Alone, it is as he typed it: Enter tries the command again.
+  const two = await realPane();
+  t.after(() => two.v.session.close());
+  fail = true;
+  types(two.v, two.cx, '/deploy');
+  two.v.composer.picks.closed = 'slash|/deploy';
+  await enter(two.v, two.cx);
+  assert.equal(two.v.composer.text(), '/deploy');
+});
+
+test('13R1: a message of files alone ahead of a kept "!" draft that waited aside, above what the next pane holds: the draft is a token, and with the file off Enter sends words', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('draft:t', 'rm these words');
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: '', uuid: 'f-1', files: [{ path: '/w/a.txt', there: '/far/up/1-a.txt' }] },
+      { text: '!ls -la', pastes: [], draft: true, copies: [] },
+    ])
+  );
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  assert.equal(v.composer.said(), '!ls -la\nrm these words');
+  noCommand(v.composer, 'the next pane');
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+test('nothing lands under words that begin as a shell line: a lone "!" in the box, given back by the log with one typed after it: that one goes above', async t => {
+  const calls = [];
+  const far = farSide({
+    ops: { user: cmd => new Promise(resolve => calls.push({ cmd, resolve })), bash: { ok: true } },
+  });
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  const c = v.composer;
+  // "!" hangs; the next is taken; then "!" gets no answer and is back as he typed it.
+  types(v, cx, '!');
+  const first = c.submit(cx, { person: true });
+  await cx.settle();
+  types(v, cx, 'run the tests');
+  const second = c.submit(cx, { person: true });
+  await cx.settle();
+  calls[1].resolve({ ok: true });
+  await second;
+  calls[0].resolve(NO_ANSWER);
+  await first;
+  await cx.settle();
+  assert.equal(c.text(), '!');
+  // The log: both had arrived, and a Stop gave both back.
+  const [a, b] = calls.map(call => call.cmd.uuid);
+  reads(
+    v,
+    cx,
+    ['u', { type: 'user', uuid: a, text: '!', images: [], files: [] }],
+    ['u', { type: 'user', uuid: b, text: 'run the tests', images: [], files: [] }],
+    ['c', lifecycle(a, 'cancelled')],
+    ['c', lifecycle(b, 'cancelled')]
+  );
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  cx.frame(v);
+  cx.elapse(0);
+  await cx.settle();
+  assert.equal(c.text(), 'run the tests\n!', 'above it, not under it');
+  assert.notEqual(c.mode, 'bash');
+  calls.length = 0;
+  c.submit(cx, { person: true });
+  await cx.settle();
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+// 13R2. A message that waits aside for an empty box is its pane's: asked by the ledger
+// alone, a second pane of the conversation that started meanwhile was handed it too.
+test('13R2: a named message that waits aside in one pane is not handed to a second pane that starts meanwhile: in one box, once', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  const one = await realPane(BUSY);
+  t.after(() => one.v.session.close());
+  types(one.v, one.cx, 'typed since');
+  one.v.composer.late(
+    { draft: null, pastes: null, sending: JSON.stringify([{ text: 'deploy it', uuid: 'M-1', files: [] }]) },
+    one.cx
+  );
+  await one.cx.settle();
+  assert.equal(one.v.composer.text(), 'typed since');
+  const two = await realPane(BUSY);
+  t.after(() => two.v.session.close());
+  await two.cx.settle();
+  assert.equal(two.v.composer.text(), '', 'the second pane has nothing of it');
+  assert.equal(two.v.session.sent.has('M-1'), false);
+  types(one.v, one.cx, '');
+  await one.cx.settle();
+  one.cx.elapse(10);
+  await one.cx.settle();
+  assert.equal(one.v.composer.text(), 'deploy it', 'it comes to the box of the pane it waited in');
+});
+

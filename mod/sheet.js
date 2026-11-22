@@ -182,6 +182,10 @@ export function sheetKey(v, e, cx) {
   // of them again.
   if (picks(e) && (v.asks.repeat(e.key) || Boolean(e.is_held) || freshSheet(v)))
     return cx.stop_propagation();
+  // And the key that picks may still be down when what it picked takes the keyboard
+  // elsewhere: said here for every sheet. (Enter on a row of the earlier conversations
+  // closed the list and gave the box the keyboard: held, its repeat sent the draft.)
+  if (picks(e)) v.asks.pressed(e.key);
   return entryOf(v)?.key?.(v, e, cx);
 }
 

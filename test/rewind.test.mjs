@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { realPane, stood } from './stubs/pane.mjs';
+import { letGo, realPane, stood } from './stubs/pane.mjs';
 import { OPS } from './stubs/sheet-data.mjs';
 
 await import('../mod/main.js');
@@ -32,6 +32,7 @@ async function picked(rewind = () => ({ ok: true })) {
 const press = async ({ v, cx }, key) => {
   sheetKey(stood(v), { key }, cx);
   await cx.settle();
+  letGo(v, cx, key);
 };
 // The rewinds asked for, without the looks before them.
 const asked = far =>

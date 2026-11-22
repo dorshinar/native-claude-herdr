@@ -123,6 +123,22 @@ function notListed(names) {
 const attached = m => Boolean(m.images?.length || m.files?.length);
 // Whether words come back with a file of their own: said as a list of them, or as yes or no.
 const withFile = files => Boolean(Array.isArray(files) ? files.length : files);
+
+// Whether words that begin as a shell line or a pane command were typed so, as far as
+// anyone knows: a "!" line a pane before left on its way (`line`: where it is all the
+// box holds, `alone`), a kept draft as it stood (`pastes`), the words as the box
+// showed them (`was`); and of words that came back with no word of how they stood,
+// only those too short to have been a paste's token, with a file of their own (they
+// went as words for the file: "!ls" and a picture).
+const typedSo = (m, alone) =>
+  m.line
+    ? alone
+    : m.pastes
+      ? true
+      : m.was != null
+        ? runsTyped(m.was)
+        : withFile(m.files) && !foldable(m.text);
+
 const commandSaid = m => !attached(m) && saidHere(m.text);
 // Whether a message that comes back is a command and no words to put other words
 // under: the pane's (`commandSaid`), or one the person typed for Claude Code to carry
@@ -268,7 +284,13 @@ export class Composer {
     this.onWay.join({
       entries: () => this.entries(),
       closed: () => this.session.closed,
-      knows: m => (m.uuid ? this.session.sent.has(m.uuid) : this.entries().some(mine => JSON.stringify(mine) === JSON.stringify(m))),
+      // (By its name on the ledger, or among what waits aside for an empty box: `late`.
+      // That one was handed to a second pane that started meanwhile, and stood in two
+      // boxes under one name.)
+      knows: m =>
+        m.uuid
+          ? this.session.sent.has(m.uuid) || [...(this.beside?.values() ?? [])].some(mine => mine.uuid === m.uuid)
+          : this.entries().some(mine => JSON.stringify(mine) === JSON.stringify(m)),
     });
     const left = kept.filter(m => !m.drafted);
     this.marks = new BoxMarks(was, this.keptCopies(kept, was, this.pastes));
@@ -726,13 +748,10 @@ export class Composer {
   // with a blank before their "!" or their "/" went as words, and would again: shown as
   // they are. What they begin as is asked, not what Enter would do with them alone: a
   // lone "!" is words to Enter, and above a draft it makes a shell line of the draft.)
-  // `was`: the words as the box showed them, where they are known (a kept draft, what
-  // was typed): what began so there was typed so, and is shown as it was.
-  // `files`: they come back with a file of their own, and with one Enter sends words
-  // whatever they begin with: shown as they are.
-  asMessage(text, was = null, files = false) {
-    if (files || !runsTyped(text) || (was && runsTyped(was))) return text;
-    return this.fold(text);
+  // (Here: words nobody knows to have been typed so, put in a box of their own: "Go
+  // back", an earlier prompt. What comes back above the box's words: `withAbove`.)
+  asMessage(text) {
+    return runsTyped(text) ? this.fold(text) : text;
   }
 
   // The words of a message of the conversation that "Go back" brings to the box (main.js
@@ -1045,22 +1064,28 @@ export class Composer {
   // Answers the splice: whoever asked counts the pastes for the text it made.
   withAbove(items, had, under = 0, came = false) {
     this.numberPast([...items.map(m => m.text), had]);
-    // (A "!" line a pane before this one left on its way (`line`) is a line again, as
-    // it was typed: Enter sends it under its name, and the daemon runs a name once.
-    // Only where it is all the box holds: words under it would run as part of it.)
+    // Words the pane puts in the box are never a shell line or a command with what
+    // stands under them, whoever typed that. Shown as they were typed they are one at
+    // the box's top, and what is under them is the rest of it: a lone "!" whose send
+    // failed came back above what he had typed since, and Enter ran his words in a
+    // shell; "/deploy" took his draft for its arguments. Three rules, all here:
+    // - Nothing goes under words that begin so: where the box begins as one, what
+    //   would land below its first lines (`under`) lands above them.
+    // - Words that begin so and have something under them are a paste's token: words.
+    // - With nothing under them, a shell line or a pane command stands as typed only
+    //   where it is known to have been typed so (`typedSo`); else a token, as ever (a
+    //   pasted log that begins with "!").
+    // (What they begin as, whatever is attached: commands.js `reads`. A file that
+    // makes words of them now can be taken off.)
+    const below = reads(had).begins ? 0 : under;
+    const rest = Boolean(had.slice(below).trim());
     const alone = items.length === 1 && !had.trim();
-    // And words shown as they were typed (`was`; a kept draft as it stood, `pastes`)
-    // that begin as a shell line or a command does are that at the box's top, with
-    // whatever stands under them for the rest of it: a lone "!" whose send failed came
-    // back above what he had typed since, and Enter ran his words in a shell. There
-    // they are a token, as words that were not typed so are.
-    const top = i => i === 0 && !under && !alone;
     const lines = items.map((m, i) => {
-      if (!m.pastes)
-        return this.asMessage(m.text, m.line ? (alone ? m.text : null) : top(i) ? null : m.was, withFile(m.files));
-      return top(i) && runsTyped(m.text)
-        ? this.fold(expandPastes(m.text, new Map(m.pastes)))
-        : this.restored(m.text, m.pastes);
+      const begins = reads(m.text ?? '').begins;
+      const under = rest || items.slice(i + 1).some(later => later.text);
+      const typed = !begins || (!under && (begins === 'claude' || typedSo(m, alone)));
+      if (m.pastes) return typed ? this.restored(m.text, m.pastes) : this.fold(expandPastes(m.text, new Map(m.pastes)));
+      return typed ? m.text : this.fold(m.text);
     });
     // (A kept draft's own marks, where it goes in as it was kept.)
     return this.marks.above(
@@ -1069,7 +1094,7 @@ export class Composer {
         text,
         copies: text === items[i].text ? items[i].copies : null,
       })),
-      under,
+      below,
       came
     );
   }

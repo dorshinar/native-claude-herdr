@@ -13,7 +13,7 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { holdClock, realPane, storage } from './stubs/pane.mjs';
-import { elements } from './stubs/tree.mjs';
+import { elements, given } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
 const { apply } = await import('../mod/store.js');
@@ -67,7 +67,7 @@ const wrapper = v => {
     action: of('on_action').find(([name]) => name === 'my_claude_unbang')?.[1],
   };
 };
-// An action dispatched to its handler: whether it let the key go on to the field.
+// An action dispatched to its handler: how often it handed the key on (never: see below).
 const dispatch = (handler, cx) => {
   let went = 0;
   cx.propagate = () => {
@@ -137,7 +137,7 @@ test('a second "!" typed first in a shell line is a character of the command', a
   stands(c, '', '', null, 'after it went');
 });
 
-test('Backspace in a shell line with nothing typed leaves it; with something typed the key is the field’s', async t => {
+test('Backspace in a shell line with nothing typed leaves it; with something typed the key is the field’s, and one that comes by the binding late deletes as the field does', async t => {
   const { v, cx, c } = await pane(t);
   assert.deepEqual(wrapper(v).contexts, [], 'a box for words');
   keys(c, '!');
@@ -149,14 +149,27 @@ test('Backspace in a shell line with nothing typed leaves it; with something typ
   keys(c, 'l');
   assert.ok(cx.notified > frames, 'a frame for the first character');
   assert.deepEqual(wrapper(v).contexts, [], 'something is typed');
-  // (A Backspace that still came by here: it goes on to the field, and changes nothing.)
-  assert.equal(dispatch(empty.action, cx), 1);
   assert.equal(c.unbang(cx), false);
   stands(c, 'l', '!l', 'bash', 'not left');
   frames = cx.notified;
   backspace(c);
   assert.ok(cx.notified > frames, 'a frame for the last one deleted');
   stands(c, '', '!', 'bash', 'the field’s own Backspace');
+  // A Backspace that still comes by the binding of a frame ago, with something typed
+  // since: it deletes what the field would have, and hands the key on to nobody (an
+  // action handed on is a command the app does not know: "my_claude_unbang failed").
+  keys(c, 'ls 🙂');
+  assert.equal(dispatch(empty.action, cx), 0);
+  stands(c, 'ls ', '!ls ', 'bash', 'the character before the cursor, whole');
+  cursor(c, 0, 2);
+  assert.equal(dispatch(empty.action, cx), 0);
+  stands(c, ' ', '! ', 'bash', 'what was selected');
+  cursor(c, 0);
+  assert.equal(dispatch(empty.action, cx), 0);
+  stands(c, ' ', '! ', 'bash', 'nothing before the cursor');
+  cursor(c, 1);
+  assert.equal(dispatch(empty.action, cx), 0);
+  stands(c, '', '!', 'bash', 'the last one');
   const before = cx.notified;
   assert.equal(dispatch(wrapper(v).action, cx), 0, 'taken');
   stands(c, '', '', null, 'left');
@@ -168,6 +181,23 @@ test('Backspace in a shell line with nothing typed leaves it; with something typ
   keys(c, '!');
   c.openSearch(cx);
   assert.deepEqual(wrapper(v).contexts, []);
+});
+
+test('Enter in a shell line with nothing typed sends nothing and runs nothing: the line stays', async t => {
+  const { far, v, cx, c } = await pane(t);
+  keys(c, '!');
+  await enter(c, cx);
+  assert.deepEqual(far.asked.filter(a => a.op === 'user' || a.op === 'bash'), []);
+  stands(c, '', '!', 'bash', 'a shell line still');
+  cx.elapse(80);
+  given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
+  cx.elapse(1500);
+  keys(c, 'ls');
+  await enter(c, cx);
+  assert.deepEqual(
+    ops(far, 'bash').map(a => a.command),
+    ['ls']
+  );
 });
 
 test('Esc in a shell line with nothing typed leaves it and stops nothing; with something typed it does what it did', async t => {

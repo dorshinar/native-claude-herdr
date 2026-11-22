@@ -439,9 +439,8 @@ test('a shell line in the box is run by the daemon on Enter, and Claude is sent 
   assert.equal(v.error ?? null, null);
 });
 
-test('a command that sends the box\'s words reads the box as Enter does: a lone "!", a "/" that names nothing, a "!" line with a file are words', async t => {
+test('a command that sends the box\'s words reads the box as Enter does: a "/" that names nothing, a "!" line with a file are words', async t => {
   for (const [text, files] of [
-    ['!', []],
     ['/ foo', []],
     ['!ls', [FILE]],
   ]) {
@@ -457,6 +456,20 @@ test('a command that sends the box\'s words reads the box as Enter does: a lone 
   }
 });
 
+test('…a lone "!" is an empty shell line to it as to Enter: nothing is sent, and nothing is said', async t => {
+  for (const files of [[], [FILE]]) {
+    const { far, v, cx, c } = await pane(t);
+    types(c, cx, '!');
+    c.files = files;
+    await v.command('send', cx);
+    await cx.settle();
+    assert.deepEqual(far.asked.filter(a => a.op === 'user' || a.op === 'bash'), []);
+    assert.equal(v.error ?? null, null);
+    assert.equal(c.text(), '!');
+    assert.equal(c.files.length, files.length);
+  }
+});
+
 test('…and takes none of what Enter carries out, nor a name the list may still complete', async t => {
   for (const text of ['!ls', '/clear', '/cd /tmp', '/compact now', '/', '/cle', '/nonsense']) {
     const { far, v, cx, c } = await pane(t);
@@ -469,12 +482,13 @@ test('…and takes none of what Enter carries out, nor a name the list may still
   }
 });
 
-test('Enter on a lone "!" sends it to Claude as words; back above a draft it is behind a token, and runs nothing', async t => {
+test('Enter on a lone "!" sends nothing; one that comes back above a draft is behind a token, and runs nothing', async t => {
   const { far, cx, c } = await pane(t);
   types(c, cx, '!');
   await c.submit(cx, { person: true });
   await cx.settle();
-  assert.deepEqual(users(far), ['!']);
+  assert.deepEqual(far.asked.filter(a => a.op === 'user' || a.op === 'bash'), []);
+  assert.equal(c.text(), '!');
   types(c, cx, 'rm -rf build');
   c.above([{ text: '!' }], cx);
   assert.match(c.text(), /^\[Pasted text #\d+[^\]]*\]\nrm -rf build$/);

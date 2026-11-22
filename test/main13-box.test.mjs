@@ -303,7 +303,7 @@ test('13T2: a kept "!" draft that holds a paste, made a token above the next pan
   assert.deepEqual(ops(far, 'bash'), []);
 });
 
-test('nothing lands under words that begin as a shell line: a lone "!" in the box, given back by the log with one typed after it: that one goes above', async t => {
+test('nothing lands under words that begin as a shell line: a "!" line that went as words (a file with it) in the box, given back by the log with one typed after it: that one goes above', async t => {
   const calls = [];
   const far = farSide({
     ops: { user: cmd => new Promise(resolve => calls.push({ cmd, resolve })), bash: { ok: true } },
@@ -312,7 +312,8 @@ test('nothing lands under words that begin as a shell line: a lone "!" in the bo
   t.after(() => v.session.close());
   const c = v.composer;
   // "!" hangs; the next is taken; then "!" gets no answer and is back as he typed it.
-  types(v, cx, '!');
+  c.files = [{ name: 'a.txt', path: '/w/a.txt', there: Promise.resolve('/there/a.txt') }];
+  types(v, cx, '!see');
   const first = c.submit(cx, { person: true });
   await cx.settle();
   types(v, cx, 'run the tests');
@@ -323,13 +324,13 @@ test('nothing lands under words that begin as a shell line: a lone "!" in the bo
   calls[0].resolve(NO_ANSWER);
   await first;
   await cx.settle();
-  assert.equal(c.text(), '!');
+  assert.equal(c.text(), '!see');
   // The log: both had arrived, and a Stop gave both back.
   const [a, b] = calls.map(call => call.cmd.uuid);
   reads(
     v,
     cx,
-    ['u', { type: 'user', uuid: a, text: '!', images: [], files: [] }],
+    ['u', { type: 'user', uuid: a, text: '!see', images: [], files: [] }],
     ['u', { type: 'user', uuid: b, text: 'run the tests', images: [], files: [] }],
     ['c', lifecycle(a, 'cancelled')],
     ['c', lifecycle(b, 'cancelled')]
@@ -340,7 +341,7 @@ test('nothing lands under words that begin as a shell line: a lone "!" in the bo
   cx.frame(v);
   cx.elapse(0);
   await cx.settle();
-  assert.equal(c.text(), 'run the tests\n!', 'above it, not under it');
+  assert.equal(c.text(), 'run the tests\n!see', 'above it, not under it');
   assert.notEqual(c.mode, 'bash');
   calls.length = 0;
   c.submit(cx, { person: true });

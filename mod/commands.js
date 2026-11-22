@@ -997,7 +997,7 @@ export const KEYS = [
     // Typed, not keys of their own: the box reads its text (input.js). (But for the way
     // out of a shell line with nothing typed: composer.js `unbang`.)
     label: '/ @ !',
-    keys: [{ key: 'backspace', on: ['bang'], name: 'unbang', run: (v, cx) => v.composer.unbang(cx) }],
+    keys: [{ key: 'backspace', on: ['bang'], name: 'unbang', run: (v, cx) => v.composer.backBang(cx) }],
     help: 'commands and skills; files of the folder; (first character) a shell command: Backspace or Esc on an empty one leaves it',
   },
   {

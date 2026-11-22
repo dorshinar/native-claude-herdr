@@ -354,8 +354,9 @@ test('"!" first is a shell command for the session\'s folder, not a message', as
   assert.equal(refused.c.text(), '!make');
   assert.equal(refused.c.error, 'Not run: the socket closed');
   assert.deepEqual(refused.c.sent, []);
-  // A lone "!" and a "!" with a file attached are messages.
-  assert.deepEqual((await typed('!')).far.sent(), ['user !']);
+  // A lone "!" is a shell line with no command: nothing goes. With a file attached a
+  // "!" line is a message.
+  assert.deepEqual((await typed('!')).far.sent(), []);
   assert.deepEqual((await typed('!see', { files: ['/w/a.txt'] })).far.sent(), [
     'user !see',
   ]);

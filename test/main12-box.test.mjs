@@ -198,40 +198,43 @@ test('12H5: a copy whose send got no answer, given back by the log with one type
 
 // 12T5: what comes back into the box after a send that failed is shown as it was typed
 // (`was`): only words that were not typed so (a paste behind its token) go in as a
-// token. A lone "!" is words to Enter and begins as a shell line does: without what
-// was typed it came back as "[Pasted text #1]".
-test('12T5: a lone "!" went to Claude as words and got no answer: back in the box as he typed it, no token of a paste, and Enter sends it under its name', async t => {
+// token. A "!" line with a file is words to Enter and begins as a shell line does:
+// without what was typed it came back as "[Pasted text #1]". (Found with a lone "!",
+// which Enter sent as words then: a shell line with no command, it sends nothing now.)
+test('12T5: a "!" line with a file went to Claude as words and got no answer: back in the box as he typed it, no token of a paste, and Enter sends it under its name', async t => {
   const h = world(t);
   const pane = await realPane(BUSY);
   const { v, cx } = pane;
   t.after(() => v.session.close());
-  const a = await h.enter(pane, '!');
-  assert.equal(h.calls[a.n].cmd.text, '!');
+  v.composer.files = [{ name: 'a.txt', path: '/w/a.txt', there: Promise.resolve('/there/a.txt') }];
+  const a = await h.enter(pane, '!see');
+  assert.equal(h.calls[a.n].cmd.text, '!see');
   await h.noAnswer(pane, a);
-  assert.equal(v.composer.text(), '!', 'as he typed it');
+  assert.equal(v.composer.text(), '!see', 'as he typed it');
   assert.equal(v.composer.mode, 'bash', 'and the box shows what it begins as');
   assert.deepEqual(red(drawn(v, cx)), ['Not sent: no answer (sending)']);
   await moment(cx);
   const b = await h.enter(pane, null);
-  assert.deepEqual([h.calls[b.n].cmd.text, b.uuid], ['!', a.uuid]);
+  assert.deepEqual([h.calls[b.n].cmd.text, b.uuid], ['!see', a.uuid]);
 });
 
-// Found writing 12T5 (12T7): shown as typed above words typed since, the lone
-// "!" made a "!" line of those words (what `asMessage` folds a token for, and what
+// Found writing 12T5 (12T7): shown as typed above words typed since, the
+// "!" line made a "!" line of those words (what `asMessage` folds a token for, and what
 // `withAbove` keeps a kept "!" line from: "only where it is all the box holds").
 test('12T5: …and where he typed since, the "!" that comes back above his words makes no shell line of them: Enter sends words to Claude', async t => {
   const h = world(t, ['user', 'bash']);
   const pane = await realPane(BUSY);
   const { v, cx } = pane;
   t.after(() => v.session.close());
-  const a = await h.enter(pane, '!');
+  v.composer.files = [{ name: 'a.txt', path: '/w/a.txt', there: Promise.resolve('/there/a.txt') }];
+  const a = await h.enter(pane, '!see');
   types(v, cx, 'and the tests');
   await h.noAnswer(pane, a);
-  assert.equal(v.composer.said(), '!\nand the tests');
+  assert.equal(v.composer.said(), '!see\nand the tests');
   assert.notEqual(v.composer.mode, 'bash', 'no "!" line');
   drawn(v, cx);
   await moment(cx);
   const b = await h.enter(pane, null);
   const { op, text } = h.calls[b.n].cmd;
-  assert.deepEqual([op, text], ['user', '!\nand the tests']);
+  assert.deepEqual([op, text], ['user', '!see\nand the tests']);
 });

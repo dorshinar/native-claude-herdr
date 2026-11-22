@@ -439,7 +439,7 @@ test('14H2: a command given back by a Stop while a paste is under way: kept for 
   assert.equal(c.text(), DRAFT);
 });
 
-test('14H2: words that come back above a paste under way: a "!" typed alone is a token there, as above any words', async t => {
+test('14H2: words that come back above a paste under way: a "!" line that went as words (a file with it) is a token there, as above any words', async t => {
   let answer;
   const far = farSide({
     ops: { user: () => new Promise(r => (answer = r)), bash: { ok: true } },
@@ -447,7 +447,8 @@ test('14H2: words that come back above a paste under way: a "!" typed alone is a
   const { v, cx } = await realPane();
   t.after(() => v.session.close());
   const c = v.composer;
-  types(v, cx, '!');
+  c.files = [{ name: 'a.txt', path: '/w/a.txt', there: Promise.resolve('/there/a.txt') }];
+  types(v, cx, '!see');
   const going = c.submit(cx, { person: true });
   await cx.settle();
   const paste = keyed(c, cx, 'rm -rf build');

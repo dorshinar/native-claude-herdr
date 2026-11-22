@@ -907,6 +907,25 @@ export class Composer {
     return true;
   }
 
+  // That Backspace as it is bound. The binding is the last frame's: one that comes by
+  // with something typed since deletes what the field would have (what is selected,
+  // or the character before the cursor). (Handing the key on to the field from an
+  // action's handler is no way: the app takes an action nobody took for a command of
+  // its own, and says it knows none by that name.)
+  backBang(cx) {
+    if (this.unbang(cx) || !this.bang) return;
+    const at = this.input.selected_range();
+    if (!at) return;
+    let { start } = at;
+    if (start === at.end) {
+      if (!start) return;
+      start -= [...this.input.value().slice(0, start)].pop().length;
+    }
+    this.input.set_selected_range({ start, end: at.end });
+    this.input.replace('');
+    this.changed(cx, { person: true });
+  }
+
   // The words in the box as they go out: what was folded away when it was pasted, in full.
   // (Remembered against the box's text and what is folded out of it: the lines over the
   // box ask at every key and at every read of the log, of each message they speak of.)
@@ -2186,7 +2205,8 @@ export class Composer {
       text = `/${picked.name}`;
     }
     const files = this.files;
-    if (!text.trim() && !files.length) {
+    // (A shell line with no command is nothing to send either: the "!" is its mark.)
+    if ((!text.trim() && !files.length) || text.trim() === '!') {
       this.setText(text, cx);
       return;
     }
@@ -3011,8 +3031,9 @@ export class Composer {
     const using = this.modelInUse();
     const model = modelName(using.shown) || 'model';
     // While earlier prompts are looked through, Enter picks one: nothing to send.
-    const hasText =
-      !this.search && (Boolean(this.text().trim()) || this.files.length > 0);
+    // (A shell line with no command is nothing to send: `submitText`.)
+    const said = this.text().trim();
+    const hasText = !this.search && said !== '!' && (Boolean(said) || this.files.length > 0);
 
     // (The mode in force is always among them, whatever the list of models says of it.)
     const modeRows = () =>
@@ -3113,10 +3134,7 @@ export class Composer {
                 .when(this.bang && !this.search && !this.input.value(), el => el.key_context(CONTEXTS.bang)),
               'bang',
               platform,
-              v,
-              // (One that still comes by here once something is typed, before the
-              // frame that takes the context off: it goes on to the field.)
-              () => this.bang && !this.input.value()
+              v
             ).child(
             // While earlier prompts are looked through, their field stands in for the box's.
             this.search

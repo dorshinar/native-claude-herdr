@@ -213,6 +213,10 @@ export function quiet(t, text) {
 
 // Name and value, one under the other: the value wraps. `key` tells two lists of one
 // sheet apart; `name` is the width of the names, `pad` the air above and below.
+// A click on a row copies its value (the conversation's id, a folder, a version): what
+// the pane draws itself takes no selection (the kit gives that to its own text view
+// alone), and a fact was something to read off the screen and type again. The row
+// answers the pointer, and says "Copied" for a moment.
 export function factRows(v, t, key, rows, { name = 150, pad = 8 } = {}) {
   return v_flex()
     .w_full()
@@ -220,22 +224,23 @@ export function factRows(v, t, key, rows, { name = 150, pad = 8 } = {}) {
     .py(pad)
     .gap(4)
     .children(
-      rows.map(([label, value], index) =>
-        h_flex()
-          .id(`${v.key}-facts-${key}-${index}`)
+      rows.map(([label, value], index) => {
+        const id = `facts-${key}-${index}`;
+        const copied = v.copied === id;
+        return h_flex()
+          .id(`${v.key}-${id}`)
           .w_full()
           .gap(12)
           .items_start()
+          .rounded(4)
+          .cursor_pointer()
+          .hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => v.copy(id, String(value), cx))
           .text_size(SIZE.small)
           .child(div().w(name).flex_none().text_color(t.dim).child(label))
-          .child(
-            div()
-              .flex_1()
-              .min_w(0)
-              .text_color(t.foreground)
-              .child(String(value))
-          )
-      )
+          .child(div().flex_1().min_w(0).text_color(t.foreground).child(String(value)))
+          .when(copied, el => el.child(div().flex_none().text_size(SIZE.tiny).text_color(t.accent).child('Copied')));
+      })
     );
 }
 

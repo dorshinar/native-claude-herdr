@@ -23,10 +23,25 @@ export const taskRuns = status => !status || status === 'running' || status === 
 // when it ended), named in no list of what runs.
 export const taskPaused = status => status === 'paused';
 
+// For how long a task was held while it ran, in ms (`total_paused_ms`). 2.1.328 writes
+// it for one kind of task, an in-process teammate (an agent in the background whose
+// permission asks waited: its status stays "running"), and takes it off that agent's
+// time. So do the clocks here: a task's clock counts from `taskSince`.
+const heldFor = task =>
+  Number.isFinite(task?.total_paused_ms) && task.total_paused_ms > 0 ? task.total_paused_ms : 0;
+
+// When a task's clock counts from: its start, later by the time it was held; null for
+// one with no start.
+export const taskSince = task =>
+  Number.isFinite(task?.startedAt) && task.startedAt > 0 ? task.startedAt + heldFor(task) : null;
+
 // How long a paused task took, in ms, or null where that is not known: from its start
-// to the end Claude Code named (`end_time`), else to the word of the pause.
+// to the end Claude Code named (`end_time`), else to the word of the pause, less the
+// time it was held.
 export function taskTook(task) {
   const end = task?.end_time ?? task?.endedAt;
-  const took = Number.isFinite(end) && Number.isFinite(task.startedAt) ? end - task.startedAt : 0;
+  const since = taskSince(task);
+  const took = Number.isFinite(end) && since !== null ? end - since : 0;
   return took > 0 ? took : null;
 }
+

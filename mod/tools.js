@@ -1,7 +1,7 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
 import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
-import { taskRuns, taskTook } from './tasks.js';
+import { taskRuns, taskSince, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
@@ -1352,7 +1352,8 @@ function describeCall(row, cwd, home) {
         ]
           .filter(Boolean)
           .join(' · '),
-        since: running && !waits && some(task.startedAt) ? task.startedAt : null,
+        since: running && !waits ? taskSince(task) : null,
+
         // (When the limit it waits for resets: how long from now stands beside `under`.)
         until: wait?.until ?? null,
         // (Before the run is known and with no script written, the call is its input.)

@@ -45,7 +45,7 @@ import {
   withEarlier,
 } from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
-import { taskPaused } from './tasks.js';
+import { taskPaused, taskSince } from './tasks.js';
 import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
@@ -274,11 +274,11 @@ const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id =
 // there. workflow.js `taskWaits`; `waits`: an agent of such a run.)
 // (Nor one that has not begun: an agent of a workflow that waits for a free place has
 // no start to count from, and "running 0ms" stood in its line for as long as it waited.)
+// The clock counts from `taskSince`: the start, later by the time the task was held.
 const waitingFor = task => Boolean(task.waits || taskWaits(task));
 const ticking = task =>
-  Boolean(task.live || task.running) &&
-  Boolean(task.startedAt) &&
-  !waitingFor(task);
+  Boolean(task.live || task.running) && taskSince(task) !== null && !waitingFor(task);
+
 // What stands in the clock's place for an entry that goes on and counts no time: why
 // not, or its own word (`word`: an agent of a workflow, by its state: "queued").
 const standing = task => (waitingFor(task) ? 'waiting' : (task.word ?? 'running'));
@@ -537,10 +537,10 @@ function tendClocks(v, cx, list) {
   const kept = tasksKept(v);
   const wanted = new Map();
   for (const task of list)
-    if (ticking(task)) wanted.set(`list:${task.id}`, task.startedAt ?? null);
+    if (ticking(task)) wanted.set(`list:${task.id}`, taskSince(task));
   const open = openEntry(v, list);
   if (stepsOf(open) && ticking(open))
-    wanted.set(`head:${open.id}`, open.startedAt ?? null);
+    wanted.set(`head:${open.id}`, taskSince(open));
   const clocks = (kept.clocks ??= new Map());
   let made = false;
   try {
@@ -694,7 +694,7 @@ function taskHead(v, t, task, index, open) {
     )
     .child(
       ticking(task)
-        ? clockAt(v, t, `list:${task.id}`, task.startedAt)
+        ? clockAt(v, t, `list:${task.id}`, taskSince(task))
         : div()
             .flex_none()
             .text_size(SIZE.tiny)
@@ -782,7 +782,8 @@ function tasksActions(v, t) {
   const again = flowSteps(v, entry);
   const failed = againSays(again);
   return [
-    going && ticking(going) ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
+    going && ticking(going) ? clockAt(v, t, `head:${going.id}`, taskSince(going)) : null,
+
     failed
       ? div()
           .id(`${v.key}-task-again-failed`)

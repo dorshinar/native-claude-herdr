@@ -8,6 +8,11 @@
 // new task); Claude Code's own list has it settled (@28090839), its Stop refused, and
 // leaves it out of `background_tasks_changed` (@25202559). So here: it has ended
 // (tasks.js `taskRuns`), by its own word.
+// 17B3: `total_paused_ms`. Claude Code writes it for one kind of task only, an in-process
+// teammate (an agent in the background whose permission asks waited, its status staying
+// "running"), and takes it off that agent's time. The store kept it and nothing read it:
+// the clocks counted the waits. A task's clocks count from its start plus that time
+// (tasks.js `taskSince`), and the time an ended one took is less by it (`taskTook`).
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -24,7 +29,7 @@ const clock = holdClock(1_795_346_560_000);
 await import('../mod/main.js');
 const { sheetTick, sheetView } = await import('../mod/sheet.js');
 const { apply, createState, tasksShown } = await import('../mod/store.js');
-const { taskPaused, taskRuns } = await import('../mod/tasks.js');
+const { taskPaused, taskRuns, taskSince, taskTook } = await import('../mod/tasks.js');
 const { describe } = await import('../mod/tools.js');
 const { bodyParts, ids } = await import('../mod/rowparts.js');
 const { flowAgent, taskWaits } = await import('../mod/workflow.js');
@@ -474,5 +479,68 @@ test('17B2 drawn: a paused command, a paused agent and a paused run: no spinner 
       ),
       id
     );
+  v.session.close();
+});
+
+// -- 17B3 -----------------------------------------------------------------------------------------
+
+test('17B3: a task\'s clock counts from its start plus the time it was held; without the field, from its start', () => {
+  assert.equal(taskSince({ startedAt: NOW }), NOW);
+  assert.equal(taskSince({ startedAt: NOW, total_paused_ms: 600_000 }), NOW + 600_000);
+  for (const odd of [0, -5, null, undefined, 'x', NaN])
+    assert.equal(taskSince({ startedAt: NOW, total_paused_ms: odd }), NOW, String(odd));
+  assert.equal(taskSince({}), null);
+  assert.equal(taskSince(null), null);
+  // An ended one: the time it took is less by it.
+  assert.equal(taskTook({ startedAt: NOW, end_time: NOW + 660_000 }), 660_000);
+  assert.equal(taskTook({ startedAt: NOW, end_time: NOW + 660_000, total_paused_ms: 600_000 }), 60_000);
+  assert.equal(taskTook({ startedAt: NOW, end_time: NOW + 1000, total_paused_ms: 600_000 }), null);
+});
+
+test('17B3: the store\'s task: the row\'s clock starts later by `total_paused_ms`, and a paused run took less by it', () => {
+  const w = running();
+  const began = w.task().startedAt;
+  assert.equal(w.said('t1').since, began);
+  w.updated('w1', { total_paused_ms: 600_000 });
+  assert.equal(w.task().total_paused_ms, 600_000, 'the store keeps it');
+  assert.equal(w.said('t1').since, began + 600_000);
+  w.updated('w1', { status: 'paused', end_time: began + 660_000 });
+  assert.equal(w.said('t1').under, '1m 0s');
+});
+
+test('17B3 drawn: "Background work" counts a teammate\'s time without the time its asks waited', async () => {
+  farSide();
+  const { v, cx } = await realPane();
+  const log = d => logged(v, cx, 'c', d);
+  for (const id of ['tt', 'tu']) {
+    log({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: id,
+      task_type: 'in_process_teammate',
+      description: `teammate ${id}`,
+      is_backgrounded: true,
+    });
+  }
+  log({
+    type: 'system',
+    subtype: 'background_tasks_changed',
+    tasks: ['tt', 'tu'].map(task_id => ({ task_id, task_type: 'in_process_teammate', description: `teammate ${task_id}` })),
+  });
+  await v.runLocal('tasks', '', cx);
+  await cx.settle();
+  const tick = async () => {
+    sheetTick(v, cx);
+    await cx.settle();
+  };
+  const clocks = () => texts(sheetView(v, theme)).filter(text => /^running \d/.test(text));
+  // Eleven minutes on, ten of which the first one's permission asks waited.
+  cx.elapse(660_000);
+  log({ type: 'system', subtype: 'task_updated', task_id: 'tt', patch: { total_paused_ms: 600_000 } });
+  await tick();
+  assert.deepEqual(clocks(), ['running 1m 0s', 'running 11m 0s']);
+  cx.elapse(5000);
+  await tick();
+  assert.deepEqual(clocks(), ['running 1m 5s', 'running 11m 5s']);
   v.session.close();
 });

@@ -642,5 +642,78 @@ class TheRuleAsClaudeCodeMatchesWithIt(unittest.TestCase):
                          [True, True, False, False])
 
 
+# A slash command Claude Code runs by itself, headless, as it writes it into the session's
+# file (2.1.328, read from the program's text: `Yb`, `xxe`): two `system` /
+# `local_command` rows under numbers of its own, the first with the number the person's
+# line was sent under beside it. (test/daemon24-readback.test.mjs holds the pane
+# against what is read back of them.)
+COMMAND = "<command-name>/cost</command-name>\n            <command-message>cost</command-message>\n            <command-args></command-args>"
+
+
+def local_command(uuid, parent, content, **more):
+    return dict({"type": "system", "subtype": "local_command", "content": content, "level": "info", "timestamp": "2026-11-21T10:00:00.000Z",
+                 "uuid": uuid, "parentUuid": parent, "isMeta": False, "sessionId": "s"}, **more)
+
+
+class TheNumberAMessageWasSentUnder(unittest.TestCase):
+    """13Q2: a slash command Claude Code ran by itself is in the session's file as rows
+    of its own, the sent number only in `submitUuid`; a message "stored anew" stands
+    under a fresh number with the sent one in `sentAsUuid` (Claude Code's own loader
+    gives it back). Read back, neither had a row under the number it was sent under:
+    after a log that started over the pane took the command for never taken, put it
+    back into the box, and Enter ran it twice."""
+
+    def rows(self, hangs_on):
+        """`hangs_on`: the number what follows the message stored anew names as its
+        parent (the one it is kept under, or the one it was sent under)."""
+        return [tb.said_by("user", "u1", None, "hello"), tb.said_by("assistant", "a1", "u1", "hi"),
+                local_command("s1", "a1", COMMAND, submitUuid="sent-1"),
+                local_command("s2", "s1", "<local-command-stdout>Total cost: $0.10</local-command-stdout>"),
+                dict(tb.said_by("user", "fresh-2", "s2", "and now this"), sentAsUuid="sent-2"),
+                tb.said_by("assistant", "a2", hangs_on, "done")]
+
+    def test_what_is_read_back_has_each_under_its_sent_number(self):
+        for hangs_on in ("fresh-2", "sent-2"):
+            with self.subTest(hangs_on=hangs_on):
+                path = tb.transcript("sess-d24q-%s" % hangs_on, tempfile.mkdtemp(prefix="mc-test-cwd-"), self.rows(hangs_on))
+                history, extras = bridge.read_history(path)
+                self.assertEqual([(e["type"], e["uuid"]) for e in history],
+                                 [("user", "u1"), ("assistant", "a1"), ("user", "sent-1"), ("system", "s2"), ("user", "sent-2"), ("assistant", "a2")])
+                self.assertNotIn("damaged", extras)
+                self.assertEqual(history[2], {"type": "user", "uuid": "sent-1", "timestamp": "2026-11-21T10:00:00.000Z",
+                                              "message": {"role": "user", "content": COMMAND}})
+                self.assertEqual(history[4]["message"]["content"], [{"type": "text", "text": "and now this"}])
+
+    def test_the_daemon_reads_it_back_so(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        tb.transcript("sess-d24q", cwd, self.rows("fresh-2"))
+        d = tb.a_daemon("d24q", cwd=cwd, resume="sess-d24q")
+        d.spawn("sess-d24q")
+        back = [e["d"] for e in tb.log_of(d) if e["k"] == "h"]
+        self.assertEqual([e["uuid"] for e in back if e["type"] == "user"], ["u1", "sent-1", "sent-2"])
+        self.assertEqual(tb.notes(d, "history_end")[-1].get("found", True), True)
+
+    def test_each_is_found_by_its_sent_number(self):
+        """(For whoever goes back to before it, as a message a turn took in is found.)"""
+        path = tb.transcript("sess-d24q2", tempfile.mkdtemp(prefix="mc-test-cwd-"), self.rows("fresh-2"))
+        found = []
+        self.assertEqual(bridge.entries_before(path, ["sent-1", "sent-2", "u1", "nobody"], found), {"sent-1": "a1", "sent-2": "s2", "u1": None})
+        self.assertEqual(sorted(e["uuid"] for e in found), ["fresh-2", "s1", "u1"])
+        self.assertEqual((bridge.sent_under(self.rows("x")[2]), bridge.sent_under(self.rows("x")[3]), bridge.sent_under(self.rows("x")[4]),
+                          bridge.sent_under(self.rows("x")[0])), ("sent-1", None, "sent-2", None))
+
+    def test_one_stored_anew_beside_the_row_it_was_first_stored_as(self):
+        """(Claude Code's loader leaves the later one its fresh number then: one row.)"""
+        rows = [tb.said_by("user", "sent-2", None, "and now this"), dict(tb.said_by("user", "fresh-2", None, "and now this"), sentAsUuid="sent-2"),
+                tb.said_by("assistant", "a2", "sent-2", "done")]
+        path = tb.transcript("sess-d24q3", tempfile.mkdtemp(prefix="mc-test-cwd-"), rows)
+        self.assertEqual([(e["type"], e["uuid"]) for e in bridge.read_history(path)[0]], [("user", "sent-2"), ("assistant", "a2")])
+
+    def test_a_command_row_with_no_sent_number_is_a_note_as_ever(self):
+        rows = [tb.said_by("user", "u1", None, "hello"), local_command("s1", "u1", "/nope x"), tb.said_by("assistant", "a1", "s1", "hi")]
+        path = tb.transcript("sess-d24q4", tempfile.mkdtemp(prefix="mc-test-cwd-"), rows)
+        self.assertEqual([(e["type"], e["uuid"]) for e in bridge.read_history(path)[0]], [("user", "u1"), ("system", "s1"), ("assistant", "a1")])
+
+
 if __name__ == "__main__":
     unittest.main()

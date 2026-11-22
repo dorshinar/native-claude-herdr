@@ -904,6 +904,7 @@ def read_history(path, limit=600, leaf=None):
     answers = {}  # uuid of a call's entry -> the entries that answer it
     calls = {}  # the calls that make a schedule or end one, until each is answered
     scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
+    anew, stored = {}, {}  # a message stored anew: the number it stands under -> the one it was sent under, and back
     last = None
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
@@ -937,7 +938,15 @@ def read_history(path, limit=600, leaf=None):
                 uuid = e.get("uuid")
                 if not uuid or e.get("isSidechain"):
                     continue
-                links[uuid] = e.get("parentUuid") or e.get("logicalParentUuid")
+                # A message stored anew stands under a fresh number, the one it was sent
+                # under beside it: its row is that one's, as Claude Code's own loader
+                # gives it back, unless a row has the number already (2.1.328). What
+                # follows it may name either as its parent.
+                sent = sent_under(e) if t == "user" else None
+                if sent and sent not in links:
+                    anew[uuid], stored[sent], uuid = sent, uuid, sent
+                parent = e.get("parentUuid") or e.get("logicalParentUuid")
+                links[uuid] = anew.get(parent, parent)
                 if loaded_as(e) != "row":
                     # Never shown, and no place to go on from: what hangs on it hangs on
                     # the row before. (A line of a kind this daemon does not know is
@@ -969,6 +978,7 @@ def read_history(path, limit=600, leaf=None):
         seen = set()
         times = {}
         damaged = 0
+        leaf = anew.get(leaf, leaf)
         at = leaf if leaf in links and leaf not in over else last
         while at and at in links and at not in seen:
             seen.add(at)
@@ -1011,9 +1021,9 @@ def read_history(path, limit=600, leaf=None):
             # Claude Code may rewrite the file between the two passes: whatever line begins
             # at that place now is only taken when it is still the entry that was sought.
             # (By the file's own number: the entry shown may carry another, see shown_entry.)
-            e = shown_entry(line) if line.get("uuid") == uuid else None
+            e = shown_entry(line) if line.get("uuid") == stored.get(uuid, uuid) else None
             if e is not None:
-                out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
+                out.append({k: uuid if k == "uuid" and uuid in stored else e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
 
 
@@ -1344,9 +1354,33 @@ def history_line(raw):
     return e if isinstance(e, dict) else None
 
 
+def sent_under(e):
+    """The number a line of a session's file was sent under, where the file has the line
+    under another; None for any other line. As Claude Code reads the three itself
+    (2.1.328, from the program's text): a message a turn took in (a queued command's
+    `source_uuid`), a slash command it ran by itself, headless (`submitUuid`, on the
+    first of the command's `system` / `local_command` rows), a message stored anew
+    under a fresh number (`sentAsUuid`). The pane knows the message by this one."""
+    t = e.get("type")
+    if t == "attachment":
+        att = e.get("attachment")
+        under = att.get("source_uuid") if isinstance(att, dict) and att.get("type") == "queued_command" else None
+    else:
+        under = e.get("submitUuid") if t == "system" else e.get("sentAsUuid") if t == "user" else None
+    return under if isinstance(under, str) and under else None
+
+
 def shown_entry(e):
     """A transcript line as the entry the pane shows, or None for a line it does not show."""
     t = e.get("type")
+    if t == "system" and e.get("subtype") == "local_command" and sent_under(e) and isinstance(e.get("content"), str):
+        # A slash command of the person's that Claude Code ran by itself: its account of
+        # the command, under a number of its own. Shown as the person's line, under
+        # the number it was sent under (the pane reads the account as it reads a
+        # command typed in a terminal). Read back as a note, the line had no row: the
+        # pane took a command that was run for one never taken, put it back into the
+        # box, and Enter ran it again.
+        return {"type": "user", "uuid": sent_under(e), "timestamp": e.get("timestamp"), "message": {"role": "user", "content": e["content"]}}
     if t in ("user", "assistant", "system"):
         return e
     if t == "attachment":
@@ -1734,9 +1768,8 @@ class PickedUp:
         if how is None or e["uuid"] in self.rows:
             return True
         row = self.rows[e["uuid"]] = Row(e, how, self.n, self.place)
-        att = e.get("attachment") if row.type == "attachment" and isinstance(e.get("attachment"), dict) else {}
-        under = att.get("source_uuid") if att.get("type") == "queued_command" else None
-        if isinstance(under, str) and under:
+        under = sent_under(e)
+        if under:
             self.sent.setdefault(under, row)
         for uuid in (row.uuid, under):
             if uuid in self.wanted:
@@ -1748,8 +1781,9 @@ class PickedUp:
         return True
 
     def row(self, uuid):
-        """The row with that uuid, or the message a turn took in that was sent under it
-        (see shown_entry), wherever the file has it; None where it has none."""
+        """The row with that uuid, or the one that was sent under it (see sent_under: a
+        message a turn took in, a command Claude Code ran by itself, a message stored
+        anew), wherever the file has it; None where it has none."""
         while uuid not in self.rows and uuid not in self.sent and self.more():
             pass
         return self.rows.get(uuid) or self.sent.get(uuid)

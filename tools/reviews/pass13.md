@@ -63,14 +63,22 @@
     rule for words that begin as a shell line or a command (never one with what
     stands under them: `reads(…).begins`, `typedSo`, the redirect of what would land
     under such words; `asMessage(text)`), `knows` also by what waits aside;
-    `mod/sheet.js` `sheetKey` saying `asks.pressed` for every sheet's picking key;
     `mod/commands.js` `words` waiting for a paste; `mod/asks.js` `repeat`'s cadence
-    (`gap`, `REPEATS_MOST_MS`); `mod/tools.js` `unchanged(s)` (a Write that changed
-    nothing), `mod/transcript.js` `hasNumbers`; daemon24 (on `agent/daemon24` until it is
-    merged: if `test/test_daemon24.py` is not at HEAD, say so; `mod/bridge.py`: /add-dir's
-    ask with a bound, a linked slot refused by `ensure` too)
+    (`gap`, `REPEATS_MOST_MS`) and `goesDown(key, { sure, chord })`, the one door for
+    a key going down (the box's and the search's submit, a form field's, `sheetKey`,
+    the card's `key`, the rename field, Ctrl+Enter's binding: 13C1, 13C2);
+    `mod/composer.js` `commandsBack` / `commandBack` (a command that comes back: into
+    an empty box as typed, else where ↑ brings it back, with a line: 13C3),
+    `tokenNote` / `sayTokens` (13W1), `said()` remembered (`saidOf`: 13P1);
+    `mod/tools.js` `unchanged(s)` / `unknown(s)` (a Write that changed nothing, or
+    says nothing of what changed), `mod/transcript.js` `hasNumbers`; daemon24, merged
+    (`mod/bridge.py`: /add-dir's ask with a bound and the lock let go, a linked slot
+    refused by `ensure` too, `opened_own` / `private_folder`, `?` unescaped in a
+    rule, `submitUuid` / `sentAsUuid` read back; `unkept(read=False)`); agents24,
+    merged (`mod/agent.js`, `mod/agentkeys.js` `labelled`, `mod/keyboard.js`
+    `othersIn`, `mod/agentabsent.js`: the ledger's "Left by agents24")
     (`test/main13-box.test.mjs`, `test/main13-keys.test.mjs`, `test/keys7-enter.test.mjs`,
-    `test/rows15-write.test.mjs`, `test/test_daemon24.py`).
+    `test/rows15-write.test.mjs`, `test/test_daemon24.py`, `test/agents24-*.test.mjs`).
   - tests23: tests only; `tools/reviews/mutations-pass12.tsv` (277 single breaks).
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
@@ -81,7 +89,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 3035, python 1013; python takes about 205 s of its 300 s
+  whole suite is green (node 3087, python 1043; python takes about 220 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

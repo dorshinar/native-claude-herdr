@@ -132,6 +132,28 @@ def opened_new(path):
     return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600), "w", encoding="utf-8")
 
 
+class Linked(OSError):
+    """A file of a slot's own could not be opened: a link stands under its name."""
+
+
+def opened_own(path, how, buffering=-1):
+    """A file of a slot's own (its lock, its log, its pid), opened to be written under
+    its name, for the person alone to read, and never through a link in its place
+    (`how` as `open` takes it: "w", "a", "wb"…). Opened by `open`, a link there was
+    followed: the file `events.jsonl` named was emptied at every daemon's start,
+    written with the log and taken to 0600 (linked to a shell's rc file: Claude's
+    words in a file that is sourced); `pid` likewise; the lock and the helper's log
+    were written through. Linked says so, in the words of the one rule (see no_link);
+    tail.py opens its two files the same way."""
+    flags = (os.O_RDWR if "+" in how else os.O_WRONLY) | os.O_CREAT | (os.O_APPEND if "a" in how else os.O_TRUNC)
+    try:
+        return os.fdopen(os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600), how, buffering)
+    except OSError:
+        if os.path.islink(path):
+            raise Linked(NO_LINK % path) from None
+        raise
+
+
 def write_json(path, value):
     # A name of its own for each writer: two threads of a daemon save its state at the
     # same moment, and with one name between them the file came out as both.
@@ -658,8 +680,11 @@ def blob_of(data, media_type, blobs):
             raw = base64.b64decode(data)
             if not raw:
                 return None
+            # (Not through a link in the folder's place, or under the picture's name.)
+            if os.path.islink(blobs):
+                return None
             os.makedirs(blobs, exist_ok=True)
-            with open(path, "wb") as f:
+            with opened_own(path, "wb") as f:
                 f.write(raw)
         return path
     except Exception:
@@ -879,6 +904,7 @@ def read_history(path, limit=600, leaf=None):
     answers = {}  # uuid of a call's entry -> the entries that answer it
     calls = {}  # the calls that make a schedule or end one, until each is answered
     scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
+    anew, stored = {}, {}  # a message stored anew: the number it stands under -> the one it was sent under, and back
     last = None
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
@@ -912,7 +938,15 @@ def read_history(path, limit=600, leaf=None):
                 uuid = e.get("uuid")
                 if not uuid or e.get("isSidechain"):
                     continue
-                links[uuid] = e.get("parentUuid") or e.get("logicalParentUuid")
+                # A message stored anew stands under a fresh number, the one it was sent
+                # under beside it: its row is that one's, as Claude Code's own loader
+                # gives it back, unless a row has the number already (2.1.328). What
+                # follows it may name either as its parent.
+                sent = sent_under(e) if t == "user" else None
+                if sent and sent not in links:
+                    anew[uuid], stored[sent], uuid = sent, uuid, sent
+                parent = e.get("parentUuid") or e.get("logicalParentUuid")
+                links[uuid] = anew.get(parent, parent)
                 if loaded_as(e) != "row":
                     # Never shown, and no place to go on from: what hangs on it hangs on
                     # the row before. (A line of a kind this daemon does not know is
@@ -944,6 +978,7 @@ def read_history(path, limit=600, leaf=None):
         seen = set()
         times = {}
         damaged = 0
+        leaf = anew.get(leaf, leaf)
         at = leaf if leaf in links and leaf not in over else last
         while at and at in links and at not in seen:
             seen.add(at)
@@ -986,9 +1021,9 @@ def read_history(path, limit=600, leaf=None):
             # Claude Code may rewrite the file between the two passes: whatever line begins
             # at that place now is only taken when it is still the entry that was sought.
             # (By the file's own number: the entry shown may carry another, see shown_entry.)
-            e = shown_entry(line) if line.get("uuid") == uuid else None
+            e = shown_entry(line) if line.get("uuid") == stored.get(uuid, uuid) else None
             if e is not None:
-                out.append({k: e[k] for k in KEEP_HISTORY_KEYS if k in e})
+                out.append({k: uuid if k == "uuid" and uuid in stored else e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
 
 
@@ -1319,9 +1354,33 @@ def history_line(raw):
     return e if isinstance(e, dict) else None
 
 
+def sent_under(e):
+    """The number a line of a session's file was sent under, where the file has the line
+    under another; None for any other line. As Claude Code reads the three itself
+    (2.1.328, from the program's text): a message a turn took in (a queued command's
+    `source_uuid`), a slash command it ran by itself, headless (`submitUuid`, on the
+    first of the command's `system` / `local_command` rows), a message stored anew
+    under a fresh number (`sentAsUuid`). The pane knows the message by this one."""
+    t = e.get("type")
+    if t == "attachment":
+        att = e.get("attachment")
+        under = att.get("source_uuid") if isinstance(att, dict) and att.get("type") == "queued_command" else None
+    else:
+        under = e.get("submitUuid") if t == "system" else e.get("sentAsUuid") if t == "user" else None
+    return under if isinstance(under, str) and under else None
+
+
 def shown_entry(e):
     """A transcript line as the entry the pane shows, or None for a line it does not show."""
     t = e.get("type")
+    if t == "system" and e.get("subtype") == "local_command" and sent_under(e) and isinstance(e.get("content"), str):
+        # A slash command of the person's that Claude Code ran by itself: its account of
+        # the command, under a number of its own. Shown as the person's line, under
+        # the number it was sent under (the pane reads the account as it reads a
+        # command typed in a terminal). Read back as a note, the line had no row: the
+        # pane took a command that was run for one never taken, put it back into the
+        # box, and Enter ran it again.
+        return {"type": "user", "uuid": sent_under(e), "timestamp": e.get("timestamp"), "message": {"role": "user", "content": e["content"]}}
     if t in ("user", "assistant", "system"):
         return e
     if t == "attachment":
@@ -1709,9 +1768,8 @@ class PickedUp:
         if how is None or e["uuid"] in self.rows:
             return True
         row = self.rows[e["uuid"]] = Row(e, how, self.n, self.place)
-        att = e.get("attachment") if row.type == "attachment" and isinstance(e.get("attachment"), dict) else {}
-        under = att.get("source_uuid") if att.get("type") == "queued_command" else None
-        if isinstance(under, str) and under:
+        under = sent_under(e)
+        if under:
             self.sent.setdefault(under, row)
         for uuid in (row.uuid, under):
             if uuid in self.wanted:
@@ -1723,8 +1781,9 @@ class PickedUp:
         return True
 
     def row(self, uuid):
-        """The row with that uuid, or the message a turn took in that was sent under it
-        (see shown_entry), wherever the file has it; None where it has none."""
+        """The row with that uuid, or the one that was sent under it (see sent_under: a
+        message a turn took in, a command Claude Code ran by itself, a message stored
+        anew), wherever the file has it; None where it has none."""
         while uuid not in self.rows and uuid not in self.sent and self.more():
             pass
         return self.rows.get(uuid) or self.sent.get(uuid)
@@ -2193,8 +2252,12 @@ def denied(place):
     the rule). Written for the pattern alone, a folder with a backslash in its name
     was not the one denied, though Claude Code listed the rule back in the daemon's
     words; and one with a bracket or a star was denied and listed in other words,
-    its backslashes twice: "not held", in red, at every start. See rules_read.)"""
-    pattern = "/%s/**" % re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", place)
+    its backslashes twice: "not held", in red, at every start. See rules_read. A
+    question mark stays as it is, as in Claude Code's own writer: its matcher takes
+    a backslash before one for a "[" and an anchor, which no path matches, and the
+    rule, listed back in the daemon's words, denied nothing. Bare it is any one
+    character: the folder, and one that differs from it there alone.)"""
+    pattern = "/%s/**" % re.sub(r"([\\\[\]()|+^$*])", r"\\\1", place)
     return "Edit(%s)" % pattern.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
@@ -2423,20 +2486,55 @@ def stop_other_holders(session_id, keep):
             pass
 
 
+def linked(*parts):
+    """The one question asked of a folder of my-claude's own, named by its parts under
+    the state folder: is it, or a folder on the way to it, a link? The link, or None.
+    Whatever is written or emptied there goes by it: the tidying (tidied), and all
+    that is done for a slot (no_link). (Where the state folder itself is, by a link
+    or not, is the person's to say.)"""
+    path = STATE
+    for part in parts:
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            return path
+    return None
+
+
+# What is said of a slot whose folder is a link, or stands under a `slots` that is one,
+# and of a link under one of the names in a slot's folder.
+NO_LINK = "%s is a link, and nothing is served through one"
+# The names in a slot's folder that are opened to be written (the rest is put in its
+# place whole, a link there with it: see opened_new, write_json). `seen` is a reader's.
+OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "blobs", "seen")
+
+
+def no_link(slot):
+    """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
+    link (see linked), and the folder it names is the person's, whatever stands in it;
+    or a link stands under one of the names a daemon opens in it (OPENED). None for
+    any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
+    its socket there; then the daemon alone refused, in a line on a terminal's
+    stderr, while `ensure` answered a start at every try, and the lock, a tail's
+    mark, `ensure --spawn`'s log and `handed` were still written through the link.
+    So `ensure` asks here, and says it to the pane, and the daemon before it makes
+    anything; slot_locked, cmd_handed and tail.py ask after the folder alone, by
+    `linked` (tail.py by the same two looks: it imports nothing of this file). And
+    what is opened in a slot keeps to its name whoever looked (see opened_own)."""
+    link = linked("slots", slot) or next((link for link in (linked("slots", slot, name) for name in OPENED) if link), None)
+    return NO_LINK % link if link else None
+
+
 def tidied(*parts):
     """A folder of my-claude's own that the tidying looks into, named by its parts
     under the state folder: where it is, and the names in it. No names where it cannot
-    be read, or where it or a folder on the way to it is a link: followed, an old
-    folder anywhere was emptied through a link named as a slot, and old files of his
-    went through one named `uploads`, `cache` or a slot's `blobs`. The one rule for
-    all that the tidying lists (tidy_state). (Where the state folder itself is, by a
-    link or not, is the person's to say.)"""
-    path = STATE
+    be read, or where it or a folder on the way to it is a link (see linked):
+    followed, an old folder anywhere was emptied through a link named as a slot, and
+    old files of his went through one named `uploads`, `cache` or a slot's `blobs`.
+    The one rule for all that the tidying lists (tidy_state)."""
+    path = os.path.join(STATE, *parts)
+    if linked(*parts):
+        return path, []
     try:
-        for part in parts:
-            path = os.path.join(path, part)
-            if os.path.islink(path):
-                return path, []
         return path, os.listdir(path)
     except OSError:
         return path, []
@@ -3595,12 +3693,12 @@ class Log:
         # number tells a reader that holds an offset into the old log.
         try:
             self.next_gen()
-            self.f = open(path, "wb", buffering=0)
+            self.f = opened_own(path, "wb", 0)
         except OSError:
-            self.f = open(path, "ab", buffering=0)
+            self.f = opened_own(path, "ab", 0)
             self.f.write(b"\n")
         try:
-            os.chmod(path, 0o600)
+            os.fchmod(self.f.fileno(), 0o600)  # (the file that was opened, whatever its name names by now)
         except OSError:
             pass
         self.size = self.f.tell()
@@ -3756,8 +3854,8 @@ class Log:
             new = self.path + ".again"
             f = None
             try:
-                f = open(new, "wb", buffering=0)
-                os.chmod(new, 0o600)
+                f = opened_own(new, "wb", 0)
+                os.fchmod(f.fileno(), 0o600)
                 raw = b"".join(line.replace(b'{"s":0,', b'{"s":%d,' % (since + n), 1) + b"\n" for n, line in enumerate(lines, 1))
                 for _took in in_parts(f, raw):
                     pass
@@ -3806,7 +3904,7 @@ LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long 
 LOG_LEVEL_S = 20.0  # …and the session file has the last message the log has, or this long has passed
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
-STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, when ending it
+STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, where it must not wait for good (see Daemon.write)
 VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given this long to answer
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
@@ -4145,15 +4243,18 @@ class Daemon:
         private_folder(STATE)
         private_folder(os.path.join(STATE, "uploads"))
         private_folder(os.path.join(STATE, "cache"))
-        # (No daemon for a slot whose folder is a link: the folder it names would be
-        # taken to 0700, and the log, the state file and the socket written into it.)
-        if os.path.islink(self.dir):
-            raise SystemExit("slot %s is a link, and nothing is served through one" % slot)
-        os.makedirs(self.dir, exist_ok=True)
-        os.chmod(self.dir, 0o700)
+        # (No daemon for a slot whose folder is a link, or under a `slots` that is one:
+        # the folder it names would be taken to 0700, and the log, the state file and
+        # the socket written into it. `ensure` has said so to the pane: see no_link.
+        # Looked at again once the folder is made, and that one made the person's own
+        # as `uploads` is, not by its name: a link put there meanwhile was followed.)
+        if not no_link(slot):
+            private_folder(self.dir)
+        if no_link(slot):
+            raise SystemExit(no_link(slot))
         # One daemon per slot: a second one (two panes starting it at once) leaves before
         # it touches the log or the socket of the first.
-        self.lock = open(os.path.join(self.dir, "lock"), "a")
+        self.lock = self.own(opened_own, os.path.join(self.dir, "lock"), "a")
         # Tried for a second: a reader that asks whether the slot is held (every tail
         # does, see slot_locked) holds the lock itself for the moment it takes to ask.
         deadline = time.time() + LOCK_WAIT_S
@@ -4169,7 +4270,7 @@ class Daemon:
         # ended, the notes no file has), as the daemon before this one's log has it: read
         # before that starts over (see each_in).
         self.each = each_in(os.path.join(self.dir, "events.jsonl"))
-        self.log = Log(os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
+        self.log = self.own(Log, os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         # What the daemon before this one says it left: looked at once, at the first start.
@@ -4182,7 +4283,6 @@ class Daemon:
         self.reader = None  # the thread that reads what the running Claude Code says
         self.starting = threading.RLock()  # held by whoever ends or starts Claude Code
         self.sending = threading.Lock()  # one message of the person at a time
-        self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
@@ -4247,6 +4347,16 @@ class Daemon:
         # message it came after, the line, when).)
         self.fresh_process()
 
+    @staticmethod
+    def own(opened, *how):
+        """One of the slot's own files, opened as the daemon starts; where a link stands
+        under its name the daemon ends, and says why (a link put there since the look
+        of no_link: said as that one says it, and no traceback)."""
+        try:
+            return opened(*how)
+        except Linked as e:
+            raise SystemExit(str(e)) from None
+
     def fresh_process(self):
         """What the daemon knows of one Claude Code process, as it stands before that
         process has said a word: so when the daemon is made, and again at every start.
@@ -4254,6 +4364,10 @@ class Daemon:
         Claude Code is taken to know what the one before said.)"""
         self.state = "starting"
         self.exit = None
+        # One writer at a time, to this one: a write that stays in the way of the one
+        # before, once that is ended (something else holds its input open), is in no
+        # way of this one's (a start waited for it with its `initialize`, for good).
+        self.stdin_lock = threading.Lock()
         self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
         self.asked = {}  # request id -> the whole input of a permission request
         self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
@@ -5298,8 +5412,11 @@ class Daemon:
         self.say("the log had %d bytes: started over with %d" % (was, self.log.size))
         self.save()
         try:
-            # How full the context is, for the meter: the file does not say.
-            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
+            # How full the context is, for the meter: the file does not say. (From the
+            # main loop, which does not wait long for another writer: behind a write
+            # that a Claude Code which reads nothing left in the way it saw no word to
+            # end any more, and the daemon stayed.)
+            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False, patience=STUCK_S)
         except Exception:
             pass
         return True
@@ -5375,13 +5492,13 @@ class Daemon:
         # the shell's environment asked for first) waits for it.
         if self.state == "starting" and not self.up.is_set():
             self.up.wait(45)
-        proc = self.proc
+        proc, one_at_a_time = self.proc, self.stdin_lock
         if to is not WHOEVER and to is not proc:
             raise Shut(STARTED_AGAIN)
         if not proc or proc.poll() is not None or proc is self.shut:
             raise Shut("Claude Code is not running")
         raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-        if not self.stdin_lock.acquire(timeout=-1 if patience is None else patience):
+        if not one_at_a_time.acquire(timeout=-1 if patience is None else patience):
             raise Stuck("Claude Code does not take what is written to it")
         try:
             proc.stdin.write(raw)
@@ -5395,14 +5512,14 @@ class Daemon:
                 raise Shut("Claude Code is not running")
             raise
         finally:
-            self.stdin_lock.release()
+            one_at_a_time.release()
 
-    def control(self, request, wait=0, then=None, shown=None, patience=None):
+    def control(self, request, wait=0, then=None, shown=None, patience=None, to=WHOEVER):
         """One request for Claude Code. `then` takes its answer here in the daemon. `shown`:
         request and answer go into the log for the pane; not what the daemon asks for
         itself, and not a question asked for a sheet, which is answered to the one who
         asked and nowhere else (see is_private). With `wait`, the answer is waited for
-        that many seconds. `patience`: see write."""
+        that many seconds. `patience`, `to`: see write."""
         self.rid += 1
         rid = "mc-%d-%d" % (self.spawns, self.rid)
         if shown is None:
@@ -5410,10 +5527,10 @@ class Daemon:
         sent = self.sent[rid] = Sent(then, shown)
         try:
             frame = {"type": "control_request", "request_id": rid, "request": request}
-            if patience is None:
+            if patience is None and to is WHOEVER:
                 self.write(frame)
             else:
-                self.write(frame, patience)
+                self.write(frame, patience, to)
         except Exception:
             self.sent.pop(rid, None)
             raise
@@ -5429,17 +5546,57 @@ class Daemon:
             self.withdraw(rid)
         return {"request_id": rid, "response": sent.answer, "timeout": sent.answer is None}
 
-    def ask(self, request, wait, refused, silent=NO_ANSWER):
+    def ask(self, request, wait, refused, silent=NO_ANSWER, patience=None, to=WHOEVER):
         """One request for Claude Code whose answer a command waits for, `wait` seconds:
         what it answered and None, or None and why there is no answer: Claude Code's
-        own reason, `refused` where it gave none, `silent` when nothing came in time."""
-        answer = self.control(request, wait=wait)
+        own reason, `refused` where it gave none, `silent` when nothing came in time.
+        `patience`, `to`: see write."""
+        answer = self.control(request, wait=wait, patience=patience, to=to)
         if answer.get("timeout"):
             return None, silent
         resp = answer.get("response") or {}
         if resp.get("subtype") != "success":
             return None, resp.get("error") or refused
         return resp.get("response"), None
+
+    def add_dir(self, path):
+        """Gives the Claude Code that runs one more folder, and keeps it for every later
+        start: the folders as they are kept then and None, or None and why not. Under
+        the lock every start takes, which Claude Code runs is read and the folder is
+        kept: a start under way had read its arguments already and found the Claude
+        Code before ended (nobody was asked: the new one ran without the folder, and
+        the pane said it was added), or had its own still to tell (asked ahead of
+        `initialize`; and the start's own layer, written whole, took the folder out
+        again). The asking itself is done with the lock let go: asked under it, a
+        Claude Code that reads nothing, with one write in the way, held the lock for
+        good, and whatever ends such a Claude Code waited behind it (/restart, a
+        message's wake, the daemon's own end); one that only gave no answer held it
+        for the fifteen seconds. So the folder is kept only where the lock, taken
+        again, finds what was asked still true: the same Claude Code, the same
+        folders (the layer is written whole: of two folders added at once the second
+        took the first out). Else that is asked anew: of the Claude Code a start
+        brought meanwhile, which has not got the folder from its arguments."""
+        not_taken = "Claude Code did not take the folder"
+        asked = None
+        while True:
+            with self.starting:
+                dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
+                claude = self.proc if self.running() else None
+                if claude is None or asked == (claude, dirs):
+                    self.opts["add_dirs"] = dirs
+                    return dirs, None
+            asked = (claude, dirs)
+            try:
+                # (For this one alone, and not waiting long behind another write: Stuck
+                # is the daemon's own line for the pane, see serve_one.)
+                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken,
+                                    patience=STUCK_S, to=claude)
+            except Shut as e:
+                error = str(e)
+            # No answer from one that a start ended under the question is no "no": the
+            # one that start brought is asked (claude_now waits the start out).
+            if error and self.claude_now() is claude:
+                return None, error
 
     def starts(self, work):
         """Runs `work`, which ends or starts Claude Code and says whether it did, under
@@ -6524,20 +6681,9 @@ class Daemon:
             path = os.path.realpath(os.path.join(self.cwd, os.path.expanduser(cmd.get("path") or "")))
             if not os.path.isdir(path):
                 return {"ok": False, "error": "no such folder: %s" % path}
-            # Under the lock every start takes, the asking and the keeping both: a start
-            # under way had read its arguments already and found the Claude Code before
-            # ended (nobody was asked: the new one ran without the folder, and the pane
-            # said it was added), or had its own still to tell (asked ahead of
-            # `initialize`; and the start's own layer, written whole, took the folder
-            # out again).
-            with self.starting:
-                dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
-                if self.running():
-                    not_taken = "Claude Code did not take the folder"
-                    _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken)
-                    if error:
-                        return {"ok": False, "error": error}
-                self.opts["add_dirs"] = dirs
+            dirs, error = self.add_dir(path)
+            if error:
+                return {"ok": False, "error": error}
             self.save()
             self.since_init.add("dirs")
             self.note("dirs", dirs=dirs, added=path)
@@ -6930,7 +7076,7 @@ class Daemon:
         os.chmod(sock_path, 0o600)
         server.listen(16)
         server.settimeout(1.0)
-        with open(os.path.join(self.dir, "pid"), "w") as f:
+        with self.own(opened_own, os.path.join(self.dir, "pid"), "w") as f:
             f.write(str(os.getpid()))
         for name in os.listdir(self.dir):
             if name.startswith("cursor-"):
@@ -7162,9 +7308,13 @@ def is_daemon(pid, slot):
 def slot_locked(slot):
     """Whether a daemon holds the slot: it keeps a lock on it for its whole life. Asked
     with a shared lock (as tail.py asks), so that two who ask at once do not take each
-    other for a daemon."""
+    other for a daemon. None holds a slot whose folder is a link (see no_link), and
+    the asking makes no lock file in the folder it names, nor through a link under
+    the lock's own name."""
+    if linked("slots", slot):
+        return False
     try:
-        with open(os.path.join(slot_dir(slot), "lock"), "a") as f:
+        with opened_own(os.path.join(slot_dir(slot), "lock"), "a") as f:
             try:
                 fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
                 fcntl.flock(f, fcntl.LOCK_UN)
@@ -7229,6 +7379,10 @@ def cmd_handed(slot):
     ending still holds the slot and writes that file last: waited for briefly, and when
     it takes longer the answer says `busy`, so that the pane can ask again."""
     path = os.path.join(slot_dir(slot), "meta.json")
+    if linked("slots", slot):
+        # (No state file of my-claude's: what stands under its name there is not written again.)
+        print(json.dumps({"ok": False}))
+        return
     deadline = time.time() + HANDED_WAIT_S
     while slot_locked(slot):
         if not (read_json(path) or {}).get("stopping"):
@@ -7452,6 +7606,11 @@ class Waits:
 
 def cmd_ensure(slot, args):
     d = slot_dir(slot)
+    # Said here, to the pane, which shows it as the reason, and before anything is
+    # made or started (`--spawn` too): see no_link.
+    if no_link(slot):
+        print(json.dumps({"error": no_link(slot)}))
+        return
     os.makedirs(d, exist_ok=True)
     waits = Waits(args)
     pid = daemon_pid(slot)
@@ -7640,7 +7799,7 @@ def cmd_ensure(slot, args):
         os.setsid()
         if os.fork() != 0:
             os._exit(0)
-        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.dup2(log, 1)

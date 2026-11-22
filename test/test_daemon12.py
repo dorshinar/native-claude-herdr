@@ -265,15 +265,16 @@ class ALogThatStartsOverOnANearlyFullDisk(unittest.TestCase):
     def on(self, disk):
         """The file a log starts over in is on that disk."""
         made = []
+        opened_own = bridge.opened_own  # (how the daemon opens a slot's own files, the log's next among them)
 
         def opened(path, *how, **more_how):
-            f = open(path, *how, **more_how)
+            f = opened_own(path, *how, **more_how)
             if str(path).endswith(".again"):
                 made.append(disk(f))
                 return made[-1]
             return f
 
-        patched = mock.patch.object(bridge, "open", opened, create=True)
+        patched = mock.patch.object(bridge, "opened_own", opened)
         patched.start()
         self.addCleanup(patched.stop)
         return made

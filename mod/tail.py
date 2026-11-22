@@ -287,6 +287,15 @@ def fast_tail(argv):
         sys.stdout.write('{"error":"bad slot name"}\n')
         return
     d = os.path.join(STATE, "slots", slot)
+    # Nothing is read or marked through a slot whose folder is a link, or under a
+    # `slots` that is one: `seen` and the cursor below were written into the folder
+    # the link names, over what stood there under those names. (bridge.py's rule, in
+    # its words: `no_link`. test_daemon24.py holds the two against each other.)
+    link = next((p for p in (os.path.dirname(d), d) if os.path.islink(p)), None)
+    if link:
+        import json
+        sys.stdout.write(json.dumps({"error": "%s is a link, and nothing is served through one" % link}) + "\n")
+        return
     path = os.path.join(d, "events.jsonl")
     wait = float(opts.get("wait") or 0)
     # A reader that catches up on a long log may ask for more in one answer, up to what
@@ -295,9 +304,12 @@ def fast_tail(argv):
     first = min(int(opts.get("max") or MAX_SNAPSHOT), MAX_SNAPSHOT)
     client = opts.get("client")
     deadline = time.time() + wait
+    # (Its mark and its cursor, each under its own name and through no link there:
+    # opened as bridge.py opens a slot's files, `opened_own`. A link under `seen` had
+    # the file it names emptied at every read.)
+    own = os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     try:
-        with open(os.path.join(d, "seen"), "w"):
-            pass
+        os.close(os.open(os.path.join(d, "seen"), os.O_WRONLY | os.O_TRUNC | own, 0o600))
     except OSError:
         pass
     flags = []
@@ -320,7 +332,7 @@ def fast_tail(argv):
         safe = "".join(c for c in str(client) if c.isalnum())[:40] or "x"
         cursor_path = os.path.join(d, "cursor-" + safe)
         try:
-            lock = open(cursor_path, "a+")
+            lock = os.fdopen(os.open(cursor_path, os.O_RDWR | os.O_APPEND | own, 0o600), "a+")
         except OSError:
             lock = None
         got = False

@@ -2304,6 +2304,22 @@ export class Composer {
     // as his words ("The user said: !git status"), and nothing ran.
     // (Which words are a card's: `cardTakes`, the one answer for this Enter and a "no".)
     const asked = this.session.state.asks.length > 0;
+    // An Enter pressed while a card stood is for that card (`stood`: the Enter waited
+    // for its paste since, `submit`). The card went in the wait, answered in another
+    // pane or taken back: its words answer no card that stands behind it (the line said
+    // that one "arrived after you pressed Enter", and it stood there before), and with
+    // none behind they are no message to Claude either (they went as one). They stay,
+    // and the line says what is so while the box and the cards are as they are now.
+    if (stood != null && cardTakes(typed, said) && !this.session.state.asks.some(a => a.id === stood)) {
+      this.setText(typed, cx);
+      const now = this.session.state.asks[0]?.id ?? null;
+      this.v.errorWhile(
+        'Not sent: what Claude asked was answered or taken back while the paste was being read. Your words are still in the box.',
+        () => (this.session.state.asks[0]?.id ?? null) === now && this.text() === typed
+      );
+      cx.notify();
+      return null;
+    }
     if (asked && cardTakes(typed, said)) {
       this.setText(typed, cx);
       // Not the card that came while this Enter waited for its paste (`submit`): he has

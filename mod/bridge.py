@@ -993,7 +993,7 @@ def read_history(path, limit=600, leaf=None):
     with f:
         try:
             start = 0
-            long = os.fstat(f.fileno()).st_size > SKIP_OVER
+            long = not read_whole(os.fstat(f.fileno()).st_size)
             for raw in f:
                 at, start = start, start + len(raw)
                 # The bulky bookkeeping lines are dropped before they are parsed.
@@ -1797,8 +1797,23 @@ def picked(path, view=None):
 BESIDE = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY if t not in ("last-prompt", "progress"))
 BRIDGE_MS = 5000
 # Claude Code's loader reads a file up to this long whole; of a longer one it passes over
-# what stands before the last compaction (2.1.328: 5242880, `dropPreBoundaryEntries`).
+# what stands before the last compaction (2.1.328: `yue=5242880`, `dropPreBoundaryEntries`).
+# Unless its environment says not to (`CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP`): then every
+# file is read whole. READ_WHOLE: whether it does, as the daemon of the Claude Code
+# spoken of says it (Daemon.transcript); None: this process's own environment says it.
 SKIP_OVER = 5 << 20
+READ_WHOLE = None
+
+
+def whole_said(env):
+    """Whether an environment tells Claude Code's loader to read every file whole (as
+    the program reads the word: 1, true, yes, on)."""
+    return str(env.get("CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def read_whole(size):
+    """Whether Claude Code's loader reads a session's file of that many bytes whole."""
+    return size <= SKIP_OVER or (whole_said(os.environ) if READ_WHOLE is None else READ_WHOLE)
 # The checkpoint before a file's last row is looked for in so much of the file before that
 # row: Claude Code writes one with every request it makes, and a file of a version that
 # wrote none would be read to its start for nothing, at every look.
@@ -1893,7 +1908,7 @@ class PickedUp:
         try:
             self.f = open(path, "rb")
             size = self.f.seek(0, os.SEEK_END)
-            self.lines, self.whole = lines_before(self.f, size, 1 << 16), size <= SKIP_OVER
+            self.lines, self.whole = lines_before(self.f, size, 1 << 16), read_whole(size)
         except (OSError, TypeError):
             self.f, self.lines = None, iter(())
 
@@ -5334,8 +5349,12 @@ class Daemon:
 
     def transcript(self, session_id):
         """The file of a conversation of this folder, where this conversation's Claude
-        Code keeps its files (see claude_keeps), or None."""
-        return find_transcript(session_id, self.cwd, self.ran_in())
+        Code keeps its files (see claude_keeps), or None. (How that Claude Code's
+        loader reads a long file is in its environment too: see READ_WHOLE.)"""
+        global READ_WHOLE
+        env = self.ran_in()
+        READ_WHOLE = whole_said(env)
+        return find_transcript(session_id, self.cwd, env)
 
     def saved_to(self):
         """The last message of the conversation that its file has, by its uuid; None where

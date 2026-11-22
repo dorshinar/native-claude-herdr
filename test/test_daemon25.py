@@ -383,17 +383,65 @@ class AMessageStoredAnewAsClaudeCodesLoaderGivesItBack(unittest.TestCase):
         self.assertEqual(bridge.entries_before(path, ["u3", "sent-2", "u1"]), {"u3": "a2", "sent-2": "a1", "u1": None})
         self.assertEqual(self.goes_back_to("p", path, ["u3", "sent-2", "u1"]), {"u3": True, "sent-2": True, "u1": True})
 
+    def long(self):
+        """Every file of the test is longer than what the loader reads whole."""
+        patch = mock.patch.object(bridge, "SKIP_OVER", 100)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.addCleanup(setattr, bridge, "READ_WHOLE", None)
+
     def test_behind_one_that_kept_nothing_in_a_file_the_loader_does_not_read_whole(self):
-        """Of a file over 5 MB the loader reads nothing before such a compaction: the
-        message stored anew is the sent number's row, behind the summary. It is
-        shown there, once."""
-        ballast = {"type": "file-history-snapshot", "messageId": "m", "snapshot": {"padding": "x" * (bridge.SKIP_OVER + 1000)}}
-        path = self.file("pl", self.HEAD + self.FIRST + [ballast, self.boundary(False), self.SUMMARY] + self.tail())
+        """Of a file over 5 MB (`yue=5242880`) the loader reads nothing before such a
+        compaction (`dropPreBoundaryEntries`): the message stored anew is the sent
+        number's row, behind the summary. It is shown there, once."""
+        self.long()
+        path = self.file("pl", self.HEAD + self.FIRST + [self.boundary(False), self.SUMMARY] + self.tail())
         self.assertGreater(os.path.getsize(path), bridge.SKIP_OVER)
         self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "sum", "B"])
         self.assertEqual(self.read(path), (["u1", "a1", "x1", "B", "sum", "sent-2", "a2", "u3", "a3"], None))
         self.assertEqual(bridge.entries_before(path, ["u3", "sent-2"]), {"u3": "a2", "sent-2": "sum"})
         self.assertEqual(self.goes_back_to("pl", path, ["u3", "sent-2"]), {"u3": True, "sent-2": True})
+
+    def test_the_length_is_the_programs(self):
+        self.assertEqual(bridge.SKIP_OVER, 5242880)
+        self.assertEqual([bridge.read_whole(size) for size in (0, 5242880, 5242881)], [True, True, False])
+
+    def test_such_a_file_read_whole_because_claude_codes_environment_says_so(self):
+        """(`CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP`: as the short file. The daemon's
+        Claude Code has it from the pane's options, or the shell's start-up.)"""
+        self.long()
+        rows = self.HEAD + self.FIRST[:1] + [dict(self.boundary(False), logicalParentUuid="sent-2"), self.SUMMARY] + self.tail()
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript("sess-d25-pe", cwd, rows)
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "sum", "B"])
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": "true"}):
+            self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
+            self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
+        d = tb.a_daemon("d25-pe", cwd=cwd, resume=None, env={"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": "1"})
+        d.session_id = "sess-d25-pe"
+        self.assertEqual(d.transcript(d.session_id), path)
+        self.assertEqual(d.goes_back_to(["sent-2", "u1"]), {"sent-2": True, "u1": True})
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
+        other = tb.a_daemon("d25-pf", cwd=cwd, resume=None)
+        other.session_id = "sess-d25-pe"
+        self.assertEqual(other.goes_back_to(["sent-2", "u1"]), {"sent-2": True, "u1": True})
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "sum", "B"], "another's Claude Code has no such word")
+
+    def test_behind_one_that_kept_rows_in_such_a_file(self):
+        """(From before a compaction that kept rows the loader reads those, and what a
+        row behind it hangs on: the message's first row, which the row after the
+        message names. As in the short file.)"""
+        self.long()
+        path = self.file("kl", self.HEAD + self.FIRST + [self.boundary(True), self.SUMMARY] + self.tail())
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "x1", "sum", "B"])
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "x1", "B", "sum", "a2", "u3", "a3"], None))
+        self.assertEqual(self.goes_back_to("kl", path, ["u3", "sent-2"]), {"u3": True, "sent-2": False})
+
+    def test_with_no_row_before_it_in_such_a_file(self):
+        self.long()
+        path = self.file("nl", self.HEAD + self.tail(on="a1"))
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
 
     def test_the_message_is_the_files_last_row(self):
         path = self.file("l", self.HEAD + self.tail(on="a1")[:1])

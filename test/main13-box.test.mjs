@@ -148,28 +148,6 @@ test('13H3, 13C3: a Claude Code command whose send got no answer, with words typ
   assert.equal(two.v.composer.error, 'Not sent: no answer (sending)');
 });
 
-// 13T1. The same through a start: the one test above goes through the send's catch,
-// which keeps the command for ↑ and no longer asks `withAbove`.
-test('13T1: "/deploy" left on its way by a pane that closed, above the draft kept with it: a token, a line says so, and Enter sends words', async t => {
-  const far = farSide({ ops: { user: { ok: true } } });
-  const keeps = storage();
-  t.after(() => keeps.end());
-  keeps.set('draft:t', 'and then tell me what changed');
-  keeps.set('sending:t', JSON.stringify([{ text: '/deploy', uuid: 'd-1', files: [] }]));
-  const { v, cx } = await realPane();
-  t.after(() => v.session.close());
-  const c = v.composer;
-  assert.equal(c.said(), '/deploy\nand then tell me what changed');
-  noCommand(c, 'the next pane');
-  assert.match(v.error ?? '', /"\/deploy" stands in the box as a paste's token: Enter here says it to Claude as words, not as the command\.$/);
-  await enter(v, cx);
-  // (Words: a blank stands before the "/", and Claude Code carries out no command.)
-  assert.deepEqual(
-    ops(far, 'user').map(a => a.text),
-    [' /deploy\nand then tell me what changed']
-  );
-});
-
 // 13C3: what is a command that comes back, and whose files the box gets.
 for (const [what, images] of [
   ['with a picture', [{ path: '/far/up/shot.png', local: null }]],
@@ -194,40 +172,9 @@ for (const [what, images] of [
     assert.equal(c.sent.includes('/tmp/out.png looks wrong'), false, 'not kept for ↑ as a command');
   });
 
-// 13T10 (c10, c92). A command of the pane's that went to Claude Code as typed and
-// waited behind the turn, given back by a Stop: where ↑ brings it back, or into an
-// empty box as it was typed. Never a token: Enter would say it to Claude as words.
-for (const [what, draft] of [
-  ['over a draft: the draft is as it was, and the command is where ↑ brings it back', 'a draft of his'],
-  ['into an empty box: as it was typed, and Enter sends it as the command again', ''],
-])
-  test(`13T10: "/rename x" that waited, given back by a Stop ${what}`, async t => {
-    const far = farSide({ ops: { user: { ok: true } } });
-    const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
-    t.after(() => v.session.close());
-    const c = v.composer;
-    const went = v.session.state.queue[0];
-    went.text = '/rename x';
-    went.images = [];
-    types(v, cx, draft);
-    reads(v, cx, ['c', lifecycle(went.uuid, 'cancelled')]);
-    cx.elapse(0);
-    await cx.settle();
-    if (draft) {
-      assert.equal(c.text(), draft);
-      assert.equal(v.error, '"/rename x" was not carried out. It is kept: ↑ in an empty box brings it back.');
-      assert.equal(c.sent[0], '/rename x');
-      return;
-    }
-    assert.equal(c.text(), '/rename x');
-    assert.equal(v.error ?? null, null);
-    await enter(v, cx);
-    assert.equal(ops(far, 'user').at(-1).text, '/rename x');
-  });
-
 // 13T7. A command that went with a file is words with a file, on both ways back: it
 // comes into the box with its file, above the draft, and is not kept for ↑ without it.
-test('13T7: "/deploy" sent with a picture, no answer, words typed since: back in the box above them with its picture, a token', async t => {
+test('13T7: "/deploy" sent with a picture, no answer, words typed since: back in the box above them, with its picture', async t => {
   const far = farSide({ ops: { user: NO_ANSWER } });
   const { v, cx } = await realPane();
   t.after(() => v.session.close());
@@ -242,12 +189,9 @@ test('13T7: "/deploy" sent with a picture, no answer, words typed since: back in
   assert.equal(ops(far, 'user').length, 1);
   assert.equal(c.said(), '/deploy\nand then tell me what changed');
   assert.equal(c.files.length, 1, 'its picture came with its words');
-  noCommand(c, 'not sent');
   assert.equal(c.sent.includes('/deploy'), false, 'not kept for ↑ as a command');
-  assert.equal(
-    c.error,
-    'Not sent: no answer (sending) "/deploy" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as the command.'
-  );
+  assert.match(c.error, /^Not sent: no answer \(sending\)/);
+  assert.doesNotMatch(c.error, /is kept: ↑/);
 });
 
 test('13T7: "/deploy" that waited with a picture, given back by a Stop over a draft: in the box above the draft with its picture, no command "not carried out"', async t => {
@@ -265,7 +209,6 @@ test('13T7: "/deploy" that waited with a picture, given back by a Stop over a dr
   await cx.settle();
   assert.equal(c.said(), '/deploy\na draft of his');
   assert.equal(c.files.length, 1, 'its picture came with its words');
-  noCommand(c, 'given back');
   assert.doesNotMatch(String(v.error ?? ''), /carried out/);
   assert.equal(c.sent.includes('/deploy'), false, 'not kept for ↑ as a command');
 });

@@ -976,6 +976,9 @@ def read_history(path, limit=600, leaf=None):
     part, cleared = 0, 0  # …before the line that is read; and before the lines Claude Code's loader reads (see SKIP_OVER)
     keeps = {}  # the compactions that kept rows, by that count behind them: (the anchor, the kept rows where they are listed)
     lost = set()  # the rows whose parent went with a compaction, and that Claude Code hangs on no other: by time from there
+    walls = set()  # the compactions' boundaries
+    ends = {}  # the compactions, by that count behind them: the summary once it is read, the boundary until then
+    again = {}  # a message stored anew that keeps its fresh number (a row has the sent one) -> the number it was sent under
     last = None
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
@@ -1013,12 +1016,18 @@ def read_history(path, limit=600, leaf=None):
                 boundary = t == "system" and e.get("subtype") == "compact_boundary"
                 if boundary:
                     part += 1
+                    ends[part] = uuid
+                    walls.add(uuid)
                     meta = e.get("compactMetadata") if isinstance(e.get("compactMetadata"), dict) else {}
                     listed, segment = meta.get("preservedMessages"), meta.get("preservedSegment")
                     if listed or segment:
                         named = listed if isinstance(listed, dict) else segment if isinstance(segment, dict) else {}
                         rows = listed.get("uuids") if isinstance(listed, dict) else None
-                        keeps[part] = (named.get("anchorUuid"), set(u for u in rows if isinstance(u, str)) if isinstance(rows, list) else None)
+                        if isinstance(rows, list):
+                            rows = set(u for u in rows if isinstance(u, str))
+                        elif not listed:
+                            rows = segment_rows(segment, links, over, anew, walls)
+                        keeps[part] = (named.get("anchorUuid"), rows)
                     elif long:
                         cleared = part
                 # A message stored anew stands under a fresh number, the one it was sent
@@ -1044,6 +1053,8 @@ def read_history(path, limit=600, leaf=None):
                         if sent in answers:
                             answers[first] = answers.pop(sent)
                     anew[uuid], stored[sent], uuid = sent, uuid, sent
+                elif sent and sent != uuid:
+                    again[uuid] = sent
                 parent = e.get("parentUuid") or e.get("logicalParentUuid")
                 hangs = links[uuid] = anew.get(parent, parent)
                 parts[uuid] = part
@@ -1074,6 +1085,8 @@ def read_history(path, limit=600, leaf=None):
                     over.add(uuid)
                     continue
                 last = uuid
+                if e.get("isCompactSummary") and hangs == ends.get(part):
+                    ends[part] = uuid
                 if not (t == "system" and e.get("subtype") == "file_snapshot"):
                     stamps[uuid] = e.get("timestamp")
                 if shown_entry(e) is not None:
@@ -1120,10 +1133,29 @@ def read_history(path, limit=600, leaf=None):
                         # (Of two of one moment: the one that comes first in the file.)
                         if times[other] is not None and when - BRIDGE_MS <= times[other] <= when and (at is None or times[other] > times[at]):
                             at = other
+                if at is None and row in lost:
+                    # Nothing by time: Claude Code's conversation begins at this row.
+                    # What is shown does not: the row stands behind a compaction, and
+                    # the history goes on from that one as from any other (where it
+                    # kept rows from the anchor they hang behind, else from its
+                    # summary), on to what Claude Code no longer has. Read to here
+                    # alone, a conversation of hours came back as its last turn.
+                    kept = keeps.get(parts[row])
+                    at = kept[0] if kept and kept[0] in links else ends.get(parts[row])
         if damaged:
             extras["damaged"] = damaged
         chain.reverse()
         chain = beside(chain, seen, said, answers, places)
+        # A message stored anew that the way came through under its fresh number (by
+        # time from a row with no parent: so Claude Code has the message, see
+        # PickedUp.stands) is the message's one row, there, under the number it was
+        # sent under (the pane knows it by that one). The row that has the number, the
+        # message as it first stood, is not shown beside it: one message read as two.
+        given = {again[uuid]: uuid for uuid in chain if uuid in again}  # (of several on the way: the last)
+        if given:
+            chain = [again.get(uuid, uuid) for uuid in chain if (given[again[uuid]] == uuid if uuid in again else uuid not in given)]
+            for sent, uuid in given.items():
+                places[sent], stored[sent] = places[uuid], uuid
         # Of the whole conversation as it is picked up, not of the entries shown alone: a
         # schedule made long before them still stands, one made on a course that was
         # gone back from does not.
@@ -1145,6 +1177,31 @@ def read_history(path, limit=600, leaf=None):
             if e is not None:
                 out.append({k: uuid if k == "uuid" and uuid in stored else e[k] for k in KEEP_HISTORY_KEYS if k in e})
     return out, extras
+
+
+def segment_rows(segment, links, over, anew, walls):
+    """The rows a compaction kept, where its boundary says only where they begin and end
+    (`preservedSegment` with no list beside it: an older shape, 2.1.328 writes both):
+    walked from the last one back to the first by the rows read so far, past the lines
+    Claude Code drops, as PickedUp.kept walks them. None where the walk does not come
+    to the first (Claude Code hangs in none of them then; here such a boundary reads as
+    it did before the walk was made: every row is taken for one it kept)."""
+    if not isinstance(segment, dict):
+        return None
+    at, first, rows = segment.get("tailUuid"), segment.get("headUuid"), set()
+    at, first = anew.get(at, at) if isinstance(at, str) else None, anew.get(first, first) if isinstance(first, str) else None
+    passed = set()
+    while at and at in links and at not in rows and at not in over:
+        rows.add(at)
+        if at == first:
+            return rows
+        if at in walls:
+            break  # (a compaction's boundary names no parent)
+        at = links[at]
+        while at in over and at not in passed:
+            passed.add(at)
+            at = links[at]
+    return None
 
 
 def beside(chain, seen, said, answers, places):
@@ -1547,6 +1604,17 @@ def news_tags(content):
         at = to + len(closing)
 
 
+def in_tags(text):
+    """What a "!" line printed, as it stands between the tags of what Claude is told of
+    it: `&`, `<` and `>` as entities, the ampersand first, as Claude Code's own "!"
+    writes its two parts (2.1.328, `nn`) and reads them back (`R_`; the pane: store.js
+    `unescaped`). The command itself is written as it is, there too. Written raw, an
+    output that named the tags closed them for whoever read it, and a terminal that
+    picked the conversation up showed an output's literal `&lt;` as `<`. The log's own
+    account of the line (`bash_done`) has the output as it was."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 # How Claude Code's own account of what the person ran begins in a session's file: a "!"
 # line as the daemon tells it, a slash command.
 WRAPPED = ("<bash-input>", "<command-name>", "<command-message>")
@@ -1593,6 +1661,7 @@ def entries_before(path, uuids, found=None, view=None):
         for uuid in wanted:
             row = view.row(uuid)
             if row is not None:
+                row = view.stands(uuid, row)
                 if found is not None and uuid in view.lines_of:
                     found.append(view.lines_of[uuid])
                 # (What a compaction's boundary came after is beside it: see read_history.)
@@ -1895,6 +1964,8 @@ class PickedUp:
         # The number a message stored anew was sent under -> its Row (of several, the
         # first in the file), until it is known whose the number is (see settle).
         self.anew = {}
+        self.again = {}  # the number a message stored anew was sent under -> the Rows stored anew under it, of those passed so far
+        self.way = UNREAD  # the rows of the conversation Claude Code picks up, by uuid (see stands)
         self.whole = True  # Claude Code's loader reads the file whole (see SKIP_OVER)
         self.keeps = False  # a compaction passed so far kept rows
         self.there = UNREAD
@@ -1947,6 +2018,7 @@ class PickedUp:
             self.sent.setdefault(under, row)
             if row.type == "user":
                 row.under = under
+                self.again.setdefault(under, []).append(row)
                 if under not in self.rows:
                     self.anew[under] = row  # (of several, the first in the file)
         for uuid in (row.uuid, under):
@@ -1973,6 +2045,21 @@ class PickedUp:
             pass
         self.settle(uuid)
         return self.settled(self.rows.get(uuid) or self.sent.get(uuid))
+
+    def stands(self, uuid, row):
+        """The row of the message the pane knows by `uuid`: `row` (see row), but for a
+        message stored anew that Claude Code has under its fresh number, the sent one
+        being another row's (the message as it first stood, before a compaction: see
+        the rules above). Where the conversation Claude Code picks up comes through
+        the row stored anew, the message is that row: read_history shows it there,
+        once, under the number it was sent under, and what stands before it is what
+        stands before that row. (Of several on the way: the last.) Asked of the first
+        row, a "Go back" that works was refused: Claude Code has nothing before it."""
+        others = [one for one in self.again.get(uuid, ()) if one is not row and one.uuid != uuid]
+        if others and self.way is UNREAD:
+            self.way = set(self.chain(self.leaf()))
+        # (Read from the file's end: the first of the list is the last in the file.)
+        return next((one for one in others if one.uuid in self.way), row)
 
     def given(self, anew=None):
         """The messages stored anew that are still asked after (or those named) are
@@ -6811,7 +6898,7 @@ class Daemon:
         del self.told[:-40]
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
-                              (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):
+                              (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (in_tags(stdout), in_tags(stderr)))):
                 # (`client_composed`: text the person did not type to Claude. Without it Claude
                 # Code read these as typed messages, and every word that begins with "@", in the
                 # command or in what it printed, as a file to attach: `!cat` of a foreign

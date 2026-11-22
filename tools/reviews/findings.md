@@ -2674,3 +2674,6 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - 15A1: the switch is asked again after `daemonSays`, after `start` and after `placeBlock`; a `placeBlock` that throws with the switch off ends the stand-in too.
 - Open: `<persisted-output>` inside a "!" line's stdout is shown with its tags; `rewind_files` is asked with the sent number for a stored-anew message; whether `tengu_wobbly_journal` is on and what a real 2.1.328 resumes with (not seen live); Claude now reads entities in a "!" line's output, as with Claude Code's own.
 
+## From Dor, 2026-11-22 (while pass 15 was open)
+[ ] FB3 "I think the workflow view can be improved. Seems the CLI has more information": the Workflow tool's run as the pane shows it (the row's phases and agents: tools.js, rowparts.js `workflowGroups`, transcript.js `workflowBody`; the Background work sheet refuses a workflow's output) against the terminal's /workflows. Being looked into (read only: `/tmp/p15-workflow/notes.md`); what to build is decided with him.
+

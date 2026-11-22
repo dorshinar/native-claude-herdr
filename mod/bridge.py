@@ -912,6 +912,18 @@ def run_read(file):
     return run if isinstance(run, dict) and isinstance(run.get("workflowProgress"), list) else None
 
 
+def run_left_by(run, task_id):
+    """Whether a run's file is what this task left. A run started again from where it
+    stopped (`resumeFromRunId`) keeps the run's id and is another task, and its end
+    writes the same file over (2.1.328): the file under a run's id is the last end's,
+    and says whose (`taskId`: the real run's file has it). Read for the other task, it
+    told the first call's row and the news of the second's end with the wrong run. A
+    file that names no task (an earlier Claude Code's: its own reader takes the run's
+    id for one) is any task's of the run, as it was."""
+    wrote = run.get("taskId")
+    return not (isinstance(wrote, str) and wrote) or wrote == task_id
+
+
 def run_status(run):
     """How a run ended, one of three words; a file without it, as Claude Code reads its
     own: failed where it has an error."""
@@ -5945,13 +5957,18 @@ class Daemon:
         (a word, a number, a yes or no: the wire's rows have nothing else), so many
         rows and no more, and a file past RUN_FILE is not read, nor one a link leads
         to from under the run's name (run_file, run_read). What is long is cut as
-        any line of the log is (`shrink`, where the line is written)."""
+        any line of the log is (`shrink`, where the line is written).
+
+        A run that was started again has one file for two calls, the last end's: only
+        the call whose task left it is told from it (run_left_by). The other's row says
+        what the session's file has of it, as the row of a run with no file does: its
+        call's answer and the message that told Claude its end."""
         for e in entries:
             res = e.get("toolUseResult")
             if not (isinstance(res, dict) and res.get("taskType") == "local_workflow" and res.get("taskId")):
                 continue
             run = run_read(run_file(path, res.get("runId")))
-            if run is None:
+            if run is None or not run_left_by(run, res["taskId"]):
                 continue
             content = (e.get("message") or {}).get("content")
             tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None) \
@@ -6524,12 +6541,12 @@ class Daemon:
         see replay_workflows)."""
         run_id = self.flows.get(msg.get("task_id")) if isinstance(msg.get("task_id"), str) else None
         if run_id and msg.get("status") == "completed" and "workflow_result" not in msg:
-            result = self.flow_returned(run_id)
+            result = self.flow_returned(run_id, msg["task_id"])
             if result:
                 msg = dict(msg, workflow_result=result)
         return msg, False
 
-    def flow_returned(self, run_id):
+    def flow_returned(self, run_id, task_id):
         """What a run of this conversation returned, from the file the run leaves in the
         session's folder (run_file: the path is the daemon's own, made of the session's
         folder and the run's id; never the `output_file` the news names, a path of the
@@ -6538,7 +6555,10 @@ class Daemon:
         before it says the end (2.1.328 `doa`; live, both within four milliseconds):
         looked for until it is there and whole, for RUN_WAIT at most, on the thread
         that reads Claude Code (nothing else of it is written meanwhile). None where it
-        did not come: the session's file says what the run returned a moment later."""
+        did not come: the session's file says what the run returned a moment later.
+        The file of a run that was started again is there and whole before this end
+        writes it over, with what the earlier end returned: waited for is the file
+        this task left (run_left_by), and the earlier one is never told."""
         path = self.transcript(self.session_id) if self.session_id else None
         file = run_file(path, run_id) if path else None
         if not file:
@@ -6546,7 +6566,7 @@ class Daemon:
         deadline = time.time() + RUN_WAIT
         while True:
             run = run_read(file)
-            if run is not None:
+            if run is not None and run_left_by(run, task_id):
                 return run_returned(run)
             if time.time() >= deadline:
                 return None

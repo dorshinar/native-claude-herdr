@@ -77,3 +77,89 @@ test('13H4: the scripted send while a paste is under way waits for it, and sends
   assert.match(v.error ?? '', /^Not sent: press Enter in the pane/);
   assert.equal(c.text(), '!touch /tmp/ran-by-send');
 });
+
+// 13C1, 13C2 and what `goesDown` closed besides (asks.js): every place that acts on a
+// key going down asks whether it is a new press and says that it is down, in one act.
+const { keysOn } = await import('../mod/commands.js');
+const { askingPane } = await import('./stubs/pane.mjs');
+const { given } = await import('./stubs/tree.mjs');
+const ctrlEnter = (v, cx) => keysOn('box', 'linux').find(k => k.keystroke === 'ctrl-enter').run(v, cx);
+const went = far => far.asked.filter(a => a.op === 'user' || a.op === 'bash').map(a => `${a.op}: ${a.text ?? a.command}`);
+
+test('13C1: Ctrl+Enter held in the search of earlier prompts picks one, and its repeats send nothing', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.prompts = ['!rm -rf build', 'earlier words'];
+  c.input.focus();
+  v.render(cx);
+  cx.elapse(1000);
+  c.openSearch(cx);
+  await cx.settle();
+  cx.elapse(50);
+  await cx.settle();
+  v.render(cx);
+  cx.elapse(1000);
+  ctrlEnter(v, cx);
+  await cx.settle();
+  assert.equal(Boolean(c.search), false, 'the pick is in the box');
+  assert.notEqual(c.text(), '');
+  cx.elapse(FIRST);
+  for (let i = 0; i < 3; i += 1) {
+    ctrlEnter(v, cx);
+    await cx.settle();
+    cx.elapse(NEXT);
+  }
+  assert.deepEqual(went(far), []);
+});
+
+test('13C2: Enter held in the rename field sends the name, and its repeats in the box send nothing of the draft', async t => {
+  const far = farSide();
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.prompts = [];
+  c.input.focus();
+  c.setText('half a thought, not meant to go yet', cx);
+  v.render(cx);
+  cx.elapse(1000);
+  SCRIPTED.sheet(v, 'rename', cx);
+  await cx.settle();
+  v.render(cx);
+  cx.elapse(1000);
+  const field = v.sheet.kept.input;
+  field.set_value('a name');
+  field.say('submit', {});
+  await cx.settle();
+  cx.elapse(FIRST);
+  for (let i = 0; i < 3; i += 1) {
+    await enter(pane);
+    cx.elapse(NEXT);
+  }
+  assert.deepEqual(went(far), ['user: /rename a name']);
+  assert.equal(c.text(), 'half a thought, not meant to go yet');
+});
+
+test("an Enter that went down in a card's first moment and is still held answers nothing when the moment is over (where the kit calls no key held)", async t => {
+  farSide();
+  const pane = await askingPane({ fixture: 'permission.jsonl', until: 86, request: {} });
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  v.composer.input.focus();
+  const key = async () => {
+    given(pane.draw(), `${v.key}-asks`, 'on_key_down')[0]({ key: 'enter', modifiers: {}, is_held: false }, cx);
+    await cx.settle();
+  };
+  cx.elapse(100);
+  await key();
+  assert.deepEqual(pane.answers(), [], 'in the first moment');
+  cx.elapse(FIRST);
+  for (let i = 0; i < 20; i += 1) {
+    await key();
+    cx.elapse(NEXT);
+  }
+  assert.deepEqual(pane.answers(), [], 'held for a second: its repeats are no answer');
+  assert.equal(pane.open(), true);
+});

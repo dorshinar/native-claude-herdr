@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, holdClock, keyboardAt, realPane } from './stubs/pane.mjs';
+import { askingPane, holdClock, keyboardAt, realPane, released } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 const { KEYS, keyAt, keyRows, keysOn } = await import('../mod/commands.js');
@@ -79,6 +79,7 @@ test('to a card past a draft: a card that only just appeared still takes no answ
   await press(fresh, 'asks', 'enter');
   assert.deepEqual(fresh.answers(), [], 'in its first moment');
   fresh.cx.elapse(600);
+  released(fresh.v, 'enter');
   await press(fresh, 'asks', 'enter');
   assert.equal(fresh.answers().length, 1);
   // No card.

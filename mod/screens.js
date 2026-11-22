@@ -251,7 +251,7 @@ export function openRename(v, cx) {
     // field (asks.js `repeat`), and would send the name as it stands, or a bare /rename.
     // Nor by one in the sheet's first moment, as in every sheet (sheet.js `freshSheet`).
     input.on('submit', (_e, cx) => {
-      if (v.asks.repeat('enter') || (v.sheet && freshSheet(v))) return;
+      if (!v.asks.goesDown('enter') || (v.sheet && freshSheet(v))) return;
       cx.spawn(async cx => submitRename(v, cx));
     });
     // A field of the pane like any other: while the name is typed the keyboard is here.

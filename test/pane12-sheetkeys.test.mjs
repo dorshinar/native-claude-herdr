@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { elsewhere, holdClock, logged, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, logged, realPane, released } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
@@ -53,8 +53,11 @@ test.afterEach(() => {
   globalThis.__panes = undefined;
 });
 
-// A key on the open sheet, as the kit hands it over.
+// A key on the open sheet, as the kit hands it over: pressed anew each time (it was
+// let go since: a key that only goes down again is the same key still held, asks.js
+// `goesDown`).
 const key = async (v, cx, name) => {
+  released(v, name);
   given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](
     { key: name, modifiers: {} },
     cx
@@ -245,6 +248,7 @@ test("the name of the conversation: Enter in its field sends no name in the shee
   assert.equal(v.sheet?.what, 'rename', 'still open');
   assert.deepEqual(far.sent(), []);
   cx.elapse(FRESH_MS);
+  released(v, 'enter');
   field.say('submit', {});
   await cx.settle();
   assert.equal(v.sheet, null);

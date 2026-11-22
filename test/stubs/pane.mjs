@@ -54,6 +54,13 @@ let held = null;
 // (main.js `letGo`). A key that picks in a sheet or answers a card is taken for held
 // until then (asks.js `repeat`). With a clock that is not held, the moment is taken
 // from the time the key went down.
+// The same with no time passing (a test that counts its milliseconds): the key went
+// down a while ago and was let go since, as far as the pane knows.
+export function released(v, key, ms = 120) {
+  if (v.asks.down?.key === key) v.asks.down.at -= 2 * ms;
+  (v.letGo ??= {})[key] = Date.now() - ms;
+}
+
 export function letGo(v, cx, key, ms = 120) {
   if (globalThis.__held) {
     (v.letGo ??= {})[key] = Date.now();

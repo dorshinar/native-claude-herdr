@@ -913,7 +913,10 @@ export const KEYS = [
         key: 'ctrl-enter',
         on: ['box', 'pane', 'card'],
         name: 'send_now',
-        run: (v, cx) => cx.spawn(async cx => v.sendNowKey(cx)),
+        // (An Enter going down like any other: asks.js `goesDown`.)
+        run: (v, cx) => {
+          if (v.asks.goesDown('enter', { sure: false, chord: 'ctrl' })) cx.spawn(async cx => v.sendNowKey(cx));
+        },
       },
     ],
     help: "send now, while Claude works: the box's message, or with an empty box the waiting ones, reach Claude at once. What Claude waits for goes on in the background; an answer it is writing is cut",

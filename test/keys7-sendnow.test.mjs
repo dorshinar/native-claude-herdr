@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { realPane } from './stubs/pane.mjs';
+import { realPane, released } from './stubs/pane.mjs';
 import { ids, texts, theme } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
@@ -123,6 +123,8 @@ test('once the command ran, Send now is offered again and the line is gone', asy
   pane.started(command);
   assert.equal(pane.v.error, null, 'what the line spoke of is over');
   assert.deepEqual(pane.offers(), { words: ['Send now', 'Ctrl+Enter'], buttons: 1 });
+  // (Let go since, and pressed anew: Ctrl+Enter held is one Enter, asks.js `goesDown`.)
+  released(pane.v, 'enter');
   await pane.key();
   assert.equal(pane.interrupts().length, 1);
 });

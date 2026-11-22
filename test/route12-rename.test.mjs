@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { elsewhere, holdClock, realPane, released } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
 const { FRESH_MS } = await import('../mod/asks.js');
@@ -60,6 +60,7 @@ test('/rename handed the keyboard by the app has it in its field: the name can b
   assert.deepEqual([v.sheet?.what, far.sent()], ['rename', []]);
   cx.elapse(FRESH_MS);
   field.set_value('the table');
+  released(v, 'enter');
   field.say('submit', {});
   await cx.settle();
   assert.deepEqual([v.sheet, far.sent()], [null, ['user /rename the table']]);

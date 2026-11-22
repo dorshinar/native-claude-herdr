@@ -1738,6 +1738,20 @@ export class Asks {
     return true;
   }
 
+  // A key goes down somewhere in the pane: true where that is a new press, which it
+  // then is from here on (`pressed`); false where it is the repeat of one that is
+  // still down. The one door for whoever acts on a key going down: "ask, then say"
+  // was written out in six places, and two had half of it (Ctrl+Enter asked nobody
+  // and said nothing: held, it picked an earlier prompt and its repeat sent it; the
+  // rename field asked and did not say: its Enter's repeat sent the draft behind it).
+  // (`pressed` alone: on behalf of a key that went down before anyone could say so.
+  // `repeat` alone: `heldDigit`, of a character that came into the box.)
+  goesDown(key, { sure = true, chord = null } = {}) {
+    if (this.repeat(key, chord)) return false;
+    this.pressed(key, sure, chord);
+    return true;
+  }
+
   // Whether `key`, a character that just came into the box, is the repeat of the digit
   // that answered a card and is still down: the keyboard went to the box with the answer,
   // and the key's repeats wrote "111…" there. A key that is down repeats well within
@@ -1828,8 +1842,7 @@ export class Asks {
       // the repeat of an Enter that is still down (the one that answered the card before
       // this form, or one pressed in that first moment): see `repeat`.
       input.on('submit', (_e, cx) => {
-        if (this.repeat('enter')) return;
-        this.pressed('enter');
+        if (!this.goesDown('enter')) return;
         if (!this.fresh(ask)) cx.spawn(async cx => this.submitForm(ask, cx));
       });
       // While a field has the keyboard, the pane must not take its keys for the box. It
@@ -2185,8 +2198,12 @@ export class Asks {
     // A key held down is no answer: its repeats go on past a card's first moment (the
     // key that answered the card before, still down when this one took the keyboard).
     // Asked of every such key going down, whatever comes of it: see `repeat`.
+    // (Said of every Enter and digit the card itself takes, also in its first moment:
+    // pressed then and held, the key's repeats answered once the moment was over. Not
+    // on a form: its fields say their own Enter.)
     const held =
-      (key === 'enter' || /^[1-9]$/.test(key)) && (this.repeat(key) || Boolean(e.is_held));
+      (key === 'enter' || /^[1-9]$/.test(key)) &&
+      (isForm(ask) ? this.repeat(key) : !this.goesDown(key) || Boolean(e.is_held));
     // A card that just appeared takes no answer for a moment. Esc ("no") is always taken.
     // A letter typed in that moment goes to the box, as it does later: a card takes the
     // keyboard only from an empty box, so these are the first letters of the next
@@ -2205,13 +2222,11 @@ export class Asks {
     if (held) return stopIt();
     if (digit) {
       stopIt();
-      this.pressed(key);
       return void cx.spawn(async cx => this.digit(ask, Number(key), cx));
     }
     if (key === 'enter') {
       stopIt();
       if (!enterAlone(e)) return;
-      this.pressed(key);
       if (ask.kind === 'question')
         return void cx.spawn(async cx => this.submitQuestions(ask, cx));
       const choice = choices[st.cursor] ?? choices[0];

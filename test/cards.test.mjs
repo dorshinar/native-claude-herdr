@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, elsewhere, holdClock, realPane, released } from './stubs/pane.mjs';
 import { click, given, ids } from './stubs/tree.mjs';
 
 holdClock();
@@ -125,6 +125,8 @@ test('a card that just appeared takes no key but Esc for 600 ms', async () => {
     assert.deepEqual(pane.answers(), [], `${key} at 599 ms`);
     assert.equal(pane.open(), true);
     pane.cx.elapse(1);
+    // (Let go and pressed again: held from the first moment on, it answers nothing.)
+    released(pane.v, key);
     await pane.key(key);
     assert.equal(pane.answers().length, 1, `${key} at 600 ms`);
   }

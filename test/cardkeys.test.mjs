@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { askingPane, elsewhere, holdClock, realPane } from './stubs/pane.mjs';
+import { askingPane, elsewhere, holdClock, realPane, released } from './stubs/pane.mjs';
 import { click, given } from './stubs/tree.mjs';
 
 const { apply, applyLines } = await import('../mod/store.js');
@@ -52,6 +52,12 @@ async function asking({
     // A key is let go: the pane hears it wherever the keyboard is.
     up(key) {
       given(pane.draw(), `${v.key}-root`, 'on_key_up')[0]({ key, modifiers: {} }, cx);
+    },
+    // …and the person presses it anew (`key` alone is a key going down, which the pane
+    // takes for the same key still down until it hears it let go: asks.js `goesDown`).
+    async press(key, opts) {
+      released(v, key);
+      await this.key(key, opts);
     },
     // The recording goes on to its next request (permission.jsonl: line 104).
     next() {
@@ -119,7 +125,7 @@ test('a key held down answers nothing: not Enter, not a digit, on the card or on
     assert.deepEqual(pane.answers(), [], `${key} held`);
     assert.equal(pane.open(), true);
     // Let go and pressed: the person's own key.
-    await pane.key(key);
+    await pane.press(key);
     assert.equal(pane.answers().length, 1, `${key} pressed`);
   }
   // A digit held with the keyboard on the pane itself: no answer, and not typed either.
@@ -140,11 +146,11 @@ test('a held key picks no option of a question and does not send its answers', a
   await pane.key('1', { held: true });
   await pane.key('enter', { held: true });
   assert.deepEqual(pane.answers(), []);
-  await pane.key('1');
-  await pane.key('4');
+  await pane.press('1');
+  await pane.press('4');
   await pane.key('enter', { held: true });
   assert.deepEqual(pane.answers(), [], 'picked, and Enter still held');
-  await pane.key('enter');
+  await pane.press('enter');
   assert.equal(pane.answers().length, 1);
 });
 
@@ -214,13 +220,13 @@ test("a card's first moment starts again when the keyboard comes to it", async (
     );
     pane.v.takeKeyboard();
     assert.equal(handle.is_focused(), true);
-    await pane.key(key);
+    await pane.press(key);
     assert.deepEqual(pane.answers(), [], `${key} at once`);
     pane.cx.elapse(599);
-    await pane.key(key);
+    await pane.press(key);
     assert.deepEqual(pane.answers(), [], `${key} at 599 ms`);
     pane.cx.elapse(1);
-    await pane.key(key);
+    await pane.press(key);
     assert.equal(pane.answers().length, 1, `${key} at 600 ms`);
   }
 });
@@ -375,6 +381,11 @@ async function untrusted({ box = '' } = {}) {
       given(v.render(cx), `${v.key}-sheet`, 'on_key_down')[0](e, cx);
       await cx.settle();
     },
+    // The key was let go, and the person presses it anew.
+    async press(key) {
+      released(v, key);
+      await this.key(key);
+    },
     // Enter in the box, pressed and let go; `down`: still down afterwards.
     async send({ down = false } = {}) {
       await v.composer.submit(cx, { person: true });
@@ -414,7 +425,7 @@ test('Enter held down is no "Trust and start": the repeat of the Enter that ende
   alone.cx.elapse(700);
   await alone.key('enter', true);
   assert.deepEqual(alone.trusted(), []);
-  await alone.key('enter');
+  await alone.press('enter');
   assert.deepEqual(alone.trusted(), [FOLDER]);
 });
 
@@ -474,13 +485,13 @@ test('the question was open a while without the keyboard: the Enter in the box i
   pane.cx.elapse(1000);
   await pane.send();
   assert.equal(pane.v.keyboard.sheet.focused, true);
-  await pane.key('enter');
+  await pane.press('enter');
   assert.deepEqual(pane.trusted(), []);
   pane.cx.elapse(599);
-  await pane.key('enter');
+  await pane.press('enter');
   assert.deepEqual(pane.trusted(), []);
   pane.cx.elapse(1);
-  await pane.key('enter');
+  await pane.press('enter');
   assert.deepEqual(pane.trusted(), [FOLDER]);
 });
 

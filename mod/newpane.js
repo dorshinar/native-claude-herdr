@@ -205,7 +205,8 @@ export class Newcomer {
     if (this.flight) {
       // Only when the app lists the pane in its place does this one go: a split that
       // failed with no word would leave the person with no pane at all.
-      if (!this.refused && told(this.flight, now)) this.leave(now);
+      const landed = this.refused ? null : told(this.flight, now);
+      if (landed) this.leave(now, landed);
       else if (this.refused || now - this.asked >= LAND_MS) this.giveUp(cx);
       return;
     }
@@ -237,9 +238,15 @@ export class Newcomer {
       this.giveUp(cx);
   }
 
-  leave(now) {
+  // The two trade places first (seen live: where the split lay along the row or column
+  // this pane already stood in, the room of a pane that closes goes to the pane BEFORE
+  // it, and the new pane, made after this one, was left with half: a pane beside a
+  // terminal a quarter of the tab wide). After the trade this pane is the later one, and
+  // its room goes to the new pane. A swap moves panes, not the keyboard.
+  leave(now, landed = null) {
     this.closes += 1;
     this.asked = now;
+    if (landed) ask('pane.swap', { pane: this.pane, target: landed });
     ask('pane.close', { pane: this.pane });
   }
 

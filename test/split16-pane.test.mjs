@@ -322,7 +322,16 @@ test('a pane born of a split key, listed a moment later, replaces itself once: a
     assert.deepEqual(app.asked('pane.close'), []);
     born.passes(20);
     assert.deepEqual(app.asked('pane.close'), [{ pane: born.pane }]);
-    assert.equal(app.ran.length, 2);
+    // (Seen live: the room of a pane that closes goes to the pane before it, and the new
+    // pane stands after this one: the two trade places first, or the new pane is left
+    // with half the room.)
+    assert.deepEqual(
+      app.ran.map(([name]) => name),
+      ['pane.split', 'pane.swap', 'pane.close']
+    );
+    assert.deepEqual(app.asked('pane.swap'), [
+      { pane: born.pane, target: globalThis.__panes.at(-1).pane },
+    ]);
     app.beganNothing(born.v);
     // While it does that it speaks for the stand-ins of panes that do not run, as any
     // copy that has not started (agent.js `Caretaker`).
@@ -623,6 +632,8 @@ test('the close fails: the old copy begins no conversation; it asks three times 
       Array(3).fill({ pane: born.pane })
     );
     assert.equal(app.asked('pane.split').length, 1);
+    // (The places are traded once: a second trade would put this pane back.)
+    assert.equal(app.asked('pane.swap').length, 1);
     assert.deepEqual(ids(born.draw()), ['mc-new']);
     app.beganNothing(born.v);
   } finally {
@@ -641,7 +652,7 @@ test('a copy whose clock still runs after a close that took a pane away was not 
       false
     );
     born.passes(1000);
-    assert.equal(app.ran.length, 2);
+    assert.equal(app.ran.length, 3);
     await byItsTab(app, born);
   } finally {
     app.over();
@@ -740,7 +751,7 @@ for (const order of ['the elder', 'the younger'])
           .sort(),
         [elder.pane, younger.pane]
       );
-      assert.equal(app.ran.length, 4);
+      assert.equal(app.ran.length, 6);
     } finally {
       app.over();
     }

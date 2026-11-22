@@ -527,15 +527,22 @@ export class Quote {
     if (!down || !at) return;
     const moved = Math.hypot(at.x - down.x, at.y - down.y);
     if (moved < DRAG && down.count < 2 && !e.modifiers?.shift) return;
-    const forward = at.y >= down.y;
+    // A double click selects its word, and the kit does not carry that selection on
+    // with a drag that follows while the button is still down (seen in the sandbox:
+    // the word stays, wherever the pointer goes). So what is selected is in the row of
+    // the press, and what the pane offers comes up at the word: not where the button
+    // was let go, over other lines, as if the drag had selected down to there.
+    const word = down.count >= 2 && !e.modifiers?.shift;
+    const end = word ? { x: down.x, y: down.y } : at;
+    const forward = word || at.y >= down.y;
     // (Read now: what is written later was not there to select. Rows with no text of
     // the kit's (the person's own message, a tool's output) take no selection, and the
     // pane says nothing of one.)
-    const source = this.prose(down.row, to, forward);
+    const source = this.prose(down.row, word ? down.row : to, forward);
     if (!source.trim()) return;
     this.known.selected({ source: () => source, clip: cx.read_from_clipboard?.() });
     if (isNothing(this.v.error)) this.v.error = null;
-    const place = chipAt(at, this.v.viewBox, WIDE.hint, !forward);
+    const place = chipAt(end, this.v.viewBox, WIDE.hint, !forward);
     const wait = {
       at: place,
       since: Date.now(),

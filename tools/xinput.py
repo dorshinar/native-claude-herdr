@@ -185,6 +185,27 @@ elif cmd == "drag":
     time.sleep(0.1)
     xtst.XTestFakeButtonEvent(dpy, 1, 0, 0)
     x11.XFlush(dpy)
+elif cmd in ("dblclick", "dbldrag"):
+    # A double click (the word under it), and for dbldrag the second press held and
+    # dragged on: tools/x dbldrag x1 y1 x2 y2 [steps].
+    x1, y1 = int(args[1]), int(args[2])
+    move(x1, y1)
+    xtst.XTestFakeButtonEvent(dpy, 1, 1, 0)
+    xtst.XTestFakeButtonEvent(dpy, 1, 0, 0)
+    x11.XFlush(dpy)
+    time.sleep(0.06)
+    xtst.XTestFakeButtonEvent(dpy, 1, 1, 0)
+    x11.XFlush(dpy)
+    if cmd == "dbldrag":
+        x2, y2 = int(args[3]), int(args[4])
+        steps = int(args[5]) if len(args) > 5 else 10
+        time.sleep(0.1)
+        for step in range(1, steps + 1):
+            move(x1 + (x2 - x1) * step / steps, y1 + (y2 - y1) * step / steps)
+            time.sleep(0.04)
+        time.sleep(0.1)
+    xtst.XTestFakeButtonEvent(dpy, 1, 0, 0)
+    x11.XFlush(dpy)
 elif cmd == "key":
     for name in args[1:]:
         press(name, held=0.06)

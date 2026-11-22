@@ -1323,6 +1323,19 @@ export function toolRow(v, row, depth = 0) {
     )
     .child(icon(open ? 'chevron-down' : 'chevron-right', 11, t.dim));
   let col = v_flex().w_full().child(head);
+  // What a call says of itself under its line, folded or not (a workflow: what the run
+  // used so far, and for how long it has run).
+  if (d.under || d.since)
+    col = col.child(
+      div()
+        .id(`${id}-under`)
+        .ml(28)
+        .mr(6)
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .truncate()
+        .child([d.under, d.since ? clock(v, d.since) : ''].filter(Boolean).join(' · '))
+    );
   if (failed && !open) {
     const message = oneLine(errorText(row), 220);
     if (message)
@@ -1412,10 +1425,28 @@ function pre(v, row, id, text, { tone, limit = CAPS.output, columns = false } = 
   );
 }
 
-// A workflow's phases, each with its agents: how each stands, what it cost, what it said.
+// How long ago `since` was, as a clock that goes on by itself. A row's own view draws
+// again when what its drawing read is no longer so (rowviews.js `stale`): this reads the
+// moment its words are next others (a second on; a minute on once it counts hours). While
+// a workflow runs the pane's clock asks the rows each second (main.js `countSeconds`): the
+// row whose clock is due is drawn, and no other with it.
+function clock(v, since) {
+  const now = Date.now();
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  const step = s < 3600 ? 1 : 60;
+  const next = since + (Math.floor(s / step) + 1) * step * 1000;
+  noted(v, 'past', next, now > next);
+  return s ? duration(s * 1000) : '0s';
+}
+
+// A workflow's phases, each with its agents (rowparts.js `workflowGroups` says what each
+// line says): a phase's name and how many of its agents are done; an agent's dot, its
+// label and how it stands, then what is known of it and what it does or answered, a line
+// each, cut at the pane's edge. One that runs counts its time.
 function workflowBody(v, groups, id) {
   const t = v.t;
-  const tone = { done: t.ok, running: t.accent, failed: t.bad, error: t.bad };
+  const under = (text, color) =>
+    div().w_full().pl(14).truncate().text_size(SIZE.tiny).text_color(color).child(text);
   return v_flex()
     .w_full()
     .gap(6)
@@ -1429,62 +1460,126 @@ function workflowBody(v, groups, id) {
           .w_full()
           .gap(2)
           .child(
-            div()
+            h_flex()
+              .w_full()
+              .gap(8)
+              .items_center()
               .text_size(SIZE.tiny)
-              .text_color(t.muted)
-              .font_medium()
-              .child(group.title)
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(0)
+                  .truncate()
+                  .text_color(t.muted)
+                  .font_medium()
+                  .child(group.title)
+              )
+              .child(div().flex_none().text_color(t.dim).child(group.says))
           )
           .children(
             group.agents.map(a =>
-              h_flex()
+              v_flex()
                 .id(`${id}-wf-${a.index}`)
                 .w_full()
-                .min_h(22)
-                .gap(8)
-                .items_center()
-                .text_size(SIZE.small)
                 .child(
-                  div()
-                    .w(6)
-                    .h(6)
-                    .flex_none()
-                    .rounded(3)
-                    .bg(tone[a.state] ?? t.dim)
-                )
-                .child(
-                  div()
-                    .flex_1()
-                    .min_w(0)
-                    .truncate()
-                    .text_color(t.foreground)
-                    .child(oneLine(a.label, 120))
-                )
-                .when(Boolean(a.resultPreview), el =>
-                  el.child(
-                    div()
-                      .max_w(280)
-                      .truncate()
-                      .text_color(t.muted)
-                      .child(`→ ${oneLine(a.resultPreview, 80)}`)
-                  )
-                )
-                .child(
-                  div()
-                    .flex_none()
-                    .text_size(SIZE.tiny)
-                    .text_color(t.dim)
+                  h_flex()
+                    .w_full()
+                    .min_h(22)
+                    .gap(8)
+                    .items_center()
+                    .text_size(SIZE.small)
                     .child(
-                      [
-                        a.state === 'done' ? null : (a.state ?? 'queued'),
-                        a.tokens ? tokens(a.tokens) : null,
-                        a.durationMs ? duration(a.durationMs) : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')
+                      div()
+                        .w(6)
+                        .h(6)
+                        .flex_none()
+                        .rounded(3)
+                        .bg(t[a.tone] ?? t.dim)
+                    )
+                    .child(
+                      div()
+                        .flex_1()
+                        .min_w(0)
+                        .truncate()
+                        .text_color(t.foreground)
+                        .child(a.label)
+                    )
+                    .child(
+                      div()
+                        .flex_none()
+                        .text_size(SIZE.tiny)
+                        .text_color(a.bad ? t.bad : a.state === 'running' ? t.accent : t.dim)
+                        .child(a.since ? `${a.right} ${clock(v, a.since)}` : a.right)
                     )
                 )
+                .when(Boolean(a.facts), el => el.child(under(a.facts, t.dim)))
+                .when(Boolean(a.what), el => el.child(under(a.what, a.bad ? t.bad : t.muted)))
+                .when(Boolean(a.result), el => el.child(under(`→ ${a.result}`, t.muted)))
             )
+          )
+          .when(Boolean(group.more), el => el.child(under(group.more, t.dim)))
+      )
+    );
+}
+
+// How a workflow ended, over what it returned: Claude Code's count of its agents, and why
+// the run failed.
+function outcomeBody(v, part) {
+  const t = v.t;
+  return v_flex()
+    .id(part.id)
+    .w_full()
+    .gap(2)
+    .child(div().text_size(SIZE.tiny).text_color(t.muted).font_medium().child('Result'))
+    .when(Boolean(part.counts), el =>
+      el.child(div().w_full().truncate().text_size(SIZE.tiny).text_color(t.dim).child(part.counts))
+    )
+    .when(Boolean(part.error), el =>
+      el.child(div().text_size(SIZE.small).text_color(t.bad).child(part.error))
+    );
+}
+
+// A workflow's script behind a line of its own, as an agent's prompt is: the code as a
+// file that was read shows (`codeBody`), and under it what the call handed the script.
+function scriptFold(v, row, part) {
+  const t = v.t;
+  const open = isOpen(v, part.id, false);
+  return v_flex()
+    .w_full()
+    .child(
+      h_flex()
+        .id(part.id)
+        .gap(5)
+        .h(20)
+        .items_center()
+        .cursor_pointer()
+        .text_size(SIZE.tiny)
+        .text_color(t.dim)
+        .hover(s => s.text_color(t.foreground))
+        .on_click(toggle(v, part.id, false))
+        .child(icon(open ? 'chevron-down' : 'chevron-right', 10))
+        .child(div().child(part.code ? 'Script' : 'Arguments'))
+        .when(Boolean(part.size), el => el.child(div().child(part.size)))
+    )
+    .when(open, p =>
+      p.child(
+        v_flex()
+          .w_full()
+          .pl(14)
+          .gap(4)
+          .when(Boolean(part.code), el =>
+            el.child(
+              codeBody(v, row, {
+                id: part.codeId,
+                code: part.code,
+                path: part.path,
+                startLine: 1,
+                endLine: null,
+              })
+            )
+          )
+          .when(Boolean(part.args), el =>
+            el.child(pre(v, row, part.argsId, part.args, { limit: CAPS.input }))
           )
       )
     );
@@ -1979,6 +2074,8 @@ const DRAW = {
   diff: (v, row, d, part) => diffBody(v, row, d, part.id),
   code: (v, row, _d, part) => codeBody(v, row, part),
   workflow: (v, _row, _d, part) => workflowBody(v, part.groups, part.id),
+  outcome: (v, _row, _d, part) => outcomeBody(v, part),
+  script: (v, row, _d, part) => scriptFold(v, row, part),
   links: (v, _row, _d, part) => linksBody(v, part),
   findings: (v, _row, _d, part) => findingList(v, part.findings, part.id),
   todos: (v, _row, _d, part) => todoList(v, part.todos, part.id),

@@ -12,7 +12,7 @@
 // lines from `after` on show only once `id` is open, `page` more of them for each time
 // "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
-import { baseName, joined, stripAnsi } from './format.js';
+import { baseName, duration, joined, modelName, oneLine, plural, stripAnsi, tokens } from './format.js';
 import { segments } from './markdown.js';
 import { diagram, diagramCost, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
@@ -104,6 +104,7 @@ export const ids = {
   all: id => `${id}:all`, // the "show more" of the block named `id`
   prompt: id => `${id}:prompt`, // an agent's prompt
   steps: id => `${id}:steps`, // an agent's earlier steps
+  script: id => `${id}:script`, // a workflow's script
   stepsBack: id => `${id}:steps:back`, // and how far back "Background work" shows them
 };
 
@@ -278,27 +279,200 @@ function findingOf(raw) {
   };
 }
 
+// -- a workflow ----------------------------------------------------------------------------------
+
+// What a run's file and the wire say is checked where it is read: a word, a count.
+const word = value => (typeof value === 'string' ? value : '');
+const count = value => (Number.isFinite(value) && value > 0 ? value : 0);
+
+// How one agent of a workflow stands. The wire has four words for it (`state`: start,
+// progress, done, error) and says the rest in what rides with them; the terminal tells
+// seven states apart (2.1.328 `$t`), and so does this, the one place that does: the
+// drawing, find and Copy read its answer. `live`: the run still runs.
+//   done     it answered (`cached`: with what an earlier run got)
+//   skipped  the person skipped it; blocked: what it needed failed
+//   stopped  it ended because the run did (`endedWithRun`, or the sentence Claude Code
+//            writes as its error then), or the run is over and never said how it ended
+//   failed   any other error
+//   queued   it waits for a free place (`queuedAt`, and no `startedAt` yet); else running
+// (The terminal calls an agent that ended with its run "failed" while the run still
+// runs: here it is "stopped" from the moment it is said.)
+const ENDED_WITH_RUN = new Set([
+  'Stopped because the workflow was stopped',
+  'Stopped because the workflow failed',
+  'Stopped because the workflow finished without waiting for it',
+]);
+export function agentState(a, live) {
+  if (a?.state === 'done') return 'done';
+  // ("failed": an earlier Claude Code's word for it.)
+  if (a?.state === 'error' || a?.state === 'failed') {
+    if (a.skipped === true) return 'skipped';
+    if (a.blocked === true) return 'blocked';
+    if (a.endedWithRun != null || ENDED_WITH_RUN.has(a.error)) return 'stopped';
+    return 'failed';
+  }
+  if (!live) return 'stopped';
+  return a?.queuedAt != null && a.startedAt == null ? 'queued' : 'running';
+}
+
+// Each state as a person reads it, and the tone of its dot (a colour of the theme).
+export const AGENT_STATES = {
+  queued: { word: 'queued', tone: 'dim' },
+  running: { word: 'running', tone: 'accent' },
+  done: { word: 'done', tone: 'ok' },
+  failed: { word: 'failed', tone: 'bad' },
+  skipped: { word: 'skipped', tone: 'dim' },
+  blocked: { word: 'blocked', tone: 'warn' },
+  stopped: { word: 'stopped', tone: 'dim' },
+};
+
+// Why an agent was started again, as the terminal says it.
+const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you retried' };
+
+// One agent of a workflow as its lines say it, each a line of its own however long the
+// label or the summary:
+//   label, and beside it `right`: its state in a word (not for one that is done) and how
+//     long it took; `since`: when one that runs began, for a clock in the place of that;
+//   facts: its kind, its model (→ the one it fell back to), which try this is and why,
+//     whether its answer is an earlier run's, what it used;
+//   what: what it does now (its last call), or why it failed (`bad`);
+//   result: what it answered, cut short.
+function agentLine(a, live) {
+  const state = agentState(a, live);
+  const model = modelName(word(a.model));
+  const fallback = modelName(word(a.fallbackModel));
+  const tries = count(a.attempt);
+  const why = AGAIN[a.lastAttemptReason] ?? '';
+  const facts = [
+    word(a.agentType),
+    fallback && fallback !== model ? [model, fallback].filter(Boolean).join(' → ') : model,
+    word(a.isolation),
+    tries > 1 ? `attempt ${tries}${why ? ` (${why})` : ''}` : '',
+    a.cached === true ? 'from an earlier run' : '',
+    count(a.tokens) ? `${tokens(a.tokens)} tokens` : '',
+    count(a.toolCalls) ? plural(a.toolCalls, 'tool use') : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const call = word(a.lastToolName);
+  const about = oneLine(word(a.lastToolSummary), 100);
+  const bad = state === 'failed' || state === 'blocked';
+  const took = count(a.durationMs) ? duration(a.durationMs) : '';
+  return {
+    index: a.index,
+    state,
+    tone: AGENT_STATES[state].tone,
+    label: oneLine(word(a.label) || word(a.promptPreview) || `agent ${a.index}`, 120),
+    right: [state === 'done' ? '' : AGENT_STATES[state].word, took].filter(Boolean).join(' · '),
+    since: state === 'running' && count(a.startedAt) ? a.startedAt : null,
+    facts,
+    what: bad
+      ? oneLine(word(a.error), 200)
+      : state === 'running' && call
+        ? `now: ${call}${about ? `(${about})` : ''}`
+        : '',
+    bad,
+    result: oneLine(word(a.resultPreview), 80),
+  };
+}
+
+// The agents of a run that its row lists, of all of them: a run of hundreds is more lines
+// than a frame draws. Past this many, the ones that are not done come first (what runs,
+// what waits, what failed), then done ones while there is room; a phase says how many of
+// its agents it does not list.
+const AGENTS = 60;
+
 // A workflow's phases in order, each with its agents; phases not started yet are listed
-// too, so the whole plan shows from the start.
-function workflowGroups(d) {
-  const titles = new Map((d.phases ?? []).map(p => [p.index, p.title]));
+// too, so the whole plan shows from the start. Each phase: { title, says, agents, more },
+// `says`: how many of its agents are done, how many failed; `more`: the line for the
+// agents it does not list. `live`: the run still runs.
+export function workflowGroups(d) {
+  const live = Boolean(d.running);
+  const titles = new Map((d.phases ?? []).map(p => [p.index, word(p.title)]));
   const groups = new Map();
   for (const a of d.agents ?? []) {
-    const key = a.phaseIndex ?? 0;
+    const key = Number.isFinite(a.phaseIndex) ? a.phaseIndex : 0;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(a);
   }
   for (const p of d.phases ?? [])
     if (!groups.has(p.index)) groups.set(p.index, []);
+  const every = [...groups.values()].flat();
+  let others = AGENTS;
+  let done = Math.max(0, AGENTS - every.filter(a => agentState(a, live) !== 'done').length);
   return [...groups.keys()]
     .sort((a, b) => a - b)
-    .map(key => ({
-      title: titles.get(key) ?? groups.get(key)[0]?.phaseTitle ?? 'Agents',
-      agents: groups.get(key).map(a => ({
-        ...a,
-        label: a.label ?? a.promptPreview ?? `agent ${a.index}`,
-      })),
-    }));
+    .map(key => {
+      const all = groups.get(key).map(a => agentLine(a, live));
+      const ended = all.filter(a => a.state === 'done').length;
+      const failed = all.filter(a => a.bad).length;
+      const agents = all.filter(a =>
+        a.state === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0
+      );
+      const left = all.length - agents.length;
+      return {
+        title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',
+        says: all.length
+          ? `${ended}/${all.length} done${failed ? ` · ${failed} failed` : ''}`
+          : live
+            ? 'not started yet'
+            : 'no agents',
+        agents,
+        more: left ? `${plural(left, 'more agent')} not listed` : '',
+      };
+    });
+}
+
+// What a run's row says of all of it, for its line (tools.js): which phase it is in (the
+// last one that has an agent, of all the phases said so far), and how many of its
+// agents are done and failed. `live`: the run still runs.
+export function workflowCounts(phases, agents, live) {
+  const states = agents.map(a => agentState(a, live));
+  const begun = new Set(agents.map(a => a.phaseIndex).filter(Number.isFinite));
+  const order = [...new Set([...phases.map(p => p.index), ...begun])].sort((a, b) => a - b);
+  const at = order.filter(key => begun.has(key)).pop();
+  return {
+    total: agents.length,
+    done: states.filter(s => s === 'done').length,
+    failed: states.filter(s => s === 'failed' || s === 'blocked').length,
+    phase: at === undefined ? 0 : order.indexOf(at) + 1,
+    phases: order.length,
+  };
+}
+
+// What the end of a run says, from the report Claude was given of it (store.js keeps its
+// parts on the task): how its agents ended, by Claude Code's own count, and why the run
+// failed, a line each; what failed in it, as it was written.
+function workflowOutcome(d) {
+  const c = d.counts ?? {};
+  const counted = [
+    count(c.done) ? `${c.done} done` : '',
+    // (Claude Code's count of errors: an agent that ended with its run is one too.)
+    count(c.failed) ? `${c.failed} with an error` : '',
+    count(c.skipped) ? `${c.skipped} skipped` : '',
+    count(c.empty) ? `${c.empty} with an empty result` : '',
+  ].filter(Boolean);
+  return {
+    counts: counted.length ? `${plural(count(c.total), 'agent')}: ${counted.join(' · ')}` : '',
+    error: oneLine(word(d.error), 300),
+    failures: word(d.failures).trim(),
+  };
+}
+
+// What a workflow returned, as Claude was told it: JSON as text. A text it returned shows
+// as the text it is (a report in words); any other value as its JSON, a field a line; one
+// that cannot be read as JSON (cut at its end where it is long) as it stands.
+function workflowResult(report) {
+  const text = word(report).trim();
+  if (!text) return null;
+  try {
+    const value = JSON.parse(text);
+    if (typeof value === 'string') return value.trim() ? { text: value, md: true } : null;
+    if (value === null) return null;
+    return { text: JSON.stringify(value, null, 2), md: false };
+  } catch {
+    return { text, md: false };
+  }
 }
 
 // What unfolding a tool call shows: { parts, stacked }. `d` is what tools.js says of the
@@ -370,30 +544,79 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
         },
       ]);
     case 'workflow': {
+      // A run from its start to its end: the phases with their agents; once it ended,
+      // how it ended and what it returned; its script, folded. Each a part where there
+      // is something of it.
       const groups = workflowGroups(d);
-      return one([
-        {
+      const parts = [];
+      if (groups.length)
+        parts.push({
           type: 'workflow',
           id,
           groups,
-          // (The row cuts a long label and a long result short: found all the same.)
+          // (What the row draws, line by line: found as it shows.)
           texts: () => [
             lines(
               'workflow',
               groups
                 .flatMap(g => [
                   g.title,
+                  g.says,
                   ...g.agents.flatMap(a => [
-                    joined(a.label),
-                    joined(a.resultPreview),
+                    a.label,
+                    a.right,
+                    a.facts,
+                    a.what,
+                    a.result,
                   ]),
+                  g.more,
                 ])
                 .filter(Boolean)
                 .join('\n')
             ),
           ],
-        },
-      ]);
+        });
+      if (err) parts.push(...failed());
+      const outcome = workflowOutcome(d);
+      const result = d.running ? null : workflowResult(d.report);
+      if (!d.running && (outcome.counts || outcome.error || outcome.failures || result)) {
+        parts.push({
+          type: 'outcome',
+          id: `${id}-end`,
+          ...outcome,
+          texts: () => [
+            lines('result', ['Result', outcome.counts, outcome.error].filter(Boolean).join('\n')),
+          ],
+        });
+        if (outcome.failures)
+          parts.push(pre('failures', `${id}-failures`, outcome.failures, { tone: 'bad' }));
+        if (result)
+          parts.push(
+            result.md
+              ? box('result', `${id}-result`, result.text)
+              : pre('result', `${id}-result`, result.text)
+          );
+      }
+      if (d.script || d.args) {
+        const code = `${id}-script`;
+        parts.push({
+          type: 'script',
+          id: ids.script(id),
+          code: d.script ?? '',
+          codeId: code,
+          path: 'workflow.js',
+          size: d.script ? plural(d.script.split('\n').length, 'line') : '',
+          args: d.args ?? '',
+          argsId: `${id}-args`,
+          texts: () => [
+            lines('script', d.script ?? '', fold(code, CAPS.code), [ids.script(id)]),
+            lines('args', d.args ?? '', fold(`${id}-args`, CAPS.input, CAPS.windowPlain), [
+              ids.script(id),
+            ]),
+          ],
+        });
+      }
+      return column(parts);
     }
     case 'list':
       if (err) return one(failed());
@@ -733,7 +956,7 @@ export function rowTexts(
       const texts = [
         lines(
           'title',
-          [d.title, d.detail, said, refused].filter(Boolean).join('\n')
+          [d.title, d.detail, d.under, said, refused].filter(Boolean).join('\n')
         ),
       ];
       let nested = null;

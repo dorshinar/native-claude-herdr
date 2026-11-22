@@ -279,18 +279,20 @@ test('parts: questions, to-dos, findings, a workflow', () => {
     'a.js:3\nOff by one\ncorrectness · confirmed\nThe loop reads one past the end\nGoes wrong when: an empty list'
   );
 
+  // (FB3: the wire's states, and what the row says of each: test/wf15-view.test.mjs.)
   const flow = bodyParts(
     row,
     {
       body: 'workflow',
+      running: true,
       phases: [
         { index: 0, title: 'Look' },
         { index: 1, title: 'Fix' },
       ],
       agents: [
-        { index: 0, phaseIndex: 0, label: 'reader', resultPreview: 'two bugs' },
-        { index: 1, phaseIndex: 0, promptPreview: 'read the tests' },
-        { index: 2, phaseIndex: 2, phaseTitle: 'Check' },
+        { index: 0, phaseIndex: 0, label: 'reader', state: 'done', resultPreview: 'two bugs' },
+        { index: 1, phaseIndex: 0, state: 'progress', promptPreview: 'read the tests' },
+        { index: 2, phaseIndex: 2, state: 'start', queuedAt: 1, phaseTitle: 'Check' },
       ],
     },
     'T'
@@ -305,7 +307,7 @@ test('parts: questions, to-dos, findings, a workflow', () => {
   );
   assert.equal(
     flow.texts()[0].text,
-    'Look\nreader\ntwo bugs\nread the tests\nFix\nCheck\nagent 2'
+    'Look\n1/2 done\nreader\ntwo bugs\nread the tests\nrunning\nFix\nnot started yet\nCheck\n0/1 done\nagent 2\nqueued'
   );
 });
 

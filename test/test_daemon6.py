@@ -743,15 +743,18 @@ class WhatIsReadBackBesideTheMessages(unittest.TestCase):
         folder = os.path.join(os.path.splitext(path)[0], "workflows")
         os.makedirs(folder)
         with open(os.path.join(folder, "run-1.json"), "w") as f:
+            # (A row as Claude Code writes one: this was {"type": "phase"}, a kind no run
+            # has, and it went through. What a run's file tells besides: test_wf15.py.)
             json.dump({"workflowName": "review", "summary": "Reviews the diff", "status": "completed",
-                       "workflowProgress": [{"type": "phase", "title": "Read"}]}, f)
+                       "workflowProgress": [{"type": "workflow_phase", "index": 1, "title": "Read"}, {"type": "phase", "title": "No such row"}]}, f)
         lines.clear()
         d.replay_history("sess-d6h4n", put=lambda kind, data, limit=None, t=None: lines.append((kind, data)))
         told = [data for kind, data in lines if kind == "c"]
         self.assertEqual([(one["subtype"], one["task_id"], one["tool_use_id"]) for one in told],
-                         [("task_started", "wf1", "toolu_w"), ("task_progress", "wf1", "toolu_w"), ("task_updated", "wf1", "toolu_w")])
-        self.assertEqual((told[0]["workflow_name"], told[1]["workflow_progress"], told[2]["patch"]),
-                         ("review", [{"type": "phase", "title": "Read"}], {"status": "completed"}))
+                         [("task_started", "wf1", "toolu_w"), ("task_progress", "wf1", "toolu_w"), ("task_updated", "wf1", "toolu_w"),
+                          ("task_notification", "wf1", "toolu_w")])
+        self.assertEqual((told[0]["workflow_name"], told[1]["workflow_progress"], told[2]["patch"], told[3]["status"]),
+                         ("review", [{"type": "workflow_phase", "index": 1, "title": "Read"}], {"status": "completed"}, "completed"))
 
 
 PROTOCOL =os.path.join(tb.HERE, "..", "ref", "protocol")

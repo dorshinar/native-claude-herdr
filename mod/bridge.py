@@ -112,9 +112,25 @@ def private_folder(path):
     return path
 
 
+def opened_read(path, how="rb", linked=False):
+    """A file opened to be read, one of a slot's own where nothing more is said
+    (`linked`: wherever its name leads; a file of another's folder may be a link).
+    Never what is no file, and never waiting for one: a pipe under a slot's name
+    (`mkfifo`) made whoever opened it wait for its other end, `ensure` and the
+    daemon's start for ever. OSError says so."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | (0 if linked else getattr(os, "O_NOFOLLOW", 0)))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a file", path)
+        return os.fdopen(fd, how) if "b" in how else os.fdopen(fd, how, encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def read_json(path, default=None):
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with opened_read(path, "r", linked=True) as f:
             return json.load(f)
     except Exception:
         return default
@@ -141,9 +157,18 @@ def opened_new(path, how="w"):
         raise
 
 
-class Linked(OSError):
-    """A file of a slot's own could not be opened: a link stands under its name, or what
-    stands there is a second name of another file."""
+class NotOwn(OSError):
+    """A file of a slot's own could not be opened to be written: what stands under its
+    name is not the slot's own file. Said in the words of the one rule (see no_link)."""
+
+
+class Linked(NotOwn):
+    """…a link stands under its name, or what stands there is a second name of another
+    file."""
+
+
+class NoFile(NotOwn):
+    """…a folder stands under its name, or a pipe, or whatever else is no file."""
 
 
 def own_fd(path, how):
@@ -153,14 +178,16 @@ def own_fd(path, how):
     try:
         # (Not waiting: a pipe under the name is opened only once somebody reads it.)
         fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
-    except OSError:
+    except OSError as e:
         if os.path.islink(path):
             raise Linked(NO_LINK % path) from None
+        if isinstance(e, IsADirectoryError) or e.errno == errno.ENXIO:
+            raise NoFile(NO_FILE % path) from None  # (a folder; a pipe nobody reads)
         raise
     try:
         found = os.fstat(fd)
         if not stat.S_ISREG(found.st_mode):
-            raise OSError(errno.EINVAL, "not a file", path)
+            raise NoFile(NO_FILE % path)
         if found.st_nlink > 1:
             raise Linked(NO_LINK % path)
         if "a" not in how:
@@ -1854,7 +1881,6 @@ class PickedUp:
         # first in the file), until it is known whose the number is (see settle).
         self.anew = {}
         self.whole = True  # Claude Code's loader reads the file whole (see SKIP_OVER)
-        self.cleared = False  # …or nothing before where this reading is: a compaction that kept no rows is passed
         self.keeps = False  # a compaction passed so far kept rows
         self.there = UNREAD
         self.marks = []  # the checkpoints passed so far, the newest first: (which line from the end, the line)
@@ -1917,7 +1943,6 @@ class PickedUp:
             elif not self.whole:
                 # Of a long file nothing before this is read: whatever number a
                 # message behind it was sent under is that message's.
-                self.cleared = True
                 self.given()
         if row.boundary and self.boundary is None:
             self.boundary = row
@@ -2699,6 +2724,8 @@ def linked(*parts):
 # and of a link under one of the names in a slot's folder (a second name of another
 # file too: a hard link).
 NO_LINK = "%s is a link, and nothing is served through one"
+# …and of what is no file under one of those names (a folder, a pipe).
+NO_FILE = "%s is not a file, and nothing is served while it is there"
 # The names in a slot's folder that are opened to be written (the rest is put in its
 # place whole, a link there with it: see opened_new, write_json). `seen` is a reader's.
 OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "blobs", "seen")
@@ -2708,7 +2735,8 @@ def no_link(slot):
     """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
     link (see linked), and the folder it names is the person's, whatever stands in it;
     or a link stands under one of the names a daemon opens in it (OPENED), or a file
-    there has another name besides. None for any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
+    there has another name besides, or what stands there is no file (NO_FILE: see
+    not_own). None for any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
     its socket there; then the daemon alone refused, in a line on a terminal's
     stderr, while `ensure` answered a start at every try, and the lock, a tail's
     mark, `ensure --spawn`'s log and `handed` were still written through the link.
@@ -2716,19 +2744,24 @@ def no_link(slot):
     anything; slot_locked, cmd_handed and tail.py ask after the folder alone, by
     `linked` (tail.py by the same two looks: it imports nothing of this file). And
     what is opened in a slot keeps to its name whoever looked (see opened_own)."""
-    link = linked("slots", slot) or next((link for link in (linked("slots", slot, name) or named_twice("slots", slot, name) for name in OPENED) if link), None)
-    return NO_LINK % link if link else None
+    link = linked("slots", slot)
+    return NO_LINK % link if link else next((why for why in (not_own("slots", slot, name) for name in OPENED) if why), None)
 
 
-def named_twice(*parts):
-    """The file named by its parts under the state folder, when it has another name
-    besides (a hard link: see opened_own); None for any other, and where none is."""
+def not_own(*parts):
+    """Why the file named by its parts under the state folder is not opened to be
+    written (see opened_own), in the words the pane is told: a link stands there, or
+    a second name of another file (a hard link), or what is no file (a pipe, which
+    whoever opens it waits at; a folder: `blobs` is one). None for a file of its own,
+    and where nothing stands."""
     path = os.path.join(STATE, *parts)
     try:
         found = os.lstat(path)
     except OSError:
         return None
-    return path if stat.S_ISREG(found.st_mode) and found.st_nlink > 1 else None
+    if stat.S_ISLNK(found.st_mode) or (stat.S_ISREG(found.st_mode) and found.st_nlink > 1):
+        return NO_LINK % path
+    return None if stat.S_ISREG(found.st_mode) or (parts[-1] == "blobs" and stat.S_ISDIR(found.st_mode)) else NO_FILE % path
 
 
 def tidied(*parts):
@@ -3839,7 +3872,7 @@ def each_in(path, most=600):
     last = None
     own = tuple(('"type":"%s"' % name[2:]).encode() for name, how in KEPT.items() if name.startswith("b ") and (how == EACH or callable(how)))
     try:
-        with open(path, "rb") as f:
+        with opened_read(path) as f:
             for raw in f:
                 if b'"k":"b"' in raw[:48]:
                     if b'"type":"reset"' in raw and b'"resume":null' in raw:
@@ -3901,7 +3934,7 @@ class Log:
         try:
             self.next_gen()
             self.f = opened_own(path, "wb", 0)
-        except Linked:
+        except NotOwn:
             raise
         except OSError:
             self.f = opened_own(path, "ab", 0)
@@ -3932,7 +3965,7 @@ class Log:
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
         try:
-            with open(gen_path) as g:
+            with opened_read(gen_path, "r") as g:
                 gen = int(g.read().strip() or 0)
         except (OSError, ValueError):
             gen = 0
@@ -4559,11 +4592,11 @@ class Daemon:
     @staticmethod
     def own(opened, *how):
         """One of the slot's own files, opened as the daemon starts; where a link stands
-        under its name the daemon ends, and says why (a link put there since the look
-        of no_link: said as that one says it, and no traceback)."""
+        under its name, or what is no file, the daemon ends, and says why (put there
+        since the look of no_link: said as that one says it, and no traceback)."""
         try:
             return opened(*how)
-        except Linked as e:
+        except NotOwn as e:
             raise SystemExit(str(e)) from None
 
     def fresh_process(self):
@@ -7554,7 +7587,7 @@ def slot_locked(slot):
 
 def daemon_pid(slot):
     try:
-        with open(os.path.join(slot_dir(slot), "pid")) as f:
+        with opened_read(os.path.join(slot_dir(slot), "pid"), "r") as f:
             pid = int(f.read().strip())
     except Exception:
         return None
@@ -7665,7 +7698,7 @@ def last_state_said(slot):
     behind it: Claude Code says idle when the last of them has ended. Read from the end,
     as far back as it takes: a turn's output can be many times one read."""
     try:
-        f = open(os.path.join(slot_dir(slot), "events.jsonl"), "rb")
+        f = opened_read(os.path.join(slot_dir(slot), "events.jsonl"))
     except OSError:
         return None
     with f:

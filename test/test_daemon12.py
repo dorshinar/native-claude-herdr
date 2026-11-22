@@ -481,12 +481,14 @@ class ALogThatEndsInHalfALine(unittest.TestCase):
         tb.a_slot("d12d6g", [self.ONE, self.HALF])
         reads = []
 
-        def opened(path, *how, **more_how):
+        reads_it = tb.tail._reads  # (the one way the reader opens a slot's file to read: 14S2)
+
+        def opened(path):
             if str(path).endswith("events.jsonl"):
                 reads.append(path)
-            return open(path, *how, **more_how)
+            return reads_it(path)
 
-        with mock.patch.object(tb.tail, "open", opened, create=True), mock.patch.object(tb.tail, "IDLE_NAP", 0.01):
+        with mock.patch.object(tb.tail, "_reads", opened), mock.patch.object(tb.tail, "IDLE_NAP", 0.01):
             self.timed("d12d6g", str(len(self.ONE)), "--wait", "0.3")
         self.assertEqual(len(reads), 1)
 

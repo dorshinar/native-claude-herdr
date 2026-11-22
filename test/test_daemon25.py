@@ -465,5 +465,114 @@ class ATemporaryOfTheCacheUnderANameThatCanBeTold(unittest.TestCase):
                 self.assertEqual((os.path.islink(cache), stat.S_IMODE(os.stat(cache).st_mode)), (False, 0o600))
 
 
+def came_back(work, pipe, seconds=3):
+    """Runs `work` on a thread of its own: whether it came back by itself, and what it
+    gave (or raised). One that waits at the pipe is let go (the pipe's other end is
+    opened for a moment), so no test and no thread stays there."""
+    out = []
+
+    def run():
+        try:
+            out.append(work())
+        except BaseException as e:  # noqa: B036 (SystemExit is an answer here)
+            out.append(e)
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    waits = thread.is_alive()
+    if waits:
+        for how in (os.O_WRONLY, os.O_RDONLY):
+            try:
+                os.close(os.open(pipe, how | os.O_NONBLOCK))
+            except OSError:
+                pass
+        thread.join(seconds)
+    return not waits, out[0] if out else None
+
+
+class APipeOrAFolderUnderANameInASlot(unittest.TestCase):
+    """14S2: a pipe (`mkfifo`) under one of a slot's names made whoever opened it wait
+    for its other end: `ensure` and the daemon's start for ever (the pid, the log, the
+    state file), and the tidying, which asks after every slot's daemon. A folder under
+    `events.jsonl` ended the daemon's start with a traceback."""
+
+    def slot_with(self, name, what="pipe", look=True):
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        folder = os.path.join(state, "slots", "d25-pipe")
+        os.makedirs(folder)
+        path = os.path.join(folder, name)
+        os.mkfifo(path) if what == "pipe" else os.mkdir(path)
+        patches = [mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state),
+                   mock.patch.object(bridge.os, "fork", side_effect=AssertionError("a daemon was to be started"))]
+        if not look:
+            patches.append(mock.patch.object(bridge, "no_link", lambda slot: None))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return path
+
+    def test_nobody_waits_at_a_pipe(self):
+        looks = (("pid", lambda path: bridge.daemon_pid("d25-pipe"), None),
+                 ("events.jsonl", bridge.each_in, []),
+                 ("events.jsonl", lambda path: bridge.last_state_said("d25-pipe"), None),
+                 ("meta.json", lambda path: bridge.read_json(path, {"none": True}), {"none": True}),
+                 ("lock", lambda path: bridge.slot_locked("d25-pipe"), False),
+                 ("gen", lambda path: bridge.Log.next_gen(mock.Mock(path=os.path.join(os.path.dirname(path), "events.jsonl"))), None))
+        for name, look, gives in looks:
+            with self.subTest(name=name):
+                path = self.slot_with(name)
+                self.assertEqual(came_back(lambda: look(path), path), (True, gives))
+                self.assertTrue(stat.S_ISFIFO(os.lstat(path).st_mode) or name == "gen", "it is left as it is")
+
+    def test_ensure_says_why_and_no_daemon_starts(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        for name in ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "seen"):
+            for what in ("pipe", "folder"):
+                with self.subTest(name=name, what=what):
+                    path = self.slot_with(name, what)
+                    why = bridge.NO_FILE % path
+                    self.assertEqual(came_back(lambda: bridge.no_link("d25-pipe"), path), (True, why))
+                    for args in ({"cwd": cwd}, {"cwd": cwd, "spawn": True}):
+                        self.assertEqual(came_back(lambda: tb.said(bridge.cmd_ensure, "d25-pipe", args), path), (True, {"error": why}))
+                    back, refused = came_back(lambda: tb.MADE.append(bridge.Daemon("d25-pipe", {"cwd": cwd})), path)
+                    self.assertEqual((back, type(refused), str(refused)), (True, SystemExit, why))
+        self.assertIn(" is not a file", why)
+
+    def test_one_put_there_after_the_look(self):
+        """(No traceback: the daemon ends, and says why, as it does of a link.)"""
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        for name in ("lock", "events.jsonl"):
+            for what in ("pipe", "folder"):
+                with self.subTest(name=name, what=what):
+                    path = self.slot_with(name, what, look=False)
+                    back, refused = came_back(lambda: tb.MADE.append(bridge.Daemon("d25-pipe", {"cwd": cwd})), path)
+                    self.assertEqual((back, type(refused), str(refused)), (True, SystemExit, bridge.NO_FILE % path))
+
+    def test_a_reader_does_not_wait_either(self):
+        for name in ("lock", "gen", "events.jsonl", "seen", "cursor-abc"):
+            with self.subTest(name=name):
+                path = self.slot_with(name)
+
+                def reads():
+                    out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+                    with mock.patch.object(sys, "stdout", out):
+                        tb.tail.fast_tail(["d25-pipe", "0", "--client", "abc"])
+                        out.flush()
+                    return json.loads(out.buffer.getvalue().split(b"\n")[0])["alive"]
+                self.assertEqual(came_back(reads, path), (True, False))
+
+    def test_a_file_is_read_as_ever_and_through_a_link_where_it_is_not_a_slots_own(self):
+        """(Claude Code's own settings are a link in many a home folder.)"""
+        folder = tempfile.mkdtemp(prefix="mc-d25-his-")
+        with open(os.path.join(folder, "real.json"), "w") as f:
+            f.write('{"a": 1}')
+        os.symlink(os.path.join(folder, "real.json"), os.path.join(folder, "settings.json"))
+        self.assertEqual((bridge.read_json(os.path.join(folder, "settings.json")), bridge.read_json(os.path.join(folder, "none.json"), 2)), ({"a": 1}, 2))
+        with bridge.opened_read(os.path.join(folder, "real.json"), "r") as f:
+            self.assertEqual(f.read(), '{"a": 1}')
+        with self.assertRaises(OSError):
+            bridge.opened_read(os.path.join(folder, "settings.json"))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,13 +29,27 @@ def _own(path, flags):
     return fd
 
 
+def _reads(path):
+    """A file of a slot's own, opened to be read: the descriptor, or OSError where a
+    link stands under its name, or what is no file. Never waiting: a pipe under the
+    name (`mkfifo`) made every read wait for its other end. bridge.py's `opened_read`."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if (os.fstat(fd).st_mode & 0o170000) != 0o100000:
+            raise OSError("not a file: %s" % path)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _alive(d):
     """Whether a daemon holds the slot: it keeps a lock on it for its whole life. (A pid
     file may be left by a crash or a reboot, and its number may by then be anything's.)
     Asked with a shared lock: readers that ask at once do not take each other for a
     daemon, and a daemon that starts in that moment tries again."""
     try:
-        fd = os.open(os.path.join(d, "lock"), os.O_RDONLY)
+        fd = _reads(os.path.join(d, "lock"))
     except OSError:
         return False
     try:
@@ -90,8 +104,9 @@ def nap(written, now):
 def look(path):
     """The log's size and when it was last written; (0, 0) when there is none."""
     try:
-        st = os.stat(path)
-        return st.st_size, st.st_mtime
+        st = os.lstat(path)
+        # (What is no file is no log: nothing of it is read, see _reads.)
+        return (st.st_size, st.st_mtime) if (st.st_mode & 0o170000) == 0o100000 else (0, 0.0)
     except OSError:
         return 0, 0.0
 
@@ -99,7 +114,7 @@ def look(path):
 def generation(d):
     """The number of the slot's log: it goes up each time the log starts over."""
     try:
-        with open(os.path.join(d, "gen")) as g:
+        with open(_reads(os.path.join(d, "gen"))) as g:
             return int(g.read().strip() or 0)
     except (OSError, ValueError):
         return 0
@@ -111,7 +126,7 @@ def more_behind(path, end):
     try:
         if end >= os.path.getsize(path):
             return False
-        with open(path, "rb") as f:
+        with open(_reads(path), "rb") as f:
             f.seek(end)
             for piece in iter(lambda: f.read(1 << 16), b""):
                 if b"\n" in piece:
@@ -183,7 +198,7 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     and each that says something new. What differs at every turn without saying anything
     (the line's own name, the names of the turn's messages) is not held against it."""
     import re
-    with open(path, "rb") as f:
+    with open(_reads(path), "rb") as f:
         # From the log's start, what is read begins where the conversation does: a reset
         # starts it over, and so does the daemon's own start. (From the log's start only:
         # a pane that reads on has what came before a reset, and the reset's own line
@@ -402,7 +417,7 @@ def fast_tail(argv):
                     lines, end = snapshot_lines(path, limit, offset)
                     body = b"\n".join(lines) + (b"\n" if lines else b"")
                 else:
-                    with open(path, "rb") as f:
+                    with open(_reads(path), "rb") as f:
                         f.seek(offset)
                         chunk = f.read(limit)
                         # A line longer than one answer holds is read whole: cut at the limit

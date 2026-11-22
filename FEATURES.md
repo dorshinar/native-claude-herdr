@@ -7,20 +7,26 @@ What "checked" means for each area is in MORNING.md: some things were tried only
 Sources: the host protocol schemas (`ref/protocol`), the init and commands of a real session,
 the TUI's own behaviour, and my-composer.
 
+Counts on 2026-11-22: 110 done, 6 part, 3 n/a. The rows say what the repo's code does;
+what is installed on the Mac is older (MORNING.md, "What is installed where").
+Words: the pane is the native Claude view; the daemon is the pane's helper on Claude's
+machine; a slot is the name a pane's conversation is kept under; a card is the box in
+which Claude asks something; a sheet covers the conversation for a while.
+
 ## A. Session lifecycle
 
 | # | Feature | P | Status |
 |---|---|---|---|
 | A1 | Start a new session in a folder, on this machine or a remote one | P0 | done |
 | A2 | Session survives app restart, ssh drop, mod reload (daemon + log replay) | P0 | done |
-| A3 | Resume a session by id; history shown from the transcript file | P0 | done |
+| A3 | Resume a session by id; history shown from the transcript file, also what stands before a compaction made in the middle of a turn | P0 | done |
 | A4 | Resume picker: sessions of this folder with title, first prompt, age, size | P1 | done |
 | A5 | `/clear`: new session, old one stays resumable | P1 | done |
 | A6 | Continue the most recent session of the folder (`/continue`) | P1 | done |
 | A7 | Fork session (`/fork`, or from a message in `/rewind`) | P2 | done |
 | A8 | Rename session; title shown in the header (`session_title_changed`) | P1 | done |
 | A9 | Hand-off: open this session in a terminal (`claude --resume`), and the reverse; the terminal's Claude Code gets the pane's environment, model and mode, and my-claude's rule that it may not write in my-claude's own folder (not where the tab names its own `--settings`: /terminal says so); refused, with the reason, right after "Go back" or /fork (before the next message) and when the conversation is already open in a terminal | P1 | done |
-| A10 | Claude process died / bridge died: clear message, one-click restart | P0 | done |
+| A10 | Claude process died / bridge died: clear message, one-click restart; a slot's folder or one of the daemon's own files that is a symlink, a pipe or a second name of another file is refused, with a line that says what it is and what to remove | P0 | done |
 | A11 | Auth: `auth_status` (a login command running, its failure), nobody logged in (one card that points at `/terminal`) | P1 | done |
 | A12 | Rewind to before a message: code (file checkpoints), conversation, or both; message picker; a message sent while Claude worked has no checkpoint: the sheet says so and offers the conversation only; a skill or project command is offered too; not to before the last compaction (those rows are dimmed: code only) | P2 | done |
 | A13 | Export the conversation (`/export [file name]`: clipboard and a file), copy the last answer (`/copy`, `/copy n` the nth-last), copy your own messages and any code block | P2 | done |
@@ -37,11 +43,11 @@ the TUI's own behaviour, and my-composer.
 | B3 | Send while Claude works: message is queued, shown as queued, cancellable | P0 | done |
 | B4 | Stop (Esc / button): interrupt; queued messages are cancelled and come back to the box; background work goes on | P0 | done |
 | B5 | `/` menu: commands and skills from the live session (name, hint, description, source) | P0 | done |
-| B6 | `@` file mention with fuzzy search on Claude's machine (the daemon lists the folder's files); files whose names Claude Code would read as two mentions are left out, and the list says how many | P0 | done |
+| B6 | `@` file mention with fuzzy search on Claude's machine (the daemon lists the folder's files and keeps the list in a cache of its own; where that cache cannot be a file of its own the list still works, slower); files whose names Claude Code would read as two mentions are left out, and the list says how many | P0 | done |
 | B7 | Paste or drop images; thumbnails; sent as image blocks | P0 | done |
 | B8 | Attach files by drop / paste (copied to Claude's machine, sent as paths); a file whose name cannot be a mention is refused by its name ("Rename it first") | P1 | done |
 | B9 | Prompt history with ↑ ↓ (Claude Code's own history of the folder) | P1 | done |
-| B10 | `!` bash mode: run a shell command, output into the conversation; only a line typed with "!" is one: a folded paste that begins with "!" (or with a command's name) goes as a message; the "!" typed first is the mark beside the box, not a character in it, Backspace or Esc in an empty shell line leaves it, and Enter in an empty one sends nothing | P1 | done |
+| B10 | `!` bash mode: run a shell command, output into the conversation; only a line typed with "!" is one: a folded paste that begins with "!" (or with a command's name) goes as a message, and words the pane itself puts back in the box never run as a shell line with what stands under them. The "!" typed first is the mark beside the box, not a character in it; Backspace or Esc in an empty shell line leaves it (not Backspace at the start of one that has a command: the kit does not say where the cursor is); Enter in an empty one sends nothing; " !" with a blank before it is words. A shell line entered while a card waits runs and answers nothing: the card still waits (with a file attached it stays in the box, with a line that says why); Esc or a clicked "no" does not take it for the words of the "no". The line is ended whole at its limit ("stopped after 120s"); what it printed is told to Claude with `&`, `<`, `>` as Claude Code's own "!" writes them, and reads back right. It starts no turn: Claude answers nothing after it (the terminal's does by default, `respondToBashCommands`: for Dor to decide) | P1 | done |
 | B11 | `/memory` (sheet). The `#` shortcut is gone from Claude Code itself (2.1 has none) | P3 | done |
 | B12 | Permission mode switch (Shift+Tab cycle and a picker): default, accept edits, plan, auto, bypass | P0 | done |
 | B13 | Model picker (the models Claude Code names at its start, `set_model`). Fast mode: `/fast` goes to Claude Code, its state is not shown | P1 | part |
@@ -71,7 +77,7 @@ the TUI's own behaviour, and my-composer.
 | C9 | Working line: spinner, the thinking phrases (verbs), elapsed time, tokens, "esc to interrupt" | P0 | done |
 | C10 | Turn footer: duration, cost, tokens (`result`, `turn_duration`) | P1 | done |
 | C11 | Auto-scroll that sticks to the bottom unless the person scrolled up; "jump to latest" | P0 | done |
-| C12 | Select and copy text | P1 | part |
+| C12 | Select and copy text: Claude's text takes a selection (a double click selects a word; held and dragged on it selects no more: the kit's); what the pane draws itself (the person's own messages, code blocks, tool output, sheets) takes none: a code block and a message have a copy button, a sheet's row of a fact copies its value at a click | P1 | part |
 | C13 | Links open in the browser; file paths (tool rows, `path:line` in prose, file links) open in a file view over the transcript | P2 | done |
 | C14 | Images in the conversation (sent ones, tool results) | P1 | done |
 | C15 | Compaction: boundary marker, summary, progress while compacting | P1 | done |
@@ -92,7 +98,7 @@ the TUI's own behaviour, and my-composer.
 | D2 | Bash: command, description, streamed/long output folded, exit state, background shells | P0 | done |
 | D3 | Read: path, line range; images shown | P0 | done |
 | D4 | Edit / MultiEdit: unified diff with line numbers | P0 | done |
-| D5 | Write: new file preview / diff | P0 | done |
+| D5 | Write: new file preview / diff; one that changed nothing says "no change", one whose changes Claude Code could not work out says "N lines written" | P0 | done |
 | D6 | Glob / Grep: pattern, counts, matches | P1 | done |
 | D7 | WebFetch / WebSearch: url or query, sources as links, the search's own summary (real calls) | P1 | done |
 | D8 | Task / Agent (subagents): nested transcript, live progress, usage, background agents with their report | P1 | done |
@@ -103,7 +109,7 @@ the TUI's own behaviour, and my-composer.
 | D13 | MCP tools (`mcp__server__tool`): server, tool, input, text/image results | P1 | done |
 | D14 | NotebookEdit | P2 | done |
 | D15 | ToolSearch, Monitor, TaskStop, ListAgents, SendMessage, TaskCreate / Update / List / Get, worktree tools, wake-ups, findings: all with real calls | P2 | done |
-| D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`): each agent's state as the terminal tells it (queued, running, done, failed, skipped, blocked, stopped), its kind, model, try, tokens, calls, what it does now or why it failed, a clock while it runs; each phase's done/total; under the row the run's phase and totals; at the end what it returned, what failed and Claude Code's count; the script behind a fold; an ended run stays in Background work; the same after a reload, from the run's file. What it returned shows as the run ends (the daemon reads the run's file with the news of its end, and takes the message to Claude from the session's file: the stream has neither). The call's permission card shows the script as code, the words for the run over it, what the call hands the script under it; a call by name or by file says which. A click on an agent's line opens that agent in Background work: what it was told, its steps and what it said last, read from its own file (also while it works: "Read again"). Seen with a live run of 2.1.330 (fixtures/workflow.jsonl, fixtures/workflow-run/); the result at the live end, the card and an agent's steps: tests on those files, not yet looked at live | P2 | done |
+| D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`): each agent's state as the terminal tells it (queued, running, done, failed, skipped, blocked, stopped), its kind, model, try, tokens, calls, what it does now or why it failed, a clock while it runs; each phase's done/total; under the row the run's phase and totals; at the end what it returned, what failed and Claude Code's count; the script behind a fold; an ended run stays in Background work; the same after a reload, from the run's file. What it returned shows as the run ends (the daemon reads the run's file with the news of its end, and takes the message to Claude from the session's file: the stream has neither). The call's permission card shows the script as code, the words for the run over it, what the call hands the script under it; a call by name or by file says which. A click on an agent's line opens that agent in Background work: what it was told, its steps and what it said last, read from its own file (also while it works: "Read again"). Seen with a live run of 2.1.330 (fixtures/workflow.jsonl, fixtures/workflow-run/); the result at the live end, the card and an agent's steps seen live with a second run (2026-11-22) | P2 | done |
 | D17 | Cron / ScheduleWakeup / scheduled task fire; a loop that lost its wake-up (its Claude Code stopped) says so, with the /loop line to send again | P3 | done |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
 | D19 | Parallel tool calls grouped; collapsed "N tool calls" work log per turn | P1 | done |
@@ -168,10 +174,10 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 
 | # | Feature | P | Status |
 |---|---|---|---|
-| I1 | Enter send, Shift+Enter newline, Esc stop / close menu, ↑ ↓ history or menu, Tab complete | P0 | done |
-| I2 | Shift+Tab cycle permission mode | P0 | done |
+| I1 | Enter send, Shift+Enter newline, Esc stop / close menu, ↑ ↓ history or menu, Tab complete; Enter right after Shift+Enter sends at the first press; a key that is still held down is nobody's new press (it answers, picks and sends nothing more) | P0 | done |
+| I2 | Shift+Tab cycle permission mode; in a field of a card's form it goes to the form's field before, in a sheet's field it does nothing | P0 | done |
 | I3 | Cmd+V image paste, drop files | P0 | part |
 | I4 | Answer prompts from the keyboard (1/2/3, Enter, Esc); Ctrl+G moves the keyboard between the box and a waiting card; Ctrl+Enter sends now while Claude works | P1 | done |
-| I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought | P2 | done |
-| I6 | Find (Cmd+F; Ctrl+F on Linux), earlier prompts (Ctrl+R), Ctrl+J, Ctrl+B, Ctrl+V, Esc twice for the rewind list | P2 | done |
-| I7 | Quote into the box (`mod/quote.js`): select text in a message (the pane copies it, as the terminal does) and type, or press the Quote button, Ctrl+Q, `/quote`; a whole message by its icon; undoable; never sends; a quoted word that begins with `@` goes in backticks, so a quote never attaches a file | P2 | done |
+| I5 | Scroll keys: PgUp/PgDn walk your messages, Shift+PgUp/PgDn top and end; Ctrl+O unfolds every tool call and thought; under a sheet neither moves nor unfolds the conversation behind it (Ctrl+O unfolds on "Background work") | P2 | done |
+| I6 | Find (Cmd+F; Ctrl+F on Linux), earlier prompts (Ctrl+R), Ctrl+J, Ctrl+B, Ctrl+V, Esc twice for the rewind list; with the keyboard in a field of a form or of a sheet these bound keys do nothing behind the field (a Mac's paste goes into that field: not yet tried on a Mac) | P2 | done |
+| I7 | Quote into the box (`mod/quote.js`): select text in a message (the pane copies it, as the terminal does) and type, or press the Quote button (by the selection; after a double click, at the word), Ctrl+Q, `/quote`; a whole message by its icon; undoable; never sends; a quoted word that begins with `@` goes in backticks, so a quote never attaches a file; refused while the box holds a command or a shell line | P2 | done |

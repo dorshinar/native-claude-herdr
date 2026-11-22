@@ -4182,7 +4182,6 @@ class Daemon:
         self.reader = None  # the thread that reads what the running Claude Code says
         self.starting = threading.RLock()  # held by whoever ends or starts Claude Code
         self.sending = threading.Lock()  # one message of the person at a time
-        self.stdin_lock = threading.Lock()
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
@@ -4254,6 +4253,10 @@ class Daemon:
         Claude Code is taken to know what the one before said.)"""
         self.state = "starting"
         self.exit = None
+        # One writer at a time, to this one: a write that stays in the way of the one
+        # before, once that is ended (something else holds its input open), is in no
+        # way of this one's (a start waited for it with its `initialize`, for good).
+        self.stdin_lock = threading.Lock()
         self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
         self.asked = {}  # request id -> the whole input of a permission request
         self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
@@ -5375,13 +5378,13 @@ class Daemon:
         # the shell's environment asked for first) waits for it.
         if self.state == "starting" and not self.up.is_set():
             self.up.wait(45)
-        proc = self.proc
+        proc, one_at_a_time = self.proc, self.stdin_lock
         if to is not WHOEVER and to is not proc:
             raise Shut(STARTED_AGAIN)
         if not proc or proc.poll() is not None or proc is self.shut:
             raise Shut("Claude Code is not running")
         raw = (json.dumps(obj, separators=(",", ":")) + "\n").encode("utf-8")
-        if not self.stdin_lock.acquire(timeout=-1 if patience is None else patience):
+        if not one_at_a_time.acquire(timeout=-1 if patience is None else patience):
             raise Stuck("Claude Code does not take what is written to it")
         try:
             proc.stdin.write(raw)
@@ -5395,14 +5398,14 @@ class Daemon:
                 raise Shut("Claude Code is not running")
             raise
         finally:
-            self.stdin_lock.release()
+            one_at_a_time.release()
 
-    def control(self, request, wait=0, then=None, shown=None, patience=None):
+    def control(self, request, wait=0, then=None, shown=None, patience=None, to=WHOEVER):
         """One request for Claude Code. `then` takes its answer here in the daemon. `shown`:
         request and answer go into the log for the pane; not what the daemon asks for
         itself, and not a question asked for a sheet, which is answered to the one who
         asked and nowhere else (see is_private). With `wait`, the answer is waited for
-        that many seconds. `patience`: see write."""
+        that many seconds. `patience`, `to`: see write."""
         self.rid += 1
         rid = "mc-%d-%d" % (self.spawns, self.rid)
         if shown is None:
@@ -5410,10 +5413,10 @@ class Daemon:
         sent = self.sent[rid] = Sent(then, shown)
         try:
             frame = {"type": "control_request", "request_id": rid, "request": request}
-            if patience is None:
+            if patience is None and to is WHOEVER:
                 self.write(frame)
             else:
-                self.write(frame, patience)
+                self.write(frame, patience, to)
         except Exception:
             self.sent.pop(rid, None)
             raise
@@ -5429,17 +5432,57 @@ class Daemon:
             self.withdraw(rid)
         return {"request_id": rid, "response": sent.answer, "timeout": sent.answer is None}
 
-    def ask(self, request, wait, refused, silent=NO_ANSWER):
+    def ask(self, request, wait, refused, silent=NO_ANSWER, patience=None, to=WHOEVER):
         """One request for Claude Code whose answer a command waits for, `wait` seconds:
         what it answered and None, or None and why there is no answer: Claude Code's
-        own reason, `refused` where it gave none, `silent` when nothing came in time."""
-        answer = self.control(request, wait=wait)
+        own reason, `refused` where it gave none, `silent` when nothing came in time.
+        `patience`, `to`: see write."""
+        answer = self.control(request, wait=wait, patience=patience, to=to)
         if answer.get("timeout"):
             return None, silent
         resp = answer.get("response") or {}
         if resp.get("subtype") != "success":
             return None, resp.get("error") or refused
         return resp.get("response"), None
+
+    def add_dir(self, path):
+        """Gives the Claude Code that runs one more folder, and keeps it for every later
+        start: the folders as they are kept then and None, or None and why not. Under
+        the lock every start takes, which Claude Code runs is read and the folder is
+        kept: a start under way had read its arguments already and found the Claude
+        Code before ended (nobody was asked: the new one ran without the folder, and
+        the pane said it was added), or had its own still to tell (asked ahead of
+        `initialize`; and the start's own layer, written whole, took the folder out
+        again). The asking itself is done with the lock let go: asked under it, a
+        Claude Code that reads nothing, with one write in the way, held the lock for
+        good, and whatever ends such a Claude Code waited behind it (/restart, a
+        message's wake, the daemon's own end); one that only gave no answer held it
+        for the fifteen seconds. So the folder is kept only where the lock, taken
+        again, finds what was asked still true: the same Claude Code, the same
+        folders (the layer is written whole: of two folders added at once the second
+        took the first out). Else that is asked anew: of the Claude Code a start
+        brought meanwhile, which has not got the folder from its arguments."""
+        not_taken = "Claude Code did not take the folder"
+        asked = None
+        while True:
+            with self.starting:
+                dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
+                claude = self.proc if self.running() else None
+                if claude is None or asked == (claude, dirs):
+                    self.opts["add_dirs"] = dirs
+                    return dirs, None
+            asked = (claude, dirs)
+            try:
+                # (For this one alone, and not waiting long behind another write: Stuck
+                # is the daemon's own line for the pane, see serve_one.)
+                _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken,
+                                    patience=STUCK_S, to=claude)
+            except Shut as e:
+                error = str(e)
+            # No answer from one that was ended under the question is no "no": the
+            # next round waits out the start that ended it, and asks the one it brought.
+            if error and self.claude_now() is claude and self.running():
+                return None, error
 
     def starts(self, work):
         """Runs `work`, which ends or starts Claude Code and says whether it did, under
@@ -6524,20 +6567,9 @@ class Daemon:
             path = os.path.realpath(os.path.join(self.cwd, os.path.expanduser(cmd.get("path") or "")))
             if not os.path.isdir(path):
                 return {"ok": False, "error": "no such folder: %s" % path}
-            # Under the lock every start takes, the asking and the keeping both: a start
-            # under way had read its arguments already and found the Claude Code before
-            # ended (nobody was asked: the new one ran without the folder, and the pane
-            # said it was added), or had its own still to tell (asked ahead of
-            # `initialize`; and the start's own layer, written whole, took the folder
-            # out again).
-            with self.starting:
-                dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
-                if self.running():
-                    not_taken = "Claude Code did not take the folder"
-                    _, error = self.ask({"subtype": "apply_flag_settings", "settings": self.flag_layer(dirs)}, 15, not_taken, silent=not_taken)
-                    if error:
-                        return {"ok": False, "error": error}
-                self.opts["add_dirs"] = dirs
+            dirs, error = self.add_dir(path)
+            if error:
+                return {"ok": False, "error": error}
             self.save()
             self.since_init.add("dirs")
             self.note("dirs", dirs=dirs, added=path)

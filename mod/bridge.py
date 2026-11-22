@@ -931,7 +931,15 @@ def run_returned(run):
         result = json.dumps(run["result"], ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError, RecursionError):
         return None
-    return result if len(result) <= RUN_RESULT else result[:RUN_RESULT] + "\n... (truncated %d chars)" % (len(result) - RUN_RESULT)
+    if len(result) <= RUN_RESULT:
+        return result
+    said = "\n... (truncated %d chars)"
+    # (A text is cut as the text it is, so that what goes out is still JSON: cut as
+    # JSON it showed as a literal, with every line break written "\n".)
+    if isinstance(run["result"], str):
+        text = run["result"]
+        return json.dumps(text[:RUN_RESULT] + said % (len(text) - RUN_RESULT), ensure_ascii=False, separators=(",", ":"))
+    return result[:RUN_RESULT] + said % (len(result) - RUN_RESULT)
 
 
 def shrink(value, blobs=None, limit=BIG):

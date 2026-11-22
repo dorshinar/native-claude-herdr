@@ -1391,12 +1391,15 @@ function user(state, d, at, historical) {
       });
     }
     const record = id ? state.tasks.get(id) : null;
+    // (Claude Code writes the sentence of an end with `&`, `<` and `>` as entities, of
+    // every kind of task: 'Background command "make &amp;&amp; make test" completed'.)
+    const line = said('summary');
     return void taskNote(
       state,
       at,
       id,
       record?.told ?? 0,
-      said('summary') ?? 'A background task finished',
+      line === null ? 'A background task finished' : unescaped(line),
       said('status')
     );
   }
@@ -1783,10 +1786,12 @@ function system(state, d, at) {
         // A workflow's end may carry where its agents stood last (`workflow_progress`).
         workflow: endRows(before.workflow, d.workflow_progress),
         limitWait: before.limitWait ? 0 : null,
-        // What a workflow returned, where the daemon read it from the run's file
-        // (bridge.py `replay_workflows`; no word of Claude Code's): for a run whose
-        // report to Claude the conversation does not have.
-        ...(typeof d.workflow_result === 'string' && !before.report ? { report: d.workflow_result } : {}),
+        // What a workflow returned, as the daemon read it from the run's file (bridge.py
+        // `run_returned`; no word of Claude Code's). It stands whichever came first: the
+        // message to Claude says the same in Claude Code's own cut, which may end inside
+        // an entity, and comes before this line in a conversation read back and after
+        // it live.
+        ...(typeof d.workflow_result === 'string' ? { report: d.workflow_result } : {}),
       });
       // An agent that ended (stopped, say) is not writing any more.
       if (d.tool_use_id) settle(state, d.tool_use_id, at);

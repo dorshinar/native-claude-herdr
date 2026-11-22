@@ -151,13 +151,14 @@ test('the pane is drawn in its key context, around its root, with what each boun
   v.sheet = null;
   v.command('find', cx);
   assert.equal(keyboardAt(), v.find.input);
-  // (In the bar's field it is the field before, by the kit's window.)
+  // (In the bar's field it is nothing: no field stands before it, and the kit's window
+  // is not asked for the stop before, which live is outside the pane's own.)
   let went = null;
   const asked = windowAsked(() => {
     went = dispatch(actionOn(outermost(v.render(cx)), 'my_claude_mode'), cx);
   });
   assert.equal(went, 0);
-  assert.deepEqual(asked, ['focus_prev']);
+  assert.deepEqual(asked, []);
   await cx.settle();
   assert.equal(modeAsked(far), 1);
 });
@@ -200,17 +201,22 @@ test("in a field of a server's form the card's bound keys are not the card's: Sh
   });
   const { v, cx } = pane;
   v.changed(cx);
-  const [first] = [...v.asks.state(pane.ask).inputs.values()];
-  first.focus();
+  const [first, second] = [...v.asks.state(pane.ask).inputs.values()];
+  second.focus();
   assert.equal(v.keyboard.where(), 'field');
   const card = withId(pane.draw(), `${v.key}-asks`);
   let went = null;
   const asked = windowAsked(() => {
     went = dispatch(actionOn(card, 'my_claude_mode'), cx);
   });
-  // (Nothing is handed on, to the pane's handler neither: the card's is the one asked.)
+  // (Nothing is handed on, to the pane's handler neither: the card's is the one asked.
+  // The form's own field before, not the window's stop before.)
   assert.equal(went, 0);
-  assert.deepEqual(asked, ['focus_prev']);
+  assert.deepEqual(asked, []);
+  assert.equal(v.keyboard.holds(first), true, 'the keyboard is in the field before');
+  // From the form's first field: nothing, and the keyboard stays.
+  assert.equal(dispatch(actionOn(withId(pane.draw(), `${v.key}-asks`), 'my_claude_mode'), cx), 0);
+  assert.equal(v.keyboard.holds(first), true);
   await cx.settle();
   assert.equal(modeAsked(pane.side), 0);
 });

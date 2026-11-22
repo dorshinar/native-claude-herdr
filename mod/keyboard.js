@@ -119,12 +119,14 @@ export class Keyboard {
     return Boolean(this.v.ready) && !this.v.sheet && at !== 'field';
   }
 
-  // Shift+Tab with the keyboard in a field of a form or of a sheet: to the tab stop
-  // before, as the app's own Shift+Tab does where the pane binds nothing (the kit's
-  // `window`, not the app's). Not from a sheet's own list or the pane: there is no field
-  // to leave.
+  // Shift+Tab with the keyboard in a field: to the field before it in its form, where
+  // whoever made the field named one (`before`). From a form's first field, a sheet's
+  // only one, the find bar's: nothing. (Not the kit's `window.focus_prev()`: seen live,
+  // from /rename's field it took the keyboard to a stop outside the sheet, where
+  // nothing typed landed and Esc closed nothing.)
   fieldBefore() {
-    if (this.where() === 'field') window.focus_prev();
+    const at = this.typing;
+    if (at && this.where() === 'field') at.before?.()?.focus();
   }
 
   // The field that has the keyboard, where it is not the box and text is typed in it
@@ -150,10 +152,10 @@ export class Keyboard {
   // the keyboard. `typed`: false where nothing is typed in it (`typed()`).
   field(
     input,
-    { place = 'field', drawn = null, took = null, lost = null, typed = true } = {}
+    { place = 'field', drawn = null, took = null, lost = null, typed = true, before = null } = {}
   ) {
     input.on('focus', (_e, cx) => {
-      this.typing = { input, place, drawn, typed };
+      this.typing = { input, place, drawn, typed, before };
       took?.(cx);
     });
     input.on('blur', (_e, cx) => {

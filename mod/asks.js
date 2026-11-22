@@ -1863,6 +1863,13 @@ export class Asks {
         drawn: () => this.session.state.asks[0]?.id === ask.id,
         took: cx => cx.notify(),
         lost: cx => cx.notify(),
+        // (Shift+Tab: the form's text field before this one, as the form lists them.)
+        before: () => {
+          const typed = elicitFields(ask.request)
+            .map(f => st.inputs.get(f.key))
+            .filter(Boolean);
+          return typed[typed.indexOf(input) - 1] ?? null;
+        },
       });
       input.on('change', (_e, cx) => {
         if (st.error) {

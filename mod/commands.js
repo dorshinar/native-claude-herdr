@@ -997,8 +997,7 @@ export const KEYS = [
         on: ['box', 'pane', 'card'],
         name: 'mode',
         run: (v, cx) => v.composer.cycleMode(cx),
-        // (In a field of a form or of a sheet: the field before, as the app's own
-        // Shift+Tab is.)
+        // (In a field of a form: the form's field before; in any other field nothing.)
         instead: v => v.keyboard.fieldBefore(),
       },
     ],

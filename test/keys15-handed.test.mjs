@@ -121,9 +121,17 @@ test("in a field of a server's form Shift+Tab is the field before, once, and the
       ),
     ].sort()
   );
+  // (From the form's first field nothing; from its second, the first. The kit's window
+  // is not asked: its stop before the first field is outside the form.)
   assert.deepEqual(
     windowAsked(() => keys.get('my_claude_mode')({}, cx)),
-    ['focus_prev']
+    []
+  );
+  assert.equal(keyboardAt(), fields[0]);
+  fields[1].focus();
+  assert.deepEqual(
+    windowAsked(() => cardKeys(v, cx).get('my_claude_mode')({}, cx)),
+    []
   );
   // Ctrl+Enter, Ctrl+B, Ctrl+R, Ctrl+G: nothing, and nothing asked of the window.
   assert.deepEqual(pressAll(keys, cx, ['my_claude_mode']), []);
@@ -133,14 +141,15 @@ test("in a field of a server's form Shift+Tab is the field before, once, and the
   assert.deepEqual(answers(), []);
 });
 
-test("in /rename's field the pane's bound keys do nothing behind the sheet: no mode, no earlier prompts, no find; Shift+Tab is the field before", async t => {
+test("in /rename's field the pane's bound keys do nothing behind the sheet: no mode, no earlier prompts, no find; Shift+Tab leaves the keyboard in it", async t => {
   const { far, v, cx, field } = await renaming(t);
   const before = left(v, far);
   const keys = paneKeys(v, cx);
   assert.deepEqual(
     windowAsked(() => keys.get('my_claude_mode')({}, cx)),
-    ['focus_prev']
+    []
   );
+  assert.equal(keyboardAt(), field, 'the keyboard stays in the name');
   assert.deepEqual(pressAll(keys, cx, ['my_claude_mode']), []);
   await cx.settle();
   assert.deepEqual(left(v, far), before);

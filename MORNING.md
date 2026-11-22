@@ -30,9 +30,10 @@ copy of the repo.
 | The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | About 640 commits newer. Everything under "What changed" is here and nowhere you work |
 | The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build. Only I look at it |
 | The second test window on the Mac (`tools/mac.sh`) | A build of 2026-11-21 (757472b) |
-| The backup on GitHub | Only what you pushed yourself: the session cannot push since 2026-11-21 |
+| The backup on GitHub | Only what you pushed yourself: the session has not pushed since 2026-11-21 |
 
-The Mac was unreachable all of 2026-11-22: nothing of that day was looked at there.
+The Mac was unreachable until the afternoon of 2026-11-22 and answers again since: nothing
+of that day has been looked at there yet.
 The tests pass on the cloudtop: 3281 node tests, 1142 python tests, lint clean.
 
 ### What changed since the installed build
@@ -89,7 +90,9 @@ The helper and its files:
 1. **The twelfth install: nothing to do yet.** Nothing since the build of 2026-11-19
    (e282bf2) is installed. The next install waits for a review pass that comes back
    clean and for a moment when none of your conversations runs.
-2. **Run the backup.** The session cannot: ssh is denied in its sandbox.
+2. **Run the backup, or say that the session may.** For most of 2026-11-22 the session
+   could not (ssh was denied in its sandbox). The sandbox was switched off that afternoon;
+   the session has not pushed without your word.
 
    ```bash
    ~/Code/herdr-my-claude/tools/backup.sh
@@ -122,7 +125,7 @@ The helper and its files:
    - The Mac's keys that nobody could press for you: Cmd+V in a field of a form or of a
      sheet, and Cmd+V in the find bar.
    - The second test window on the Mac is still open, as far as known (the Mac was last
-     reached on 2026-11-21). It has a tab "real" with a Claude Code of yours in a
+     looked at on 2026-11-21). It has a tab "real" with a Claude Code of yours in a
      terminal; it was left alone. `tools/mac.sh down` closes the window.
    - A pane whose props name no `machine` runs its helper on the computer the app is
      on, even inside another machine's tab (a pane opened without props takes the

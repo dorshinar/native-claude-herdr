@@ -423,6 +423,12 @@ async function standFor(agent, { pane: name, tab }, record) {
   const claude = at.props.machine ?? record?.machine ?? null;
   const says = await daemonSays(agent, claude, slot, machine);
   if (agent.closed) return;
+  // The switch was asked when this look began, several waits ago, and is asked again
+  // after each wait from here on: `/agent off` that came meanwhile ended the stand-ins
+  // the app listed then, once for all copies (agent.js `retire`), and one made after
+  // that would be nobody's to end ("working" in Herdr's list for good).
+  if (agentSwitch(machine)) return;
+  let started = null;
   if (!address) {
     // Where Claude works when that is on this machine, else the space's own folder.
     const folder =
@@ -430,12 +436,33 @@ async function standFor(agent, { pane: name, tab }, record) {
         ? (says.cwd ?? at.props.cwd ?? record?.cwd ?? null)
         : (doc.value.spaces?.find(s => s.id === at.space)?.folder ?? null);
     address = await agent.start(says.lines, folder, { machine, pane, slot });
+    started = address;
   }
   if (agent.closed) return;
+  // (What was started here ends here; one that was found is the list's, as it was.)
+  if (agentSwitch(machine)) {
+    if (started) await agent.end(started);
+    return;
+  }
   // Written as a pane's own is (agent.js, placeBlock). A layout the app stopped reading
   // meanwhile, or another writer in between: the next try reads again.
   const where = { machine, tab: at.tab, pane };
-  const placed = await agent.placeBlock(doc, where, bare(address));
+  let placed = null;
+  let failed = null;
+  try {
+    placed = await agent.placeBlock(doc, where, bare(address));
+  } catch (error) {
+    failed = error;
+  }
+  // With the switch off meanwhile it ends, started here or found. Its block written
+  // here: the app takes a dead terminal's block out itself. No block (the write met a
+  // newer document: the app took out the blocks of those the switch ended): there is no
+  // next try to take it, and it would live on as a terminal on no list.
+  if (agentSwitch(machine)) {
+    await agent.end(address);
+    return;
+  }
+  if (failed) throw failed;
   // Watched by this pane; should it have closed meanwhile, by another that runs.
   const watcher = agent.closed
     ? [...copies].find(c => !c.closed && !c.written && !c.busy)

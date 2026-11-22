@@ -200,6 +200,11 @@ export function responseFor(ask, key, text) {
     : { behavior: 'allow' };
 }
 
+// Whether a card's "no" has a place for words (`responseFor`: its `message`). Not that of
+// an MCP server's request: `decline` is all there is of that answer, and words taken
+// from the box for it went to nobody.
+export const noSays = ask => ask?.kind !== 'elicitation';
+
 // The answers of a question card, as AskUserQuestion wants them.
 export function questionResponse(ask, picked, other) {
   const req = ask.request ?? {};
@@ -1569,6 +1574,8 @@ const LINE = 19; // a line of a card's box: what stays in sight when a key turns
 // Said where an answer failed and no card came back to give it again: Claude Code ended,
 // or took its question back (`respond`, `wordsBack`).
 const NO_LONGER_WAITS = 'Not answered: Claude Code no longer waits for this answer.';
+// Said where his own "no" left behind what he had typed as an answer (`wordsSkipped`).
+const SKIPPED = 'Skipped: what you typed as an answer did not go.';
 
 // What the open cards hold, and what a click or a key on one does. The pane keeps one,
 // beside its Composer and its Agent: `view` is the pane. (Whether a card has the keyboard
@@ -2077,11 +2084,27 @@ export class Asks {
   async answer(ask, key, cx, text) {
     // (A shell line in the box is no word of his to Claude: the "no" of a click or of
     // Esc goes without it, and it stays where it is. composer.js `shell`.)
-    const said = text ?? (this.v.composer.shell() ? '' : this.v.composer.said());
+    // (Nor where the "no" has no place for words, a server's request that is no form:
+    // the draft stays in the box, his until he sends it. `noSays`.)
+    const goes = key === 'deny' && noSays(ask);
+    const said = !goes ? '' : (text ?? (this.v.composer.shell() ? '' : this.v.composer.said()));
     const response = responseFor(ask, key, said);
-    if (said && key === 'deny') this.wordsUsed(ask, cx, said);
+    if (said) this.wordsUsed(ask, cx, said);
     const sent = await this.respond(ask, response, cx);
-    if (!sent) this.wordsHome(ask, cx);
+    if (!sent) return this.wordsHome(ask, cx);
+    if (key === 'deny') this.wordsSkipped(ask, cx);
+  }
+
+  // A "no" got through on a question card that held answers typed in the box (Enter
+  // under a card of several questions makes the words one question's answer; then Esc,
+  // or Skip): "The user declined." carries none of them, and they were nowhere else.
+  // They are the box's again, above what it holds, with a line. (As words the log shows
+  // nothing of, whatever the "no" itself said: `wordsBack` is not asked whether they
+  // arrived.)
+  wordsSkipped(ask, cx) {
+    if (!this.words.has(ask.id)) return;
+    this.lost = { id: ask.id, line: SKIPPED };
+    this.wordsHome(ask, cx, false);
   }
 
   // The words the box held go to a card: the box is emptied of them. From here until
@@ -2100,13 +2123,21 @@ export class Asks {
     c.keepUnsent(kept, { text: said, was: taken.text, card: true });
     // (Words typed for a question that had some: those are replaced.)
     const had = this.words.get(ask.id) ?? [];
-    for (const w of had) if (at !== null && w.at === at) c.keepUnsent(w.kept, null);
+    const replaced = had.filter(w => at !== null && w.at === at);
+    for (const w of replaced) c.keepUnsent(w.kept, null);
     this.words.set(ask.id, [
       ...had.filter(w => at === null || w.at !== at),
       { kept, taken, said, at, toolId: ask.toolId ?? null },
     ]);
     c.clearText(cx);
     if (c.files.length) this.v.error = 'What is attached stays in the box: an answer is words only';
+    // (And went with no answer: a further Enter under a card whose every question has
+    // one puts the new words in the first one's place. The words it had are nowhere
+    // else, so they are the box's again, and a line says why they are there.)
+    for (const w of replaced) c.giveBack(w.taken, cx);
+    if (replaced.length)
+      this.v.error =
+        'Your new words replaced the answer typed for the first question: the earlier words are back in the box.';
     return taken;
   }
 
@@ -2125,11 +2156,17 @@ export class Asks {
   // words it had from the box are the box's again (`wordsBack`), in the order they were
   // typed. Not those that are an answer on a question card that is back on screen: the
   // card still holds them, and they stay kept with it.
-  wordsHome(ask, cx) {
+  // The answers of a question card come in its questions' order (typed for the second
+  // question first, they are under those of the first), the words of a "no" last.
+  // `went`: they were sent with an answer, which may have arrived all the same.
+  wordsHome(ask, cx, went = true) {
     const there = this.session.state.asks.some(a => a.id === ask.id);
-    const back = (this.words.get(ask.id) ?? []).filter(w => !there || w.at === null);
-    // (Each goes in above what is there: the last typed first.)
-    for (const w of [...back].reverse()) this.wordsBack(ask, w.taken, cx, w.said);
+    const place = w => w.at ?? Infinity;
+    const back = (this.words.get(ask.id) ?? [])
+      .filter(w => !there || w.at === null)
+      .sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b)));
+    // (Each goes in above what is there: the last one first.)
+    for (const w of [...back].reverse()) this.wordsBack(ask, w.taken, cx, went ? w.said : null);
     this.wordsOver(ask.id, back);
   }
 
@@ -2271,7 +2308,10 @@ export class Asks {
       }
     }
     this.out.delete(ask.id);
-    if (sent) this.wordsOver(ask.id); // (it has the words)
+    // (It has the words. Not, with a "no", the answers typed on a question card: those
+    // went with nothing, and `answer` gives them back.)
+    const went = (this.words.get(ask.id) ?? []).filter(w => w.at === null);
+    if (sent) this.wordsOver(ask.id, response.behavior === 'deny' ? went : null);
     if (!this.session.state.asks.some(a => a.id === ask.id)) this.forget(ask.id);
     // To the box; with the box empty, to the next card that waits, as if it arrived now
     // (several calls asked at once: each card is answered from the keyboard in its turn).
@@ -2347,8 +2387,21 @@ export class Asks {
     const ask = this.session.state.asks[0];
     if (!ask) return;
     if (isForm(ask)) {
-      // A form is answered in its own fields: the words stay in the box.
-      this.v.error = 'Fill in the form above first (Esc cancels it)';
+      // A form is answered in its own fields: the words stay in the box. (The line
+      // while the form waits: it stood on over a form that was sent or cancelled.)
+      this.v.errorWhile(
+        'Fill in the form above first (Esc cancels it)',
+        () => this.session.state.asks[0]?.id === ask.id
+      );
+      return cx.notify();
+    }
+    if (!noSays(ask)) {
+      // Nor does a server's request that is no form take words, with a yes or a "no":
+      // they stay in the box, and the line stays while its card waits.
+      this.v.errorWhile(
+        'Not sent: the request above takes no words. Accept or decline it first (Esc declines it).',
+        () => this.session.state.asks[0]?.id === ask.id
+      );
       return cx.notify();
     }
     if (ask.kind === 'question') {

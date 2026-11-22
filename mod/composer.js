@@ -2181,9 +2181,16 @@ export class Composer {
     // A paste that is under way belongs to this message (`paste`): the Enter's own line
     // break is taken out first, the text as it is then goes once the paste landed.
     let broke = enter;
+    // …and the Enter is of the moment it was pressed: the card that stood first then
+    // (`stood`: its id, null for none) is the one its words may answer. On a Mac the
+    // read takes a tenth of a second and more, and a card that arrived meanwhile was
+    // answered by an Enter pressed before it existed: a permission card got "no" with
+    // his words. `submitText` asks.
+    let stood;
     if (this.pasting) {
       if (enter) this.unbroken(cx);
       broke = false;
+      stood = this.session.state.asks[0]?.id ?? null;
       while (this.pasting) await this.pasting;
     }
     if (words && refused(this.v)) {
@@ -2191,7 +2198,7 @@ export class Composer {
       return null;
     }
     try {
-      const sent = await this.submitText(cx, { person, enter: broke });
+      const sent = await this.submitText(cx, { person, enter: broke, stood });
       return typeof sent === 'string' ? sent : null;
     } catch (e) {
       this.error = `Not sent: ${e?.message ?? e}`;
@@ -2203,7 +2210,9 @@ export class Composer {
   // `enter`: the box's own Enter wrote a line break, which is no part of the message.
   // Without it (the send button, a key of the pane) the last thing typed is the
   // person's: a line break put in with Shift+Enter went out of "foo⏎bar" as "foobar".
-  async submitText(cx, { person, enter = false }) {
+  // `stood`: the Enter waited for a paste, and this card stood first when it was pressed
+  // (null: none did); undefined where it did not wait.
+  async submitText(cx, { person, enter = false, stood = undefined }) {
     // Enter on an open "@" list completes the path and sends nothing.
     const now = this.text();
     const before = !enter ? null : now === this.typed[1] ? this.typed[0] : this.typed[1];
@@ -2281,6 +2290,18 @@ export class Composer {
     const asked = this.session.state.asks.length > 0 && Boolean(said.trim()) && !typed.startsWith('/');
     if (asked && read.begins !== 'shell') {
       this.setText(typed, cx);
+      // Not the card that came while this Enter waited for its paste (`submit`): he has
+      // not seen it, and answered nothing. The words stay, and the line says so while
+      // that card waits and the box is as it was.
+      const first = this.session.state.asks[0];
+      if (stood !== undefined && first.id !== stood) {
+        this.v.errorWhile(
+          'Not sent: what Claude asks above arrived after you pressed Enter, while the paste was being read. Your words are still in the box.',
+          () => this.session.state.asks[0]?.id === first.id && this.text() === typed
+        );
+        cx.notify();
+        return null;
+      }
       await this.v.asks.answerWithText(said, cx);
       return null;
     }

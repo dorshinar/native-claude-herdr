@@ -1,0 +1,409 @@
+"""FB3, on a real run (Claude Code 2.1.330, three agents in two phases; the pane's log of
+it is fixtures/workflow.jsonl, the files it left are in fixtures/workflow-run/).
+
+The news of a workflow's end says how it ended and not what it returned: Claude Code
+tells that to Claude in a message the stream does not carry. Live, the row's "Result"
+never showed. The daemon reads what the run returned from the run's own file as the
+news comes (`workflow_result`, as a run read back is told), and takes the message from
+the session's file a moment later (what failed, Claude Code's count of the agents). The
+run's file is data from disk, of another program: named by the run's id alone, never
+followed out of the session's folder, never waited for.
+Run: timeout 120 python3 -m unittest discover -s test -p 'test_wf16.py' -v
+"""
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+# The run's temporary state folder and Claude config, and the helpers, are test_bridge's.
+import test_bridge as tb
+
+bridge = tb.bridge
+until = tb.until
+
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures")
+RUN_FILES = os.path.join(FIXTURES, "workflow-run")
+RUN = "wf_e2b287e4-384"  # the run's id: the tool's answer and the files have it
+TASK = "w8x2krw8j"  # the task's id: every event of the run has it
+TOOL = "toolu_vrtx_01TRghkGeFySeuTA8LWkt8eE"
+SID = "628877ef-3165-43fc-8527-e065abfad166"  # the conversation's: the run's lines name it
+
+
+def lines_of(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+LIVE = [line["d"] for line in lines_of(os.path.join(FIXTURES, "workflow.jsonl")) if line["k"] == "c"]
+SESSION = lines_of(os.path.join(RUN_FILES, "session.jsonl"))
+with open(os.path.join(RUN_FILES, "workflows", RUN + ".json"), encoding="utf-8") as _f:
+    RUN_FILE = json.load(_f)
+RETURNED = json.dumps(RUN_FILE["result"], ensure_ascii=False, separators=(",", ":"))
+# The session's file up to the call's answer, and the message that tells Claude the end.
+ANSWERED = next(i for i, e in enumerate(SESSION) if isinstance(e.get("toolUseResult"), dict)) + 1
+NEWS = next(e for e in SESSION if isinstance(e.get("origin"), dict) and e["origin"].get("kind") == "task-notification")
+
+
+def a_session(slot, entries=None, run=True, resume=False):
+    """A daemon on a conversation whose file holds the real session's lines (`entries`:
+    how many of them; all), with the run's file beside it where the real one was.
+    Under the conversation's real name, in a folder of the test's own: the run's lines
+    say that name (`init`), and the daemon looks for the file by it.
+    (daemon, the session's folder)."""
+    cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+    path = tb.transcript(SID, cwd, SESSION[:entries])
+    folder = os.path.splitext(path)[0]
+    os.makedirs(os.path.join(folder, "workflows"))
+    if run:
+        shutil.copy(os.path.join(RUN_FILES, "workflows", RUN + ".json"), os.path.join(folder, "workflows"))
+    d = tb.a_daemon(slot, cwd=cwd, **({"resume": SID} if resume else {}))
+    d.spawn(d.session_id)
+    d.session_id = SID
+    return d, folder
+
+
+def told(d, subtype):
+    return [e["d"] for e in tb.log_of(d) if e["k"] == "c" and e["d"].get("subtype") == subtype and e["d"].get("task_id") == TASK]
+
+
+def run_live(d, lines=LIVE):
+    for line in lines:
+        d.on_message(json.loads(json.dumps(line)))
+
+
+class TheEndOfALiveRun(unittest.TestCase):
+    """The lines of the real run through a daemon: what the news of its end goes into the
+    log with."""
+
+    def test_the_news_of_the_end_carries_what_the_run_returned(self):
+        d, _ = a_session("wf16a", ANSWERED)
+        run_live(d)
+        (end,) = told(d, "task_notification")
+        self.assertEqual(end["workflow_result"], RETURNED)
+        self.assertIn('"readA":"ok"', end["workflow_result"])
+        # Claude Code's own words stand as they came.
+        real = next(line for line in LIVE if line.get("subtype") == "task_notification")
+        self.assertEqual({k: v for k, v in end.items() if k != "workflow_result"}, real)
+        # The two ids: the events' `run_id` is the task's run, not the name of the file.
+        self.assertEqual((real["run_id"], d.flows), ("0mwrqzcim-99128d54", {TASK: RUN}))
+
+    def test_the_same_word_as_the_run_read_back(self):
+        # After a reload the daemon tells the run from its file: what it returned is the
+        # same word, and where the agents stood last is what the last live list said.
+        d, _ = a_session("wf16b", ANSWERED)
+        run_live(d)
+        live_end = told(d, "task_notification")[0]
+        back = []
+        d.replay_history(SID, put=lambda kind, data, limit=None, t=None: back.append((kind, data, t)))
+        started, progress, updated, end = [(data, t) for kind, data, t in back if kind == "c"]
+        self.assertEqual(end[0]["workflow_result"], live_end["workflow_result"])
+        self.assertEqual((end[0]["status"], end[0]["usage"]), (live_end["status"], live_end["usage"]))
+        last_list = [line for line in LIVE if line.get("workflow_progress")][-1]
+        self.assertEqual(progress[0]["workflow_progress"], last_list["workflow_progress"])
+        live_start = next(line for line in LIVE if line.get("subtype") == "task_started")
+        self.assertEqual([started[0][key] for key in ("task_id", "tool_use_id", "task_type", "workflow_name", "description", "prompt")],
+                         [live_start[key] for key in ("task_id", "tool_use_id", "task_type", "workflow_name", "description", "prompt")])
+        live_patch = next(line for line in LIVE if line.get("subtype") == "task_updated")["patch"]
+        # (The file's times: when it began, and how long it took. The event's `end_time`
+        # is 76 ms later than the two add up to.)
+        self.assertEqual((updated[0]["patch"]["status"], started[1], end[1]), (live_patch["status"], 1795346550814, 1795346550814 + 49272))
+        self.assertLess(abs(updated[0]["patch"]["end_time"] - live_patch["end_time"]), 1000)
+
+    def test_a_file_that_comes_a_moment_after_the_news_is_waited_for_and_one_that_never_comes_is_not(self):
+        # Claude Code writes the file as the run ends and says the end without waiting
+        # for the writing: first half a file (no JSON yet), then all of it.
+        d, folder = a_session("wf16c", ANSWERED, run=False)
+        file = os.path.join(folder, "workflows", RUN + ".json")
+        whole = json.dumps(RUN_FILE)
+
+        def write_late():
+            time.sleep(0.05)
+            with open(file, "w") as f:
+                f.write(whole[:900])
+                f.flush()
+                time.sleep(0.05)
+                f.write(whole[900:])
+
+        writer = threading.Thread(target=write_late)
+        writer.start()
+        run_live(d)
+        writer.join()
+        self.assertEqual(told(d, "task_notification")[0]["workflow_result"], RETURNED)
+        # Never written: the news goes into the log without it, after RUN_WAIT and no later.
+        d, _ = a_session("wf16d", ANSWERED, run=False)
+        run_live(d, [line for line in LIVE if line.get("subtype") != "task_notification"])
+        began = time.time()
+        run_live(d, [line for line in LIVE if line.get("subtype") == "task_notification"])
+        took = time.time() - began
+        (end,) = told(d, "task_notification")
+        self.assertNotIn("workflow_result", end)
+        self.assertTrue(bridge.RUN_WAIT <= took < bridge.RUN_WAIT + 2, took)
+
+    def test_only_a_workflow_that_completed_is_read(self):
+        # A run that failed or was stopped returned nothing, and no other task has a run.
+        for slot, change in (("wf16e", {"status": "failed"}), ("wf16f", {"status": "stopped"}), ("wf16g", {"task_id": "b1"})):
+            d, _ = a_session(slot, ANSWERED)
+            with mock.patch.object(bridge, "run_read", side_effect=AssertionError("read")):
+                run_live(d, [dict(line, **change) if line.get("subtype") == "task_notification" else line for line in LIVE])
+            self.assertEqual(["workflow_result" in e["d"] for e in tb.log_of(d) if e["d"].get("subtype") == "task_notification"], [False])
+        # A run the answer never named (its call's answer was lost): nothing to look for.
+        d, _ = a_session("wf16h", ANSWERED)
+        with mock.patch.object(bridge, "run_read", side_effect=AssertionError("read")):
+            run_live(d, [line for line in LIVE if line.get("type") != "user"])
+        self.assertEqual((d.flows, "workflow_result" in told(d, "task_notification")[0]), ({TASK: None}, False))
+
+    def test_the_file_the_news_names_is_never_opened(self):
+        # `output_file` is a path of the wire, in a shared temporary folder: the result
+        # is read from the session's own folder or not at all.
+        d, _ = a_session("wf16i", ANSWERED, run=False)
+        planted = os.path.join(tempfile.mkdtemp(prefix="mc-test-out-"), TASK + ".output")
+        shutil.copy(os.path.join(RUN_FILES, "tasks", TASK + ".output"), planted)
+        opened = []
+        real_open = bridge.os.open
+
+        def watching(path, *a, **k):
+            opened.append(str(path))
+            return real_open(path, *a, **k)
+
+        with mock.patch.object(bridge, "RUN_WAIT", 0.05), mock.patch.object(bridge.os, "open", watching):
+            run_live(d, [dict(line, output_file=planted) if line.get("subtype") == "task_notification" else line for line in LIVE])
+        self.assertNotIn("workflow_result", told(d, "task_notification")[0])
+        self.assertEqual([path for path in opened if path == planted], [])
+
+
+class TheRunsFileIsData(unittest.TestCase):
+    """Hostile shapes of what stands under the run's name, live and read back."""
+
+    def both(self, slot, plant, run_id=RUN):
+        """What the live news and the read-back tell of the run with `plant(folder)` done
+        to the session's folder first: (the live `workflow_result` or None, how many
+        lines the read-back told)."""
+        d, folder = a_session(slot, ANSWERED, run=False)
+        plant(folder)
+        swap = lambda line: json.loads(json.dumps(line).replace(RUN, run_id)) if run_id != RUN else line  # noqa: E731
+        with mock.patch.object(bridge, "RUN_WAIT", 0.05):
+            run_live(d, [swap(line) for line in LIVE])
+        back = []
+        entries = [swap(e) for e in SESSION[:ANSWERED]]
+        d.replay_workflows(folder + ".jsonl", entries,
+                           lambda kind, data, limit=None, t=None: back.append(data))
+        return told(d, "task_notification")[0].get("workflow_result"), len(back)
+
+    def test_a_run_id_that_names_another_folder_is_no_file(self):
+        outside = tempfile.mkdtemp(prefix="mc-test-out-")
+        with open(os.path.join(outside, "run.json"), "w") as f:
+            json.dump(RUN_FILE, f)
+        for n, run_id in enumerate(("..", ".", "../" + RUN, "a/../" + RUN, outside + "/run", "..\\x", "", "x" * 200, "wf\n1")):
+            def plant(folder, run_id=run_id):
+                shutil.copy(os.path.join(RUN_FILES, "workflows", RUN + ".json"), os.path.join(folder, "workflows"))
+                # (What ".." + ".json" would name, were it a name: a file there too.)
+                shutil.copy(os.path.join(RUN_FILES, "workflows", RUN + ".json"), os.path.join(folder, "...json"))
+            self.assertIsNone(bridge.run_file("/s/sess.jsonl", run_id), run_id)
+            d, folder = a_session("wf16j%d" % n, ANSWERED, run=False)
+            plant(folder)
+            d.flow_known(TASK, run_id)
+            self.assertEqual(d.flows, {TASK: None}, run_id)
+        # (The real id is one.)
+        self.assertEqual(bridge.run_file("/s/sess.jsonl", RUN), "/s/sess/workflows/%s.json" % RUN)
+
+    def test_a_link_under_the_runs_name_or_its_folder_is_not_followed(self):
+        outside = tempfile.mkdtemp(prefix="mc-test-out-")
+        with open(os.path.join(outside, RUN + ".json"), "w") as f:
+            json.dump(RUN_FILE, f)
+
+        def file_is_a_link(folder):
+            os.symlink(os.path.join(outside, RUN + ".json"), os.path.join(folder, "workflows", RUN + ".json"))
+
+        def folder_is_a_link(folder):
+            os.rmdir(os.path.join(folder, "workflows"))
+            os.symlink(outside, os.path.join(folder, "workflows"))
+
+        self.assertEqual(self.both("wf16k", file_is_a_link), (None, 0))
+        self.assertEqual(self.both("wf16l", folder_is_a_link), (None, 0))
+        # (The same file where it should be is read: the test is of the link.)
+        self.assertEqual(self.both("wf16m", lambda folder: shutil.copy(os.path.join(outside, RUN + ".json"), os.path.join(folder, "workflows"))),
+                         (RETURNED, 4))
+        # The session's folder itself may be a link (a projects folder that was moved).
+        def session_is_a_link(folder):
+            os.rename(folder, folder + ".moved")
+            os.symlink(folder + ".moved", folder)
+            shutil.copy(os.path.join(outside, RUN + ".json"), os.path.join(folder, "workflows"))
+        self.assertEqual(self.both("wf16n", session_is_a_link), (RETURNED, 4))
+
+    def test_a_pipe_or_a_folder_under_the_runs_name_is_not_waited_for(self):
+        def a_pipe(folder):
+            os.mkfifo(os.path.join(folder, "workflows", RUN + ".json"))
+
+        def a_folder(folder):
+            os.mkdir(os.path.join(folder, "workflows", RUN + ".json"))
+
+        for slot, plant in (("wf16o", a_pipe), ("wf16p", a_folder)):
+            done = []
+            runner = threading.Thread(target=lambda: done.append(self.both(slot, plant)), daemon=True)
+            runner.start()
+            runner.join(10)
+            self.assertEqual(done, [(None, 0)], slot)
+
+    def test_a_file_past_the_bound_or_of_another_shape_is_not_read(self):
+        def write(text):
+            def plant(folder):
+                with open(os.path.join(folder, "workflows", RUN + ".json"), "w") as f:
+                    f.write(text)
+            return plant
+
+        with mock.patch.object(bridge, "RUN_FILE", 1000):
+            self.assertEqual(self.both("wf16q", write(json.dumps(RUN_FILE))), (None, 0))
+        # Not read at all, by the size of what was opened; and one that grows past the
+        # bound after that is read up to the bound and no further.
+        d, folder = a_session("wf16r", ANSWERED)
+        file = os.path.join(folder, "workflows", RUN + ".json")
+        asked = []
+        really = bridge.opened_read
+
+        class Counted:
+            """The opened file, with every read of it noted."""
+
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.f.close()
+
+            def fileno(self):
+                return self.f.fileno()
+
+            def read(self, n=-1):
+                asked.append(n)
+                return self.f.read(n)
+
+        counted = lambda path, *a, **k: Counted(really(path, *a, **k))  # noqa: E731
+
+        with mock.patch.object(bridge, "RUN_FILE", os.path.getsize(file) - 1), mock.patch.object(bridge, "opened_read", counted):
+            self.assertIsNone(bridge.run_read(file))
+            self.assertEqual(asked, [])
+            with mock.patch.object(bridge.os, "fstat", lambda fd: mock.Mock(st_size=0, st_mode=0o100600)):
+                self.assertIsNone(bridge.run_read(file))
+            self.assertEqual(asked, [os.path.getsize(file)])
+        with mock.patch.object(bridge, "opened_read", counted):
+            self.assertEqual(bridge.run_read(file)["runId"], RUN)
+        for n, text in enumerate(('{"result": ', "[1, 2]", '"a word"', json.dumps({"result": {"a": 1}}), "[" * 100000, "")):
+            self.assertEqual(self.both("wf16s%d" % n, write(text)), (None, 0), text[:20])
+        # What it returned, of any kind: told as JSON, cut where Claude Code cuts it; a
+        # run that returned nothing, or did not complete, tells none.
+        run = lambda **more: write(json.dumps(dict(RUN_FILE, **more)))  # noqa: E731
+        self.assertEqual(self.both("wf16t", run(result="a word"))[0], '"a word"')
+        self.assertEqual(self.both("wf16u", run(result=[1, {"a": None}]))[0], '[1,{"a":null}]')
+        long = self.both("wf16v", run(result="r" * 50000))[0]
+        self.assertTrue(len(long) < bridge.RUN_RESULT + 100 and "truncated" in long, long[-60:])
+        for n, more in enumerate(({"result": None}, {"status": "failed", "error": "boom"}, {"status": "killed"})):
+            self.assertEqual(self.both("wf16w%d" % n, run(**more)), (None, 4), more)
+
+
+class TheEndAsClaudeWasToldIt(unittest.TestCase):
+    """watch_file: the message that tells Claude a workflow ended is in the session's file
+    and not on the stream (seen live: the log of the real run has no such line)."""
+
+    def watching(self, d):
+        nap = bridge.time.sleep
+        naps = []
+
+        def short(seconds):
+            if seconds >= 1:
+                naps.append(seconds)
+            nap(min(seconds, 0.005))
+
+        patch = mock.patch.object(bridge.time, "sleep", short)
+        patch.start()
+        watcher = threading.Thread(target=d.watch_file, daemon=True)
+        watcher.start()
+
+        def over():
+            d.stopping = True
+            watcher.join(5)
+            patch.stop()
+
+        self.addCleanup(over)
+        return lambda: len(naps) - 1
+
+    def from_file(self, d):
+        return [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
+
+    def test_the_real_log_has_no_such_message(self):
+        self.assertEqual([line for line in LIVE if line.get("type") == "user" and "task-notification" in json.dumps(line)], [])
+        self.assertEqual([line["subtype"] for line in LIVE if line.get("task_id") == TASK][-2:], ["task_updated", "task_notification"])
+
+    def test_the_news_of_a_workflows_end_is_taken_from_the_sessions_file(self):
+        d, folder = a_session("wf16x", ANSWERED, resume=True)
+        looks = self.watching(d)
+        self.assertTrue(until(lambda: looks() >= 1))
+        run_live(d)
+        # Claude Code writes it as the turn it starts begins: all the lines after the answer.
+        with open(folder + ".jsonl", "a") as f:
+            for e in SESSION[ANSWERED:]:
+                f.write(json.dumps(e) + "\n")
+        self.assertTrue(until(lambda: self.from_file(d), 3))
+        (line,) = self.from_file(d)
+        self.assertEqual((line["type"], line["uuid"], line["origin"], line["message"]),
+                         ("user", NEWS["uuid"], NEWS["origin"], {"role": "user", "content": NEWS["message"]["content"]}))
+        # Its own words: what the run returned, and Claude Code's count of its agents.
+        tags = bridge.news_tags(line["message"]["content"])
+        self.assertEqual((tags["task-id"], tags["status"], tags["result"]), (TASK, "completed", RETURNED))
+        self.assertIn("<agent_count>3</agent_count><agents_done>3</agents_done>", tags["usage"])
+        # Behind the news of the end, which had what the run returned already.
+        order = [(e["d"].get("subtype") or e["d"].get("type")) for e in tb.log_of(d) if e["d"].get("task_id") == TASK or e["d"].get("from_file")]
+        self.assertEqual(order[-2:], ["task_notification", "user"])
+        # Said on the stream too (a turn that runs takes such news in), it is written once.
+        d.on_message({"type": "user", "uuid": NEWS["uuid"], "origin": NEWS["origin"], "message": NEWS["message"]})
+        self.assertEqual(len([e for e in tb.log_of(d) if e["d"].get("uuid") == NEWS["uuid"]]), 1)
+
+    def test_the_end_of_any_other_task_is_left_to_the_stream(self):
+        # An agent's end is on the stream: taken from the file too, it stood twice. Only
+        # the tasks this Claude Code started as workflows are taken.
+        d, folder = a_session("wf16y", ANSWERED, resume=True)
+        looks = self.watching(d)
+        self.assertTrue(until(lambda: looks() >= 1))
+        run_live(d, [line for line in LIVE if line.get("subtype") != "task_started" and line.get("type") != "user"])
+        self.assertEqual(d.flows, {})
+        with open(folder + ".jsonl", "a") as f:
+            f.write(json.dumps(NEWS) + "\n")
+        seen = looks()
+        self.assertTrue(until(lambda: looks() >= seen + 2))
+        self.assertEqual(self.from_file(d), [])
+        # Nor is the end of an agent whose report quotes a workflow's task: the news's
+        # own task is the agent's. And a message of the person's that quotes one is
+        # nobody's news.
+        d.flow_known(TASK, RUN)
+        agents = dict(NEWS, uuid="n2", message={"role": "user", "content": (
+            "<task-notification>\n<task-id>a7</task-id>\n<status>completed</status>\n<summary>Agent \"look\" completed</summary>\n"
+            "<result>it ran <task-id>%s</task-id></result>\n</task-notification>" % TASK)})
+        with open(folder + ".jsonl", "a") as f:
+            f.write(json.dumps(agents) + "\n")
+        quoted = {"type": "user", "uuid": "p1", "message": {"role": "user", "content": "what is <task-id>%s</task-id> in a task-notification?" % TASK}}
+        with open(folder + ".jsonl", "a") as f:
+            f.write(json.dumps(quoted) + "\n")
+        seen = looks()
+        self.assertTrue(until(lambda: looks() >= seen + 2))
+        self.assertEqual(self.from_file(d), [])
+
+    def test_so_many_workflows_are_known_and_no_more(self):
+        d, _ = a_session("wf16z", ANSWERED)
+        for n in range(bridge.RUNS_KNOWN + 50):
+            d.flow_known("t%d" % n, "wf_%d" % n)
+        self.assertEqual((len(d.flows), list(d.flows)[0], d.flows["t%d" % (bridge.RUNS_KNOWN + 49)]),
+                         (bridge.RUNS_KNOWN, "t50", "wf_%d" % (bridge.RUNS_KNOWN + 49)))
+        # A task's id that is no plain name is not kept (it is sought in the file's lines).
+        for task in ("a b", "x</task-id>", "", None, 7, "t" * 200):
+            d.flow_known(task, "wf_1")
+            self.assertNotIn(task, d.flows)
+        self.assertEqual((len(d.flows), list(d.flows)[0]), (bridge.RUNS_KNOWN, "t50"))
+
+
+if __name__ == "__main__":
+    unittest.main()

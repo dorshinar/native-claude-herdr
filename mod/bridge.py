@@ -846,6 +846,8 @@ def given_once(result):
 RUN_FILE = 32 * 1024 * 1024  # a workflow run's file longer than this is not read back
 RUN_ROWS = 2000  # of its phases and agents, so many are told
 RUN_RESULT = 8000  # letters of what it returned: where Claude Code cuts what it tells Claude (2.1.328)
+RUN_WAIT = 0.3  # seconds the news of a run's end waits for the run's file (see Daemon.flow_returned)
+RUNS_KNOWN = 200  # of this Claude Code's workflows, the last so many are known by their task
 
 
 def whole(value):
@@ -862,6 +864,74 @@ def plain_row(row):
     in one is not told.)"""
     return {key: value for key, value in list(row.items())[:64]
             if isinstance(value, (str, bool)) or whole(value) is not None}
+
+
+def run_named(run_id):
+    """Whether a word is a run's id as a file is named by it: letters, digits, "_", "-"
+    and ".", and not dots alone."""
+    return isinstance(run_id, str) and bool(re.fullmatch(r"[\w.-]{1,120}", run_id)) and bool(run_id.strip("."))
+
+
+def run_file(path, run_id):
+    """The file a workflow's run leaves beside a session's file (`path`), or None:
+    <session>/workflows/<run id>.json. Named by the run's id alone, which is a word of
+    the wire or of the session's file: letters, digits, "_", "-" and ".", so nothing
+    that names another folder; and neither it nor its folder is followed where a link
+    leads out of the session's own (as an agent's file is not: see agent_file)."""
+    if not run_named(run_id):
+        return None
+    folder = os.path.splitext(path)[0]
+    file = os.path.join(folder, "workflows", run_id + ".json")
+    if os.path.realpath(file) != os.path.join(os.path.realpath(folder), "workflows", run_id + ".json"):
+        return None
+    return file
+
+
+def run_read(file):
+    """What a run's file holds, or None: for one that is not there, is no file (a pipe
+    under its name is not waited for: opened_read), is longer than RUN_FILE (by what
+    was opened, not by a look at its name before), is no JSON or no run (an object
+    with the list of its rows). Claude Code writes the file as the run ends, in one
+    go and not under another name first: read while it is being written, it is no
+    JSON yet."""
+    if not file:
+        return None
+    try:
+        with opened_read(file) as f:
+            if os.fstat(f.fileno()).st_size > RUN_FILE:
+                return None
+            raw = f.read(RUN_FILE + 1)
+    except OSError:
+        return None
+    if len(raw) > RUN_FILE:
+        return None
+    try:
+        run = json.loads(raw.decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        return None
+    return run if isinstance(run, dict) and isinstance(run.get("workflowProgress"), list) else None
+
+
+def run_status(run):
+    """How a run ended, one of three words; a file without it, as Claude Code reads its
+    own: failed where it has an error."""
+    if run.get("status") in ("completed", "failed", "killed"):
+        return run["status"]
+    return "failed" if isinstance(run.get("error"), str) and run["error"] else "completed"
+
+
+def run_returned(run):
+    """What a run that completed returned, as JSON, cut where Claude Code cuts what it
+    tells Claude (2.1.328); None for a run that ended any other way or returned
+    nothing. The daemon's own word to the pane (`workflow_result`), the same from a
+    run read back and from one that ends while the pane looks."""
+    if run_status(run) != "completed" or run.get("result") is None:
+        return None
+    try:
+        result = json.dumps(run["result"], ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return result if len(result) <= RUN_RESULT else result[:RUN_RESULT] + "\n... (truncated %d chars)" % (len(result) - RUN_RESULT)
 
 
 def shrink(value, blobs=None, limit=BIG):
@@ -4746,6 +4816,7 @@ class Daemon:
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
         self.news_lock = threading.Lock()
+        self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -5799,24 +5870,15 @@ class Daemon:
         The file is data from disk, of another program: each field is taken as the kind
         it should be or not at all, a row of the progress with its plain values only
         (a word, a number, a yes or no: the wire's rows have nothing else), so many
-        rows and no more, and a file past RUN_FILE is not read. What is long is cut as
+        rows and no more, and a file past RUN_FILE is not read, nor one a link leads
+        to from under the run's name (run_file, run_read). What is long is cut as
         any line of the log is (`shrink`, where the line is written)."""
-        folder = os.path.join(os.path.splitext(path)[0], "workflows")
         for e in entries:
             res = e.get("toolUseResult")
             if not (isinstance(res, dict) and res.get("taskType") == "local_workflow" and res.get("taskId")):
                 continue
-            run_id = str(res.get("runId") or "")
-            if not re.fullmatch(r"[\w.-]+", run_id):
-                continue
-            file = os.path.join(folder, run_id + ".json")
-            try:
-                if os.path.getsize(file) > RUN_FILE:
-                    continue
-            except OSError:
-                continue
-            run = read_json(file, None)
-            if not isinstance(run, dict) or not isinstance(run.get("workflowProgress"), list):
+            run = run_read(run_file(path, res.get("runId")))
+            if run is None:
                 continue
             content = (e.get("message") or {}).get("content")
             tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None) \
@@ -5824,9 +5886,7 @@ class Daemon:
             said = lambda key: run[key] if isinstance(run.get(key), str) and run[key] else None  # noqa: E731
             rows = [plain_row(row) for row in run["workflowProgress"]
                     if isinstance(row, dict) and row.get("type") in ("workflow_agent", "workflow_phase")][:RUN_ROWS]
-            # (How a run ended is one of three words; a file without it, as Claude Code
-            # reads its own: failed where it has an error.)
-            status = run.get("status") if run.get("status") in ("completed", "failed", "killed") else "failed" if said("error") else "completed"
+            status = run_status(run)
             began, took = whole(run.get("startTime")) or None, whole(run.get("durationMs"))
             ended = began + took if began and took is not None else None
             usage = {name: n for name, n in (("total_tokens", whole(run.get("totalTokens"))), ("tool_uses", whole(run.get("totalToolCalls"))),
@@ -5849,13 +5909,9 @@ class Daemon:
             end = dict(base, subtype="task_notification", status="stopped" if status == "killed" else status)
             if usage:
                 end["usage"] = usage
-            if status == "completed" and run.get("result") is not None:
-                try:
-                    result = json.dumps(run["result"], ensure_ascii=False, separators=(",", ":"))
-                except (TypeError, ValueError, RecursionError):
-                    result = None
-                if result:
-                    end["workflow_result"] = result if len(result) <= RUN_RESULT else result[:RUN_RESULT] + "\n... (truncated %d chars)" % (len(result) - RUN_RESULT)
+            result = run_returned(run)
+            if result:
+                end["workflow_result"] = result
             put("c", end, t=ended)
 
     def log_over(self):
@@ -6358,7 +6414,67 @@ class Daemon:
             if isinstance(origin, dict) and origin.get("kind") == "task-notification" and not self.news_once(msg.get("uuid")):
                 return None, False  # (read from the session's file a moment ago: see watch_file)
         self.wakes.calls_said(msg)
+        res = msg.get("tool_use_result")
+        if isinstance(res, dict) and res.get("taskType") == "local_workflow":
+            self.flow_known(res.get("taskId"), res.get("runId"))
         return msg, False
+
+    def flow_known(self, task_id, run_id=None):
+        """A workflow of this Claude Code, by its task: said as it starts
+        (`task_started`), and by the answer to the call that started it, which alone
+        names the run (`runId` "wf_…": the name of the run's file and of the folder
+        of its agents' files; the `run_id` the task's events carry is another id, the
+        task's own). Both ids are words of the wire: kept only as plain names."""
+        if not isinstance(task_id, str) or not re.fullmatch(r"[\w-]{1,80}", task_id):
+            return
+        if not run_named(run_id):
+            run_id = None
+        flows = dict(self.flows)
+        flows[task_id] = run_id or flows.get(task_id)
+        # (A new object each time: the thread that watches the session's file reads it.)
+        self.flows = dict(list(flows.items())[-RUNS_KNOWN:])
+
+    def on_task_started(self, msg):
+        if msg.get("task_type") == "local_workflow":
+            self.flow_known(msg.get("task_id"))
+        return msg, False
+
+    def on_task_notification(self, msg):
+        """The news that a task ended. A workflow's says how it ended and not what it
+        returned: Claude Code tells that to Claude, in a message that is not on the
+        stream (seen live, 2.1.330: no line of it; the session's file has it a moment
+        later, see watch_file). The run's file has it (see flow_returned), and the
+        line goes into the log with it, as a run read back is told (`workflow_result`:
+        see replay_workflows)."""
+        run_id = self.flows.get(msg.get("task_id")) if isinstance(msg.get("task_id"), str) else None
+        if run_id and msg.get("status") == "completed" and "workflow_result" not in msg:
+            result = self.flow_returned(run_id)
+            if result:
+                msg = dict(msg, workflow_result=result)
+        return msg, False
+
+    def flow_returned(self, run_id):
+        """What a run of this conversation returned, from the file the run leaves in the
+        session's folder (run_file: the path is the daemon's own, made of the session's
+        folder and the run's id; never the `output_file` the news names, a path of the
+        wire in a shared temporary folder that holds nothing the run's file lacks).
+        Claude Code writes that file as the run ends and does not wait for the writing
+        before it says the end (2.1.328 `doa`; live, both within four milliseconds):
+        looked for until it is there and whole, for RUN_WAIT at most, on the thread
+        that reads Claude Code (nothing else of it is written meanwhile). None where it
+        did not come: the session's file says what the run returned a moment later."""
+        path = self.transcript(self.session_id) if self.session_id else None
+        file = run_file(path, run_id) if path else None
+        if not file:
+            return None
+        deadline = time.time() + RUN_WAIT
+        while True:
+            run = run_read(file)
+            if run is not None:
+                return run_returned(run)
+            if time.time() >= deadline:
+                return None
+            time.sleep(0.02)
 
     def news_once(self, uuid):
         """Whether news of a task is written into the log now: the first time its uuid
@@ -6551,6 +6667,7 @@ class Daemon:
         "init": on_init, "status": on_status, "session_state_changed": on_session_state_changed,
         "session_title_changed": on_session_title_changed, "compact_boundary": on_compact_boundary,
         "session_writes_lost": on_session_writes_lost, "background_tasks_changed": on_background_tasks_changed,
+        "task_started": on_task_started, "task_notification": on_task_notification,
     }
 
     def holds_back(self, msg):
@@ -6830,8 +6947,11 @@ class Daemon:
         turn with nothing to say why; and the late result of a call that stepped aside
         for a message sent now (a web search: `detachedToolCall`) is told to Claude as
         news of a task that names the call, with no word on the wire (2.1.328): live,
-        the call's row never got its answer. Both are in the session's file, read as it
-        grows. As a row of the person's kind where such news starts a turn, and as a
+        the call's row never got its answer. Nor is the news of a workflow's end on
+        the stream (seen live, 2.1.330: `task_notification` and nothing after it; the
+        file had the message 77 ms later): what failed in the run, Claude Code's count
+        of its agents and what it returned were shown only once the file was read
+        back. All three are in the session's file, read as it grows. As a row of the person's kind where such news starts a turn, and as a
         queued command's attachment where a turn that runs takes it in: logged as the
         file read back shows either (shown_entry: the same words under the same uuid),
         and once, whether the stream had it too or not (news_once)."""
@@ -6868,8 +6988,12 @@ class Daemon:
                 if cut < 0:
                     continue
                 offset += cut + 1
+                # (The workflows of this Claude Code, as their news names them: see flow_known.)
+                flows = self.flows
+                named = [("<task-id>%s</task-id>" % task).encode() for task in flows]
                 for raw in chunk[:cut].split(b"\n"):
-                    if b"task-notification" not in raw or not (b"<event>" in raw or b"<task-type>tool_call</task-type>" in raw):
+                    if b"task-notification" not in raw or not (b"<event>" in raw or b"<task-type>tool_call</task-type>" in raw
+                                                               or any(name in raw for name in named)):
                         continue
                     # (A line that is no entry, or an odd one, is passed over by itself:
                     # one that raised here took the rest of what was read with it.)
@@ -6882,7 +7006,7 @@ class Daemon:
                     # (News of a task's end the stream has itself, whatever its report
                     # quotes: only what is the news's own tag counts.)
                     tags = news_tags(content)
-                    if not ("event" in tags or tags.get("task-type") == "tool_call") or not self.news_once(uuid):
+                    if not ("event" in tags or tags.get("task-type") == "tool_call" or tags.get("task-id") in flows) or not self.news_once(uuid):
                         continue
                     self.log.append("c", {"type": "user", "message": {"role": "user", "content": content}, "uuid": uuid,
                                           "origin": origin, "session_id": self.session_id, "from_file": True})

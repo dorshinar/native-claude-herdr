@@ -385,7 +385,7 @@ class TheEndAsClaudeWasToldIt(unittest.TestCase):
                 naps.append(seconds)
             nap(min(seconds, 0.005))
 
-        patch = mock.patch.object(bridge.time, "sleep", short)
+        patch = mock.patch.object(d.look, "wait", short)
         patch.start()
         watcher = threading.Thread(target=d.watch_file, daemon=True)
         watcher.start()

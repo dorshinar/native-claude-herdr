@@ -450,7 +450,7 @@ class WhereClaudeCodeKeepsItsFiles(unittest.TestCase):
                 looks.append(seconds)
             nap(min(seconds, 0.005))
 
-        with mock.patch.object(bridge.time, "sleep", short):
+        with mock.patch.object(d.look, "wait", short):
             watcher = threading.Thread(target=d.watch_file, daemon=True)
             watcher.start()
             try:

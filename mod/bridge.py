@@ -4940,6 +4940,7 @@ class Daemon:
         self.news_lock = threading.Lock()
         self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
         self.news_until = 0.0  # until then the session's file is looked at often: a workflow just ended (see file_nap)
+        self.look = threading.Event()  # set where the session's file is to be looked at now, not at the nap's end (see watch_file)
         self.lists = {}  # the last list of each workflow that runs, as it stands in the log: see on_task_progress
         self.session_id = opts.get("resume") or None
         self.model = None
@@ -6625,7 +6626,9 @@ class Daemon:
             if result:
                 msg = dict(msg, workflow_result=result)
         if known:
+            # (In this order: a watcher the word wakes takes its next nap by the time.)
             self.news_until = time.time() + NEWS_SOON
+            self.look.set()
         return msg, False
 
     def file_nap(self, now=None):
@@ -6635,7 +6638,9 @@ class Daemon:
         seen live) and Claude's answer to it follows on the stream, so with a second's
         nap the line of the end could land inside that answer, where a conversation read
         back has it before. Bounded: twenty looks, each the file's size, then a second
-        again."""
+        again. The news also ends the nap that is under way (`look`): that one is a
+        second long, and slept out, it brought the line 0.13 to 0.98 s after the news
+        whatever the naps after it were."""
         return NEWS_NAP if (time.time() if now is None else now) < self.news_until else FILE_NAP
 
     def flow_returned(self, run_id, task_id):
@@ -7148,7 +7153,9 @@ class Daemon:
         offset = 0
         nap = FILE_NAP
         while not self.stopping:
-            time.sleep(nap)
+            # (A nap the news of a workflow's end cuts short: see file_nap.)
+            self.look.wait(nap)
+            self.look.clear()
             nap = self.file_nap()
             try:
                 if not self.session_id or not (self.proc and self.proc.poll() is None):

@@ -147,6 +147,28 @@ test("10T12: words that were an answer to a card, left beside a message on its w
   );
 });
 
+test('12T6: a "!" line left beside a message on its way: said as a message that may have arrived, not as a line that may have run', async t => {
+  const st = storage();
+  t.after(() => st.end());
+  farSide();
+  st.set(
+    'sending:t',
+    JSON.stringify([
+      { text: '!make test', uuid: 'u-line', files: [], line: true },
+      { text: 'ship it', uuid: 'u-flight', files: [] },
+    ])
+  );
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  // (The line stands behind a token above the message: Enter sends both as words.)
+  assert.equal(v.composer.said(), '!make test\nship it');
+  assert.notEqual(v.composer.mode, 'bash');
+  assert.equal(
+    v.error,
+    'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.'
+  );
+});
+
 test('10T12: a message whose file was not copied comes back, and nothing of it stays kept beside the draft', async t => {
   const { st, far, cx, c } = await pane(t, { user: REFUSED });
   c.reattach({ there: '/w/notes.txt' });

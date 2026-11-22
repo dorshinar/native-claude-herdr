@@ -295,6 +295,23 @@ class TheRedLineIsTheNewClaudeCodes(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(len(tb.notes(d, "error")), 1)
 
+    def test_after_the_persons_restart_said_it_again_a_wake_says_nothing_more(self):
+        """12T4: his /restart lets the line be said once more, by the Claude Code it
+        starts: left standing, that leave had every later wake write the red line again."""
+        d = tb.a_daemon("d23d4")
+        d.spawn(None)
+        not_held(d.started[-1]).join(5)
+        self.assertTrue(tb.until(lambda: len(tb.notes(d, "error")) == 1))
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        not_held(d.started[-1]).join(5)
+        self.assertTrue(tb.until(lambda: len(tb.notes(d, "error")) == 2), "his own restart says it again")
+        for _ in range(2):
+            self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "wake"})["ok"])
+            not_held(d.started[-1]).join(5)
+            time.sleep(0.3)
+        said = [note["text"] for note in tb.notes(d, "error")]
+        self.assertEqual(said, [bridge.NOT_HELD % (bridge.STATE, bridge.MANAGED_ONLY)] * 2)
+
 
 class BrokenPipe(tb.StandIn):
     """A Claude Code that is gone, or closed its input, and whose end is not seen yet."""
@@ -429,6 +446,26 @@ class AFolderAddedWhileAStartIsUnderWay(unittest.TestCase):
         kinds = [m["request"]["subtype"] for m in claude.got if m.get("type") == "control_request"]
         self.assertEqual(kinds[:2], ["initialize", "apply_flag_settings"])
         self.assertEqual(self.layers(claude), [None, [extra]], "the last layer it was given names the folder")
+
+
+class AFolderAddedASecondTime(unittest.TestCase):
+    def test_it_is_listed_once_and_named_once_to_the_next_claude_code(self):
+        """12T6: /add-dir of a folder the session has already. Listed twice, the pane
+        said it twice, and every later start named it twice."""
+        d = tb.a_daemon("d23g")
+        d.spawn(None)
+        claude = d.started[-1]
+        extra, more = (os.path.realpath(tempfile.mkdtemp(prefix="mc-test-extra-")) for _ in range(2))
+        said = []
+        for nth, path in enumerate((extra, more, extra), 1):
+            m10.answers(claude, "apply_flag_settings", nth=nth)
+            said.append(d.handle({"op": "adddir", "path": path}))
+        self.assertEqual(said[-1], {"ok": True, "dirs": [more, extra], "path": extra})
+        self.assertEqual(claude.asked("apply_flag_settings")[-1]["request"]["settings"], {"permissions": {"additionalDirectories": [more, extra]}})
+        self.assertEqual(tb.notes(d, "dirs")[-1], {"type": "dirs", "dirs": [more, extra], "added": extra})
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        argv = d.started[-1].argv
+        self.assertEqual([argv[i + 1] for i, word in enumerate(argv) if word == "--add-dir"], [more, extra])
 
 
 class LetGo(unittest.TestCase):

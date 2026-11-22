@@ -152,6 +152,30 @@ test('11S5: a kept entry whose file on Claude\'s machine has another name than i
   assert.equal(h.calls.length, 0);
 });
 
+// 12T6 (o55), found writing it and not fixed here: `reattach` asks whether the name on
+// Claude's machine ends in "-" and the last 100 characters of the file's own. Behind a
+// "-" stands the whole name or nothing, so a name of more than 100 characters never
+// matches as the upload's own: the chip takes the upload's name. (Without the cut,
+// the break o55, this passes.)
+test("12T6: a kept file whose name has more than 100 characters, under the name its upload gave it: the chip says the file's own name", { todo: 'the cut to 100 characters behind the "-" matches no name that long: the chip says the upload\'s name' }, async t => {
+  const h = world(t);
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  const name = `${'meeting_notes_'.repeat(7)}_final_copy.txt`;
+  assert.equal(name.length, 113);
+  // As transport.js `upload` names it there (composer.js `attach`).
+  const far = `1732230000000-7-${name}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(-120);
+  assert.ok(far.endsWith(`-${name}`), 'the upload kept the whole name');
+  c.reattach({ there: `/state/uploads/${far}`, path: `/w/${name}` });
+  assert.deepEqual(
+    c.files.map(f => [f.name, f.path]),
+    [[name, `/w/${name}`]]
+  );
+  assert.equal(await c.files[0].there, `/state/uploads/${far}`);
+  assert.equal(h.calls.length, 0);
+});
+
 test('11T6: two sends got no answer, and the log shows the first within a frame: its copy goes and the red line, which is the second\'s, stays; then it goes with its own', async t => {
   const h = world(t);
   const pane = await realPane();

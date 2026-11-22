@@ -85,10 +85,16 @@ test('13H1: "!ls" typed with a picture, no answer, words typed since: a token ab
   assert.equal(c.said(), '!ls\nand the tests');
   noCommand(c, 'above what he typed');
   // (13W1: he pasted nothing: the line says what the token is and what Enter does.)
+  // (14W1: over the box, for as long as the token stands; the red line under it goes at the next key.)
+  assert.equal(c.error, 'Not sent: no answer (sending)');
   assert.equal(
-    c.error,
-    'Not sent: no answer (sending) What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+    v.error,
+    'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
   );
+  types(v, cx, `${c.text()} and more`);
+  assert.equal(c.error, null);
+  assert.match(v.error, /stands in the box as a paste's token/, 'still said while the token stands');
+  types(v, cx, c.text().slice(0, -' and more'.length));
   fail = false;
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
   assert.deepEqual(ops(far, 'bash'), []);
@@ -132,7 +138,12 @@ test('13H3, 13C3: a Claude Code command whose send got no answer, with words typ
   await going;
   await cx.settle();
   assert.equal(c.text(), 'and then tell me what changed');
-  assert.equal(c.error, 'Not sent: no answer (sending). "/deploy" is kept: ↑ in an empty box brings it back.');
+  // (14W1: over the box, and not gone at his next key: only this names the command.)
+  assert.equal(c.error, null);
+  assert.equal(v.error, 'Not sent: no answer (sending). "/deploy" is kept: ↑ in an empty box brings it back.');
+  types(v, cx, 'and then tell me what changed, please');
+  assert.match(v.error, /"\/deploy" is kept/);
+  types(v, cx, 'and then tell me what changed');
   assert.equal(c.sent[0], '/deploy');
   fail = false;
   await enter(v, cx);

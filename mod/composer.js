@@ -710,12 +710,20 @@ export class Composer {
     if (!unsure.length) return;
     const one = unsure.length === 1;
     const named = unsure.map(m => `"${oneLine(m.text, 80)}"`);
-    const came = unsure.every(m => m.line) ? 'run' : 'arrived';
-    const line = `${one ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`} ${
-      one ? 'was on its way' : 'were on their way'
-    } when the pane closed, and may or may not have ${came}: look above. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`;
+    const lines = unsure.filter(m => m.line).length;
+    const came = !lines ? 'arrived' : lines === unsure.length ? 'run' : 'arrived or run';
+    const did = !lines ? 'arrived' : lines === unsure.length ? 'ran' : 'arrived or ran';
+    // (One a pane before had kept for ↑ was on no way when that pane closed: its send
+    // had got no answer, or a pane before that one left it.)
+    const how = unsure.every(m => m.up)
+      ? `${one ? 'was' : 'were'} sent, and nothing said that ${one ? 'it' : 'they'} ${did}`
+      : `${one ? 'was on its way' : 'were on their way'} when the pane closed, and may or may not have ${came}`;
+    const line = `${one ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`} ${how}: look above. ${
+      one ? 'It is' : 'They are'
+    } kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`;
     const open = () => unsure.some(m => this.session.sent.get(m.uuid)?.open);
-    this.v.errorWhile(said ? `${said.text} ${line}` : line, () => (!this.empty() && open()) || Boolean(said?.stays()));
+    // (Each half for as long as it holds: main.js `errorOf`.)
+    this.v.errorOf([...(said ? [[said.text, said.stays]] : []), [line, () => !this.free() && open()]]);
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
@@ -1246,7 +1254,9 @@ export class Composer {
   sayOpened() {
     this.v.errorWhile(
       'An empty line stands above what you typed: without it, Enter would take your first line for a command or a "!" line.',
-      () => this.text().startsWith('\n')
+      // (While the empty line is what keeps his first line from running: made plain
+      // words since, the line under it needs none.)
+      () => this.text().startsWith('\n') && this.opens('', this.text().slice(1))
     );
   }
 
@@ -2203,7 +2213,7 @@ export class Composer {
         this.session.keptUp(out.uuid);
         this.v.errorWhile(
           `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
-          () => !this.empty() && out.open && !this.session.state.byId.has(`user:${out.uuid}`)
+          () => !this.free() && out.open && !this.session.state.byId.has(`user:${out.uuid}`)
         );
       }
     }
@@ -2291,9 +2301,19 @@ export class Composer {
       } else if (!log?.back) {
         // (Not of one the log gave back: what is said of that is said where it lands,
         // `takeReturned`. The red line stood or went by which of the two came first.)
+        const why = `Not sent: ${e?.message ?? e}`;
         const note = this.tokenNote();
-        this.error = `Not sent: ${e?.message ?? e}${up ? `.${up}` : note ? ` ${note.text}` : ''}`;
-        this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
+        if (up) {
+          // (Over the box, for as long as it speaks true: the box's own red line goes at
+          // the next key, and this is said only where he is typing: nothing named the
+          // command after it. As of a "!" line: `shellLine`.)
+          this.v.errorWhile(`${why}.${up}`, () => !this.free() && Boolean(entry?.open && entry.up));
+        } else {
+          this.error = why;
+          this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
+          // (What is said of a token the pane made of his words stays while the token does.)
+          if (note) this.v.errorWhile(note.text, note.stays);
+        }
       }
     }
     this.keepUnsent(kept, null);
@@ -2431,7 +2451,7 @@ export class Composer {
               ? 'may have run already: Claude Code was cut off. Wake the conversation to see'
               : `${one ? 'was' : 'were'} not carried out`
           }. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`,
-          () => !this.empty(),
+          () => !this.free(),
         ]);
       }
       // (Not of one the helper's new start gave back, `anew`: the conversation is awake
@@ -2473,8 +2493,7 @@ export class Composer {
         ]);
       const tokens = this.tokenNote();
       if (tokens) notes.push([tokens.text, tokens.stays]);
-      if (notes.length)
-        this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
+      if (notes.length) this.v.errorOf(notes);
       cx.notify();
     };
     if (drawing) cx.timer.after(0, land);

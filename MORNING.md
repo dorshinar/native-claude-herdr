@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-22, during the thirteenth review pass. PLAN.md has the phases
+Last written 2026-11-22, during the fourteenth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -152,13 +152,15 @@ over your words: ↑ in an empty box brings it back, and a line says so; a key t
 answered a card, picked in a list or sent with Ctrl+Enter counts as held until you
 let it go (a held Enter after Ctrl+Enter or after naming the conversation sent what
 was in the box); a Write that changed nothing says "no change"; /add-dir no longer
-holds the pane while Claude Code is slow to answer; a conversation's folder that is
-a link is refused with a line that says so.
+holds the pane while Claude Code is slow to answer; my-claude's own state folder of
+a conversation (`~/.local/state/my-claude/slots/…`) is refused where it is a symlink,
+with a line that says so (your project folder may be one).
 From pass 14: what the pane keeps "where ↑ brings it back" (a command or a "!" line
 that did not go while you typed something else) is kept across a reload of the pane
 too, and sent again it is the same message, not a second one; a command that was on
 its way when a pane closed comes back the same way, not as a token above your draft;
-a sentence that begins with a path ("/tmp/out.png looks wrong") is words everywhere;
+a sentence that begins with a path ("/tmp/out.png looks wrong") is words wherever
+the pane puts it back in the box;
 when a message's copy is taken out of the box above a line of yours that begins with
 "!" or "/", an empty line stays above it and a line says why (Enter ran it); a "!"
 line or a command that comes back while a paste is still being read waits for ↑
@@ -481,9 +483,9 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 3087, python 129 → 1043 by now). The fourth pass
+then, 126 of those caught since (node tests 520 → 3156, python 129 → 1050 by now). The fourth pass
 (88 findings), the fifth (about 60), the sixth (about 70), the seventh, the eighth and
-the ninth, the tenth, the eleventh and the twelfth are done, fixed the same way; the thirteenth is under way.
+the ninth, the tenth, the eleventh the twelfth and the thirteenth are done, fixed the same way; the fourteenth is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

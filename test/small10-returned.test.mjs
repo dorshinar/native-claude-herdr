@@ -178,7 +178,7 @@ test('cut, and it may have run already: both are said, and the line stays while 
   whole.v.session.close();
 });
 
-test('the two lines in their order, and each holds the line alone', async () => {
+test('the two lines in their order, and each is said for as long as what it speaks of is in the box', async () => {
   // One cancelled by hand that came back cut, one that waited when the daemon died.
   const { v, cx, c } = await busy();
   queued(v, 'by-hand-6', CUT);
@@ -191,9 +191,10 @@ test('the two lines in their order, and each holds the line alone', async () => 
     'Back in the box, but it may have run already: Claude Code was cut off. Wake the conversation to see. ' +
     'This message was too long to bring back whole: about 79k characters are missing from its middle. Fill the gap marked "characters cut" before you send it.';
   assert.equal(v.error, both);
-  // The cut one thrown away: the other is still in the box, and the line with it.
+  // The cut one thrown away: the other is still in the box, and its line with it.
+  // (14W2: its line alone: the whole of it stood while either half held.)
   c.setText('still waiting when it died', cx);
-  assert.equal(v.error, both);
+  assert.equal(v.error, both.split(' This message was too long')[0]);
   c.setText('', cx);
   assert.equal(v.error, null);
   v.session.close();

@@ -125,7 +125,7 @@ until they are all clean"; subagents may be used to keep the main session's cont
 `tools/reviews/brief.md` is what every reviewer reads first; `tools/reviews/findings.md`
 is the ledger of every finding and what was done about it.
 
-Where it stands (2026-11-21; pass by pass, the newest last): pass 8 is done and merged.
+Where it stands (2026-11-22; pass by pass, the newest last): pass 8 is done and merged.
 Its eleven lenses found two highs (8Q1: a "!" line's output attached the files it named
 with "@", seen live and fixed by the main session; 8S1: the helper's folder, fixed by
 daemon13 and seen live) and one structural high (8H1: five hand-written ways back into
@@ -140,7 +140,7 @@ permission classifier: for Dor), 8P3 (needs a live measurement on his link), and
 (`grep '^\[ \] 8' tools/reviews/findings.md`). Since the 21st every Bash command of
 the session runs in an OS sandbox (the machine's managed settings): the repo, the
 worktrees and (to be taken out again: 8S1) `~/.local/state/my-claude` were added to
-what may be written, the whole suite is green in it (node 3087, python 1043), fixers
+what may be written, the whole suite is green in it (node 3156, python 1050), fixers
 work by tests alone (`tools/reviews/fixer.md`, its first section), live looks are the
 main session's, and the backup's push is Dor's to run (`tools/backup.sh`: ssh). Pass 9
 is done (`tools/reviews/pass9.md`, base `8bcac11`): eleven lenses, two narrow highs
@@ -181,9 +181,14 @@ field), answered by two rules made one place each (composer.js `withAbove` with
 `commandsBack`: words the pane puts in the box are never a shell line or a command
 with what stands under them; asks.js `goesDown`: a key that is still down is nobody's
 new press), a handful of mediums, about thirty lows; fixers daemon24 and agents24
-merged, tests24 out for the tests lens's gaps (268 breaks of this pass's fixes, 84
-uncaught, 12 without effect, no defect in the code). Pass 14
-(`tools/reviews/pass14.md`, base `3fc244e`) is under way. Highs per
+and tests24 merged (the tests lens: 268 breaks of this pass's fixes, 84 uncaught,
+12 without effect, no defect in the code). Pass 14
+(`tools/reviews/pass14.md`, base `3fc244e`) is under way: ten lenses in, none clean:
+the same class again by new doors (a copy cut from the box's top left a "!" line
+of his next line; a paste landed behind a command that had come back; a scripted
+send with a second paste queued; and what the pane called "kept: ↑" was in its
+memory only, lost at a reload), each fixed with its test; daemon25 is out for the
+daemon's five. Highs per
 pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4. The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 a review pass that comes back clean, and before that install the new way the helper reaches a remote

@@ -75,6 +75,16 @@
     `unchanged(s, input)` / `unknown`; `mod/store.js` `local-command-stderr`
     (`test/main14-box.test.mjs`, `test/box23-line.test.mjs`,
     `test/rows15-write.test.mjs`, `test/daemon24-readback.test.mjs`).
+    From the agent, performance, protocol and words lenses (`14A`, `14P`, `14Q`,
+    `14W`): `mod/agent.js` `sweepOthers`' `seen`; `mod/composer.js` `changed(cx,
+    { person })` and `shown` (the box as it shows first); `mod/commands.js` `reads`'
+    `known` ("name:firstword", "name (MCP)") and `NAMED`; `mod/store.js` the
+    `<forked-skill-launch>` tail; `mod/main.js` `errorOf(parts)` (a line of several
+    things, each for as long as it holds) with `leftUp`, `takeReturned`'s notes and
+    `toClaude`'s catch (the "kept: ↑" line over the box, the token's line apart
+    from the red "Not sent"), `sayOpened`'s `stays`
+    (`test/agents24-others.test.mjs`, `test/main14-box.test.mjs`,
+    `test/main13-box.test.mjs`, `test/small10-returned.test.mjs`).
     daemon25 (14D1 to 14D3, 14S1, 14S2: `mod/bridge.py`, `mod/tail.py`) is on
     `agent/daemon25` until the ledger has a "Left by daemon25".
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
@@ -86,7 +96,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 3151, python 1050; python takes about 220 s of its 300 s
+  whole suite is green (node 3156, python 1050; python takes about 220 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

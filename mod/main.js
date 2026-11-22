@@ -784,7 +784,8 @@ export default class MyClaude extends View {
   // the conversation stood when it was said: `changed` takes the line away once that is
   // the past.
   get error() {
-    return this.failed?.text ?? null;
+    const text = this.failed?.text;
+    return (typeof text === 'function' ? text() : text) || null;
   }
 
   set error(text) {
@@ -798,6 +799,21 @@ export default class MyClaude extends View {
   errorWhile(text, stays) {
     this.error = text;
     this.failed.stays = stays;
+  }
+
+  // …and a line of several things, each said for as long as it holds (`parts`:
+  // [[text, stays]]): the line is those that hold now. Joined once, the whole of it
+  // stood while any part held: "may or may not have arrived" over a message the log
+  // had shown, "Back in the box" over a box its copy had left.
+  errorOf(parts) {
+    const holding = () => parts.filter(([, stays]) => stays());
+    this.errorWhile(
+      () =>
+        holding()
+          .map(([text]) => text)
+          .join(' '),
+      () => holding().length > 0
+    );
   }
 
   // What such a line spoke of may be gone: then so is the line.

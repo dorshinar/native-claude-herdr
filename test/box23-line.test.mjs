@@ -73,7 +73,7 @@ test('a "!" line that got no answer, the box typed in since: it is kept for ↑ 
   t.after(() => next.v.session.close());
   assert.equal(next.v.composer.text(), 'typed since', 'not in the box, and no shell line of the draft');
   assert.equal(next.v.composer.sent[0], '!make test', 'where ↑ brings it back');
-  assert.match(String(next.v.error), /^"!make test" was on its way when the pane closed, and may or may not have run/);
+  assert.match(String(next.v.error), /^"!make test" was sent, and nothing said that it ran: look above\. It is kept: ↑/);
 });
 
 test('…the box still empty: the line is in it again, kept for its name', async t => {

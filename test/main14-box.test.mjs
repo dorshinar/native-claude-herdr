@@ -398,6 +398,9 @@ test('14H2: a "!" line whose send gets no answer while a paste keyed into the em
     v.error,
     /^Not run: no answer \(sending\)\. The "!" line is kept: ↑ in an empty box brings it back\.$/
   );
+  // (14W5: the box is not free while the paste is on its way in: the line stays.)
+  v.errorPassed(cx);
+  assert.match(v.error, /The "!" line is kept/);
   paste.land();
   await paste.done;
   await cx.settle();
@@ -528,7 +531,7 @@ test('14R1: a command a pane that closed left on its way, kept for ↑: the pane
   const c = b.v.composer;
   assert.equal(c.text(), DRAFT);
   assert.equal(c.sent[0], LONG, 'where ↑ brings it back, again');
-  assert.match(b.v.error, /was on its way when the pane closed.*It is kept: ↑/);
+  assert.match(b.v.error, /^"\/investigate .*" was sent, and nothing said that it arrived: look above\. It is kept: ↑/);
   // Brought back and sent, it is the same message: the daemon that has it takes no second.
   types(b.v, b.cx, '');
   types(b.v, b.cx, LONG);
@@ -555,7 +558,7 @@ test('14R1: a command whose send got no answer, with words typed since, and a re
   types(a.v, a.cx, DRAFT);
   await going;
   await a.cx.settle();
-  assert.match(a.v.composer.error, /is kept: ↑ in an empty box brings it back\.$/);
+  assert.match(a.v.error, /^Not sent: .* is kept: ↑ in an empty box brings it back\.$/);
   const { uuid } = ops(far, 'user')[0];
   const b = await reloaded(a);
   t.after(() => b.v.session.close());
@@ -583,7 +586,7 @@ test('14R1: a "!" line whose run got no answer, with words typed since, and a re
   assert.equal(b.v.composer.text(), DRAFT);
   assert.equal(b.v.composer.mode, null);
   assert.equal(b.v.composer.sent[0], '!make test');
-  assert.match(b.v.error, /"!make test" was on its way when the pane closed, and may or may not have run/);
+  assert.match(b.v.error, /^"!make test" was sent, and nothing said that it ran: look above\./);
 });
 
 test('14R1: …and into a pane whose box is empty it comes as it was typed', async t => {
@@ -667,4 +670,71 @@ test('14Q2, 14Q3: the spellings Claude Code takes for a command that match no li
   for (const text of ['/-v is the flag', '/:x', '/-'])
     assert.equal(namesCommand(text, []), false, text);
   assert.equal(namesCommand('/_x', []), true);
+});
+
+test('14W2: the line of a message back in the box and of a command kept for ↑, joined: each half for as long as it holds', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('draft:t', DRAFT);
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: 'look at the tests', uuid: 'M-2', files: [] },
+      { text: '/compact', uuid: 'M-1', files: [] },
+    ])
+  );
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await cx.settle();
+  const back = /^Back in the box: the pane closed while this was being sent\./;
+  const kept = /"\/compact" was on its way when the pane closed, and may or may not have arrived: look above\. It is kept: ↑ in an empty box brings it back\.$/;
+  assert.match(v.error, back);
+  assert.match(v.error, kept);
+  // The log shows the command: its half goes, the other stays.
+  reads(v, cx, ['u', { type: 'user', uuid: 'M-1', text: '/compact', images: [], files: [] }]);
+  await cx.settle();
+  assert.match(v.error, back);
+  assert.doesNotMatch(v.error, /compact/);
+});
+
+test('14W2: …and the other way: the message arrived and its copy went, the command is still kept', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('draft:t', DRAFT);
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: 'look at the tests', uuid: 'M-2', files: [] },
+      { text: '/compact', uuid: 'M-1', files: [] },
+    ])
+  );
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await cx.settle();
+  reads(v, cx, ['u', { type: 'user', uuid: 'M-2', text: 'look at the tests', images: [], files: [] }]);
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  assert.equal(v.composer.text(), DRAFT);
+  v.errorPassed(cx);
+  assert.match(v.error, /^"\/compact" was on its way/);
+});
+
+test('14W8: the line about the empty line goes when his first line is plain words', async t => {
+  const far = farSide({ ops: { user: NO_ANSWER } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  types(v, cx, 'look at the failing test');
+  await enter(v, cx);
+  const { uuid } = ops(far, 'user')[0];
+  types(v, cx, 'look at the failing test\n!ls');
+  reads(v, cx, ['u', { type: 'user', uuid, text: 'look at the failing test', images: [], files: [] }]);
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  assert.match(v.error, /^An empty line stands above/);
+  types(v, cx, '\nrun ls for me');
+  assert.equal(v.error, null);
 });

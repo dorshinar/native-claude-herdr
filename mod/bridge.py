@@ -143,8 +143,8 @@ def opened_new(path, how="w"):
     be told beforehand, and opened with "w" a link planted under it was followed, so
     the helper's words were written over whatever file of the person's the link
     named. Every temporary under the state folder is opened here (the state file and
-    the log's number: write_json, Log.next_gen; the list of a folder's files and the
-    fetched release notes: files_raw, cmd_notes)."""
+    the log's number: write_json, Log.next_gen; what is kept in the cache, the list of
+    a folder's files and the fetched release notes among it: cache_write)."""
     try:
         os.unlink(path)
     except FileNotFoundError:
@@ -1867,9 +1867,20 @@ BESIDE = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY if t not in ("
 BRIDGE_MS = 5000
 # Claude Code's loader reads a file up to this long whole; of a longer one it passes over
 # what stands before the last compaction (2.1.328: `yue=5242880`, `dropPreBoundaryEntries`).
-# Unless its environment says not to (`CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP`): then every
-# file is read whole. READ_WHOLE: whether it does, as the daemon of the Claude Code
-# spoken of says it (Daemon.transcript); None: this process's own environment says it.
+# Unless its environment says not to (`CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP`): then a
+# longer file is read whole too, and thinned before a row of it is taken (`Gsn`,
+# behind `xe.length>yue`): the rows that the file's last row (no side chain's) does not
+# hang on, by its chain of parents, are dropped where they are half the file's bytes
+# or more, but for some that hang on a row of that chain. Taken here as read whole
+# all the same. That holds for a message stored anew that a row
+# follows: what follows hangs on its sent number, so its first row is on the chain
+# and stays, and the row keeps the fresh number. It does not hold where that message
+# is the file's last row: its first row, before the compaction, is off the chain and
+# goes, and the loader gives the row its sent number where this reader keeps the
+# fresh one (the case left open behind a compaction that kept rows in a file that is
+# not read whole, here too). READ_WHOLE: whether its environment says so, as the daemon
+# of the Claude Code spoken of says it (Daemon.transcript); None: this process's own
+# environment says it.
 SKIP_OVER = 5 << 20
 READ_WHOLE = None
 
@@ -1881,7 +1892,8 @@ def whole_said(env):
 
 
 def read_whole(size):
-    """Whether Claude Code's loader reads a session's file of that many bytes whole."""
+    """Whether Claude Code's loader reads a session's file of that many bytes whole (a
+    long one that its environment has it read whole is thinned after: see SKIP_OVER)."""
     return size <= SKIP_OVER or (whole_said(os.environ) if READ_WHOLE is None else READ_WHOLE)
 # The checkpoint before a file's last row is looked for in so much of the file before that
 # row: Claude Code writes one with every request it makes, and a file of a version that
@@ -2901,6 +2913,55 @@ def tidied(*parts):
         return path, []
 
 
+def cache_file(name):
+    """Where a file of the helper's cache stands (the list of a folder's files, the
+    fetched release notes, how far each conversation's prompts were counted): None
+    where `cache` is a link (see linked). The folder such a link names is the
+    person's: the list was written into it, and a file of his there under the
+    temporary's name was removed first. Whoever asks goes without the cache then: an
+    "@" list is listed anew at every asking, slow in a large repository and still a
+    list."""
+    return None if linked("cache") else os.path.join(STATE, "cache", name)
+
+
+def cache_read(path):
+    """A file of the cache (see cache_file) opened to be read as bytes, and when it
+    was written. OSError where it is not kept, and where what stands under its name
+    is not the cache's own file: a pipe (opened by `open`, every "@" list's question
+    waited at it for ever, a process for each pause in the typing), a link or a
+    second name of another file (a file is put here by a rename, under one name: see
+    cache_write), a folder."""
+    if not path:
+        raise OSError(errno.ENOENT, "no cache")
+    f = opened_read(path)
+    found = os.fstat(f.fileno())
+    if found.st_nlink > 1:
+        f.close()
+        raise OSError(errno.EINVAL, "a second name of another file", path)
+    return f, found.st_mtime
+
+
+def cache_write(path, raw):
+    """Keeps bytes under a name of the cache (see cache_file), whole or not at all
+    (see opened_new). OSError where they could not be kept, and nothing stays under
+    the temporary's name then: with a folder under the file's name every asking left
+    its whole list there."""
+    if not path:
+        raise OSError(errno.ENOENT, "no cache")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d" % (path, os.getpid())
+    try:
+        with opened_new(tmp, "wb") as f:
+            f.write(raw)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def tidy_state(keep):
     """Old leftovers go: the logs of slots nobody used for days (their meta stays, so the
     pane still finds its session), and uploaded files of past conversations. Of the
@@ -3119,8 +3180,14 @@ def cmd_sessions(args):
         names = []
     paths = sorted((os.path.join(folder, n) for n in names), key=lambda p: -os.path.getmtime(p))[:limit]
     # How far each file's prompts were counted, kept between listings (see count_prompts).
-    record = os.path.join(private_folder(os.path.join(STATE, "cache")), "prompts-%s.json" % hashlib.sha1(folder.encode("utf-8", "replace")).hexdigest()[:16])
-    was = read_json(record, None)
+    # (A file of the cache's own, or counted anew: see cache_file, cache_read.)
+    private_folder(os.path.join(STATE, "cache"))
+    record = cache_file("prompts-%s.json" % hashlib.sha1(folder.encode("utf-8", "replace")).hexdigest()[:16])
+    try:
+        with cache_read(record)[0] as f:
+            was = json.load(f)
+    except Exception:
+        was = None
     kept = {n: v for n, v in was.items() if n in names} if isinstance(was, dict) else {}
     left = COUNT_ALL
     for path in paths:
@@ -3137,7 +3204,7 @@ def cmd_sessions(args):
             out.append(info)
     if kept != was:
         try:
-            write_json(record, kept)
+            cache_write(record, json.dumps(kept).encode("utf-8"))
         except OSError:
             pass
     print(json.dumps({"cwd": cwd, "sessions": out}))
@@ -3212,12 +3279,14 @@ def files_raw(cwd, max_age=120, trusted=None, env=None):
     bytes of the list kept for two minutes: listing a large monorepo takes over a second,
     and an "@" asks on every pause in typing. `trusted`: the person said that the folder
     may be worked in (looked up when not given, in the record of the Claude Code that
-    runs in `env`). Anywhere else git is not run: the folder's files are walked."""
-    cache_dir = os.path.join(STATE, "cache")
-    cache = os.path.join(cache_dir, "files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
+    runs in `env`). Anywhere else git is not run: the folder's files are walked.
+    The kept list is read and written as a file of the cache's own, or not at all (see
+    cache_file, cache_read): the list is then listed here, at every asking."""
+    cache = cache_file("files-%s.txt" % hashlib.sha1(cwd.encode("utf-8", "replace")).hexdigest()[:16])
     try:
-        if time.time() - os.path.getmtime(cache) < max_age:
-            with open(cache, "rb") as f:
+        f, at = cache_read(cache)
+        with f:
+            if time.time() - at < max_age:
                 return f.read()
     except OSError:
         pass
@@ -3242,11 +3311,7 @@ def files_raw(cwd, max_age=120, trusted=None, env=None):
                 break
     raw = laid_out(names)
     try:
-        os.makedirs(cache_dir, exist_ok=True)
-        tmp = "%s.%d" % (cache, os.getpid())
-        with opened_new(tmp, "wb") as f:
-            f.write(raw)
-        os.replace(tmp, cache)
+        cache_write(cache, raw)
     except OSError:
         pass
     return raw
@@ -3639,12 +3704,20 @@ def cmd_plugins(args):
     print(json.dumps(out))
 
 
-def note_sections(path):
-    """A changelog file as its "## version" sections, in the file's order."""
+def note_sections(path, own=False):
+    """A changelog file as its "## version" sections, in the file's order. `own`: the
+    fetched copy, a file of the cache's own or not read (see cache_read); Claude
+    Code's is read wherever its name leads (its folder is another's, and many a home
+    folder's files are links). Neither is waited for: a pipe under either name held
+    whoever asked for the release notes for ever."""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
-            text = f.read(4 * 1024 * 1024)
-        at = os.path.getmtime(path)
+        if own:
+            f, at = cache_read(path)
+        else:
+            f = opened_read(path, linked=True)
+            at = os.fstat(f.fileno()).st_mtime
+        with io.TextIOWrapper(f, encoding="utf-8", errors="replace") as words:
+            text = words.read(4 * 1024 * 1024)
     except OSError:
         return None
     parts = re.split(r"(?m)^(?=## )", text)
@@ -3662,25 +3735,24 @@ def cmd_notes(args):
     reaches further. Nothing is fetched unless asked: the CLI itself does not when
     nonessential traffic is turned off."""
     limit = max(1, min(60, int(args.get("limit") or 6)))
-    mine = os.path.join(STATE, "cache", "changelog.md")
+    mine = cache_file("changelog.md")
     out = {}
     if args.get("fetch"):
         try:
+            # (Nothing is fetched that could not be kept: the notes are read from the copy.)
+            if not mine:
+                raise OSError(NO_LINK % linked("cache"))
             import urllib.request
             with urllib.request.urlopen(urllib.request.Request(NOTES_URL, headers={"User-Agent": "my-claude"}), timeout=15) as res:
                 body = res.read(4 * 1024 * 1024)
             if b"\n## " not in body:
                 raise ValueError("not a changelog")
-            os.makedirs(os.path.dirname(mine), exist_ok=True)
-            tmp = "%s.%d" % (mine, os.getpid())
-            with opened_new(tmp, "wb") as f:
-                f.write(body)
-            os.replace(tmp, mine)
+            cache_write(mine, body)
         except Exception as e:
             out["fetch_error"] = str(e)[:200]
     best = None
     for path, where in ((claude_keeps(slot_env(args.get("slot")), "cache", "changelog.md"), "claude"), (mine, "fetched")):
-        found = note_sections(path)
+        found = note_sections(path, where == "fetched")
         if not found or not found["sections"]:
             continue
         found["sections"].sort(key=version_key, reverse=True)
@@ -6645,7 +6717,10 @@ class Daemon:
         content = []
         for path in cmd.get("images") or []:
             try:
-                with open(os.path.expanduser(path), "rb") as f:
+                # (A picture carried here stands in `uploads`, one of his own wherever he
+                # keeps it, by a link too. Never waited for: at a pipe under its name the
+                # message stood for ever, and whatever was sent after it.)
+                with opened_read(os.path.expanduser(path), linked=True) as f:
                     data = f.read()
                 media = mimetypes.guess_type(path)[0] or "image/png"
                 content.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": base64.b64encode(data).decode("ascii")}})
@@ -6814,8 +6889,12 @@ class Daemon:
             self.shells.discard(threading.current_thread())
 
     def run_shell(self, cmd):
-        """A "!" command of the person: run here, shown in the pane, and told to Claude as
-        the terminal does (bash-input / bash-stdout messages that start no turn)."""
+        """A "!" command of the person: run here, shown in the pane, and told to Claude in
+        the terminal's own messages (bash-input / bash-stdout). Here they start no turn
+        (`shouldQuery: False`, always): on purpose, until the person decides otherwise.
+        The terminal's do by default: since Claude Code's setting `respondToBashCommands`
+        (true where it is not set) its Claude answers after a "!" line, unless the line
+        was interrupted, put in the background or aborted."""
         command = cmd.get("command") or ""
         # One that comes while Claude Code is being started (sent to a pane that slept,
         # it wakes the daemon and is the first thing to reach it) waits for the start, as
@@ -6904,7 +6983,8 @@ class Daemon:
                 # command or in what it printed, as a file to attach: `!cat` of a foreign
                 # README put any file it named into the conversation, with no card. Seen live,
                 # 2.1.328. Its own "!" does no such reading. `text_not_typed`: nor is a word
-                # in it a keyword of the person's, as one he typed to Claude would be.)
+                # in it a keyword of the person's, as one he typed to Claude would be.
+                # `shouldQuery`: false whatever `respondToBashCommands` says: see above.)
                 msg = {"type": "user", "message": {"role": "user", "content": text}, "parent_tool_use_id": None, "uuid": mid,
                        "shouldQuery": False, "client_composed": True, "text_not_typed": True}
                 if self.session_id:

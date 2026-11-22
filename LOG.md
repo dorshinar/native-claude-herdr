@@ -129,8 +129,11 @@ Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (nig
   `shared("my-claude.status")[slot] = { status, title, cwd, machine, at }` for a sidebar mod
   that wants it.
 - `!` commands: run by the bridge in the login environment, then told to Claude as
-  `<bash-input>` / `<bash-stdout>` user messages with `shouldQuery: false` (they land in the
-  transcript and start no turn).
+  `<bash-input>` / `<bash-stdout>` user messages with `shouldQuery: false`, always (they
+  land in the transcript and start no turn: on purpose, until decided otherwise). The
+  terminal's own "!" line starts one by default: with Claude Code's setting
+  `respondToBashCommands` (true where it is not set) Claude answers after the line,
+  unless it was interrupted, put in the background or aborted.
 - Headless sessions are not written to Claude Code's `history.jsonl`: the up arrow walks the
   conversation's own prompts first.
 - Once, a pane's read loop went silent with no error (no tail running, nothing rejected),

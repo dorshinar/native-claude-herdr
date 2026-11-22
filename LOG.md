@@ -1,6 +1,8 @@
 # Log
 
-Newest at the bottom. Findings, decisions, gotchas. Dates are 2026-11-17/18 (night run).
+Newest at the bottom. Findings, decisions, gotchas about the app's UI kit and about Claude
+Code. A section without a date in its heading is of 2026-11-17 or 18 (the first night
+run); the later ones say their day, up to 2026-11-22.
 
 ## Facts found before building
 
@@ -949,3 +951,82 @@ under the file tools' settings guard: name it a copy and it guards the copy.
   file's lists with the inline ones. The sandbox rebuilds its configuration at every
   settings change (Windows defers late denies).
 
+
+## 2026-11-22: bound keys, the shell line's mark, what a "!" line printed (passes 13 to 15)
+
+The kit and the app (0.1.16), seen live in the test window unless it says otherwise:
+
+- **A key the mod binds in a key context around a kit field is the mod's before the
+  field sees it, and an action nobody handles is not the field's afterwards.** Handed
+  on from an `on_action` handler with `cx.propagate()`, it goes up to the handlers of
+  the same action above (a card's to the pane's); one that nobody takes is carried out
+  by the app as the mod's command of the action's name, or fails with a toast where no
+  command has that name ("unknown command my_claude_unbang", "my_claude_unbang
+  failed"). Seen: Shift+Tab in a field of a server's form changed the permission mode,
+  Ctrl+R in /rename's field opened the earlier prompts under the sheet, a Backspace
+  handed on deleted nothing. The tests' stand-in for `propagate` reached the field, so
+  no test showed it. Now nothing under `mod/` hands an action on (a test reads every
+  file for it), and a key's row says what the key is where its place does not take it
+  (commands.js `instead`, keyboard.js `does`). (15H1)
+- **A bound chord does not also arrive as a key going down.** It comes as its action
+  alone; only a key with no binding is heard going down. Both doors ask one decision
+  (keyboard.js `does`, through `act` and `down`). (15C3)
+- **`window.focus_prev()` from a sheet's only field takes the keyboard out of the
+  sheet** (/rename: typing then went nowhere). Shift+Tab in a field of a form goes to
+  the form's own field before, which asks.js names (`before`); elsewhere it is nothing.
+- **A double click selects its word; held and dragged on, it selects nothing more**, in
+  the line or across paragraphs. The same with the pane's own press and release
+  handlers switched off: it is the kit's text. A plain drag selects rightly. A mod
+  cannot set a selection, and must not take the drag's end for the selection's end:
+  after a double click the pane's offer is placed at the word (quote.js `released`).
+  `tools/x dblclick` and `dbldrag` drive it. (FB4)
+- **The field's undo does not reach behind `set_value`** (seen with the "!" mark of a
+  shell line, which is taken out of the text that way). "hello", Home, "!", Ctrl+Z:
+  nothing changes and the mark stays. "!ls", Ctrl+Z three times: "! l", then the empty
+  shell line. No character doubled, none lost. (15H4)
+- The kit says nothing of where the cursor is between frames and has no setter for a
+  field's placeholder: Backspace at the start of a shell line that has a command cannot
+  leave the mode, and "Ask Claude…" stands beside the mark. (FB1)
+- What the pane draws itself takes no selection (the kit gives that to its own text
+  view alone). The kit's read-only `Editor` allows selection and copy, a state per
+  block: not tried live. Meanwhile a sheet's row of a fact copies its value at a click
+  (sheet.js `factRows`). (FB2)
+
+Claude Code 2.1.328, from the binary's text unless it says otherwise:
+
+- **Its own "!" line stores what the command printed with `&`, `<` and `>` as
+  entities**, and reads it back unescaped, split once at the last `</bash-stdout>`; the
+  command itself stays raw. The pane did neither: a "!" line run in a terminal read
+  `Dor &lt;dor@example.com&gt;` in the pane, and a line run in the pane showed wrong in
+  a terminal that resumed. Now bridge.py `in_tags` escapes, and store.js `shellSaid`
+  splits once at the last `</bash-stdout><bash-stderr>` and unescapes. A row an older
+  daemon wrote raw is left as it stands. (15Q1, 15B1)
+- **`respondToBashCommands`** (true where it is not set): the terminal's Claude answers
+  after a "!" line. The pane's line goes with `shouldQuery: false` and starts no turn,
+  on purpose until Dor decides (15Q2; the entry on `!` commands of 2026-11-18 above).
+- Its own box: "!" alone and Enter sends nothing; "!" with a picture runs the line and
+  the picture goes nowhere; Backspace, Ctrl+U, Esc or Delete at offset 0 of a shell
+  line with text leave the mode and keep the text. (15Q)
+- A Write that changed nothing answers `type: "update"`, `structuredPatch: []` and
+  `originalFile` as a string. It answers the same shape when its differ gives up (after
+  5 s or 2^28 steps): there the old file is not what was written. (13B1, 14B1)
+- Its test of a command's name is `/^[a-zA-Z0-9_][a-zA-Z0-9:_-]*$/`. An unknown name of
+  that shape sent from a pane is delivered to the model, with a reminder. Not
+  delivered: a built-in not offered headless, a name a policy gates, a skill with
+  `userInvocable === false`, any unknown name under a remote kill switch. (14Q)
+- The loader reads every line of a session file of 5 MB or less (5,242,880 bytes). Over
+  that it drops the rows before a compaction only behind one that kept nothing; with
+  `CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP` it reads the file whole and prunes afterwards.
+  A message "stored anew" (a row with `sentAsUuid`, behind the server flag
+  `tengu_wobbly_journal`) takes the sent number only where the first row is not among
+  those read. Read, not run; whether the flag is on is not known. (14D1, 14Q1, 15Q3)
+
+The tests:
+
+- The python suite takes about 220 s alone in the OS sandbox (218 s and 223 s
+  measured). Under two fixers' load one run met the old 300 s limit: bound it with
+  `timeout 420`.
+- A test that passes or fails by a few microseconds tells nothing by its count of
+  reruns: `test_link11.py`'s "a log that starts over" failed seven runs of eight and
+  passed whenever the call under test was wrapped (another thread's line landed inside
+  it). Find the other thread, do not count.

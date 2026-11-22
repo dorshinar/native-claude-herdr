@@ -175,20 +175,117 @@ export function unhidden(text) {
 }
 
 // The first such character in any string of a value, however deep, written out; null
-// when there is none.
+// when there is none. (However deep: `walked`.)
 export function hiddenIn(value) {
-  if (typeof value === 'string') {
+  let first = null;
+  walked(value, text => {
     HIDDEN.lastIndex = 0;
-    const found = HIDDEN.exec(value);
+    const found = HIDDEN.exec(text);
     HIDDEN.lastIndex = 0;
-    return found ? unhidden(found[0]) : null;
+    if (found) first = unhidden(found[0]);
+    return Boolean(found);
+  });
+  return first;
+}
+
+// Every string of a value, its names too, and every list in it, in the order they are
+// written, however deep: `string(text, name)` (`name`: it names a field) and
+// `list(items)` are told each; a true answer ends the walk. With a list of what is
+// left of its own, not by calling itself: what Claude Code asks
+// about may be nested thousands deep (nothing bounds it but a line's size), and a
+// function that calls itself once a level threw "Maximum call stack size exceeded" in
+// every frame of the card that asks about it.
+export function walked(value, string, list = null) {
+  const NAME = {}; // (before a name in the list)
+  const left = [value];
+  while (left.length) {
+    const v = left.pop();
+    if (v === NAME) {
+      if (string(left.pop(), true)) return;
+    } else if (typeof v === 'string') {
+      if (string(v, false)) return;
+    } else if (v && typeof v === 'object') {
+      const items = Array.isArray(v);
+      if (items && list?.(v)) return;
+      // (The last first: what is taken next is what is written first.)
+      const inner = items ? v : Object.entries(v);
+      for (let i = inner.length - 1; i >= 0; i -= 1) {
+        if (items) left.push(inner[i]);
+        else left.push(inner[i][1], inner[i][0], NAME);
+      }
+    }
   }
-  if (!value || typeof value !== 'object') return null;
-  for (const [key, inner] of Object.entries(value)) {
-    const found = hiddenIn(key) ?? hiddenIn(inner);
-    if (found) return found;
+}
+
+// How deep a value is nested, an object or a list in another, counted the same way: 0
+// for what is neither; and no further than one past `most`.
+export function depthOf(value, most) {
+  let deepest = 0;
+  const left = [value];
+  const depths = [1];
+  while (left.length) {
+    const v = left.pop();
+    const depth = depths.pop();
+    if (!v || typeof v !== 'object') continue;
+    if (depth > deepest) deepest = depth;
+    if (deepest > most) return deepest;
+    for (const inner of Object.values(v))
+      if (inner && typeof inner === 'object') {
+        left.push(inner);
+        depths.push(depth + 1);
+      }
   }
-  return null;
+  return deepest;
+}
+
+// A value written out as JSON for a person to read, `indent` blanks a level (0: on one
+// line), as `JSON.stringify` writes it. One nested deeper than DEEP is written on one
+// line whatever `indent` says, by `flatJson`: all of it, in the same words. Indented, a
+// value 5,000 deep is 50 MB of blanks, and from 8,000 on `JSON.stringify` itself
+// throws (node; the app's runtime has a stack of its own): the card that asks whether
+// such a call may run could not be drawn, and nothing of the call may go unsaid there.
+export const DEEP = 64;
+export function asJson(value, indent = 0) {
+  if (!value || typeof value !== 'object') return JSON.stringify(value);
+  if (depthOf(value, DEEP) > DEEP) return flatJson(value);
+  return indent ? JSON.stringify(value, null, indent) : JSON.stringify(value);
+}
+
+// The same text as `JSON.stringify(value)`, written with a list of what is open instead
+// of a call for each level. (A value that holds itself has no end: said as an error,
+// as `JSON.stringify` says it.)
+export function flatJson(value) {
+  const out = [];
+  const open = []; // what is being written, outermost first: { value, keys, at, wrote }
+  const inside = new Set();
+  const put = v => {
+    if (!v || typeof v !== 'object') return void out.push(JSON.stringify(v) ?? 'null');
+    if (inside.has(v)) throw new TypeError('a value that holds itself cannot be written out');
+    inside.add(v);
+    const keys = Array.isArray(v) ? null : Object.keys(v);
+    out.push(keys ? '{' : '[');
+    open.push({ value: v, keys, at: 0, wrote: false });
+  };
+  put(value);
+  while (open.length) {
+    const top = open[open.length - 1];
+    if (top.at >= (top.keys ?? top.value).length) {
+      out.push(top.keys ? '}' : ']');
+      inside.delete(top.value);
+      open.pop();
+      continue;
+    }
+    const key = top.keys ? top.keys[top.at] : top.at;
+    top.at += 1;
+    const inner = top.value[key];
+    // (What JSON has no word for is left out of an object, and is `null` in a list.)
+    if (top.keys && (inner === undefined || typeof inner === 'function')) continue;
+    if (top.wrote) out.push(',');
+    top.wrote = true;
+    if (top.keys) out.push(JSON.stringify(key), ':');
+    put(typeof inner === 'function' ? undefined : inner);
+  }
+  return out.join('');
 }
 
 // A path with its "." and ".." taken out, by the names alone (no link is followed).

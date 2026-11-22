@@ -20,6 +20,9 @@ await import('../mod/main.js');
 const { belowSays, boxRows, choicesOf, responseFor, unseen, workflowAsk } =
   await import('../mod/asks.js');
 const { cardTakes } = await import('../mod/commands.js');
+const { DEEP, asJson, depthOf, flatJson, hiddenIn, walked } = await import('../mod/format.js');
+const { cutChars, cutItems, deepSays } = await import('../mod/asks.js');
+const { ITEMS_CUT, cutMarks, describe } = await import('../mod/tools.js');
 
 holdClock();
 
@@ -270,4 +273,173 @@ test("17H5: the card drawn: the field's name stands in quotes beside the card's 
   assert.equal(said.filter(text => text === HEAD).length, 1);
   assert.equal(said.filter(text => text === `"${HEAD}"`).length, 1);
   pane.v.session.close?.();
+});
+
+// -- 17H8 -----------------------------------------------------------------------------------------
+// A call nested thousands deep: `cutChars` called itself once a level and threw "Maximum
+// call stack size exceeded" in every frame of the card that asks about it; written out
+// with a line for each level, 5,000 levels are 50 MB of blanks. Nothing bounds the
+// nesting but the size of a line of the log.
+
+const END = 'DEEP-END-MARK';
+const nested = n => {
+  let o = { leaf: END };
+  for (let i = 0; i < n; i += 1) o = { [`k${i}`]: o };
+  return o;
+};
+// A string as the daemon cuts one: half a limit, the line that says how much went, half a limit.
+const CUT = `${'a'.repeat(8000)}\n… [1234 characters cut] …\n${'b'.repeat(8000)}`;
+const listed = n => {
+  let o = [END];
+  for (let i = 0; i < n; i += 1) o = [o];
+  return o;
+};
+
+// A value as a request may hold one, by a seed.
+function made(seed) {
+  let x = seed;
+  const rand = () => {
+    x = (x + 0x6d2b79f5) | 0;
+    let y = Math.imul(x ^ (x >>> 15), 1 | x);
+    y = (y + Math.imul(y ^ (y >>> 7), 61 | y)) ^ y;
+    return ((y ^ (y >>> 14)) >>> 0) / 4294967296;
+  };
+  const make = depth => {
+    const kind = Math.floor(rand() * (depth > 5 ? 5 : 8));
+    if (kind === 0) return null;
+    if (kind === 1) return rand() < 0.5;
+    if (kind === 2) return Math.round(rand() * 1e6) / 100;
+    if (kind === 3) return ['plain', 'with "quotes" and \\ and \n breaks', 'ünï — ☃ ‮', CUT, '… [7 items cut] …'][Math.floor(rand() * 5)];
+    if (kind === 4) return `s${Math.floor(rand() * 100)}`;
+    if (kind === 5 || kind === 6)
+      return Object.fromEntries(Array.from({ length: Math.floor(rand() * 4) }, (_, i) => [`k${i}"\n`, make(depth + 1)]));
+    return Array.from({ length: Math.floor(rand() * 4) }, () => make(depth + 1));
+  };
+  return make(0);
+}
+
+test('17H8: flatJson writes what JSON.stringify writes', () => {
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const value = made(seed);
+    assert.equal(flatJson(value), JSON.stringify(value), `seed ${seed}`);
+  }
+  // What JSON has no word for: left out of an object, null in a list.
+  const odd = { a: undefined, b: [undefined, () => 1, 1], c: () => 1, d: {}, e: [], f: [[]], g: [{}] };
+  assert.equal(flatJson(odd), JSON.stringify(odd));
+  for (const plain of [null, 1, 'x', true, [], {}]) assert.equal(flatJson(plain), JSON.stringify(plain));
+  // A value that holds itself has no end: an error, as JSON.stringify says one.
+  const self = { a: {} };
+  self.a.b = self;
+  assert.throws(() => flatJson(self), TypeError);
+});
+
+test('17H8: asJson: a line for each level up to DEEP levels, one line for what is deeper, and never a throw', () => {
+  for (let seed = 1; seed <= 50; seed += 1) {
+    const value = made(seed);
+    assert.equal(asJson(value, 2), JSON.stringify(value, null, 2));
+    assert.equal(asJson(value), JSON.stringify(value));
+  }
+  assert.equal(depthOf(nested(DEEP - 1), DEEP), DEEP);
+  assert.equal(asJson(nested(DEEP - 1), 2), JSON.stringify(nested(DEEP - 1), null, 2));
+  assert.equal(asJson(nested(DEEP), 2), JSON.stringify(nested(DEEP)));
+  // (Indented, 5,000 levels are 50 MB; from 8,000 on JSON.stringify throws in node.)
+  const deep = nested(100000);
+  const text = asJson(deep, 2);
+  assert.equal(text.length, JSON.stringify(deep).length);
+  assert.ok(text.includes(`"leaf":"${END}"`) && !text.includes('\n'));
+  assert.equal(asJson(listed(100000), 2), `${'['.repeat(100000)}["${END}"]${']'.repeat(100000)}`);
+  assert.equal(asJson(undefined), undefined);
+  assert.equal(asJson('x'), '"x"');
+});
+
+// The two counts as they were written, a call for each level.
+const oldChars = value => {
+  if (typeof value === 'string') return cutMarks(value).reduce((n, cut) => n + cut.lacks, 0);
+  if (!value || typeof value !== 'object') return 0;
+  return Object.values(value).reduce((sum, inner) => sum + oldChars(inner), 0);
+};
+const oldItems = value => {
+  if (!value || typeof value !== 'object') return 0;
+  const own = Array.isArray(value)
+    ? value.reduce((n, item) => n + (typeof item === 'string' ? Number(ITEMS_CUT.exec(item)?.[1] ?? 0) : 0), 0)
+    : 0;
+  return Object.values(value).reduce((sum, inner) => sum + oldItems(inner), own);
+};
+
+test('17H8: what a request lacks is counted however deep it is nested, and as before where it is not', () => {
+  let chars = 0;
+  let items = 0;
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const value = made(seed);
+    assert.equal(cutChars(value), oldChars(value), `seed ${seed}`);
+    assert.equal(cutItems(value), oldItems(value), `seed ${seed}`);
+    chars += cutChars(value);
+    items += cutItems(value);
+  }
+  assert.ok(chars > 0 && items > 0, 'the values hold cuts of both kinds');
+  const cut = CUT;
+  assert.equal(cutMarks(cut).length, 1, 'the daemon\'s mark');
+  let deep = { text: cut, list: ['a', '… [7 items cut] …', 'z'] };
+  for (let i = 0; i < 50000; i += 1) deep = i % 2 ? { k: deep } : [deep];
+  assert.equal(cutChars(deep), 1234);
+  assert.equal(cutItems(deep), 7);
+  // (A field's name that reads as the daemon's mark is no cut: the daemon cuts no name.)
+  assert.equal(cutChars({ [cut]: 'x' }), 0);
+  assert.equal(cutItems({ a: '… [7 items cut] …' }), 0, 'only an item of a list');
+});
+
+test('17H8: a character that does not show is found however deep, the first as the call is written, in a name too', () => {
+  assert.equal(hiddenIn(nested(50000)), null);
+  let deep = { 'na‮me': 'x' };
+  for (let i = 0; i < 50000; i += 1) deep = { k: deep };
+  assert.equal(hiddenIn(deep), '\\u{202E}');
+  assert.equal(hiddenIn({ a: 'x​', b: 'y‮' }), '\\u{200B}');
+  assert.equal(hiddenIn({ a: { b: ['p', 'q‮'] }, c: 'x​' }), '\\u{202E}');
+  assert.equal(hiddenIn({ 'a​': 'y‮' }), '\\u{200B}', 'the name stands before its value');
+  // `walked` tells each string once, in the order it is written.
+  const seen = [];
+  walked({ a: ['b', { c: 'd' }], e: 'f' }, (text, name) => void seen.push(name ? `${text}:` : text));
+  assert.deepEqual(seen, ['a:', 'b', 'c:', 'd', 'e:', 'f']);
+});
+
+for (const [what, tool, input] of [
+  ['a Workflow whose args are nested 3,200 deep', 'Workflow', n => ({ script: 'run()', args: nested(n) })],
+  ['a Workflow by name', 'Workflow', n => ({ name: 'review', args: nested(n) })],
+  ["a server's tool", 'mcp__x__y', n => ({ payload: listed(n) })],
+  ['Bash with a field it does not know', 'Bash', n => ({ command: 'ls', extra: nested(n) })],
+])
+  test(`17H8: the card of ${what} is drawn, says that it is deep, and holds all of the call`, async () => {
+    for (const depth of [3200, 20000]) {
+      const pane = await askingPane({ request: { tool_name: tool, display_name: tool, input: input(depth) } });
+      const { v, cx } = pane;
+      pane.draw();
+      cx.elapse(3000);
+      const said = texts(cx.frame(v));
+      assert.ok(said.includes(deepSays(input(depth))), `depth ${depth}: the card says so`);
+      v.session.close?.();
+    }
+    assert.match(deepSays(input(3200)), /^This call is nested more than 64 levels deep: /);
+    assert.equal(deepSays(input(10)), null);
+    assert.equal(deepSays({ command: 'ls' }), null);
+  });
+
+test('17H8: the Workflow card: all of the deep args are in the box, to their last word', () => {
+  const args = nested(3200);
+  const flow = workflowAsk({ input: { script: 'run()', args } });
+  assert.equal(flow.more[0].text, JSON.stringify(args));
+  const rows = boxRows(flow.code, flow.more);
+  assert.ok(rows.map(row => row.text).join('').includes(`"leaf":"${END}"`));
+  // By name the args are the box.
+  assert.equal(workflowAsk({ input: { name: 'r', args } }).code, JSON.stringify(args));
+  // A field the pane has no word for.
+  assert.equal(workflowAsk({ input: { script: 'x', odd: listed(9000) } }).more[0].text, JSON.stringify(listed(9000)));
+  assert.deepEqual(unseen('Bash', { command: 'ls', extra: nested(9000) }).length, 1);
+});
+
+test("17H8: the call's row is described too, deep as it is", () => {
+  const args = nested(9000);
+  const d = describe({ name: 'Workflow', input: { script: 'run()', args }, status: 'running' }, '/w', null);
+  assert.equal(d.args, JSON.stringify(args));
+  const other = describe({ name: 'mcp__x__y', input: { payload: listed(9000) }, status: 'running' }, '/w', null);
+  assert.equal(typeof other.title, 'string');
 });

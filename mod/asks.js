@@ -8,6 +8,9 @@ import { checking, window as appWindow } from 'herdr';
 
 import { keySpelled } from './commands.js';
 import {
+  DEEP,
+  asJson,
+  depthOf,
   duration,
   grouped,
   hiddenIn,
@@ -16,6 +19,7 @@ import {
   shortPath,
   stripAnsi,
   unhidden,
+  walked,
 } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
@@ -500,10 +504,14 @@ function formCard(v, ask) {
 // and only where the daemon's cut leaves its mark (tools.js `cutMarks`: a file that holds
 // the mark's words is whole).
 const CUT_LINE = /^… \[(\d+) characters cut\] …$/;
+// (However deep, with no call for each level: format.js `walked`. Not in the names of
+// its fields: the daemon cuts none.)
 export function cutChars(value) {
-  if (typeof value === 'string') return cutMarks(value).reduce((n, cut) => n + cut.lacks, 0);
-  if (!value || typeof value !== 'object') return 0;
-  return Object.values(value).reduce((sum, inner) => sum + cutChars(inner), 0);
+  let lacks = 0;
+  walked(value, (text, name) => {
+    if (!name) for (const cut of cutMarks(text)) lacks += cut.lacks;
+  });
+  return lacks;
 }
 
 // A list too long for a line of the log is cut to its two ends, with an item between
@@ -511,11 +519,24 @@ export function cutChars(value) {
 // many items the lists of a request lack, however deep; the call that is approved has
 // them all.
 export function cutItems(value) {
-  if (!value || typeof value !== 'object') return 0;
-  const own = Array.isArray(value)
-    ? value.reduce((n, item) => n + (typeof item === 'string' ? Number(ITEMS_CUT.exec(item)?.[1] ?? 0) : 0), 0)
-    : 0;
-  return Object.values(value).reduce((sum, inner) => sum + cutItems(inner), own);
+  let lacks = 0;
+  walked(
+    value,
+    () => false,
+    items => {
+      for (const item of items) if (typeof item === 'string') lacks += Number(ITEMS_CUT.exec(item)?.[1] ?? 0);
+    }
+  );
+  return lacks;
+}
+
+// What a card says of a call that is nested deeper than a text with a line for each
+// level can show (format.js `asJson`): it is all there, on one line. Null for any other.
+export function deepSays(input) {
+  const depth = depthOf(input, DEEP);
+  return depth > DEEP
+    ? `This call is nested more than ${DEEP} levels deep: it is written on one line, all of it, without a line for each level.`
+    : null;
 }
 
 // What a card says of what the log left out of its request, null for nothing.
@@ -840,7 +861,7 @@ const SAID = {
 const VALUE = 200; // characters of a value that is said as it is
 
 // A value as the line that says it has it,
-const lineOf = value => (typeof value === 'string' ? value : JSON.stringify(value)) ?? '';
+const lineOf = value => (typeof value === 'string' ? value : asJson(value)) ?? '';
 // and whether that line says all of it: no longer than the line holds, and written with no
 // line break, tab or run of spaces (the line makes one space of each).
 const wholeLine = value => {
@@ -906,7 +927,7 @@ export function workflowAsk(req, cwd = '', home = null) {
     more.push({
       head: 'args: what the call hands the script',
       named: 'args',
-      text: JSON.stringify(input.args, null, 2),
+      text: asJson(input.args, 2),
       path: 'args.json',
     });
   // (The script and the args that are in the box already; a script of blanks is no script
@@ -919,7 +940,7 @@ export function workflowAsk(req, cwd = '', home = null) {
     more.push({
       head: key === titled ? `${key}: all of it` : named,
       named,
-      text: text ? value : (JSON.stringify(value, null, 2) ?? ''),
+      text: text ? value : (asJson(value, 2) ?? ''),
       path: text ? '' : 'value.json',
     });
     if (key !== titled) drawn.push(key);
@@ -932,7 +953,7 @@ export function workflowAsk(req, cwd = '', home = null) {
         ? `Run the workflow in ${wholeLine(file) ? shortPath(file, cwd, home) : short(file)}?`
         : `Run the workflow ${short(name)}?`,
     line: word(req.description),
-    code: script || (given ? JSON.stringify(input.args, null, 2) : ''),
+    code: script || (given ? asJson(input.args, 2) : ''),
     path: script ? 'workflow.js' : 'args.json',
     more,
     drawn,
@@ -1049,12 +1070,12 @@ function permissionBody(v, ask) {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
-    body = codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId);
+    body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
     title = `Allow ${d.title}?`;
     body = Object.keys(input).length
-      ? codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId)
+      ? codeBox(v, () => asJson(input, 2), 'json', boxId)
       : null;
   }
   const why = seen(stripAnsi(req.decision_reason));
@@ -1074,6 +1095,7 @@ function permissionBody(v, ask) {
   const fields = kept(v, `${boxId}|unseen`, () => [
     ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
     ...unseen(name, input),
+    ...[deepSays(input)].filter(Boolean).map(text => ({ text, warn: false })),
   ]);
   return {
     title: headed(seen(title)),

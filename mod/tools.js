@@ -1,6 +1,6 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 import { taskPaused, taskRuns } from './tasks.js';
 import { runNamed, workflowCounts } from './workflow.js';
 
@@ -9,7 +9,7 @@ const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x
 
 // A value of any kind as text to show: nothing for none, JSON for a list or an object.
 const asText = value =>
-  value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
 
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
 function taskEnded(task) {
@@ -1321,7 +1321,7 @@ function describeCall(row, cwd, home) {
       // the call), else as the call wrote it; and what the call handed it.
       const script = [task?.prompt, input.script].find(x => typeof x === 'string' && x.trim()) ?? '';
       const args =
-        input.args === undefined || input.args === null ? '' : JSON.stringify(input.args, null, 2);
+        input.args === undefined || input.args === null ? '' : asJson(input.args, 2);
       return {
         ...base,
         title: 'Workflow',

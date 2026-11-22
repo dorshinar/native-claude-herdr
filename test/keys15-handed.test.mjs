@@ -328,10 +328,13 @@ test('PgUp and PgDn pressed in the box do not move the conversation under a shee
   );
 });
 
-test('the table says what a key is instead only for keys bound on the pane or on a card', () => {
+test('the table says what a key is instead only for keys of the pane or of a card', () => {
   const rows = KEYS.flatMap(row => row.keys).filter(k => k.instead);
-  assert.deepEqual([...new Set(rows.map(k => k.name))].sort(), [
+  // (The pane's Esc has no name: it comes as a key going down alone, and is the
+  // pane's under a sheet and beside a field too.)
+  assert.deepEqual([...new Set(rows.map(k => k.name ?? k.key))].sort(), [
     'details',
+    'escape',
     'mode',
     'paste',
   ]);

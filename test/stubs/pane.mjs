@@ -298,9 +298,10 @@ export function logged(v, cx, k, d) {
 // Claude Code's word on a message it was sent: queued, started, completed.
 export const lifecycle = (uuid, state) => ({ type: 'command_lifecycle', command_uuid: uuid, state });
 
-// What the kit's `window` was asked while `f` ran, by name (['focus_prev']): for a test
-// of a key that moves the keyboard by it. (With a register module's `window`: chain.mjs
-// notes its calls.)
+// What the kit's `window` was asked while `f` ran, by name (['focus_prev']): a guard
+// that no key of the pane asks the kit's window to move the keyboard (its stops are
+// not the pane's fields: Shift+Tab by it left /rename's sheet). (With a register
+// module's `window`: chain.mjs notes its calls.)
 export function windowAsked(f) {
   const was = globalThis.__kit;
   globalThis.__kit = { calls: [] };

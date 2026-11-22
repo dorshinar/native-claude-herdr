@@ -348,19 +348,26 @@ test("tasks: a running agent's entry opens to what it is doing: prompt, thoughts
   );
 });
 
-test('tasks: Ctrl+O in the sheet unfolds every thought and call, and folds them back', async () => {
+test('tasks: Ctrl+O in the sheet unfolds every thought and call, and folds them back: by the key the pane binds, and by nothing else', async () => {
   const { v, cx, said } = await watching(1139);
   const thinks = () =>
     said().some(word => word.startsWith('The user wants me to list all files'));
   assert.equal(thinks(), false);
-  sheetKey(v, { key: 'o', modifiers: { control: true } }, cx);
+  // (The pane binds the chord around the sheet: its action is what a press is, 15C3.)
+  const press = () =>
+    elements(v.render(cx))[0]
+      .calls.filter(([n, a]) => n === 'on_action' && a[0] === 'my_claude_details')
+      .map(([, a]) => a[1])[0]({}, cx);
+  press();
   assert.equal(v.allOpen, true);
   assert.equal(thinks(), true);
-  // The same key with Shift, or a plain "o", is not that key.
+  // The key going down in the sheet is no second reader of it (were both heard, one
+  // press unfolded and folded back), nor is the same key with Shift, or a plain "o".
+  sheetKey(v, { key: 'o', modifiers: { control: true } }, cx);
   sheetKey(v, { key: 'o', modifiers: { control: true, shift: true } }, cx);
   sheetKey(v, { key: 'o', modifiers: {} }, cx);
   assert.equal(v.allOpen, true);
-  sheetKey(v, { key: 'o', modifiers: { control: true } }, cx);
+  press();
   assert.equal(thinks(), false);
 });
 

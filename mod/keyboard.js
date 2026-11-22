@@ -81,7 +81,7 @@ export class Keyboard {
     this.sheet = cx.focus_handle();
     this.pane = cx.focus_handle();
     // The text field that last said it has the keyboard, until it says it lost it:
-    // { input, place, drawn, typed }.
+    // { input, place, drawn, typed, before }.
     this.typing = null;
     this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
     this.text = false; // a press in the pane left the keyboard on a text of the conversation (`onText`)
@@ -98,17 +98,45 @@ export class Keyboard {
   // An element as one of those two places: its key context, and what the bound keys of
   // the place do there (commands.js `keyedOn`).
   keyed(place, el) {
-    const takes = () => this.takes(place);
-    return keyedOn(el.key_context(CONTEXTS[place]), place, appWindow()?.platform, this.v, takes);
+    const act = (key, cx) => this.act(place, key, cx);
+    return keyedOn(el.key_context(CONTEXTS[place]), place, appWindow()?.platform, this.v, act);
   }
 
-  // Whether a bound key of a place is that place's now: one rule, asked once for a key.
-  // (An action is heard by the innermost place that binds it and ends there: commands.js
-  // `keyedOn`. The card's handler used to hand a key it did not take on to the pane's,
-  // which asked again.) A card's: while the card itself has the keyboard. Else, and the
-  // pane's own: not under a sheet nor beside a field in use (the rule main.js `rootKey`
-  // has for a key going down); so a card's key pressed on a text of the card (the kit's
-  // text has the keyboard there: `onText`) is the pane's.
+  // What a key of the table is in its place ('pane', 'card') now: what its row runs
+  // where the place takes its keys (`takes`), else what the row says instead, or
+  // nothing (null). The one decision, by whichever door the key comes: its bound
+  // action (`act`) or the key going down (`down`). (The second door had a rule of its
+  // own: through a card's, a key pressed in a field of its form ran as on the card.)
+  does(place, key) {
+    return (this.takes(place) ? key.run : key.instead) ?? null;
+  }
+
+  // The key's bound action (commands.js `keyedOn`). It ends here either way.
+  act(place, key, cx) {
+    return this.does(place, key)?.(this.v, cx);
+  }
+
+  // The same key heard going down (main.js `rootKey`, `cardKey`): true where it was the
+  // table's, and it goes no further then (but Esc, which the app hears as well). A key
+  // with no action comes by this door alone; where it is nothing in its place now, it
+  // is not the pane's at all and goes on: false. (Home and End in a field, and a Linux
+  // Ctrl+V there: the kit's field pastes by itself, and a paste by the pane beside it
+  // would be a second one, or one into the box.)
+  down(place, key, e, cx) {
+    const does = this.does(place, key);
+    if (!does && !key.action) return false;
+    if (e.key !== 'escape') cx.stop_propagation();
+    does?.(this.v, cx);
+    return true;
+  }
+
+  // Whether a key of a place is that place's now: one rule, asked once for a key
+  // (`does`). (An action is heard by the innermost place that binds it and ends there:
+  // commands.js `keyedOn`. The card's handler used to hand a key it did not take on to
+  // the pane's, which asked again.) A card's: while the card itself has the keyboard.
+  // Else, and the pane's own: not under a sheet nor beside a field in use; so a card's
+  // key pressed on a text of the card (the kit's text has the keyboard there: `onText`)
+  // is the pane's.
   // Where the place does not take it, the key is what its row says instead (commands.js
   // KEYS): Shift+Tab in a field is the field before (`fieldBefore`), a paste goes into
   // the field (`typed`), the rest is nothing there. The kit's field never gets a key the
@@ -149,7 +177,8 @@ export class Keyboard {
   // A text field of the pane, when it is made: from here on it says when the keyboard is
   // in it. `place`: 'box' for the text box, 'field' for any other. `drawn()`: whether it
   // is on screen now. `took(cx)`, `lost(cx)`: what else happens when it gets and loses
-  // the keyboard. `typed`: false where nothing is typed in it (`typed()`).
+  // the keyboard. `typed`: false where nothing is typed in it (`typed()`). `before()`:
+  // the field Shift+Tab goes to from it, where there is one (`fieldBefore`).
   field(
     input,
     { place = 'field', drawn = null, took = null, lost = null, typed = true, before = null } = {}

@@ -66,11 +66,15 @@ function bindKeys(cx) {
 
 function makeInput(v) {
   const input = InputState.new({ placeholder: 'Find in the conversation' });
-  input.on('change', (_e, cx) => {
-    if (v.find && input.value() !== v.find.query) runFind(v, cx);
-  });
+  input.on('change', (_e, cx) => findTyped(v, cx));
   // While the field has the keyboard, the pane must not take its keys for the box.
   return v.keyboard.field(input, { drawn: () => Boolean(v.find) });
+}
+
+// The field's text changed: looked for, unless it is what was looked for last. (Asked
+// by the field's own word, and by whoever put a text into it: commands.js `pastesThere`.)
+export function findTyped(v, cx) {
+  if (v.find && v.find.input.value() !== v.find.query) runFind(v, cx);
 }
 
 // Opens the bar, or goes back to its field; with `text`, looks for that.

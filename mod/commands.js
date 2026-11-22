@@ -654,6 +654,20 @@ export function namesCommand(text, commands = [], { listed = false } = {}) {
   return read.known || (NAMED.test(read.name) && !(listed && commands.length));
 }
 
+// Whether the box's words are a card's to take: words for Claude as the box shows them.
+// No "/" line of any kind (Enter runs it, completes its name from the list, or sends it
+// to Claude beside the card: a path too, the card's own hint says "runs instead"), and
+// no "!" line, with a file or without (`reads`: it begins a shell line). The one answer
+// for Enter under a card (composer.js `submitText`) and for a card's "no" by Esc, its
+// button or its digit (composer.js `forNo`, asks.js `answer`). They asked two ways:
+// "/model opus" in the box ran by Enter, and by Esc went to Claude as "The user said:
+// /model opus", the box emptied and the line nowhere.
+//   typed, said   as `reads` has them
+export function cardTakes(typed, said = typed) {
+  const text = String(typed ?? '');
+  return Boolean(String(said ?? '').trim()) && !text.startsWith('/') && modeOf(text) !== 'bash';
+}
+
 // Whether a text as it stands in the box begins as something carried out here: a "!"
 // shell line, or one of the pane's commands (`reads`: what it begins as, not what Enter
 // does at this moment: a lone "!" put above a draft makes a shell line of the draft).

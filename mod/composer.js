@@ -16,6 +16,7 @@ import { appHome, checking, exec, window as appWindow } from 'herdr';
 
 import {
   COMMANDS,
+  cardTakes,
   commandNamed,
   keyedOn,
   keysOn,
@@ -928,9 +929,20 @@ export class Composer {
 
   // Whether the box shows a shell line (the mark, "shell command"). What it holds is
   // a command for the shell and no word of his to Claude: not the answer to a card
-  // (`submitText`), and not what goes with a card's "no" (asks.js `answer`).
+  // (`submitText`), and not what goes with a card's "no" (`forNo`).
   shell() {
     return modeOf(this.text()) === 'bash';
+  }
+
+  // The words that go with a card's "no" (Esc, its button, its digit; asks.js `answer`):
+  // what Enter here would give the card (commands.js `cardTakes`), written out. '' where
+  // Enter would do another thing with the box: a "/" line, a shell line, earlier prompts
+  // being looked through (the draft is under the search, not what he looks at). The "no"
+  // then goes without words, and the box stays exactly as it is.
+  forNo() {
+    if (this.search) return '';
+    const said = this.said();
+    return cardTakes(this.text(), said) ? said : '';
   }
 
   // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
@@ -2287,8 +2299,9 @@ export class Composer {
     // to Claude Code, which keeps that until the turn goes on: bridge.py `shell`), and
     // the card waits on, a form and a question too. It was the card's "no" with the line
     // as his words ("The user said: !git status"), and nothing ran.
-    const asked = this.session.state.asks.length > 0 && Boolean(said.trim()) && !typed.startsWith('/');
-    if (asked && read.begins !== 'shell') {
+    // (Which words are a card's: `cardTakes`, the one answer for this Enter and a "no".)
+    const asked = this.session.state.asks.length > 0;
+    if (asked && cardTakes(typed, said)) {
       this.setText(typed, cx);
       // Not the card that came while this Enter waited for its paste (`submit`): he has
       // not seen it, and answered nothing. The words stay, and the line says so while
@@ -2307,7 +2320,7 @@ export class Composer {
     }
     // (With a file a "!" line runs nothing: it goes to Claude as words, `reads`. No
     // answer to a card either, by what the box shows: it stays, and a line says why.)
-    if (asked && read.kind !== 'shell') {
+    if (asked && read.begins === 'shell' && read.kind !== 'shell') {
       this.setText(typed, cx);
       // (For as long as it is so: the file taken off, the line runs at the next Enter.)
       this.v.errorWhile(

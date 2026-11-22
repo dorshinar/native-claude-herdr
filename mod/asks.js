@@ -2082,12 +2082,13 @@ export class Asks {
   // answer is words only) and stays for the next message. An answer that did not get
   // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
-    // (A shell line in the box is no word of his to Claude: the "no" of a click or of
-    // Esc goes without it, and it stays where it is. composer.js `shell`.)
+    // (A shell line or a "/" line in the box is no word of his to Claude: the "no" of a
+    // click or of Esc goes without it, and it stays where it is, as Enter there would
+    // not have given it to the card. composer.js `forNo`.)
     // (Nor where the "no" has no place for words, a server's request that is no form:
     // the draft stays in the box, his until he sends it. `noSays`.)
     const goes = key === 'deny' && noSays(ask);
-    const said = !goes ? '' : (text ?? (this.v.composer.shell() ? '' : this.v.composer.said()));
+    const said = !goes ? '' : (text ?? this.v.composer.forNo());
     const response = responseFor(ask, key, said);
     if (said) this.wordsUsed(ask, cx, said);
     const sent = await this.respond(ask, response, cx);

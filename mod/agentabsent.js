@@ -53,7 +53,7 @@ const heard = new Map();
 let making = null; // the Agent that is making a stand-in for a pane that does not run: one at a time
 let makingFor = null; // and the pane it is for, as the app names it
 // Such a pane, by its name → { n: how often one was tried for it, at: not again before,
-// not: the Agents that cannot know its conversation }.
+// not: the Agents that cannot know its conversation, for as long as each is there }.
 const tried = new Map();
 
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
@@ -383,7 +383,7 @@ export function standForAbsent(agent, now) {
 async function standFor(agent, { pane: name, tab }, record) {
   const machine = machineOf(name);
   const pane = bare(name);
-  const was = tried.get(name) ?? { n: 0, at: 0, not: new Set() };
+  const was = tried.get(name) ?? { n: 0, at: 0, not: new WeakSet() };
   const now = { n: was.n + 1, at: backoff(15000, was.n), not: was.not };
   tried.set(name, now);
   // Not this one, as long as the app runs: it is to have none (a recording, `agent:

@@ -19,6 +19,8 @@
 // So a copy with `new` that was listed at its `init` (the app brought back one whose
 // replacement failed) never finds itself, and goes on as any pane without props does, by
 // its tab: nothing stays blank, and no conversation is made up at each start.
+// What it takes for its own pane it closes, so nothing is guessed (`whichIsMine`): a
+// wrong guess would close another conversation's pane, and what is kept for its box.
 import { v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { focused, panes, run, spaces } from 'herdr';
@@ -42,23 +44,24 @@ const LEFT =
 export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 
 // The panes of this mod that were born and are not told apart yet, the eldest first:
-// { base: the mod's panes the app listed at the birth, at: when }. A copy made with `new`
-// is one, and so is the pane such a copy asked for in its place. And the panes that were
-// told (`TAKEN`): none of them is a later birth's.
+// { tab: the tab the person was in, base: the mod's panes the app listed in it at the
+// birth, at: when }. A copy made with `new` is one, and so is the pane such a copy asked
+// for in its place. And the panes that were told (`TAKEN`): none is a later birth's.
 const BIRTHS = [];
 const TAKEN = new Set();
 
-// Which of the mod's panes a birth is, or null: it cannot be told yet.
-//   base: the mod's panes listed when the eldest birth not told yet was born (for a
-//     copy alone, at its own `init`);
-//   now: the mod's panes listed now, [{ pane, focused }]; taken: the ones told already;
-//   births: how many births are not told yet, this one among them; last: this is the
-//     one born last.
-// A pane that was not listed at the birth is this one's when there is one birth and one
-// such pane. Of several, the one with the keyboard is the pane born last; where two
-// births wait, the other pane is then the other's. Nothing is told while a birth's pane
-// is not listed yet (the one pane that is there may be any of theirs), nor is anything
-// guessed: with no pane focused, or with more left over than one, it waits.
+// Which of the mod's panes a birth is, or null: it cannot be told (yet).
+//   base: the mod's panes listed in the tab when the eldest birth not told yet was born
+//     (for a copy alone, at its own `init`);
+//   now: the mod's panes listed there now, [{ pane, focused }]; taken: the ones told;
+//   births: how many births of the tab are not told yet, this one among them; last:
+//     this is the one born last.
+// One birth and one pane that was not listed at it: that pane. Two births and two such
+// panes: the pane born last has the keyboard, the other is the other's. Nothing is told
+// while fewer panes appeared than were born (the one that is there may be either's), and
+// nothing where more appeared (a pane that is nobody's birth is among them: the app
+// lists its panes anew, and the focused one may be another conversation's, which this
+// copy would then close), nor of three births but the last.
 export function whichIsMine({
   base,
   now,
@@ -68,13 +71,12 @@ export function whichIsMine({
 }) {
   const known = new Set([...base, ...taken]);
   const fresh = now.filter(x => !known.has(x.pane));
-  if (fresh.length < births) return null;
-  if (births === 1 && fresh.length === 1) return fresh[0].pane;
+  if (fresh.length !== births) return null;
+  if (births === 1) return fresh[0].pane;
   const held = fresh.filter(x => x.focused);
   if (held.length !== 1) return null;
   if (last) return held[0].pane;
-  const rest = fresh.filter(x => !x.focused);
-  return births === 2 && rest.length === 1 ? rest[0].pane : null;
+  return births === 2 ? fresh.find(x => !x.focused).pane : null;
 }
 
 // The same for a copy that has looked for `waited` ms: { is: 'me', pane }, { is: 'wait' }
@@ -85,20 +87,15 @@ export function findSelf({ waited = 0, limit = FIND_MS, ...seen }) {
   return { is: waited >= limit ? 'give up' : 'wait' };
 }
 
-// The mod's panes as the app lists them now. The keyboard is in the one the app says it
-// is in, where it names a pane.
-function natives() {
-  const at = focused();
-  return panes()
-    .filter(x => x.mod === MOD)
-    .map(x => ({
-      pane: x.pane,
-      focused: Boolean(x.focused) && (!at?.pane || at.pane === x.pane),
-    }));
-}
+// The mod's panes of a tab as the app lists them now. (A split's pane is in the tab of
+// the pane it was split off.)
+const natives = tab =>
+  panes()
+    .filter(x => x.mod === MOD && x.tab === tab)
+    .map(x => ({ pane: x.pane, focused: Boolean(x.focused) }));
 
-function born(at) {
-  const birth = { base: new Set(natives().map(x => x.pane)), at };
+function born(tab, at) {
+  const birth = { tab, base: new Set(natives(tab).map(x => x.pane)), at };
   BIRTHS.push(birth);
   return birth;
 }
@@ -112,18 +109,18 @@ function forget(birth) {
 // (A birth nobody asks about any more is let go: its copy went with its clock. And a
 // pane that is listed no more is not held back: the app may give its name to another.)
 function told(birth, at) {
-  const now = natives();
-  const listed = new Set(now.map(x => x.pane));
+  const listed = new Set(panes().map(x => x.pane));
   for (const pane of [...TAKEN]) if (!listed.has(pane)) TAKEN.delete(pane);
   for (const other of [...BIRTHS])
     if (at - other.at > FIND_MS + 1000) forget(other);
   if (!BIRTHS.includes(birth)) return null;
+  const here = BIRTHS.filter(other => other.tab === birth.tab);
   const pane = whichIsMine({
-    base: BIRTHS[0].base,
-    now,
+    base: here[0].base,
+    now: natives(birth.tab),
     taken: TAKEN,
-    births: BIRTHS.length,
-    last: birth === BIRTHS.at(-1),
+    births: here.length,
+    last: birth === here.at(-1),
   });
   if (pane === null) return null;
   TAKEN.add(pane);
@@ -156,12 +153,15 @@ function copyOf(pane, all) {
   return alone && here.length === 1 ? here[0] : null;
 }
 
-// Where a pane made with `new` starts: { cwd, machine }, as of the moment its copy is
-// made (the pane the person was in still has the keyboard then). Its own props come
-// first, as for any pane. From a native pane: that conversation's folder, on that
-// conversation's machine (a folder is one machine's). From a terminal, or where the
-// conversation cannot be told for certain: as a tab's first pane starts (main.js
-// `identity`), in the folder of the tab's focused terminal on the space's machine.
+// Where the person was when a pane made with `new` was born, as of the moment its copy
+// is made (the pane he was in still has the keyboard then): { tab, cwd, machine }.
+// `tab`: that pane's tab, where the new pane is too; null where the app names nobody
+// he was in (no key's split is born so).
+// `cwd`, `machine`: where the new conversation starts. Its own props come first, as for
+// any pane. From a native pane: that conversation's folder, on that conversation's
+// machine (a folder is one machine's). From a terminal, or where the conversation
+// cannot be told for certain: as a tab's first pane starts (main.js `identity`), in
+// the folder of the tab's focused terminal on the space's machine.
 export function comesFrom(given) {
   const at = focused();
   const all = panes();
@@ -170,15 +170,15 @@ export function comesFrom(given) {
     (at?.pane
       ? all.find(x => x.pane === at.pane)
       : all.find(x => x.focused && (!at?.tab || x.tab === at.tab))) ?? null;
-  const tab =
-    pane?.tab ?? at?.tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
+  const tab = pane?.tab ?? at?.tab ?? null;
   const machine = given.machine ?? space?.machine ?? null;
-  if (given.cwd) return { cwd: given.cwd, machine };
+  if (given.cwd) return { tab, cwd: given.cwd, machine };
   const beside = pane?.mod === MOD ? copyOf(pane, all) : null;
   const theirs = beside?.session?.machine ?? null;
   if (beside?.cwd && (given.machine === undefined || machine === theirs))
-    return { cwd: beside.cwd, machine: theirs };
-  return { cwd: startFolder(space, tab, all), machine };
+    return { tab, cwd: beside.cwd, machine: theirs };
+  const shown = tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
+  return { tab, cwd: startFolder(space, shown, all), machine };
 }
 
 export class Newcomer {
@@ -186,8 +186,8 @@ export class Newcomer {
     this.v = view;
     this.given = given;
     this.at = Date.now(); // when the copy was made
-    this.from = comesFrom(given); // the folder and machine of the pane the person was in
-    this.birth = born(this.at);
+    this.from = comesFrom(given); // the tab, the folder and the machine of the pane the person was in
+    this.birth = born(this.from.tab, this.at);
     this.pane = null; // its own pane, once it found it
     this.props = null; // what the pane in its place is opened with
     this.flight = null; // that pane's birth, from when the app was asked for it
@@ -208,6 +208,8 @@ export class Newcomer {
       else if (this.refused || now - this.asked >= LAND_MS) this.giveUp(cx);
       return;
     }
+    // (The app named no pane he was in when this copy was made: no split of his.)
+    if (!this.from.tab) return void this.giveUp(cx);
     const pane = told(this.birth, now);
     if (pane) this.replace(pane, now, cx);
     else if (now - this.at >= FIND_MS) this.giveUp(cx);
@@ -218,8 +220,8 @@ export class Newcomer {
   replace(pane, now, cx) {
     const { new: _new, ...rest } = this.given;
     this.pane = pane;
-    this.props = { ...rest, slot: madeUp(), ...this.from };
-    this.flight = born(now);
+    this.props = { ...rest, slot: madeUp(), cwd: this.from.cwd, machine: this.from.machine };
+    this.flight = born(this.from.tab, now);
     this.asked = now;
     const refused = () => {
       this.refused = true;

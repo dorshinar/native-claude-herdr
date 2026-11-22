@@ -11,6 +11,8 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
@@ -56,6 +58,9 @@ const DRIVER = [
   'json.dump(bridge.steps_page(folder, agent, before or None, limit or None, tool or None, run=run or None), sys.stdout)',
 ].join('\n');
 const pages = new Map();
+// (The helper's state folder for those runs: one for this file, gone when it is done.)
+const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-wf16-'));
+process.on('exit', () => fs.rmSync(STATE, { recursive: true, force: true }));
 function page(args, folder = new URL('workflow-run', FIXTURES).pathname) {
   const option = name =>
     args.includes(name) ? args[args.indexOf(name) + 1] : '';
@@ -81,7 +86,7 @@ function page(args, folder = new URL('workflow-run', FIXTURES).pathname) {
           {
             env: {
               ...process.env,
-              XDG_STATE_HOME: fs.mkdtempSync('/tmp/mc-wf16-state-'),
+              XDG_STATE_HOME: STATE,
             },
             timeout: 20000,
           }

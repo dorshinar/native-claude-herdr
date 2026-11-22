@@ -2878,3 +2878,8 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - Seen, not fixed: back at a zoomed pane mid-turn the end is still told; `requires_action` and its card arriving in separate reads tell "working → blocked"; by design now a zoomed pane in the front window never tells a card while its tab is shown, even if he left the desk.
 - To look at live: a zoomed pane: a run's agent's card and the run's end give no ring and no Done mark, a change of tab tells it; `/agent off` with a remote machine away, then back.
 
+## SEEN LIVE after r16, t16, d16, a16 (2026-11-22, the test window)
+- A recorded form: Enter on words in the box says "Fill in the form above first (Esc cancels it)", the words stay; Esc: the form goes, the words stay, and the line stayed (no word of the log follows on a recording): fixed (3ac0a38: the line goes when its card is answered), seen gone.
+- A real run of four agents and a sum (slot sbx-live3, the daemon on the merged bridge.py): the row moves by the changed rows (five `workflow_progress_delta` lines in the slot's log); the mod reloaded mid-run: the row whole and going on; at the end "5/5 agents done · finished", each agent with its time and "→ ok".
+- Not seen: "paused", an amber "blocked", a zoomed pane's silence toward Herdr, the three new lines of r16 other than the form's.
+

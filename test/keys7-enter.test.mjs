@@ -495,3 +495,16 @@ test('13T10: three lines broken with Shift+Enter 800 ms apart, then Enter 1.2 s 
   await enter(pane);
   assert.deepEqual(sent(pane.far), ['one\ntwo\nthree\nfour']);
 });
+
+// 13T10 (a21). The card hears a field's Enter too, before the field does: it asks
+// whether the key is a repeat and does not say it down, which is the field's to say
+// (said by both, the field took its own Enter for the repeat of the card's).
+test("13T10: Enter in a form's field, which the card hears first: the form is sent, once", async () => {
+  const pane = await form();
+  const { v, cx, field } = pane;
+  cx.elapse(700); // past the form's first moment
+  given(v.render(cx), `${v.key}-asks`, 'on_key_down')[0]({ key: 'enter', modifiers: {}, is_held: false }, cx);
+  field.say('submit', {});
+  await cx.settle();
+  assert.equal(pane.forms(), 1);
+});

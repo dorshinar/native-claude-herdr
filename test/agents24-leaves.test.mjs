@@ -189,3 +189,64 @@ test('13A1: a pane that knows its name and is closed by the person keeps the con
     app.over();
   }
 });
+
+// 13T10 (g04, g05, k11, k12). "More panes of the mod in its tab than other open panes
+// account for" counts panes of the mod, in that tab, against the others that go by
+// that tab: counted wider on either side, a pane that did leave kept its files, or
+// one that lives lost them.
+// (Tabs of their own, each test: a pane a test above left open still goes by its tab,
+// and is one of the "other open panes" there for every test after it.)
+for (const off of [false, true]) {
+  const how = off ? 'off' : 'on';
+  const [G, H, I] = ['G', 'H', 'I'].map(tab => `${tab}-${how}`);
+  test(`13T10: a pane closed by the person beside a pane of another mod in its tab takes its files with it (the switch ${how})`, async () => {
+    const app = files({ tabs: [G, G], off });
+    try {
+      globalThis.__panes = [
+        { pane: P1, mod: 'my-claude', tab: G },
+        { pane: P2, mod: 'terminal', tab: G },
+      ];
+      if (!off) globalThis.__terminals = [standIn(P1, 0)];
+      const a = await paneIn(app, G);
+      await a.types('a draft');
+      assert.equal(app.file(`draft-${SLOT}`), 'a draft');
+      a.v.keyboard.paneId = P1;
+      await app.closes(a, P1, true);
+      assert.deepEqual(app.names().filter(mine), []);
+    } finally {
+      app.over();
+    }
+  });
+
+  test(`13T10: a pane closed by the person while a pane of another conversation runs in another tab takes its files with it (the switch ${how})`, async () => {
+    const app = files({ tabs: [H, I], off });
+    try {
+      const a = await paneIn(app, H);
+      const other = await paneIn(app, I, { slot: 'another', cwd: '/w' });
+      if (!off)
+        globalThis.__terminals = [standIn(P1, 0), standIn(P2, 1, 'another')];
+      await a.types('a draft');
+      await other.types('its own');
+      assert.equal(app.file(`draft-${SLOT}`), 'a draft');
+      a.v.keyboard.paneId = P1;
+      await app.closes(a, P1, true);
+      assert.deepEqual(app.names().filter(mine), []);
+      assert.equal(app.file('draft-another'), 'its own');
+    } finally {
+      app.over();
+    }
+  });
+}
+
+test('13T10: the other open panes that go by a tab are counted without the pane that asks, and without those of other tabs', async () => {
+  const app = files({ tabs: ['K', 'K'], off: true });
+  try {
+    const a = await paneIn(app, 'K');
+    await paneIn(app, 'K');
+    const c = await paneIn(app, 'L', { slot: 'another', cwd: '/w' });
+    assert.deepEqual(['K', 'L', 'M'].map(tab => a.v.keyboard.othersIn(tab)), [1, 1, 0]);
+    assert.deepEqual(['K', 'L'].map(tab => c.v.keyboard.othersIn(tab)), [2, 0]);
+  } finally {
+    app.over();
+  }
+});

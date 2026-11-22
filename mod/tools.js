@@ -1,6 +1,8 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { endTrimmed, oneLine, plural, shortPath, span, stripAnsi } from './format.js';
+import { duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+// (rowparts.js reads this file too: neither uses the other's names before both are read.)
+import { workflowCounts } from './rowparts.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
@@ -411,7 +413,9 @@ const ICONS = {
 
 // { icon, title, detail, mono, meta, body, open }
 //   title: what it is; detail: what it acts on (mono: draw it in the code font);
-//   meta: a short fact at the row's end; body: what expanding shows ("diff", "output",
+//   meta: a short fact at the row's end; under: a line of facts under the row's own, folded
+//   or not (`since`: with a clock at its end that counts from then);
+//   body: what expanding shows ("diff", "output",
 //   "code", "text", "json", "todos", "agent", "question", "plan", "images", "list",
 //   "links", "findings", "workflow", or "none" when the line says it all);
 //   open: the body shows without a click.
@@ -1293,26 +1297,61 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'Workflow': {
-      const task = row.task;
-      const steps = task?.workflow ?? [];
+      // A script that runs agents in phases. The call answers at once; the run is a task
+      // that tells where its phases and agents stand (`task.workflow`), what it used so
+      // far (`usage`: the run's totals) and, at its end, what it returned.
+      const task = row.task && typeof row.task === 'object' ? row.task : null;
+      const steps = objects(task?.workflow);
       const agents = steps.filter(x => x.type === 'workflow_agent');
-      const done = agents.filter(a => a.state === 'done').length;
+      const phases = steps.filter(x => x.type === 'workflow_phase');
       const ended = taskEnded(task);
+      const running = Boolean(task) && !ended;
       const name = s?.workflowName ?? task?.workflowName ?? input.name ?? '';
       const about = s?.summary ?? task?.description ?? '';
+      const n = workflowCounts(phases, agents, running);
+      const usage = task?.usage && typeof task.usage === 'object' ? task.usage : {};
+      const some = value => Number.isFinite(value) && value > 0;
+      // (While it waits for a usage limit to reset, no agent of it works: store.js.)
+      const waits = running && Boolean(task.limitWait);
+      // The script as the run was given it (one run by its name or from a file is not in
+      // the call), else as the call wrote it; and what the call handed it.
+      const script = [task?.prompt, input.script].find(x => typeof x === 'string' && x.trim()) ?? '';
+      const args =
+        input.args === undefined || input.args === null ? '' : JSON.stringify(input.args, null, 2);
       return {
         ...base,
         title: 'Workflow',
         detail: oneLine([name, about].filter(Boolean).join(' · '), 160),
-        meta: agents.length
-          ? `${done}/${plural(agents.length, 'agent')}${ended ? ` · ${ended}` : ''}`
-          : (ended ?? (task ? 'running' : '')),
-        body: agents.length ? 'workflow' : 'json',
+        meta: [
+          agents.length ? `${n.done}/${plural(n.total, 'agent')}` : '',
+          n.failed ? `${n.failed} failed` : '',
+          running ? (waits ? 'waiting' : 'running') : (ended ?? ''),
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        under: [
+          running && n.phase ? `phase ${n.phase} of ${n.phases}` : '',
+          some(usage.total_tokens) ? `${tokens(usage.total_tokens)} tokens` : '',
+          some(usage.tool_uses) ? plural(usage.tool_uses, 'tool use') : '',
+          !running && some(usage.duration_ms) ? duration(usage.duration_ms) : '',
+          waits ? 'waits for the usage limit to reset' : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        since: running && some(task.startedAt) ? task.startedAt : null,
+        // (Before the run is known and with no script written, the call is its input.)
+        body: task || script ? 'workflow' : 'json',
         open: Boolean(agents.length) && !ended,
-        phases: steps.filter(x => x.type === 'workflow_phase'),
+        phases,
         agents,
+        script,
+        args,
+        report: task?.report ?? '',
+        failures: task?.failures ?? '',
+        counts: task?.counts ?? null,
+        error: ended ? (task.error ?? '') : '',
         taskId: task?.id ?? s?.taskId ?? null,
-        running: Boolean(task) && !ended,
+        running,
         text,
       };
     }

@@ -843,6 +843,27 @@ def given_once(result):
     return result
 
 
+RUN_FILE = 32 * 1024 * 1024  # a workflow run's file longer than this is not read back
+RUN_ROWS = 2000  # of its phases and agents, so many are told
+RUN_RESULT = 8000  # letters of what it returned: where Claude Code cuts what it tells Claude (2.1.328)
+
+
+def whole(value):
+    """A count or a time read from a file, as a whole number; None for what is no number,
+    is below nothing, or is more than a number of the pane's holds exactly."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 2 ** 53:
+        return None
+    return int(value)
+
+
+def plain_row(row):
+    """A row of a workflow's progress as its file has it, with its plain values only: a
+    word, a number, a yes or no. (The wire's rows hold nothing else; what a file nests
+    in one is not told.)"""
+    return {key: value for key, value in list(row.items())[:64]
+            if isinstance(value, (str, bool)) or whole(value) is not None}
+
+
 def shrink(value, blobs=None, limit=BIG):
     """Cuts very long strings, and moves base64 pictures out of the log into files."""
     if isinstance(value, str):
@@ -5768,8 +5789,18 @@ class Daemon:
 
     def replay_workflows(self, path, entries, put):
         """A workflow's phases and agents are not in the session's file. Its run keeps them
-        beside it (<session>/workflows/<run id>.json): told to the pane the way a live run
-        tells them, so the row of a past run shows what a running one showed."""
+        beside it (<session>/workflows/<run id>.json, written when the run ended): told
+        to the pane the way a live run tells them, so the row of a past run shows what a
+        running one showed. As Claude Code's own events say it: the run began (when:
+        `startTime`; its script is the task's `prompt`), where its phases and agents
+        stood last with what the run used (`usage`), how it ended (`error` with a run
+        that failed), and its end, with what it returned.
+
+        The file is data from disk, of another program: each field is taken as the kind
+        it should be or not at all, a row of the progress with its plain values only
+        (a word, a number, a yes or no: the wire's rows have nothing else), so many
+        rows and no more, and a file past RUN_FILE is not read. What is long is cut as
+        any line of the log is (`shrink`, where the line is written)."""
         folder = os.path.join(os.path.splitext(path)[0], "workflows")
         for e in entries:
             res = e.get("toolUseResult")
@@ -5778,18 +5809,54 @@ class Daemon:
             run_id = str(res.get("runId") or "")
             if not re.fullmatch(r"[\w.-]+", run_id):
                 continue
-            run = read_json(os.path.join(folder, run_id + ".json"), None)
+            file = os.path.join(folder, run_id + ".json")
+            try:
+                if os.path.getsize(file) > RUN_FILE:
+                    continue
+            except OSError:
+                continue
+            run = read_json(file, None)
             if not isinstance(run, dict) or not isinstance(run.get("workflowProgress"), list):
                 continue
             content = (e.get("message") or {}).get("content")
             tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None) \
                 if isinstance(content, list) else None
+            said = lambda key: run[key] if isinstance(run.get(key), str) and run[key] else None  # noqa: E731
+            rows = [plain_row(row) for row in run["workflowProgress"]
+                    if isinstance(row, dict) and row.get("type") in ("workflow_agent", "workflow_phase")][:RUN_ROWS]
+            # (How a run ended is one of three words; a file without it, as Claude Code
+            # reads its own: failed where it has an error.)
+            status = run.get("status") if run.get("status") in ("completed", "failed", "killed") else "failed" if said("error") else "completed"
+            began, took = whole(run.get("startTime")) or None, whole(run.get("durationMs"))
+            ended = began + took if began and took is not None else None
+            usage = {name: n for name, n in (("total_tokens", whole(run.get("totalTokens"))), ("tool_uses", whole(run.get("totalToolCalls"))),
+                                              ("duration_ms", took)) if n is not None}
             base = {"type": "system", "task_id": res["taskId"], "tool_use_id": tool_id}
             put("c", dict(base, subtype="task_started", task_type="local_workflow", skip_transcript=True,
-                          workflow_name=run.get("workflowName"), description=run.get("summary")))
-            put("c", dict(base, subtype="task_progress", description=run.get("summary"),
-                          workflow_progress=run["workflowProgress"]))
-            put("c", dict(base, subtype="task_updated", patch={"status": run.get("status") or "completed"}))
+                          workflow_name=said("workflowName"), description=said("summary"), prompt=said("script")), t=began)
+            put("c", dict(base, subtype="task_progress", description=said("summary"), workflow_progress=rows,
+                          **({"usage": usage} if usage else {})), t=ended)
+            patch = {"status": status}
+            if said("error"):
+                patch["error"] = said("error")
+            if ended:
+                patch["end_time"] = ended
+            put("c", dict(base, subtype="task_updated", patch=patch), t=ended)
+            # The news of its end. What it returned is the daemon's own word here
+            # (`workflow_result`: Claude Code tells it to Claude, in a message the
+            # session's file has where it was told): as JSON, cut where Claude Code cuts
+            # what it tells Claude.
+            end = dict(base, subtype="task_notification", status="stopped" if status == "killed" else status)
+            if usage:
+                end["usage"] = usage
+            if status == "completed" and run.get("result") is not None:
+                try:
+                    result = json.dumps(run["result"], ensure_ascii=False, separators=(",", ":"))
+                except (TypeError, ValueError, RecursionError):
+                    result = None
+                if result:
+                    end["workflow_result"] = result if len(result) <= RUN_RESULT else result[:RUN_RESULT] + "\n... (truncated %d chars)" % (len(result) - RUN_RESULT)
+            put("c", end, t=ended)
 
     def log_over(self):
         """Starts the log over while Claude Code runs on, as a daemon's start does, and

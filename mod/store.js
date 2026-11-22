@@ -1079,6 +1079,30 @@ export function newsTags(told) {
   return tags;
 }
 
+// What the <usage> of a workflow's end counts (2.1.328: <agent_count>, <agents_done>,
+// <agents_error>, <agents_skipped>, <agents_empty_result>, <subagent_tokens>, <tool_uses>,
+// <duration_ms>, a number each): { counts, usage }, the second as a task's `usage` has
+// the run's totals; null for any other task's (an agent's has no <agent_count>).
+function flowUsage(text) {
+  if (typeof text !== 'string' || !text.includes('<agent_count>')) return null;
+  const n = {};
+  for (const m of text.matchAll(/<([a-z_]+)>(\d+)<\/\1>/g)) n[m[1]] ??= Number(m[2]);
+  return {
+    counts: {
+      total: n.agent_count ?? 0,
+      done: n.agents_done ?? 0,
+      failed: n.agents_error ?? 0,
+      skipped: n.agents_skipped ?? 0,
+      empty: n.agents_empty_result ?? 0,
+    },
+    usage: {
+      total_tokens: n.subagent_tokens ?? 0,
+      tool_uses: n.tool_uses ?? 0,
+      duration_ms: n.duration_ms ?? 0,
+    },
+  };
+}
+
 // Whether a message is one of Claude Code's accounts of a command or of a "!" line and
 // nothing else. A command's: its tags, each once, with only blanks between them, the
 // arguments (which hold anything) to the text's end (the rule Claude Code reads its own
@@ -1343,12 +1367,27 @@ function user(state, d, at, historical) {
       // In a conversation read back from its file this message is all there is of the
       // task: it ends the row of the call that started it.
       const before = state.tasks.get(id) ?? {};
+      // A workflow's end says more (2.1.328 `tMo`): what failed in it (<failures>), and
+      // in <usage> how its agents ended, by Claude Code's own count. Its words are
+      // written with `&`, `<` and `>` as entities, what it returned too.
+      const flow = flowUsage(said('usage'));
+      // (A run that was stopped is "killed" there; "stopped" in every other word of it.)
+      const how = said('status') === 'killed' ? 'stopped' : said('status');
       task(state, id, {
         id,
         toolId: before.toolId ?? said('tool-use-id'),
-        status: before.endedAt ? before.status : (said('status') ?? 'completed'),
-        report: before.report ?? said('result'),
+        status: before.endedAt ? before.status : (how ?? 'completed'),
+        report: before.report ?? (flow && said('result') !== null ? unescaped(said('result')) : said('result')),
         told: (before.told ?? 0) + 1,
+        ...(flow
+          ? {
+              counts: flow.counts,
+              failures: said('failures') === null ? null : unescaped(said('failures')),
+              usage: before.usage ?? flow.usage,
+              // (How it ended, in a sentence: the news of its end said the same live.)
+              summary: before.endedAt || said('summary') === null ? null : unescaped(said('summary')),
+            }
+          : {}),
       });
     }
     const record = id ? state.tasks.get(id) : null;
@@ -1708,8 +1747,14 @@ function system(state, d, at) {
         last: d.last_tool_name ?? null,
         usage: d.usage ?? null,
         summary: d.summary ?? null,
-        // A workflow says where each of its phases and agents stands, whole, every time.
-        workflow: d.workflow_progress ?? null,
+        // A workflow says where each of its phases and agents stands, whole. Not every
+        // time: while its agents only work on (`state: "progress"`), the list comes
+        // every ten seconds, and the totals (`usage`) with every word. The last list
+        // stands until the next.
+        workflow: Array.isArray(d.workflow_progress) ? d.workflow_progress : null,
+        // While a workflow waits for a usage limit to reset, each word says until when;
+        // the first without it says the run goes on.
+        limitWait: d.usage_limit_wait?.resets_at ?? (state.tasks.get(d.task_id)?.limitWait ? 0 : null),
       });
       return;
     case 'task_updated': {
@@ -1732,6 +1777,13 @@ function system(state, d, at) {
         endedAt: at,
         output: d.output_file ?? null,
         noted: (before.noted ?? 0) + 1,
+        // A workflow's end may carry where its agents stood last (`workflow_progress`).
+        workflow: endRows(before.workflow, d.workflow_progress),
+        limitWait: before.limitWait ? 0 : null,
+        // What a workflow returned, where the daemon read it from the run's file
+        // (bridge.py `replay_workflows`; no word of Claude Code's): for a run whose
+        // report to Claude the conversation does not have.
+        ...(typeof d.workflow_result === 'string' && !before.report ? { report: d.workflow_result } : {}),
       });
       // An agent that ended (stopped, say) is not writing any more.
       if (d.tool_use_id) settle(state, d.tool_use_id, at);
@@ -2150,6 +2202,23 @@ function startedOver(state, d, at) {
   state.session.id = d.new_conversation_id ?? state.session.id;
   state.session.title = null;
   note(state, at, 'info', STARTED_OVER[d.trigger] ?? 'Claude Code started the conversation over', 'reset');
+}
+
+// The rows of a workflow at its end, from the last list it gave (`had`) and the one that
+// rides on the news of its end (`told`), or null without such a one. That one is cut
+// where the run was large (2.1.328 `poa`, over 40 KB: an agent keeps its state, its
+// counts and its error and loses its model and what it answered; rows may be left out):
+// each row is laid over what the fuller list said of it, and a row it lacks stays.
+function endRows(had, told) {
+  if (!Array.isArray(told)) return null;
+  const name = row => `${row?.type}:${row?.index}`;
+  const last = new Map(told.filter(row => row && typeof row === 'object').map(row => [name(row), row]));
+  const rows = (Array.isArray(had) ? had : []).map(row => {
+    const now = last.get(name(row));
+    last.delete(name(row));
+    return now ? { ...row, ...now } : row;
+  });
+  return [...rows, ...last.values()];
 }
 
 // Work that ran in Claude Code's process (a command or an agent in the background, a watch,
@@ -3207,7 +3276,9 @@ function tasksNow(state) {
     .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
   const ended = [
     ...[...state.tasks.values()]
-      .filter(x => x.id && x.background && !seen.has(x.id) && !runs(x.status))
+      // (A workflow is background work whatever its task says: Claude Code starts none
+      // that Claude waits for, and says `is_backgrounded` of none.)
+      .filter(x => x.id && (x.background || x.kind === 'local_workflow') && !seen.has(x.id) && !runs(x.status))
       .map(x => ({ ...x, live: false })),
     ...agents.filter(x => !x.running),
   ].sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));

@@ -570,9 +570,14 @@ export default class MyClaude extends View {
   }
 
   // The working line counts the seconds. While a card waits it is not drawn (a card
-  // left overnight redrew the pane 3,600 times an hour).
+  // left overnight redrew the pane 3,600 times an hour). A workflow that runs counts
+  // them on its row, for itself and for each agent at work (transcript.js `clock`), while
+  // Claude rests too: the rows are asked whether one of them is behind, and the pane is
+  // drawn only when one is (the row with the clock, when its words are due).
   countSeconds(cx) {
     if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
+    else if (tasksShown(this.session.state).running.some(task => task.kind === 'local_workflow'))
+      this.rows.refresh();
   }
 
   // The tab a pane without props would take for its own at this moment. The pane that

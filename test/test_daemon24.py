@@ -216,6 +216,47 @@ class AFolderAddedToAClaudeCodeThatReadsNothing(unittest.TestCase):
         self.assertTrue(d.starting.acquire(False))
         d.starting.release()
 
+    def test_a_start_between_the_look_and_the_question(self):
+        """13T5: the question is for the Claude Code that was read under the lock, and
+        for that one alone. A start that came before it was written: the one that
+        start brought was asked in the other's place (ahead of what the loop then asks
+        of it by name)."""
+        d = tb.a_daemon("d24i")
+        d.spawn(None)
+        claude = d.started[-1]
+        extra = a_folder()
+        ask, done = d.ask, []
+
+        def swapped(request, *a, **k):
+            if not done:
+                done.append(True)
+                d.handle(RESTART)
+            return ask(request, *a, **k)
+        d.ask = swapped
+        adding, added = asks(d, {"op": "adddir", "path": extra})
+        self.assertTrue(tb.until(lambda: len(d.started) == 2))
+        new = d.started[-1]
+        for nth in (1, 2):
+            m10.answers(new, "apply_flag_settings", nth=nth)
+        adding.join(5)
+        self.assertEqual(added, [{"ok": True, "dirs": [extra], "path": extra}])
+        self.assertEqual((layers(claude), layers(new)), ([], [[extra]]), "asked once, of the one that runs")
+
+    def test_a_request_for_one_claude_code_alone_is_not_written_to_the_next(self):
+        """13T5: …with or without a word of how long to wait behind another write."""
+        d = tb.a_daemon("d24j")
+        d.spawn(None)
+        claude = d.started[-1]
+        d.handle(RESTART)
+        new = d.started[-1]
+        self.assertIsNot(new, claude)
+        request = {"subtype": "apply_flag_settings", "settings": d.flag_layer([a_folder()])}
+        for patience in (None, bridge.STUCK_S):
+            with self.assertRaises(bridge.Shut) as raised:
+                d.control(request, patience=patience, to=claude)
+            self.assertEqual(str(raised.exception), bridge.STARTED_AGAIN)
+        self.assertEqual(layers(new), [])
+
 
 class AWriterThatNeverComesBack(unittest.TestCase):
     def test_the_next_claude_code_is_started_all_the_same(self):
@@ -481,6 +522,17 @@ class NoLinkUnderANameInASlot(unittest.TestCase):
         self.assertIsNone(bridge.blob_of(base64.b64encode(b"a picture").decode(), "image/png", link))
         self.assertEqual(as_it_is(his), was)
 
+    def test_nor_through_a_link_under_the_pictures_own_name(self):
+        """13T10 (p06): a link that names nothing yet is no picture that is there: the
+        file it names was made, with the picture in it."""
+        data = base64.b64encode(b"a picture").decode()
+        name = os.path.basename(bridge.blob_of(data, "image/png", tempfile.mkdtemp(prefix="mc-d24-blobs-")))
+        his, blobs = tempfile.mkdtemp(prefix="mc-d24-his-"), tempfile.mkdtemp(prefix="mc-d24-blobs-")
+        os.symlink(os.path.join(his, "not there yet"), os.path.join(blobs, name))
+        was = as_it_is(his)
+        self.assertIsNone(bridge.blob_of(data, "image/png", blobs))
+        self.assertEqual(as_it_is(his), was)
+
     def test_a_reader_marks_nothing_through_one(self):
         for name in self.READERS:
             with self.subTest(name=name):
@@ -508,6 +560,32 @@ class NoLinkUnderANameInASlot(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
         with open(os.path.join(folder, "cursor-abc")) as f:
             self.assertEqual(int(f.read()), os.path.getsize(os.path.join(folder, "events.jsonl")))
+
+    def test_a_longer_log_of_a_daemon_before_is_emptied_and_the_persons_alone(self):
+        """13T9, 13T10 (p31): opened under its name, the log still starts over: what a
+        daemon before wrote there, longer than what this one has written, does not
+        stand behind this one's lines; nor in the file a log that starts over is made
+        in. And a log that others could read is the person's alone from here on."""
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        for patch in (mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        folder = os.path.join(state, "slots", "d24-own")
+        os.makedirs(folder)
+        log = os.path.join(folder, "events.jsonl")
+        before = json.dumps({"s": 1, "t": 0, "k": "b", "d": {"type": "error", "text": "of the daemon before"}}) + "\n"
+        for path in (log, log + ".again"):
+            with open(path, "w") as f:
+                f.write(before * 200)
+            os.chmod(path, 0o644)
+        d = self.daemon()
+        d.note("error", text="a line")
+        with open(log) as f:
+            self.assertNotIn("of the daemon before", f.read())
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], ["a line"])
+        self.assertEqual((os.path.getsize(log), stat.S_IMODE(os.stat(log).st_mode)), (d.log.size, 0o600))
+        self.assertTrue(d.log.again([], d.log.seq))
+        self.assertEqual((os.path.getsize(log), stat.S_IMODE(os.stat(log).st_mode)), (0, 0o600))
 
 
 class ALinkPutInTheSlotsPlaceAfterTheLook(unittest.TestCase):
@@ -715,6 +793,42 @@ class TheNumberAMessageWasSentUnder(unittest.TestCase):
         rows = [tb.said_by("user", "u1", None, "hello"), local_command("s1", "u1", "/nope x"), tb.said_by("assistant", "a1", "s1", "hi")]
         path = tb.transcript("sess-d24q4", tempfile.mkdtemp(prefix="mc-test-cwd-"), rows)
         self.assertEqual([(e["type"], e["uuid"]) for e in bridge.read_history(path)[0]], [("user", "u1"), ("system", "s1"), ("assistant", "a1")])
+
+    def test_the_row_it_was_first_stored_as_stays_where_it_hangs(self):
+        """13T10 (p07): …and what hangs on that number hangs on the first row's parent,
+        not on the later one's (stored anew on another course: the answer between
+        fell out of what was read back)."""
+        rows = [tb.said_by("user", "u1", None, "hello"), tb.said_by("assistant", "a1", "u1", "hi"),
+                tb.said_by("user", "sent-2", "a1", "and now this"),
+                dict(tb.said_by("user", "fresh-2", "u1", "stored anew"), sentAsUuid="sent-2"),
+                tb.said_by("assistant", "a2", "sent-2", "done")]
+        path = tb.transcript("sess-d24q5", tempfile.mkdtemp(prefix="mc-test-cwd-"), rows)
+        history = bridge.read_history(path)[0]
+        self.assertEqual([(e["type"], e["uuid"]) for e in history], [("user", "u1"), ("assistant", "a1"), ("user", "sent-2"), ("assistant", "a2")])
+        self.assertEqual(history[2]["message"]["content"], [{"type": "text", "text": "and now this"}])
+
+    def test_a_leaf_named_by_the_fresh_number(self):
+        """13T10 (p10): whoever names the row to end at by the number the file has it
+        under (a checkpoint, a rewind) means the row: read back up to it, and not to
+        the file's last line."""
+        path = tb.transcript("sess-d24q6", tempfile.mkdtemp(prefix="mc-test-cwd-"), self.rows("fresh-2"))
+        for leaf in ("fresh-2", "sent-2"):
+            with self.subTest(leaf=leaf):
+                self.assertEqual([e["uuid"] for e in bridge.read_history(path, leaf=leaf)[0]], ["u1", "a1", "sent-1", "s2", "sent-2"])
+
+    def test_each_number_is_read_of_the_kind_of_row_that_has_it(self):
+        """13T10 (p15, p16): `submitUuid` of a command's own row, `sentAsUuid` of a
+        message: the same word on a row of another kind renames nothing, and a
+        `system` row that is no command's account stays a note."""
+        rows = [dict(tb.said_by("user", "u1", None, "hello"), submitUuid="sent-0"),
+                dict(tb.said_by("assistant", "a1", "u1", "hi"), sentAsUuid="sent-1", submitUuid="sent-1"),
+                dict(local_command("s1", "a1", "a note of Claude Code's", submitUuid="sent-2"), subtype="informational"),
+                local_command("s2", "s1", COMMAND, sentAsUuid="sent-3"),
+                tb.said_by("assistant", "a2", "s2", "done")]
+        self.assertEqual([bridge.sent_under(e) for e in rows], [None, None, "sent-2", None, None])
+        path = tb.transcript("sess-d24q7", tempfile.mkdtemp(prefix="mc-test-cwd-"), rows)
+        self.assertEqual([(e["type"], e["uuid"]) for e in bridge.read_history(path)[0]],
+                         [("user", "u1"), ("assistant", "a1"), ("system", "s1"), ("system", "s2"), ("assistant", "a2")])
 
 
 if __name__ == "__main__":

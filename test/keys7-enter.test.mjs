@@ -462,3 +462,49 @@ test('a Shift+Enter that repeated once only tells no cadence: the Enter a moment
   assert.equal(sent(pane.far).length, 1);
 });
 
+
+// 13T3. A key that has repeated once has no cadence to go by yet: it is still known to
+// repeat for as long as a person takes to press again (the floor under the beat).
+test('13T3: Shift+Enter held, Shift let go right after its first repeat: the plain repeat a moment later sends nothing', async () => {
+  const pane = await boxed();
+  types(pane, 'half a thought');
+  await shiftEnter(pane);
+  pane.cx.elapse(FIRST);
+  await shiftEnter(pane);
+  pane.cx.elapse(NEXT);
+  for (let i = 0; i < 3; i += 1) {
+    await enter(pane);
+    pane.cx.elapse(NEXT);
+  }
+  assert.deepEqual(sent(pane.far), [], 'a repeat is nobody\'s Enter');
+  assert.equal(pane.v.composer.text(), 'half a thought\n\n', 'and its line break is taken out');
+});
+
+// 13T10 (a03, a09). And the beat has a ceiling: lines broken with Shift+Enter one by
+// one, slowly, read as one key that repeats slowly (no word of a key let go under
+// Shift), and the Enter that ends the message is not its next repeat for twice as long.
+test('13T10: three lines broken with Shift+Enter 800 ms apart, then Enter 1.2 s later: the message is sent', async () => {
+  const pane = await boxed();
+  for (const line of ['one', 'two', 'three']) {
+    types(pane, line);
+    await shiftEnter(pane);
+    pane.cx.elapse(740);
+  }
+  types(pane, 'four');
+  pane.cx.elapse(400); // 1.2 s since the third line break
+  await enter(pane);
+  assert.deepEqual(sent(pane.far), ['one\ntwo\nthree\nfour']);
+});
+
+// 13T10 (a21). The card hears a field's Enter too, before the field does: it asks
+// whether the key is a repeat and does not say it down, which is the field's to say
+// (said by both, the field took its own Enter for the repeat of the card's).
+test("13T10: Enter in a form's field, which the card hears first: the form is sent, once", async () => {
+  const pane = await form();
+  const { v, cx, field } = pane;
+  cx.elapse(700); // past the form's first moment
+  given(v.render(cx), `${v.key}-asks`, 'on_key_down')[0]({ key: 'enter', modifiers: {}, is_held: false }, cx);
+  field.say('submit', {});
+  await cx.settle();
+  assert.equal(pane.forms(), 1);
+});

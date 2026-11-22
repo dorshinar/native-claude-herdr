@@ -162,3 +162,50 @@ test('a Write over a file that held those very lines says "no change", and shows
   assert.deepEqual([large.meta, large.body, large.open], ['4 lines written', 'diff', true]);
 });
 
+
+// 13T10 (t01, t02, t16). The rule is for that answer alone: an update, a patch that is
+// there and empty, and a file as it was that is a string, an empty one too.
+test('13T10: a new file whose answer has an empty patch is a new file: every line added, as before', () => {
+  for (const originalFile of [null, '']) {
+    const row = write('a\nb\nc\n', { type: 'create', structuredPatch: [], originalFile });
+    const d = describe(row, '/w', null);
+    assert.deepEqual([d.title, d.meta, d.body, d.open, d.stats], ['Write', '4 lines', 'diff', true, null]);
+    assert.deepEqual(diffStats(diffLines(row)), { added: 4, removed: 0 });
+  }
+});
+
+test('13T10: an update whose answer has no patch at all says nothing of "no change" nor of lines "written": counted as before', () => {
+  for (const more of [{}, { originalFile: 'a\nb\nc\n' }]) {
+    const row = write('a\nb\nc\n', { type: 'update', ...more });
+    const d = describe(row, '/w', null);
+    assert.deepEqual([d.title, d.meta, d.body, d.open], ['Update', '+4 −0', 'diff', true]);
+    assert.deepEqual(d.stats, { added: 4, removed: 0 });
+  }
+});
+
+test('13T10: a Write of nothing over an empty file says "no change": the file as it was is there, and empty', () => {
+  const row = write('', { type: 'update', structuredPatch: [], originalFile: '' });
+  assert.deepEqual(diffLines(row), []);
+  const d = describe(row, '/w', null);
+  assert.deepEqual([d.title, d.meta, d.body, d.open, d.stats], ['Update', 'no change', 'none', false, null]);
+});
+
+// 13T10 (h01-h04; 13B2). The column of line numbers is drawn where a line of the page
+// has a number, an old one or a new one; a gap has neither, and makes none.
+test('13T10: a page of a gap and lines without numbers draws no number column; one line with a number, old or new, draws it for every line', () => {
+  const v = fakePane({ t: theme });
+  // (A number's cell: the one part of a line that keeps 8 px to its right.)
+  const cells = shown =>
+    elements(diffView(v, shown, diffRuns(shown, null))).filter(el =>
+      el.calls.some(([name, args]) => name === 'pr' && args[0] === 8)
+    ).length;
+  const gap = { type: 'gap', text: '' };
+  const bare = { type: 'add', text: 'behind the cut', old: null, new: null };
+  assert.equal(cells([gap, bare]), 0, 'a gap and a line with no number');
+  // (Behind the log's cut of a long file: as `diffLines` makes them.)
+  const lines = diffLines(write(cutAt(fileOf(1001, 41), 16000)));
+  const at = lines.findIndex(line => line.type === 'gap');
+  assert.equal(cells(lines.slice(at, at + 3)), 0, 'the cut and the lines behind it');
+  assert.equal(cells([gap, bare, { type: 'add', text: 'b', old: null, new: 7 }]), 3, 'a new number');
+  assert.equal(cells([gap, bare, { type: 'del', text: 'a', old: 7, new: null }]), 3, 'an old number');
+});

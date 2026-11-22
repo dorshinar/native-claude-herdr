@@ -172,6 +172,47 @@ for (const [what, images] of [
     assert.equal(c.sent.includes('/tmp/out.png looks wrong'), false, 'not kept for ↑ as a command');
   });
 
+// 13T7. A command that went with a file is words with a file, on both ways back: it
+// comes into the box with its file, above the draft, and is not kept for ↑ without it.
+test('13T7: "/deploy" sent with a picture, no answer, words typed since: back in the box above them, with its picture', async t => {
+  const far = farSide({ ops: { user: NO_ANSWER } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
+  types(v, cx, '/deploy');
+  c.picks.closed = 'slash|/deploy';
+  const going = c.submit(cx, { person: true });
+  types(v, cx, 'and then tell me what changed');
+  await going;
+  await cx.settle();
+  assert.equal(ops(far, 'user').length, 1);
+  assert.equal(c.said(), '/deploy\nand then tell me what changed');
+  assert.equal(c.files.length, 1, 'its picture came with its words');
+  assert.equal(c.sent.includes('/deploy'), false, 'not kept for ↑ as a command');
+  assert.match(c.error, /^Not sent: no answer \(sending\)/);
+  assert.doesNotMatch(c.error, /is kept: ↑/);
+});
+
+test('13T7: "/deploy" that waited with a picture, given back by a Stop over a draft: in the box above the draft with its picture, no command "not carried out"', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  // (One message waits behind the turn: the fixture's.)
+  const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  t.after(() => v.session.close());
+  const c = v.composer;
+  const went = v.session.state.queue[0];
+  went.text = '/deploy';
+  went.images = [{ path: '/far/up/shot.png', local: null }];
+  types(v, cx, 'a draft of his');
+  reads(v, cx, ['c', lifecycle(went.uuid, 'cancelled')]);
+  cx.elapse(0);
+  await cx.settle();
+  assert.equal(c.said(), '/deploy\na draft of his');
+  assert.equal(c.files.length, 1, 'its picture came with its words');
+  assert.doesNotMatch(String(v.error ?? ''), /carried out/);
+  assert.equal(c.sent.includes('/deploy'), false, 'not kept for ↑ as a command');
+});
+
 test('13R1: a message of files alone ahead of a kept "!" draft that waited aside, above what the next pane holds: the draft is a token, and with the file off Enter sends words', async t => {
   const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
   const keeps = storage();
@@ -190,6 +231,64 @@ test('13R1: a message of files alone ahead of a kept "!" draft that waited aside
   noCommand(v.composer, 'the next pane');
   assert.match(v.error ?? '', /What you typed with "!" stands in the box as a paste's token: Enter here says it to Claude as words, not as a "!" line\.$/);
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+// 13T8. With no message ahead of it nothing was on its way, and nobody else says a
+// line: the token is still said, by the start itself and by a late one.
+const TOKEN_OF_A_LINE =
+  'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.';
+const WAITED_ASIDE = JSON.stringify([{ text: '!ls -la', pastes: [], draft: true, copies: [] }]);
+
+test('13T8: a kept "!" draft that waited aside, alone, above what the next pane holds: a token, and the line says what it is', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('draft:t', 'rm these words');
+  keeps.set('sending:t', WAITED_ASIDE);
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  assert.equal(v.composer.said(), '!ls -la\nrm these words');
+  noCommand(v.composer, 'the next pane');
+  assert.equal(v.error, TOKEN_OF_A_LINE);
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+test('13T8: the same read late, into a box that is still empty: a token above the kept draft, and the line says what it is', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  v.composer.late({ draft: 'rm these words', pastes: null, sending: WAITED_ASIDE }, cx);
+  await cx.settle();
+  assert.equal(v.composer.said(), '!ls -la\nrm these words');
+  noCommand(v.composer, 'read late');
+  assert.equal(v.error, TOKEN_OF_A_LINE);
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+// 13T2. The token is made of the draft's words with its pastes written out: made of
+// the text as it stood, the paste's own token was words inside it, and its text was lost.
+test('13T2: a kept "!" draft that holds a paste, made a token above the next pane\'s words: the paste\'s text is still what Enter sends', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  const { tokenOf } = await import('../mod/input.js');
+  keeps.set('draft:t', 'rm these words');
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: '', uuid: 'f-1', files: [{ path: '/w/a.txt', there: '/far/up/1-a.txt' }] },
+      { text: `!ls ${tokenOf(1, 'a\nb\nc')}`, pastes: [[1, 'a\nb\nc']], draft: true, copies: [] },
+    ])
+  );
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  assert.equal(v.composer.said(), '!ls a\nb\nc\nrm these words');
+  noCommand(v.composer, 'the next pane');
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.equal(ops(far, 'user').at(-1).text, '!ls a\nb\nc\nrm these words');
   assert.deepEqual(ops(far, 'bash'), []);
 });
 

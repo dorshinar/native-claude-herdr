@@ -271,3 +271,55 @@ test('13A2: a pane left out of Herdr’s agents answers for no stand-in by the l
   const fresh = another(at, 901, 't77');
   assert.equal(copy.agent.keys.standsFor(fresh.terminal), null);
 });
+
+// 13T10 (l05, l06, l16). What the labels of a terminal say it stands for.
+test('13T10: a terminal whose label is no pane’s name stands for no pane, though it carries the conversation’s name', async () => {
+  const at = world.open(null, 1, { blocks: [native(1, { slot: SLOT })] });
+  const copy = copyOf(at.tab);
+  // (Before its first look the copy holds nothing and knows no name: by the labels.)
+  another(at, 901, 't77');
+  another({ ...at, pane: 'a shell of his' }, 902, 't78');
+  assert.deepEqual([copy.agent.address, copy.agent.own], [null, null]);
+  assert.equal(copy.agent.keys.standsFor('t77'), at.pane);
+  assert.equal(copy.agent.keys.standsFor('t78'), null);
+});
+
+test('13T10: a second stand-in of a pane on another machine is answered for by the copy that holds that pane: the label has the pane bare, and it is named for its machine', async () => {
+  world.machine('far');
+  const at = world.open('far', 1, { blocks: [native(1, { slot: SLOT })] });
+  await world.advance(1500);
+  const copy = copyOf(at.tab);
+  await world.advance(30000);
+  assert.equal(copy.agent.paneId, at.pane);
+  assert.ok(at.pane.startsWith('far/') && copy.agent.address.startsWith('far/'));
+  world.terms.set('far/t77', {
+    address: 'far/t77',
+    machine: 'far',
+    state: 'live',
+    labels: {
+      'my-claude.agent': at.pane.slice('far/'.length),
+      'my-claude.slot': SLOT,
+      'my-claude.make': String(MAKE),
+    },
+    created_ms: world.now,
+    heard: ['s state=idle:app=claude-code'],
+    fifo: true,
+  });
+  assert.equal(copy.agent.keys.standsFor('far/t77'), at.pane);
+});
+
+test('13T10: a copy that knows no name and holds nothing answers by the labels for a pane of its conversation, until another copy knows that pane for its own', async () => {
+  const tab = world.open(null, 1, {
+    blocks: [native(1, { slot: SLOT }), native(2, { slot: SLOT })],
+  });
+  const B = { tab: tab.tab, pane: ids.pane(2) };
+  const inB = copyOf(tab.tab);
+  await world.advance(30000);
+  // (The one copy took the first pane: the second's stand-in is made by hand.)
+  const forB = another(B, 901, 't77').terminal;
+  const late = copyOf(tab.tab);
+  assert.deepEqual([late.agent.address, late.agent.own], [null, null]);
+  assert.equal(late.agent.keys.standsFor(forB), B.pane);
+  inB.view.keyboard = { paneId: B.pane };
+  assert.equal(late.agent.keys.standsFor(forB), null, 'that copy’s to answer for');
+});

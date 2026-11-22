@@ -622,6 +622,29 @@ test("the dots have each state's tone, and every line of an agent is cut at the 
     assert.ok(el, `not drawn: ${said}`);
     return el.calls.some(([n]) => n === 'truncate');
   };
+  // 15T9 (v12, v13): why an agent failed and the word of its state are red, for one
+  // that failed and one that is blocked; no other line or word is.
+  const colour = begins => {
+    const el = all.find(el =>
+      called(el, 'child').some(
+        text => typeof text === 'string' && text.startsWith(begins)
+      )
+    );
+    assert.ok(el, `not drawn: ${begins}`);
+    return called(el, 'text_color').pop();
+  };
+  assert.deepEqual(
+    [
+      'stalled — no progress for 600000ms',
+      'needs read cli',
+      'now: Grep(useEffect)',
+      'failed · ',
+      'blocked',
+      'skipped',
+      'queued',
+    ].map(colour),
+    [theme.bad, theme.bad, theme.muted, theme.bad, theme.bad, theme.dim, theme.dim]
+  );
   for (const said of [
     'read ui',
     'opus-4-8 → sonnet-5 · attempt 2 (stalled) · 9.0k tokens · 3 tool uses',
@@ -705,6 +728,23 @@ test('a run of very many agents lists the ones that are not done first, and says
   assert.deepEqual(
     [group.says, group.more],
     ['90/100 done', '40 more agents not listed']
+  );
+  // (15T10, v09: the part has the line; this is the row as it is drawn, sixty agents
+  // and then that line, once.)
+  const { row } = shown(
+    fed([...RUNNING, ['c', progress([...PHASES, ...many], TOTALS)]])
+  );
+  const drawn = texts(toolRow(fakePane({ t: theme }), row, 0));
+  assert.deepEqual(
+    [
+      drawn.filter(text => text === '40 more agents not listed').length,
+      drawn.filter(text => /^agent \d+$/.test(text)).length,
+    ],
+    [1, 60]
+  );
+  assert.ok(
+    drawn.indexOf('40 more agents not listed') > drawn.indexOf('agent 100'),
+    'under the agents'
   );
 });
 

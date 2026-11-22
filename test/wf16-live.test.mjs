@@ -538,6 +538,68 @@ test('the real run in its second phase: two answered, the third at work, the tot
     assert.equal(read.includes(text), true, text);
 });
 
+// 15T7 (w33): the real tests above never looked at `what`. The wire keeps an agent's
+// last call after it ended (read-b: `lastToolName`), and "now:" is said of one at work.
+test('15T7: the real run: "now: <its call>" stands under an agent while it works and under none that is done, though the wire still names the call', () => {
+  const agents = state =>
+    part(shown(state).parts, 'workflow').groups.flatMap(g => g.agents);
+  const readB = state => agents(state).find(a => a.label === 'read-b');
+  // While it worked. (The real log has no list of that moment: the call took under the
+  // ten seconds between two lists. The real list that names the call, with read-b set
+  // back to at work, is what such a list would be.)
+  const named = upTo(AT.second)
+    .filter(l => l.d?.workflow_progress?.some(r => r.lastToolName))
+    .pop();
+  const during = {
+    ...named,
+    s: AT.second + 0.5,
+    d: {
+      ...named.d,
+      workflow_progress: named.d.workflow_progress.map(r =>
+        r.label === 'read-b'
+          ? { ...r, state: 'progress', durationMs: undefined, resultPreview: undefined }
+          : r
+      ),
+    },
+  };
+  const atWork = readB(fed([...upTo(AT.second), during]));
+  assert.deepEqual(
+    [atWork.state, atWork.what],
+    ['running', 'now: ToolSearch(select:Workflow)']
+  );
+  for (const s of [AT.second, AT.over]) {
+    const state = fed(upTo(s));
+    const wire = state.tasks.get(TASK).workflow.find(r => r.label === 'read-b');
+    assert.deepEqual(
+      [wire.state, typeof wire.lastToolName, wire.lastToolName.length > 0],
+      ['done', 'string', true]
+    );
+    assert.deepEqual(
+      agents(state)
+        .filter(a => a.state === 'done')
+        .map(a => [a.label, a.what]),
+      s === AT.second
+        ? [
+            ['read-a', ''],
+            ['read-b', ''],
+          ]
+        : [
+            ['read-a', ''],
+            ['read-b', ''],
+            ['sum', ''],
+          ]
+    );
+    // Nor does a find or Copy read such a line of them.
+    const read = rowTexts(state.tools.get(TOOL), { key: 'k', cwd: '/w' }).texts.flatMap(t =>
+      t.text.split('\n')
+    );
+    assert.deepEqual(
+      read.filter(text => text.includes('now: ')),
+      []
+    );
+  }
+});
+
 test('the real run at its end, as the old daemon logged it: no Result', () => {
   // (The defect the real run showed: kept, so that the next two tests say what changed.)
   const { d, parts } = shown(fed(LINES));

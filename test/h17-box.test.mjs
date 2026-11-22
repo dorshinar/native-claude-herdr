@@ -176,12 +176,28 @@ async function onMac(t) {
       for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
       assert.ok(c.pasting, 'a paste is under way');
     },
-    async lands() {
+    // The script answers (`out`: what it prints; an Error: it fails): the paste lands.
+    async lands(out = '') {
       for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      runs.shift().resolve({ code: 0, stdout: '', stderr: '' });
+      const run = runs.shift();
+      if (out instanceof Error) run.reject(out);
+      else run.resolve({ code: 0, stdout: out, stderr: '' });
       await turns();
-      await cx.settle();
+      // (While another paste is still being read, an Enter that waits has not ended.)
+      if (!c.pasting) await cx.settle();
     },
+    // Time passes, the script still silent.
+    async passes(ms) {
+      cx.elapse(ms);
+      await turns();
+    },
+    // The box's text set by the person (all selected and typed over), the cursor at its end.
+    put(text) {
+      c.setValue(text);
+      c.setRange({ start: text.length, end: text.length });
+      c.changed(cx, { person: true });
+    },
+    runs,
     type(text) {
       for (const ch of text) keys(c, ch);
     },
@@ -387,3 +403,320 @@ test('17H7: a "!" line pressed under a card that goes in the wait still runs: it
   assert.deepEqual(mac.answers(), []);
   assert.notEqual(v.error, TAKEN);
 });
+
+// -- 17R1 -----------------------------------------------------------------------------------------
+// An Enter pressed while a paste is being read waited for it, then read the box anew and
+// sent or ran whatever it held by then. A read the app dropped ends at its 12 s
+// deadline: the Enter fired on a "!rm -rf bui" he was typing, on other words, on the
+// paste alone in a box he had emptied, on his words without the picture. An Enter is
+// for the box of the moment it was pressed, plus the paste; else nothing goes.
+
+const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
+const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
+const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to send without it.';
+const NOT_PASTED = 'Not pasted: the clipboard could not be read. Paste again.';
+const HANGS = 13000; // past the deadline of a read the app dropped (12 s)
+const bash = mac => mac.side.asked.filter(a => a.op === 'bash').map(a => a.command);
+
+// "fix this error: ⌘V ⏎" with no card: the words, the paste keyed, Enter while it is read.
+async function pressedOn(mac, words = 'fix this error: ', clipboard = ERROR) {
+  mac.type(words);
+  await mac.paste(clipboard);
+  await mac.enter();
+  assert.deepEqual(mac.went(), [], 'Enter waits for the paste');
+}
+
+// What he does while the Enter waits: [what, the keys, the box after them].
+const MEANWHILE = [
+  ['makes the box a shell line', mac => (mac.put(''), mac.type('!rm -rf bui')), '!rm -rf bui'],
+  ['types on', mac => mac.type(' and more words he has not sent'), null],
+  ['empties the box', mac => mac.put(''), ''],
+];
+
+for (const [what, does] of MEANWHILE) {
+  test(`17R1: the read hangs and he ${what}: when the read ends nothing is sent and nothing runs`, async t => {
+    const mac = await onMac(t);
+    await pressedOn(mac);
+    does(mac);
+    for (const ms of [1000, 400, 200, 3000, 4000, 3000, 2000, 7000]) {
+      await mac.passes(ms);
+      assert.deepEqual(mac.went(), [], `nothing went (${ms} ms more)`);
+    }
+    assert.equal(mac.c.pasting, null, 'the read is over');
+    assert.deepEqual(bash(mac), []);
+    assert.deepEqual(mac.answers(), []);
+  });
+
+  test(`17R1: the read answers at once, and he ${what} before it does: nothing is sent, and a line says so`, async t => {
+    const mac = await onMac(t);
+    await pressedOn(mac);
+    does(mac);
+    await mac.lands();
+    assert.deepEqual(mac.went(), []);
+    assert.deepEqual(bash(mac), []);
+    assert.equal(mac.v.error, WAS_READ);
+  });
+}
+
+test('17R1: a card stood at the press, the read hangs, he types a "!" line meanwhile: it does not run, the card is not answered', async t => {
+  const mac = await onMac(t);
+  mac.arrives();
+  mac.cx.elapse(3000);
+  await pressedOn(mac, 'no, like this: ', '');
+  mac.put('');
+  mac.type('!git status');
+  await mac.passes(HANGS);
+  assert.deepEqual(bash(mac), []);
+  assert.deepEqual(mac.went(), []);
+  assert.deepEqual(mac.answers(), []);
+  assert.equal(mac.c.text(), '!git status');
+});
+
+test('17R1: the Enter gives up after a second and a half and says so; the paste that lands later is in the box, and the next Enter sends it', async t => {
+  const mac = await onMac(t);
+  const { v, c } = mac;
+  await pressedOn(mac);
+  await mac.passes(1300);
+  assert.equal(v.error, null, 'it still waits');
+  await mac.passes(200);
+  assert.equal(v.error, STILL_READ);
+  assert.equal(c.text(), 'fix this error: ', 'the box is as it was');
+  await mac.passes(400);
+  await mac.lands();
+  assert.deepEqual(mac.went(), [], 'the Enter he gave up on does not fire');
+  assert.equal(c.text(), WORDS17R);
+  assert.equal(v.error, null, 'the line goes when the box changes');
+  await mac.enter();
+  await mac.cx.settle();
+  assert.deepEqual(mac.went(), [WORDS17R]);
+});
+
+test('17R1: a picture whose read fails: the words do not go without it, and the line says so', async t => {
+  const mac = await onMac(t);
+  const { v, c } = mac;
+  await pressedOn(mac, 'look at this picture: ', '');
+  await mac.lands(new Error('osascript: not allowed'));
+  assert.deepEqual(mac.went(), []);
+  assert.equal(c.text(), 'look at this picture: ');
+  assert.equal(v.error, NOT_READ);
+  assert.equal(c.error, NOT_PASTED);
+  // Enter again, as the line says: without it.
+  await mac.enter();
+  await mac.cx.settle();
+  assert.deepEqual(mac.went(), ['look at this picture:']);
+  assert.equal(v.error, null);
+});
+
+test('17R1: a picture whose read the app dropped: "still being read" after a second and a half, "could not be read" when the read ends; nothing is sent', async t => {
+  const mac = await onMac(t);
+  const { v, c } = mac;
+  await pressedOn(mac, 'look at this picture: ', '');
+  await mac.passes(1600);
+  assert.equal(v.error, STILL_READ);
+  await mac.passes(HANGS);
+  assert.equal(c.pasting, null);
+  assert.deepEqual(mac.went(), []);
+  assert.equal(c.text(), 'look at this picture: ');
+  assert.equal(v.error, NOT_READ);
+  assert.equal(c.error, NOT_PASTED);
+});
+
+test('17R1: a clipboard that holds nothing: the same, nothing is sent', async t => {
+  const mac = await onMac(t);
+  await pressedOn(mac, 'look at this: ', '');
+  await mac.lands('');
+  assert.deepEqual(mac.went(), []);
+  assert.equal(mac.v.error, NOT_READ);
+});
+
+const WORDS17R = `fix this error: ${ERROR}`;
+
+for (const ms of [0, 50, 1300])
+  test(`17R1: the ordinary case: ⌘V, Enter at once, the read lands after ${ms} ms: sent once, with the paste`, async t => {
+    const mac = await onMac(t);
+    await pressedOn(mac);
+    if (ms) await mac.passes(ms);
+    await mac.lands();
+    assert.deepEqual(mac.went(), [WORDS17R]);
+    assert.equal(mac.c.text(), '');
+    assert.equal(mac.v.error, null);
+  });
+
+test('17R1: the ordinary case with a copied file: sent once, the file with it', async t => {
+  const mac = await onMac(t);
+  const { c } = mac;
+  await pressedOn(mac, 'look at ', 'notes.txt');
+  await mac.passes(50);
+  await mac.lands('file\t/Users/x/notes.txt\n');
+  await mac.cx.settle();
+  const sent = mac.side.asked.filter(a => a.op === 'user');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].text, 'look at');
+  assert.equal(c.files.length, 0, 'the file went with it');
+});
+
+test('17R1: Enter twice on one wait: sent once', async t => {
+  const mac = await onMac(t);
+  await pressedOn(mac);
+  await mac.enter();
+  await mac.lands();
+  assert.deepEqual(mac.went(), [WORDS17R]);
+  assert.equal(mac.v.error, null, 'and no line over the emptied box');
+});
+
+test('17R1: a second paste keyed after the Enter is no part of what he pressed Enter on: nothing is sent', async t => {
+  const mac = await onMac(t);
+  await pressedOn(mac);
+  await mac.paste(' and a second paste');
+  await mac.lands();
+  await mac.lands();
+  assert.deepEqual(mac.went(), []);
+  assert.equal(mac.v.error, WAS_READ);
+  assert.equal(mac.c.text(), `${WORDS17R} and a second paste`);
+});
+
+test('17R1: a file taken off during the wait: nothing is sent', async t => {
+  const mac = await onMac(t);
+  const { c, cx } = mac;
+  c.attach('/w/a.txt', cx);
+  await pressedOn(mac);
+  c.detach(c.files[0].id, cx);
+  await mac.lands();
+  assert.deepEqual(mac.went(), []);
+  assert.equal(mac.v.error, WAS_READ);
+});
+
+test('17R1: Enter on a shell line, the paste lands before its "!": words now, and they are not sent', async t => {
+  const mac = await onMac(t);
+  const { c } = mac;
+  await mac.paste(ERROR);
+  mac.type('!');
+  assert.equal(c.bang, true);
+  mac.type('ls');
+  await mac.enter();
+  await mac.lands();
+  assert.equal(c.bang, false, 'the paste made words of the line');
+  assert.deepEqual(mac.went(), []);
+  assert.deepEqual(bash(mac), []);
+  assert.equal(mac.v.error, WAS_READ);
+});
+
+test('17R1: the line goes at his next Enter, whatever that Enter does', async t => {
+  const mac = await onMac(t);
+  const { v, c } = mac;
+  await pressedOn(mac);
+  mac.type(' more');
+  await mac.lands();
+  assert.equal(v.error, WAS_READ);
+  // (Earlier prompts are looked through: Enter there picks one, and sends nothing.)
+  c.openSearch(mac.cx);
+  await c.submit(mac.cx, { person: true });
+  assert.notEqual(v.error, WAS_READ);
+  assert.deepEqual(mac.went(), []);
+});
+
+// A walk: boxes, pastes, what he does while the Enter waits, cards, and reads that take
+// 0 to 13 s, fail, or bring a file. Whatever goes is the box of the press plus the
+// paste, once; where he changed the box meanwhile, the read took longer than the Enter
+// waits, or the paste brought nothing, nothing goes at all.
+const rng = seed => () => {
+  seed = (seed + 0x6d2b79f5) | 0;
+  let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+};
+
+// (More of them: H17_SEEDS=40 tools/test.sh node test/h17-box.test.mjs)
+const SEEDS = Array.from({ length: Number(process.env.H17_SEEDS) || 6 }, (_, i) => i + 1);
+
+for (const seed of SEEDS)
+  test(`17R1: a walk (seed ${seed}): nothing is sent or run but the box of the press plus the paste`, async t => {
+    const mac = await onMac(t);
+    const { c, cx, side } = mac;
+    const rand = rng(seed);
+    const pick = list => list[Math.floor(rand() * list.length)];
+    let sends = 0;
+    const quiet = [];
+    for (let round = 0; round < 40; round += 1) {
+      // The box before the paste, and a card or none.
+      const before = pick(['fix this: ', '', '!echo ', 'two\nlines ', ' /clear is not what I mean ']);
+      mac.put(before);
+      const card = rand() < 0.3 ? mac.arrives() : null;
+      if (card) cx.elapse(3000);
+      const brings = pick(['text', 'text', 'text', 'file', 'nothing', 'fails']);
+      const clip = brings === 'text' ? `P${round}` : brings === 'file' ? 'name.txt' : '';
+      await mac.paste(clip);
+      const more = rand() < 0.3 ? ' x' : '';
+      mac.type(more);
+      const shell = c.bang;
+      const had = side.asked.length;
+      await mac.enter();
+      // What he does meanwhile; `dirty`: it changed the box, or the cards.
+      const act = pick(['none', 'none', 'none', 'types', 'empties', 'shell', 'again', 'paste', 'card', 'gone']);
+      const pressed = c.text();
+      if (act === 'types') mac.type('z');
+      if (act === 'empties') mac.put('');
+      if (act === 'shell') (mac.put(''), mac.type('!rm -rf bui'));
+      if (act === 'again') await mac.enter();
+      if (act === 'paste') await mac.paste('Q');
+      if (act === 'card') mac.arrives();
+      if (act === 'gone' && card) mac.takenBack(card);
+      const dirty = c.text() !== pressed || act === 'paste';
+      // The read: when it answers, and with what.
+      const after = pick([0, 0, 50, 400, 1300, 1600, 5000, HANGS]);
+      if (after) await mac.passes(after);
+      if (after < HANGS) {
+        const out = brings === 'fails' ? new Error('no') : brings === 'file' ? `file\t/w/f${round}.txt\n` : '';
+        await mac.lands(out);
+      }
+      // (Every read ends, answered or at its deadline.)
+      for (let i = 0; i < 4 && c.pasting; i += 1) {
+        if (mac.runs.length) await mac.lands('');
+        else await mac.passes(HANGS);
+      }
+      assert.equal(c.pasting, null);
+      mac.runs.splice(0);
+      await cx.settle();
+      await turns();
+      const went = side.asked.slice(had).filter(a => ['user', 'bash', 'respond'].includes(a.op));
+      // What may go: the box of the press with the paste where the cursor was, once.
+      const text = (brings === 'text' ? `${before}${clip}${more}` : `${before}${more}`).trimEnd();
+      const file = brings === 'file';
+      const soon = after + 120 <= 1500; // (the Enter's key is let go 120 ms after it went down)
+      // Words are a card's (commands.js `cardTakes`): the Enter is for the card that stood
+      // at the press, and for none that came since (16R3, 17H7). A "!" line and a box of
+      // files alone never were a card's: they go as they would with no card; but a "!"
+      // line with a file under a card is neither a command nor an answer, and stays.
+      const words = Boolean(text.trim()) && !text.startsWith('/') && !shell;
+      const came = act === 'card' && !card;
+      const went17H7 = act === 'gone' && Boolean(card);
+      const stands = (Boolean(card) && act !== 'gone') || act === 'card';
+      const may =
+        !dirty &&
+        soon &&
+        (brings === 'text' || file) &&
+        text !== '!' &&
+        !(words && (came || went17H7)) &&
+        !(shell && file && stands);
+      const told = `seed ${seed} round ${round}: ${JSON.stringify({ before, brings, more, act, after, card: Boolean(card) })} → ${JSON.stringify(went.map(a => [a.op, a.text ?? a.command ?? a.response?.message]))}`;
+      if (!may) assert.equal(went.length, 0, told);
+      assert.ok(went.length <= 1, told);
+      for (const a of went) {
+        // (A "!" line runs; with a file it is words for Claude, as Enter on it always was.)
+        if (a.op === 'bash') assert.deepEqual([`!${a.command}`, shell && !file], [text, true], told);
+        else if (a.op === 'user') assert.deepEqual([a.text, !(words && stands) && (!shell || file)], [text, true], told);
+        else assert.ok(words && stands && String(a.response.message).endsWith(text.trim()), told);
+      }
+      sends += went.length;
+      if (may && !went.length) quiet.push(told);
+      // The round is over: the cards went, the box is empty.
+      for (const ask of [...mac.v.session.state.asks]) mac.takenBack(ask.id);
+      for (const f of [...c.files]) c.detach(f.id, cx);
+      mac.put('');
+      await cx.settle();
+    }
+    // (The walk does send: a rule that sent nothing at all would pass the lines above.
+    // Where it might have and did not: an empty box and nothing to say of it.)
+    assert.ok(sends >= 1, `seed ${seed}: ${sends} sends`);
+    assert.deepEqual(quiet, [], quiet.join('\n'));
+  });

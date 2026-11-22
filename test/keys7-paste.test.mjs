@@ -163,7 +163,12 @@ test('copied files are attached, not pasted as their names; a send that waited g
   const mac = await onMac(t);
   const { c, cx } = mac;
   const attached = [];
-  c.attach = path => attached.push(path);
+  // (Attached in fact: an Enter that waited goes only where its paste brought something.)
+  const attach = c.attach.bind(c);
+  c.attach = (path, cx) => {
+    attached.push(path);
+    attach(path, cx);
+  };
   c.setText('look', cx);
   await mac.paste('notes.txt');
   await mac.enter();

@@ -101,7 +101,10 @@ for (const what of ['osascript', 'mkdir'])
     assert.equal(c.text(), 'and: second');
   });
 
-test('6R1 Enter pressed over a paste that never answers sends the words with the copied text', async t => {
+// (17R1: it sent them, twelve seconds after the Enter, with whatever the box held by
+// then. An Enter that waited longer than a person does is nobody's: nothing goes, the
+// words stay, and the copied text lands in them when the read gives up.)
+test('6R1, 17R1 Enter pressed over a paste that never answers waits for no deadline: the words stay, and the copied text lands in them', async t => {
   const mac = await onMac(t, new Set(['osascript']));
   const { c, cx } = mac;
   c.setText('fix this error: ', cx);
@@ -109,8 +112,9 @@ test('6R1 Enter pressed over a paste that never answers sends the words with the
   await mac.enter();
   assert.deepEqual(mac.sent(), [], 'Enter waits for the paste');
   await mac.seconds(20);
-  assert.deepEqual(mac.sent(), ['fix this error: TypeError: x is undefined']);
-  assert.equal(c.text(), '');
+  assert.deepEqual(mac.sent(), []);
+  assert.equal(c.text(), 'fix this error: TypeError: x is undefined');
+  assert.equal(c.pasting, null, 'no paste is under way any more');
   assert.equal(c.error, null);
 });
 

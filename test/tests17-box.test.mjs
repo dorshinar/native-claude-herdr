@@ -74,10 +74,17 @@ test('Enter with a paste under way: its own line break goes once, and a line bre
   // A paste whose clipboard is still being read, asked for with the cursor between the two.
   const mark = { start: 1, end: 1 };
   c.landing.push(mark);
+  // (And as the box knows a paste that is under way, `underWay`: an Enter that waited
+  // goes only where the box is what it was pressed on, plus that paste. 17R1.)
+  const job = { before: null, after: null };
+  c.underWay.push(job);
   let lands = null;
   c.pasting = new Promise(resolve => (lands = resolve)).then(() => {
     c.landing.splice(c.landing.indexOf(mark), 1);
+    job.before = c.boxNow();
     c.land('\n', mark, cx);
+    job.after = c.boxNow();
+    c.underWay = [];
     c.pasting = null;
   });
   // The box's own Enter, which writes its line break where the cursor is.

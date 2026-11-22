@@ -2508,3 +2508,5 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 [ ] 13T10 (low, one test each) c10 / c92 ("/rename x" given back, over a draft and into an empty box); a21 (a form card saying its own Enter); h01-h04 (`hasNumbers`: a page with a gap and no numbers draws no gutter); t01, t02, t16 (a create with `[]`, a missing patch, `originalFile: ''`); p31 (`fchmod` of an old 0644 log); p06, p07, p10, p15, p16; l05, l06, l16, k11, k12, g04, g05 (a label that is no pane id, a remote machine's name, `othersIn` counting itself or other tabs); a03, a09 (the 1 s cap); c99 (`landed`).
 - Not reached by the lens: the whole suites for 80 of the uncaught; 17 daemon breaks specced and not run (the per-Claude-Code stdin lock, `cmd_ensure`'s refusal, `slot_locked`, `cmd_handed`, tail.py's link checks, `seen` without `O_TRUNC`); boxmarks.js (unchanged in this pass).
 
+
+# Pass 14 (2026-11-22; base 3fc244e: all of pass 13 merged but tests24; `tools/reviews/pass14.md`)

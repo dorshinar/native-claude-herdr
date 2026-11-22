@@ -69,6 +69,9 @@ async function card() {
   pane.end = () => {
     globalThis.__panes = undefined;
     globalThis.__focused = undefined;
+    // (A pane that closes is open no more: one left open would be another pane of this
+    // conversation that knows itself by this name, keyboard.js `pressed`.)
+    v.keyboard.close();
     v.session.close();
   };
   return pane;

@@ -34,7 +34,7 @@ import {
   speakForAbsent,
   standForAbsent,
 } from './agentabsent.js';
-import { Handover } from './agentkeys.js';
+import { Handover, forgetListed } from './agentkeys.js';
 import {
   DOC,
   MOD,
@@ -98,7 +98,8 @@ let remakeAt = 0; // when the next one may be ended (see remake)
 let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
 const SWEEP_EVERY = 20000; // how often stand-ins whose native pane is gone are looked for
 let othersAt = 0; // when those of machines no copy of this app holds a pane on are next looked for (see sweepOthers)
-let othersFailed = 0; // how often in a row such a machine's document was not read
+// Such a machine, while the lists have an orphan of it → { n: how often in a row it was asked in vain, at: not again before, ended: the stand-ins whose end was last asked for there }
+const others = new Map();
 // What fails is told in /status ("Herdr agent: not listed: …"), in the screen's words:
 // there the stand-in is the terminal that stands for this pane.
 const ITS_TERMINAL = 'the terminal that stands for this pane';
@@ -111,7 +112,8 @@ export function forgetAll() {
   remakeAt = 0;
   remaking = null;
   othersAt = 0;
-  othersFailed = 0;
+  others.clear();
+  forgetListed();
   copies.clear();
   absentAnew();
   forgetSwitch();
@@ -647,7 +649,8 @@ export class Agent {
   // pane (yet), false where it has one that is not this copy's to take. It is this
   // copy's whoever holds it: a
   // copy that came by it without knowing its own name lets go and finds another (two
-  // that both know it by a press are two windows on one pane, and share it).
+  // that both know it by name share it; a press leaves no two open panes of one
+  // conversation with one name: keyboard.js `pressed`).
   async findOwn(name, match, tab = null) {
     const machine = machineOf(name);
     const doc = await this.core('doc.get', { name: DOC, on: machine });
@@ -1135,6 +1138,12 @@ export class Agent {
   // lists alone, and only in a layout the app reads. (A machine a copy holds a pane on
   // is that copy's: it judges by a list that has its own pane.) What the lists call an
   // orphan is then asked of that machine's document: see endOrphans.
+  // Each machine is asked ever more rarely while asking it is in vain, by a count of
+  // its own: it reads ready and does not answer; or it answers, and nothing new ends
+  // (its document has the pane and the app's list never does; an end that was asked
+  // for and has not come). One count for all of them began anew whenever another
+  // machine's orphan ended, and such a machine was asked every 20 s for good. Where
+  // the lists have no orphan of a machine left, it begins anew.
   sweepOthers(all) {
     const now = Date.now();
     if (now < othersAt) return;
@@ -1143,6 +1152,7 @@ export class Agent {
     for (const copy of copies)
       if (!copy.closed && copy.at) held.add(copy.at.machine);
     const theirs = new Map(); // machine → its stand-ins, as listed
+    const asked = new Set(); // the machines that have an orphan by the lists
     for (const s of standIns()) {
       if (held.has(s.machine) || layoutOf(s.machine) !== 'ready') continue;
       theirs.set(s.machine, [...(theirs.get(s.machine) ?? []), s]);
@@ -1153,18 +1163,29 @@ export class Agent {
         .map(p => p.pane);
       const left = new Set(orphans(mine, listed));
       if (!left.size) continue;
-      // Beside the pane's own work, and no failure of its own: a machine that reads
-      // ready and does not answer is asked ever more rarely.
+      asked.add(machine);
+      const was = others.get(machine);
+      if (now < (was?.at ?? 0)) continue;
+      // In vain, until it ends something there that it did not ask to end before
+      // (counted as it is asked: an answer that is long in coming is not asked for
+      // again every round meanwhile).
+      const n = (was?.n ?? 0) + 1;
+      const before = was?.ended ?? [];
+      others.set(machine, { n, at: backoff(SWEEP_EVERY, n), ended: before });
+      // Beside the pane's own work, and no failure of its own.
       this.endOrphans(machine, listed.filter(s => left.has(s.address))).then(
-        () => {
-          othersFailed = 0;
+        ended => {
+          // (Nothing was judged, this copy closed or the layout is read no more: the
+          // next copy that asks begins anew.)
+          if (!ended) others.delete(machine);
+          else if (ended.some(address => !before.includes(address)))
+            others.set(machine, { n: 0, at: 0, ended });
         },
-        () => {
-          othersFailed += 1;
-          othersAt = Math.max(othersAt, backoff(SWEEP_EVERY, othersFailed));
-        }
+        () => {}
       );
     }
+    for (const machine of [...others.keys()])
+      if (!asked.has(machine)) others.delete(machine);
   }
 
   // Ends stand-ins of another machine whose native pane the app does not list
@@ -1174,10 +1195,12 @@ export class Agent {
   // list comes after), and what stands for it stays. And the app's lists once more
   // after that read: a layout it stopped reading, a pane listed since, an address that
   // is no longer that pane's stand-in (ended meanwhile, and whatever has the address
-  // now is not ended by it).
+  // now is not ended by it). Answers the stand-ins whose end it asked for, or null
+  // where it judged none.
   async endOrphans(machine, left) {
     const doc = await this.core('doc.get', { name: DOC, on: machine });
-    if (this.closed || layoutOf(machine) !== 'ready') return;
+    if (this.closed || layoutOf(machine) !== 'ready') return null;
+    const ended = [];
     const all = panes();
     const now = standIns({ machine });
     for (const s of left) {
@@ -1185,8 +1208,10 @@ export class Agent {
       const name = named(machine, s.pane);
       if (all.some(p => p.mod === MOD && p.pane === name)) continue;
       if (!now.some(t => t.address === s.address && t.pane === s.pane)) continue;
+      ended.push(s.address);
       void this.end(s.address);
     }
+    return ended;
   }
 
   // The app lists no such pane any more, and this copy lives: the pane it took was not

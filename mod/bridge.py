@@ -1604,6 +1604,17 @@ def news_tags(content):
         at = to + len(closing)
 
 
+def in_tags(text):
+    """What a "!" line printed, as it stands between the tags of what Claude is told of
+    it: `&`, `<` and `>` as entities, the ampersand first, as Claude Code's own "!"
+    writes its two parts (2.1.328, `nn`) and reads them back (`R_`; the pane: store.js
+    `unescaped`). The command itself is written as it is, there too. Written raw, an
+    output that named the tags closed them for whoever read it, and a terminal that
+    picked the conversation up showed an output's literal `&lt;` as `<`. The log's own
+    account of the line (`bash_done`) has the output as it was."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 # How Claude Code's own account of what the person ran begins in a session's file: a "!"
 # line as the daemon tells it, a slash command.
 WRAPPED = ("<bash-input>", "<command-name>", "<command-message>")
@@ -6887,7 +6898,7 @@ class Daemon:
         del self.told[:-40]
         try:
             for mid, text in ((uid, "<bash-input>%s</bash-input>" % command),
-                              (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (stdout, stderr))):
+                              (out_uuid, "<bash-stdout>%s</bash-stdout><bash-stderr>%s</bash-stderr>" % (in_tags(stdout), in_tags(stderr)))):
                 # (`client_composed`: text the person did not type to Claude. Without it Claude
                 # Code read these as typed messages, and every word that begins with "@", in the
                 # command or in what it printed, as a file to attach: `!cat` of a foreign

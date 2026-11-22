@@ -1025,14 +1025,28 @@ function wrapped(text, name) {
   return text.startsWith(`<${name}>`) ? tag(text, name, true) : null;
 }
 
+// What a command printed, as Claude Code writes it inside a tag of its own: `&`, `<` and
+// `>` as entities (2.1.328 `nn`: the two parts of a "!" line, the words of a command that
+// threw), read back as its own reader does (`R_`: the three, in one pass). The daemon
+// writes a "!" line's parts so too (bridge.py `in_tags`). A text that holds one of the
+// three bare was not written so, and is as it stands: a "!" line told by a daemon of an
+// earlier build, raw (its `<a href="x?a=1&amp;b=2">` is what the command printed).
+const ENTITY = /&(?:amp|lt|gt);/g;
+const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+const BARE = /[<>]|&(?!(?:amp|lt|gt);)/;
+function unescaped(text) {
+  return BARE.test(text) ? text : text.replace(ENTITY, m => ENTITIES[m]);
+}
+
 // What a "!" line printed, as the daemon tells it to Claude and the session's file keeps
 // it: `<bash-stdout>…</bash-stdout><bash-stderr>…</bash-stderr>` (bridge.py `shell`), of a
-// text that begins so, as [stdout, stderr]; null for any other shape. Either part holds
-// anything, these tags too (`!grep -n bash-stderr mod/*` over this very code): the two
-// part once, where the one closes and the other opens, at the last such place (what
+// text that begins so, as [stdout, stderr] the way they are written (see unescaped); null
+// for any other shape. A daemon of an earlier build wrote the two raw: there either part
+// holds anything, these tags too (`!grep -n bash-stderr mod/*` over this very code). The
+// two part once, where the one closes and the other opens, at the last such place (what
 // names the tags is what a command read, its stdout), and the second ends at the text's
 // last closing tag. Read tag by tag, a piece of such a command's output came back as its
-// errors, where the live row had it whole (`bash_done` carries the two apart).
+// errors, where the live row had it whole (`bash_done` carries the two apart, as they were).
 const SHELL_PARTS = '</bash-stdout><bash-stderr>';
 function shellSaid(text) {
   const at = text.lastIndexOf(SHELL_PARTS);
@@ -1221,7 +1235,7 @@ function user(state, d, at, historical) {
   const stderr = wrapped(trimmed, 'local-command-stderr');
   if (stderr !== null) {
     if (stderr.trim())
-      note(state, at, 'error', stderr.trim(), 'command_output');
+      note(state, at, 'error', unescaped(stderr.trim()), 'command_output');
     return;
   }
   const command = COMMAND.test(trimmed) ? tag(text, 'command-name') : null;
@@ -1259,8 +1273,8 @@ function user(state, d, at, historical) {
     return void add(state, {
       id: `bash:${uuid ?? state.seq}`,
       kind: 'bash',
-      stdout,
-      stderr,
+      stdout: unescaped(stdout),
+      stderr: unescaped(stderr),
       at,
     });
   }
@@ -1584,12 +1598,12 @@ function system(state, d, at) {
     case 'local_command_output':
     case 'local_command': {
       const content = String(d.content ?? '').trim();
-      // (A command that threw is stored under the other tag; live, Claude Code sends
-      // the words of either without it.)
+      // (A command that threw is stored under the other tag, its words with entities
+      // (see unescaped); live, Claude Code sends the words of either as they are.)
+      const threw = wrapped(content, 'local-command-stderr');
       const text = (
         wrapped(content, 'local-command-stdout') ??
-        wrapped(content, 'local-command-stderr') ??
-        content
+        (threw === null ? content : unescaped(threw))
       ).trim();
       if (text && !COMMAND.test(text))
         note(state, at, 'info', text, 'command_output');

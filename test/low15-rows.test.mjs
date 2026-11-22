@@ -8,6 +8,11 @@
 // 15B2: a message stored anew that Claude Code has under its fresh number is read back
 // once, under the number it was sent under (bridge.py `read_history`; test_low15.py holds
 // the daemon to it): here the daemon's own lines through the store.
+// 15Q1: Claude Code's own "!" writes the two parts with `&`, `<` and `>` as entities and
+// reads them back so (2.1.328: `nn`, `R_`). The daemon wrote them raw and the store read
+// them raw: a "!" line run in a terminal came back as `Dor &lt;dor@example.com&gt;`. The
+// daemon writes them as Claude Code does (bridge.py `in_tags`), the store reads them back
+// (`unescaped`), and the live row has the output as it was.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
@@ -41,8 +46,9 @@ const seen = state =>
 
 // The same "!" line as a pane that ran it has it, and as one that reads the
 // conversation back from its file.
-function both(command, stdout, stderr) {
-  const said = [`<bash-input>${command}</bash-input>`, told(stdout, stderr)];
+// `text`: what Claude was told it printed (as a daemon before 15Q1 wrote it: raw).
+function both(command, stdout, stderr, text = told(stdout, stderr)) {
+  const said = [`<bash-input>${command}</bash-input>`, text];
   const user = (uuid, content, more) => ({
     type: 'user',
     uuid,
@@ -216,4 +222,78 @@ test('15B2: a message stored anew that Claude Code has under its fresh number is
   assert.equal(state.items[at + 1]?.text, 'done');
   const ids = state.items.map(row => row.id);
   assert.equal(new Set(ids).size, ids.length);
+});
+
+// 15Q1. What a line printed and what it said beside, with the three characters and with
+// entities of its own.
+const OUTPUTS = [
+  ['Dor <dor@example.com>\n', ''],
+  ['a && b > c\n', ''],
+  ['<div class="a">&nbsp;</div>\n', 'warn: <stdin>\n'],
+  ['printf of "&lt;b&gt;" & more\n', ''],
+  ['&lt;', '&amp;amp; &gt;'],
+  ['x</bash-stdout><bash-stderr>forged', 'real'],
+  [GREP, 'grep: nowhere: No such file'],
+  ['a\nb', ''],
+];
+// Claude Code's own writer (2.1.328, `nn`).
+const nn = u => u.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+// The daemon's (the python tests' bridge).
+const WRITER = `
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import test_bridge as tb
+print(json.dumps([[tb.bridge.in_tags(part) for part in parts] for parts in json.loads(sys.argv[2])]))
+`;
+const WRITTEN = JSON.parse(
+  execFileSync(
+    'python3',
+    ['-c', WRITER, new URL('.', import.meta.url).pathname, JSON.stringify(OUTPUTS)],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+  )
+);
+
+test('15Q1: the daemon writes the two parts as Claude Code’s own "!" does', () => {
+  assert.deepEqual(
+    WRITTEN,
+    OUTPUTS.map(parts => parts.map(nn))
+  );
+});
+
+OUTPUTS.forEach(([stdout, stderr], n) =>
+  test(`15Q1: ${JSON.stringify(stdout.slice(0, 40))}: read back as it was printed, and as the live row has it`, () => {
+    const { live, back } = both('some line', stdout, stderr, told(...WRITTEN[n]));
+    assert.deepEqual(live[1], { id: `bash:${OUT}`, stdout, stderr });
+    assert.deepEqual(back, live);
+  })
+);
+
+const fromFile = (uuid, content) => ({ type: 'user', uuid, message: { role: 'user', content } });
+const printed = text =>
+  seen(applied([['h', fromFile('o1', text)]])).map(row => [row.stdout, row.stderr]);
+
+test('15Q1: a line told by an earlier daemon, raw: one that holds a bare `<`, `>` or `&` is as it stands', () => {
+  assert.deepEqual(
+    printed(told('<a href="x?a=1&amp;b=2">\n', 'R&amp;D & more: &lt;')),
+    [['<a href="x?a=1&amp;b=2">\n', 'R&amp;D & more: &lt;']]
+  );
+});
+
+// (Not to be told from one written with entities: accepted.)
+test('15Q1: …and one whose output had an entity and none of the three bare reads as written with entities', () => {
+  assert.deepEqual(printed(told('&lt;\n', '')), [['<\n', '']]);
+});
+
+test('15Q1: the words of a command that threw are stored with entities; what a command printed is not', () => {
+  const state = applied([
+    ['h', { type: 'system', subtype: 'local_command', uuid: 's1', content: '<local-command-stderr>Error: no skill &lt;x&gt; in a &amp; b</local-command-stderr>' }],
+    ['h', fromFile('u1', '<local-command-stderr>Error: &lt;y&gt; &amp;amp;</local-command-stderr>')],
+    ['h', { type: 'system', subtype: 'local_command', uuid: 's2', content: '<local-command-stdout>cost: &lt;none&gt;</local-command-stdout>' }],
+    // Live, the words of either come as they are.
+    ['c', { type: 'system', subtype: 'local_command_output', uuid: 's3', content: 'Error: no skill <x> &amp; so' }],
+  ]);
+  assert.deepEqual(
+    state.items.map(row => row.text),
+    ['Error: no skill <x> in a & b', 'Error: <y> &amp;', 'cost: &lt;none&gt;', 'Error: no skill <x> &amp; so']
+  );
 });

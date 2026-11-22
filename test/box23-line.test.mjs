@@ -55,30 +55,25 @@ async function running(t) {
   return { st, v, cx, uuid: calls[0].cmd.uuid, noAnswer };
 }
 
-test('a "!" line that got no answer, the box typed in since: it is kept for ↑ and no longer as one on its way, and the pane after has the draft alone', async t => {
-  const { st, v, cx, noAnswer } = await running(t);
+test('a "!" line that got no answer, the box typed in since: it is kept for ↑ and no longer as one on its way, and the pane after has the draft alone in its box', async t => {
+  const { st, v, cx, uuid, noAnswer } = await running(t);
   types(v, cx, 'typed since');
   await noAnswer();
   assert.equal(v.composer.text(), 'typed since');
-  assert.match(
-    String(v.error),
-    /^Not run: .*The "!" line is kept: ↑ in an empty box brings it back\.$/
-  );
+  assert.match(String(v.error), /^Not run: .*The "!" line is kept: ↑ in an empty box brings it back\.$/);
+  // (14R1: kept beside the draft as one for ↑, `up`: the walk back is the pane's memory,
+  // and the pane after had nothing of what the line called kept.)
   assert.deepEqual(
-    keptIn(st),
-    [],
-    'nothing beside the draft says that a line is on its way'
+    keptIn(st).map(m => [m.uuid, m.text, m.line, m.up, m.drafted ?? false]),
+    [[uuid, '!make test', true, true, false]]
   );
   v.composer.saveDraft();
   v.session.close();
   const next = await realPane();
   t.after(() => next.v.session.close());
-  assert.equal(next.v.composer.text(), 'typed since');
-  assert.equal(
-    next.v.error ?? null,
-    null,
-    'and nothing is said to be back in the box'
-  );
+  assert.equal(next.v.composer.text(), 'typed since', 'not in the box, and no shell line of the draft');
+  assert.equal(next.v.composer.sent[0], '!make test', 'where ↑ brings it back');
+  assert.match(String(next.v.error), /^"!make test" was on its way when the pane closed, and may or may not have run/);
 });
 
 test('…the box still empty: the line is in it again, kept for its name', async t => {

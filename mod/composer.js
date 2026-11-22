@@ -361,6 +361,7 @@ export class Composer {
       cx.spawn(async cx => this.paste(cx, undefined))
     );
     bindKeys(cx);
+    this.keepUp(up);
     this.leftUp(up, left.length || held.length ? this.takeLeft([...held, ...left], cx) : null);
     this.sayTokens();
     this.opening = false;
@@ -410,6 +411,7 @@ export class Composer {
           ...(m.box ? { drafted: true } : {}),
           ...(mark ? { at: mark.at, end: mark.end } : {}),
           ...(m.line ? { line: true } : {}),
+          ...(m.up ? { up: true } : {}),
           ...(m.log === 'shown' ? { shown: true } : {}),
         };
       }),
@@ -648,6 +650,7 @@ export class Composer {
       this.free()
     );
     if (words.length) this.above(words, cx);
+    this.keepUp(up);
     left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
     this.leftUp(
       up,
@@ -664,23 +667,46 @@ export class Composer {
   // stands as it was typed (`typedSo`: its `pastes`).
   leftPlaced(left, free) {
     const known = this.session.state.commands ?? [];
-    const commands = left.filter(m => commandLeft(m, known));
+    // (One a pane before kept for ↑ is for ↑ again, a "!" line too: `up`.)
+    const commands = left.filter(m => m.up || commandLeft(m, known));
     const rest = left.filter(m => !commands.includes(m));
     const { lone, up } = this.commandsPlaced(commands, free && !rest.length);
     return [left.filter(m => !up.includes(m)).map(m => (m === lone ? { ...m, pastes: [] } : m)), up];
   }
 
-  // …and what is said of those: nobody knows whether they arrived, and the box does not
+  // Those are on the session's ledger from here on, as ones in no box that are kept for
+  // ↑ (transport.js `found`, `up`): kept on beside the draft by that, for the pane
+  // after this one, and sent again they are the same message. Before their own files
+  // go (`takeAside`): never in neither.
+  keepUp(up) {
+    for (const m of up)
+      this.session.found({
+        uuid: m.uuid,
+        text: m.text,
+        images: [],
+        files: [],
+        attached: m.files ?? [],
+        line: Boolean(m.line),
+        shown: Boolean(m.shown),
+        up: true,
+      });
+  }
+
+  // …and what is said of them: nobody knows whether they arrived, and the box does not
   // show them. `said`: the line `takeLeft` just said of the others, which stays too.
+  // For as long as the box holds something else and the log has not spoken of them
+  // (it stood on under the message's own row), nor were they sent again.
   leftUp(up, said) {
     const unsure = up.filter(m => !m.shown);
     if (!unsure.length) return;
     const one = unsure.length === 1;
     const named = unsure.map(m => `"${oneLine(m.text, 80)}"`);
+    const came = unsure.every(m => m.line) ? 'run' : 'arrived';
     const line = `${one ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`} ${
       one ? 'was on its way' : 'were on their way'
-    } when the pane closed, and may or may not have arrived: look above. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`;
-    this.v.errorWhile(said ? `${said.text} ${line}` : line, () => !this.empty() || Boolean(said?.stays()));
+    } when the pane closed, and may or may not have ${came}: look above. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`;
+    const open = () => unsure.some(m => this.session.sent.get(m.uuid)?.open);
+    this.v.errorWhile(said ? `${said.text} ${line}` : line, () => (!this.empty() && open()) || Boolean(said?.stays()));
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
@@ -2149,6 +2175,7 @@ export class Composer {
         // brings it back, and a line says so while those words are there, until the
         // log shows that it ran after all.
         this.wentAs(text, false);
+        this.session.keptUp(out.uuid);
         this.v.errorWhile(
           `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
           () => !this.empty() && out.open && !this.session.state.byId.has(`user:${out.uuid}`)
@@ -2302,7 +2329,12 @@ export class Composer {
   commandsPlaced(commands, free) {
     const lone = free ? (commands[0] ?? null) : null;
     const up = commands.filter(m => m !== lone);
-    for (const m of up) this.wentAs(m.text, false);
+    for (const m of up) {
+      this.wentAs(m.text, false);
+      // (Kept beside the draft too, where the log has said nothing of it: the walk back
+      // is this pane's memory, and a reload forgot what the line called kept.)
+      this.session.keptUp(m.uuid);
+    }
     return { lone, up };
   }
 

@@ -892,7 +892,7 @@ export function same(a, b) {
 //           `outOfBox`).
 // Everything else that was once kept of a message on its way is read from these.
 class Out {
-  constructor({ uuid, text, images, files, local, attached, line = false, answer = 'waiting', log = null, box = null }) {
+  constructor({ uuid, text, images, files, local, attached, line = false, answer = 'waiting', log = null, box = null, up = false }) {
     this.uuid = uuid;
     this.text = text;
     this.images = images ?? [];
@@ -907,6 +907,10 @@ class Out {
     this.log = log;
     this.loose = null; // while `log` is 'adrift': what the end of the log before gave back of it (`settle`)
     this.box = box;
+    // Its words are in no box and nowhere else: it did not go, the box was typed in
+    // since, and the pane keeps it where ↑ brings it back (composer.js
+    // `commandsPlaced`, `shellLine`). Kept beside the draft by that (`unsettled`).
+    this.up = up;
     this.sent = null; // the send under way: over with the uuid, or throws why not
     this.going = null; // …and the same, never throwing
   }
@@ -1122,6 +1126,9 @@ export class Session extends Deadlines {
   // where the log shows it arrived, for as long as its copy stands in the box: the
   // pane after would have the copy with no name (it stayed there under a message that
   // had started, and a Stop's give-back landed the words a second time).
+  // And one that did not go and is kept for ↑ (`up`): the box was typed in since, so its
+  // words are in no box; the walk back that has them is this pane's memory, and the
+  // pane after had nothing of it while the line had said "kept".
   // And one that is adrift, wherever its words are: no log holds it, and until the new
   // one has spoken this ledger is the only place it is in. (The pane after this one
   // finds it as one that was on its way, or by its name where a box has the words.)
@@ -1131,7 +1138,7 @@ export class Session extends Deadlines {
         m.log === 'adrift' ||
         (m.box === true
           ? m.answer === 'none' && (!m.log || m.log === 'shown')
-          : !m.log && m.answer === 'waiting' && m.box === false)
+          : !m.log && m.box === false && (m.answer === 'waiting' || (m.up && m.answer === 'none')))
     );
   }
 
@@ -2276,10 +2283,20 @@ export class Session extends Deadlines {
   // this pane reads the log anew from its start and knows no more of it than that. Its
   // words stand in the box once, under its name; the log shows it (the new log's
   // history has it, or Claude Code took it since): `gotThrough`, and the copy goes.
-  found({ uuid, text, images, files, attached, line = false, shown = false }) {
+  // `up`: its words are not in the box: that pane, or this one, kept it for ↑ (`Out.up`).
+  found({ uuid, text, images, files, attached, line = false, shown = false, up = false }) {
     if (!uuid || this.sent.has(uuid)) return;
-    this.enter({ uuid, text, images, files, attached, line, answer: 'none', box: true, log: shown ? 'shown' : null });
+    this.enter({ uuid, text, images, files, attached, line, answer: 'none', box: !up, up, log: shown ? 'shown' : null });
     this.settle(true);
+    this.told();
+  }
+
+  // One of this pane's own that did not go is kept for ↑ (composer.js `commandsPlaced`,
+  // `shellLine`): by its uuid, where the ledger has it.
+  keptUp(uuid) {
+    const out = uuid ? this.sent.get(uuid) : null;
+    if (!out || out.up) return;
+    out.up = true;
     this.told();
   }
 
@@ -2303,6 +2320,8 @@ export class Session extends Deadlines {
     const out = this.sent.get(uuid);
     if (!out || out.box === yes) return;
     out.box = yes;
+    // (In a box again, it is kept there.)
+    if (yes) out.up = false;
     this.told();
   }
 

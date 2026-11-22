@@ -496,3 +496,126 @@ test('14H1: the words of a "no" that got through after all are taken from above 
   await cx.settle();
   assert.equal(c.text(), 'and then the tests');
 });
+
+// 14R1: "kept: ↑ in an empty box brings it back" holds across a reload.
+const LONG = '/investigate why the log starts over under a waiting message';
+async function reloaded(pane) {
+  pane.cx.elapse(1500);
+  await pane.cx.settle();
+  pane.v.session.close();
+  await pane.cx.settle();
+  const next = await realPane();
+  await next.cx.settle();
+  return next;
+}
+
+test('14R1: a command a pane that closed left on its way, kept for ↑: the pane after the next reload has it too, under its name', async t => {
+  const far = farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  keeps.set('draft:t', DRAFT);
+  keeps.set('sending:t', JSON.stringify([{ text: LONG, uuid: 'M-1', files: [] }]));
+  const a = await realPane();
+  await a.cx.settle();
+  assert.equal(a.v.composer.sent[0], LONG);
+  assert.deepEqual(
+    JSON.parse(keeps.get('sending:t')).map(m => [m.uuid, m.text, m.up]),
+    [['M-1', LONG, true]]
+  );
+  const b = await reloaded(a);
+  t.after(() => b.v.session.close());
+  const c = b.v.composer;
+  assert.equal(c.text(), DRAFT);
+  assert.equal(c.sent[0], LONG, 'where ↑ brings it back, again');
+  assert.match(b.v.error, /was on its way when the pane closed.*It is kept: ↑/);
+  // Brought back and sent, it is the same message: the daemon that has it takes no second.
+  types(b.v, b.cx, '');
+  types(b.v, b.cx, LONG);
+  c.picks.closed = `slash|${LONG}`;
+  await enter(b.v, b.cx);
+  assert.deepEqual(
+    ops(far, 'user').map(m => [m.uuid, m.text]),
+    [['M-1', LONG]]
+  );
+  b.cx.elapse(1500);
+  await b.cx.settle();
+  assert.equal(JSON.parse(keeps.get('sending:t') ?? '[]').some(m => m.up), false, 'it went: kept no longer');
+});
+
+test('14R1: a command whose send got no answer, with words typed since, and a reload: still where ↑ brings it back', async t => {
+  const far = farSide({ ops: { user: () => NO_ANSWER } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  const a = await realPane();
+  types(a.v, a.cx, LONG);
+  a.v.composer.picks.closed = `slash|${LONG}`;
+  const going = a.v.composer.submit(a.cx, { person: true });
+  types(a.v, a.cx, DRAFT);
+  await going;
+  await a.cx.settle();
+  assert.match(a.v.composer.error, /is kept: ↑ in an empty box brings it back\.$/);
+  const { uuid } = ops(far, 'user')[0];
+  const b = await reloaded(a);
+  t.after(() => b.v.session.close());
+  assert.equal(b.v.composer.text(), DRAFT);
+  assert.equal(b.v.composer.sent[0], LONG);
+  assert.equal(b.v.session.sent.get(uuid)?.up, true);
+});
+
+test('14R1: a "!" line whose run got no answer, with words typed since, and a reload: kept for ↑, and no shell line in the box', async t => {
+  let answer;
+  farSide({ ops: { bash: () => new Promise(r => (answer = r)), user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  globalThis.__disk.files.set(`${appHome()}/mods/my-claude/send.py`, 'pass');
+  const a = await realPane();
+  types(a.v, a.cx, '!make test');
+  const going = a.v.composer.submit(a.cx, { person: true });
+  await a.cx.settle();
+  types(a.v, a.cx, DRAFT);
+  answer(NO_ANSWER);
+  await going;
+  await a.cx.settle();
+  const b = await reloaded(a);
+  t.after(() => b.v.session.close());
+  assert.equal(b.v.composer.text(), DRAFT);
+  assert.equal(b.v.composer.mode, null);
+  assert.equal(b.v.composer.sent[0], '!make test');
+  assert.match(b.v.error, /"!make test" was on its way when the pane closed, and may or may not have run/);
+});
+
+test('14R1: …and into a pane whose box is empty it comes as it was typed', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('sending:t', JSON.stringify([{ text: '!make test', uuid: 'M-1', files: [], line: true, up: true }]));
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await cx.settle();
+  assert.equal(v.composer.text(), '!make test');
+  assert.equal(v.composer.mode, 'bash');
+  assert.equal(v.session.sent.get('M-1')?.up, false);
+});
+
+test('14R2: the line of a command kept for ↑ goes when the log shows the message', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('draft:t', DRAFT);
+  keeps.set('sending:t', JSON.stringify([{ text: '/compact', uuid: 'M-1', files: [] }]));
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await cx.settle();
+  assert.match(v.error, /^"\/compact" was on its way/);
+  reads(v, cx, ['u', { type: 'user', uuid: 'M-1', text: '/compact', images: [], files: [] }]);
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  v.errorPassed(cx);
+  assert.equal(v.error, null);
+  cx.elapse(1500);
+  await cx.settle();
+  assert.equal(keeps.get('sending:t') ?? null, null, 'and it is kept no longer');
+});

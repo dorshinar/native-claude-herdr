@@ -251,7 +251,11 @@ test('16R3: the card he answered went meanwhile and another stands first: that o
   assert.deepEqual(mac.went(), []);
   assert.equal(mac.first(), next);
   assert.equal(c.text(), WORDS);
-  assert.equal(v.error, LINE);
+  // (17H7: the Enter was for the card that went, and the line says that.)
+  assert.equal(
+    v.error,
+    'Not sent: what Claude asked was answered or taken back while the paste was being read. Your words are still in the box.'
+  );
 });
 
 test('16R3: the send button and Ctrl+Enter wait for the paste too, and answer no card that came in the wait', async t => {

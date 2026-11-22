@@ -740,7 +740,9 @@ test('the list comes every ten seconds while agents only work on: the last one s
     ],
   ]);
   assert.equal(shown(waits).d.meta, '2/7 agents done · 1 failed · 1 blocked · waiting');
-  assert.match(shown(waits).d.under, / · waits for the usage limit to reset$/);
+  // (17W1: with a time, "resets in …" stands beside these words: `until`, in ms.)
+  assert.match(shown(waits).d.under, / · waits for the usage limit$/);
+  assert.equal(shown(waits).d.until, 1790000000 * 1000);
   // The first word without it: the run goes on.
   const on = fed([
     ...RUNNING,

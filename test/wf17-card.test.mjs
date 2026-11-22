@@ -83,6 +83,7 @@ test('workflowAsk: beside a script the args are a part of the box, as JSON, whol
   assert.deepEqual(flow.more, [
     {
       head: HEAD,
+      named: 'args',
       text: JSON.stringify({ task: LONG }, null, 2),
       path: 'args.json',
     },
@@ -95,7 +96,7 @@ test('workflowAsk: beside a script the args are a part of the box, as JSON, whol
   );
   // Short ones as well: one place for what the script is handed.
   assert.deepEqual(workflowAsk({ input: { script: 'x()', args: [1] } }).more, [
-    { head: HEAD, text: '[\n  1\n]', path: 'args.json' },
+    { head: HEAD, named: 'args', text: '[\n  1\n]', path: 'args.json' },
   ]);
   // No args, or none given: no part, and `null` is said as any word is.
   assert.deepEqual(workflowAsk({ input: { script: 'x()' } }).more, []);
@@ -140,9 +141,9 @@ test('workflowAsk: a word of the call that a line would cut or change is in the 
   assert.deepEqual(
     flow.more.map(part => [part.head, part.text, part.path]),
     [
-      ['name', lines, ''],
-      ['scriptPath', path, ''],
-      ['odd', JSON.stringify(input.odd, null, 2), 'value.json'],
+      ['"name"', lines, ''],
+      ['"scriptPath"', path, ''],
+      ['"odd"', JSON.stringify(input.odd, null, 2), 'value.json'],
     ]
   );
   // What a line says whole stays a line; nothing is said twice, nothing left out.
@@ -187,7 +188,7 @@ test('workflowAsk (16H7): the title is one line, and a name or a file it does no
   assert.equal(flow.title.includes('\n'), false);
   assert.equal(flow.code, '{\n  "a": 1\n}');
   assert.deepEqual(flow.more, [
-    { head: 'name: all of it', text: name, path: '' },
+    { head: 'name: all of it', named: 'name', text: name, path: '' },
   ]);
   assert.deepEqual(unseen('Workflow', { name, args: { a: 1 } }), []);
   // A long name: its beginning in the title, with the sign of a cut; all of it below.
@@ -201,7 +202,7 @@ test('workflowAsk (16H7): the title is one line, and a name or a file it does no
   assert.equal(byFile.title.includes('\n'), false);
   assert.equal(byFile.title.length < 120, true);
   assert.deepEqual(byFile.more, [
-    { head: 'scriptPath: all of it', text: file, path: '' },
+    { head: 'scriptPath: all of it', named: 'scriptPath', text: file, path: '' },
   ]);
   assert.deepEqual(
     workflowAsk({ input: { scriptPath: '/w/flows/r.js' } }, '/w').more,
@@ -263,7 +264,7 @@ test('belowSays: a box that opens by pages says what stands under its first part
   assert.deepEqual(belowSays(flow, rows(CAPS.card)), []);
   assert.deepEqual(belowSays(flow, rows(CAPS.card + 1)), [
     {
-      text: 'In the box under the script, further down: args, name.',
+      text: 'In the box under the script, further down: args, "name".',
       warn: false,
     },
   ]);

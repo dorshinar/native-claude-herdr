@@ -12,7 +12,7 @@
 // lines from `after` on show only once `id` is open, `page` more of them for each time
 // "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
-import { baseName, joined, plural, stripAnsi } from './format.js';
+import { asJson, baseName, joined, plural, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
 import { diagram, diagramCost, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
@@ -577,7 +577,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
       return one(err ? failed() : [box('output', `${id}-text`, said)]);
     }
     default: {
-      const input = JSON.stringify(row.input ?? {}, null, 2);
+      const input = asJson(row.input ?? {}, 2);
       const said = err || resultText(row.result);
       const parts = [];
       if (input !== '{}')

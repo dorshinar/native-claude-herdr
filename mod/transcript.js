@@ -38,6 +38,7 @@ import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
 import { pastFor } from './verbs.js';
+import { resetsIn } from './workflow.js';
 
 // What a row derives from its data is kept until the row changes.
 function cached(v, row, name, compute) {
@@ -1175,8 +1176,9 @@ function statusGlyph(v, row, d) {
   if (row.state === 'done' && !d.running) return icon(d.icon, 14, t.muted);
   // (Not started yet: a call before it in the message still asks or runs.)
   if (waiting(row)) return icon('clock', 14, t.muted);
-  // (A run that is held: nothing of it works, and a spinner would turn over it.)
-  if (d.paused) return icon('clock', 14, t.muted);
+  // (A run that is held, or waits for the usage limit: nothing of it works, and a
+  // spinner would turn over it.)
+  if (d.paused || d.waits) return icon('clock', 14, t.muted);
   return icon('spinner', 14, t.working ?? t.accent).spin(900);
 }
 
@@ -1337,7 +1339,11 @@ export function toolRow(v, row, depth = 0) {
         .text_size(SIZE.tiny)
         .text_color(t.dim)
         .truncate()
-        .child([d.under, d.since ? clock(v, d.since) : ''].filter(Boolean).join(' · '))
+        .child(
+          [d.under, d.until ? resets(v, d.until) : '', d.since ? clock(v, d.since) : '']
+            .filter(Boolean)
+            .join(' · ')
+        )
     );
   if (failed && !open) {
     const message = oneLine(errorText(row), 220);
@@ -1440,6 +1446,19 @@ function clock(v, since) {
   const next = since + (Math.floor(s / step) + 1) * step * 1000;
   noted(v, 'past', next, now > next);
   return s ? duration(s * 1000) : '0s';
+}
+
+// How long until `until`, a clock that goes down by itself the same way: "resets in 2h
+// 5m" (workflow.js `resetsIn`), drawn again each second in its last minute and a half
+// and each half minute before that; nothing once the moment is past.
+function resets(v, until) {
+  const now = Date.now();
+  const says = resetsIn(until, now);
+  if (says) {
+    const next = Math.min(until, now + (until - now < 90000 ? 1000 : 30000));
+    noted(v, 'past', next, now > next);
+  }
+  return says;
 }
 
 // A workflow's phases, each with its agents (workflow.js `workflowGroups` says what each

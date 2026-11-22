@@ -81,7 +81,8 @@ test('the header counts it, and the sheet says of its entry that it works outsid
   await cx.settle();
   const sheet = texts(sheetView(v, theme));
   assert.equal(
-    sheet.filter(text => /^running /.test(text)).length,
+    // (17W2: one that never said when it began reads "running", with no clock at 0ms.)
+    sheet.filter(text => /^running\b/.test(text)).length,
     2,
     sheet.join(' | ')
   );

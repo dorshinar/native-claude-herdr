@@ -16,6 +16,7 @@ import { appHome, checking, exec, window as appWindow } from 'herdr';
 
 import {
   COMMANDS,
+  cardTakes,
   commandNamed,
   keyedOn,
   keysOn,
@@ -84,6 +85,18 @@ const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
 const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
+// How long an Enter waits for a paste that is still being read (`submit`). The Mac's
+// clipboard script takes a tenth of a second, half a second at its worst; an Enter that
+// has done nothing for longer than this is one he no longer counts on, and what fires
+// later is nobody's Enter (a read the app dropped ends only at its deadline, 12 s).
+const ENTER_WAITS = 1500;
+// What an Enter that waited says where it sent nothing: the read goes on past that; it
+// is over, and the box is no longer what he pressed Enter on; the paste brought nothing.
+const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
+const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
+const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to send without it.';
+// Two answers of `boxNow` say the same box.
+const sameBox = (a, b) => a.text === b.text && a.bang === b.bang && a.files === b.files;
 // Where the cursor is in `now`, when it was at `at` in `was` and tokens of the text took
 // other numbers. Token by token where that is all that differs: read as one rewritten
 // stretch, two tokens that each grew a digit left a cursor between them one character
@@ -222,6 +235,8 @@ export class Composer {
     this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed (where each goes in: `marks.landing`)
+    this.underWay = []; // each such paste: { before, after }, the box as it found it and as it left it (`boxNow`; null until it landed): an Enter that waits for them asks (`pressedOn`)
+    this.unsent = null; // the box an Enter that waited sent nothing of, while the line that says so stands (`submit`)
     // The places that ride the box's text (boxmarks.js): which lines are which message's
     // copy (`copies`: [{ uuid, at, end }]; a copy is words that came back into the box
     // by the pane's doing, under the name the message was sent with), where the messages
@@ -928,9 +943,20 @@ export class Composer {
 
   // Whether the box shows a shell line (the mark, "shell command"). What it holds is
   // a command for the shell and no word of his to Claude: not the answer to a card
-  // (`submitText`), and not what goes with a card's "no" (asks.js `answer`).
+  // (`submitText`), and not what goes with a card's "no" (`forNo`).
   shell() {
     return modeOf(this.text()) === 'bash';
+  }
+
+  // The words that go with a card's "no" (Esc, its button, its digit; asks.js `answer`):
+  // what Enter here would give the card (commands.js `cardTakes`), written out. '' where
+  // Enter would do another thing with the box: a "/" line, a shell line, earlier prompts
+  // being looked through (the draft is under the search, not what he looks at). The "no"
+  // then goes without words, and the box stays exactly as it is.
+  forNo() {
+    if (this.search) return '';
+    const said = this.said();
+    return cardTakes(this.text(), said) ? said : '';
   }
 
   // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
@@ -2045,6 +2071,9 @@ export class Composer {
     this.files = this.files.filter(f => f.id !== id);
     // (It may have been all there was in the box of a message without words.)
     this.leftBox();
+    // (And what a line over the box spoke of: "Take the file off to run the line" stood
+    // on over a line with no file, until the log's next word. Under a card there is none.)
+    this.v.errorPassed(cx);
     this.input.focus();
     cx.notify();
   }
@@ -2060,9 +2089,13 @@ export class Composer {
     // (Where no script is asked the text is in the box before this returns.)
     if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
     const mark = this.search ? null : this.placed().lands(this.range());
+    const job = { before: null, after: null };
+    this.underWay.push(job);
     const run = async () => {
       const items = asked ? await this.copied() : [];
+      job.before = this.boxNow();
       this.pasted(items ?? [], text, mark, cx);
+      job.after = this.boxNow();
       // Nothing was read, and the key brought no text (a picture, copied files): nothing
       // went in, and nothing said so.
       if (items === null && !text) {
@@ -2074,6 +2107,7 @@ export class Composer {
       .catch(() => {})
       .then(() => {
         if (mark) this.marks.landed(mark);
+        this.underWay = this.underWay.filter(other => other !== job);
         if (this.pasting === done) this.pasting = null;
       });
     this.pasting = done;
@@ -2162,6 +2196,54 @@ export class Composer {
     return reads(typed, { files: this.files.length > 0, said: this.said() }).kind === 'words';
   }
 
+  // The box as it stands, in all that Enter reads of it: the text, the mark of a shell
+  // line, what is attached.
+  boxNow() {
+    return { text: this.text(), bang: this.bang, files: this.files.map(f => f.id).join(' ') };
+  }
+
+  // An Enter that waited for a paste is for the box of the moment it was pressed, and
+  // that paste: asked when the wait is over. `press`: the box then, when, and the pastes
+  // that were under way; `over`: all of them have landed. Answers null where the box is
+  // exactly that now: each of those pastes found the box as the one before left it (the
+  // first: as it was at the press), brought something into it, and nothing else has
+  // changed it since; the mark of a shell line is as it was at the press (a paste that
+  // lands before the "!" makes words of the line), and the wait was short. Else the
+  // line to say: NOT_READ where a paste brought nothing (the clipboard could not be
+  // read, or held nothing), STILL_READ where the read goes on, WAS_READ for everything
+  // else (he typed on, emptied the box, made it a shell line, pasted again, took a file
+  // off; the read took seconds).
+  pressedOn(press, over) {
+    let at = press.box;
+    let changed = false;
+    let unread = false;
+    for (const job of press.pastes) {
+      // (Not landed though all are over: it threw, and brought nothing.)
+      if (!job.after) unread ||= over;
+      else {
+        if (!sameBox(job.before, at)) changed = true;
+        if (sameBox(job.before, job.after)) unread = true;
+        at = job.after;
+      }
+    }
+    if (unread) return NOT_READ;
+    if (!over) return STILL_READ;
+    const now = this.boxNow();
+    const late = Date.now() - press.at > ENTER_WAITS;
+    return changed || late || !sameBox(now, at) || now.bang !== press.box.bang ? WAS_READ : null;
+  }
+
+  // The line of an Enter that waited and sent nothing: it stands while the box is as it
+  // is now, and until his next Enter (`submit`). Answers that box; null for an empty one,
+  // which needs no line (nothing is in it that did not go).
+  notSent(why, cx) {
+    cx.notify();
+    if (this.empty()) return null;
+    const box = (this.unsent = this.boxNow());
+    this.v.errorWhile(why, () => this.unsent === box && sameBox(this.boxNow(), box));
+    return box;
+  }
+
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
   // `person`: the person pressed for it himself (the box's own Enter, the send button,
   // Ctrl+Enter): a command that sends the box's words does not say so, and what it sends
@@ -2172,6 +2254,11 @@ export class Composer {
   // `words`: a command sends the box's words, and only words (commands.js `refused`):
   // asked here of the box as it stands when it goes, a paste under way landed.
   async submit(cx, { person = false, enter = false, words = false } = {}) {
+    // (The line of an Enter that waited and sent nothing goes with the next Enter.)
+    if (this.unsent) {
+      this.unsent = null;
+      this.v.errorPassed(cx);
+    }
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
     if (this.search) {
@@ -2191,7 +2278,37 @@ export class Composer {
       if (enter) this.unbroken(cx);
       broke = false;
       stood = this.session.state.asks[0]?.id ?? null;
-      while (this.pasting) await this.pasting;
+      // …and so is the box: what goes is what he pressed Enter on, with the paste in it,
+      // or nothing (`pressedOn`). The wait ended and the box was read anew: a read the
+      // app dropped let the Enter go twelve seconds later, on whatever the box held by
+      // then: other words, the paste alone in a box he had emptied, a "!rm -rf bui" he
+      // was still typing (it ran), his words without the picture that was not read.
+      // The Enter waits no longer than a person does (ENTER_WAITS) and then says so.
+      const press = { box: this.boxNow(), at: Date.now(), pastes: [...this.underWay] };
+      let over = false;
+      const landed = (async () => {
+        while (this.pasting) await this.pasting;
+        over = true;
+      })();
+      let clock = null;
+      await Promise.race([landed, new Promise(done => (clock = cx.timer.after(ENTER_WAITS, done)))]);
+      clock?.cancel?.();
+      const why = this.pressedOn(press, over);
+      if (why) {
+        // Nothing is sent or run, and the box stays as it is.
+        const said = this.notSent(why, cx);
+        // (A read that goes on is over later: "is still being read" is said no longer.
+        // Where it brought nothing into the box he pressed Enter on, the line says that
+        // from then on, and what Enter does now.)
+        if (!over && said)
+          landed.then(() => {
+            if (this.unsent !== said || !sameBox(this.boxNow(), said)) return;
+            this.unsent = null;
+            this.v.errorPassed(cx);
+            if (sameBox(said, press.box) && this.pressedOn(press, true) === NOT_READ) this.notSent(NOT_READ, cx);
+          });
+        return null;
+      }
     }
     if (words && refused(this.v)) {
       cx.notify();
@@ -2287,8 +2404,25 @@ export class Composer {
     // to Claude Code, which keeps that until the turn goes on: bridge.py `shell`), and
     // the card waits on, a form and a question too. It was the card's "no" with the line
     // as his words ("The user said: !git status"), and nothing ran.
-    const asked = this.session.state.asks.length > 0 && Boolean(said.trim()) && !typed.startsWith('/');
-    if (asked && read.begins !== 'shell') {
+    // (Which words are a card's: `cardTakes`, the one answer for this Enter and a "no".)
+    const asked = this.session.state.asks.length > 0;
+    // An Enter pressed while a card stood is for that card (`stood`: the Enter waited
+    // for its paste since, `submit`). The card went in the wait, answered in another
+    // pane or taken back: its words answer no card that stands behind it (the line said
+    // that one "arrived after you pressed Enter", and it stood there before), and with
+    // none behind they are no message to Claude either (they went as one). They stay,
+    // and the line says what is so while the box and the cards are as they are now.
+    if (stood != null && cardTakes(typed, said) && !this.session.state.asks.some(a => a.id === stood)) {
+      this.setText(typed, cx);
+      const now = this.session.state.asks[0]?.id ?? null;
+      this.v.errorWhile(
+        'Not sent: what Claude asked was answered or taken back while the paste was being read. Your words are still in the box.',
+        () => (this.session.state.asks[0]?.id ?? null) === now && this.text() === typed
+      );
+      cx.notify();
+      return null;
+    }
+    if (asked && cardTakes(typed, said)) {
       this.setText(typed, cx);
       // Not the card that came while this Enter waited for its paste (`submit`): he has
       // not seen it, and answered nothing. The words stay, and the line says so while
@@ -2307,7 +2441,7 @@ export class Composer {
     }
     // (With a file a "!" line runs nothing: it goes to Claude as words, `reads`. No
     // answer to a card either, by what the box shows: it stays, and a line says why.)
-    if (asked && read.kind !== 'shell') {
+    if (asked && read.begins === 'shell' && read.kind !== 'shell') {
       this.setText(typed, cx);
       // (For as long as it is so: the file taken off, the line runs at the next Enter.)
       this.v.errorWhile(

@@ -1,15 +1,15 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 import { taskPaused, taskRuns } from './tasks.js';
-import { runNamed, workflowCounts } from './workflow.js';
+import { runNamed, taskWaits, waitSays, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
 
 // A value of any kind as text to show: nothing for none, JSON for a list or an object.
 const asText = value =>
-  value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+  value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
 
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
 function taskEnded(task) {
@@ -1315,13 +1315,15 @@ function describeCall(row, cwd, home) {
       const n = workflowCounts(phases, agents, running);
       const usage = task?.usage && typeof task.usage === 'object' ? task.usage : {};
       const some = value => Number.isFinite(value) && value > 0;
-      // (While it waits for a usage limit to reset, no agent of it works: store.js.)
-      const waits = running && Boolean(task.limitWait);
+      // (While it waits for a usage limit to reset, no agent of it works: its word, until
+      // when, and no clock either. workflow.js `taskWaits`.)
+      const wait = running && !paused ? taskWaits(task) : null;
+      const waits = Boolean(wait);
       // The script as the run was given it (one run by its name or from a file is not in
       // the call), else as the call wrote it; and what the call handed it.
       const script = [task?.prompt, input.script].find(x => typeof x === 'string' && x.trim()) ?? '';
       const args =
-        input.args === undefined || input.args === null ? '' : JSON.stringify(input.args, null, 2);
+        input.args === undefined || input.args === null ? '' : asJson(input.args, 2);
       return {
         ...base,
         title: 'Workflow',
@@ -1348,11 +1350,13 @@ function describeCall(row, cwd, home) {
           some(usage.total_tokens) ? `${tokens(usage.total_tokens)} tokens` : '',
           some(usage.tool_uses) ? plural(usage.tool_uses, 'tool use') : '',
           !running && some(usage.duration_ms) ? duration(usage.duration_ms) : '',
-          waits ? 'waits for the usage limit to reset' : '',
+          wait ? waitSays(wait) : '',
         ]
           .filter(Boolean)
           .join(' · '),
-        since: running && !paused && some(task.startedAt) ? task.startedAt : null,
+        since: running && !paused && !waits && some(task.startedAt) ? task.startedAt : null,
+        // (When the limit it waits for resets: how long from now stands beside `under`.)
+        until: wait?.until ?? null,
         // (Before the run is known and with no script written, the call is its input.)
         body: task || script ? 'workflow' : 'json',
         open: Boolean(agents.length) && !ended,
@@ -1371,6 +1375,7 @@ function describeCall(row, cwd, home) {
         runId: runNamed(s?.runId) || runNamed(task?.runId),
         running,
         paused,
+        waits,
         text,
       };
     }

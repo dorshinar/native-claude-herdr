@@ -213,8 +213,12 @@ export class BoxMarks {
       .join('\n');
     // Before the first character; or behind the line break that ends the first `under`;
     // or, where those are all there is, behind them on a line break of its own.
+    // (An empty text that a paste is on its way into is not empty for long: the paste
+    // lands behind these lines, on a line of its own as the text it was keyed into
+    // would be. Without the line break it landed at the end of the last of them: "no:
+    // use printf!rm -rf build", one line.)
     const e = !under
-      ? { at: 0, del: 0, ins: all && had ? `${all}\n` : all, pushes: true }
+      ? { at: 0, del: 0, ins: all && (had || this.landing.length) ? `${all}\n` : all, pushes: true }
       : had.length > under + 1
         ? { at: under + 1, del: 0, ins: all ? `${all}\n` : '', pushes: true }
         : had.length === under + 1

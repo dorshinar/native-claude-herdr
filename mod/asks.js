@@ -8,6 +8,9 @@ import { checking, window as appWindow } from 'herdr';
 
 import { keySpelled } from './commands.js';
 import {
+  DEEP,
+  asJson,
+  depthOf,
   duration,
   grouped,
   hiddenIn,
@@ -16,6 +19,7 @@ import {
   shortPath,
   stripAnsi,
   unhidden,
+  walked,
 } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
@@ -500,10 +504,14 @@ function formCard(v, ask) {
 // and only where the daemon's cut leaves its mark (tools.js `cutMarks`: a file that holds
 // the mark's words is whole).
 const CUT_LINE = /^… \[(\d+) characters cut\] …$/;
+// (However deep, with no call for each level: format.js `walked`. Not in the names of
+// its fields: the daemon cuts none.)
 export function cutChars(value) {
-  if (typeof value === 'string') return cutMarks(value).reduce((n, cut) => n + cut.lacks, 0);
-  if (!value || typeof value !== 'object') return 0;
-  return Object.values(value).reduce((sum, inner) => sum + cutChars(inner), 0);
+  let lacks = 0;
+  walked(value, (text, name) => {
+    if (!name) for (const cut of cutMarks(text)) lacks += cut.lacks;
+  });
+  return lacks;
 }
 
 // A list too long for a line of the log is cut to its two ends, with an item between
@@ -511,11 +519,24 @@ export function cutChars(value) {
 // many items the lists of a request lack, however deep; the call that is approved has
 // them all.
 export function cutItems(value) {
-  if (!value || typeof value !== 'object') return 0;
-  const own = Array.isArray(value)
-    ? value.reduce((n, item) => n + (typeof item === 'string' ? Number(ITEMS_CUT.exec(item)?.[1] ?? 0) : 0), 0)
-    : 0;
-  return Object.values(value).reduce((sum, inner) => sum + cutItems(inner), own);
+  let lacks = 0;
+  walked(
+    value,
+    () => false,
+    items => {
+      for (const item of items) if (typeof item === 'string') lacks += Number(ITEMS_CUT.exec(item)?.[1] ?? 0);
+    }
+  );
+  return lacks;
+}
+
+// What a card says of a call that is nested deeper than a text with a line for each
+// level can show (format.js `asJson`): it is all there, on one line. Null for any other.
+export function deepSays(input) {
+  const depth = depthOf(input, DEEP);
+  return depth > DEEP
+    ? `This call is nested more than ${DEEP} levels deep: it is written on one line, all of it, without a line for each level.`
+    : null;
 }
 
 // What a card says of what the log left out of its request, null for nothing.
@@ -840,7 +861,7 @@ const SAID = {
 const VALUE = 200; // characters of a value that is said as it is
 
 // A value as the line that says it has it,
-const lineOf = value => (typeof value === 'string' ? value : JSON.stringify(value)) ?? '';
+const lineOf = value => (typeof value === 'string' ? value : asJson(value)) ?? '';
 // and whether that line says all of it: no longer than the line holds, and written with no
 // line break, tab or run of spaces (the line makes one space of each).
 const wholeLine = value => {
@@ -848,8 +869,18 @@ const wholeLine = value => {
   return seen(text).length <= VALUE && text.replace(/\s+/g, ' ').trim() === text;
 };
 
+// A name of the call's own that the pane has no word for, as a card says it: one line,
+// in quotes. As it was written it read as the card's own words: a key named "args: what
+// the call hands the script" was a second such row of the Workflow card's box, one with
+// line breaks was lines of the card, one worded as a sentence was the card's sentence.
+// (Written out first, `seen`: a space of another kind is not made a blank unseen.)
+const fieldName = key => `"${oneLine(seen(key), NAMED)}"`;
+// …and under a card, where a name stands before its value ("timeout: 5000"): a plain
+// word as it is, any other as above.
+const PLAIN_NAME = /^[\w.-]{1,80}$/;
+
 function asItIs(name, value) {
-  const key = seen(name);
+  const key = PLAIN_NAME.test(name) ? name : fieldName(name);
   const text = seen(lineOf(value))
     .replace(/\s+/g, ' ')
     .trim();
@@ -868,9 +899,11 @@ function asItIs(name, value) {
 //   code   what the box holds, as code: the script (`path`: what it is coloured as); for a
 //          call without one, what the call hands the script (`args`), as JSON
 //   more   what the box holds under that, each part under a row that names it
-//          ([{ head, text, path }], asks.js `boxRows`): beside a script its `args`, as
-//          JSON; and any other word of the call that a line does not say whole
-//          (`wholeLine`), as it is written: a name of several lines, a long path
+//          ([{ head, named, text, path }], asks.js `boxRows`): beside a script its `args`,
+//          as JSON; and any other word of the call that a line does not say whole
+//          (`wholeLine`), as it is written: a name of several lines, a long path.
+//          `named`: the part in a word, for the line under the box (`belowSays`); a key
+//          the pane does not know is in quotes there and in its row (`fieldName`)
 //   drawn  the keys of the input that the title and the box hold: any other is said under
 //          the box, as for every card (`unseen`), and is whole there
 // The script is shown from its first line, and the box opens to the rest of it as the box
@@ -893,7 +926,8 @@ export function workflowAsk(req, cwd = '', home = null) {
   if (script && given)
     more.push({
       head: 'args: what the call hands the script',
-      text: JSON.stringify(input.args, null, 2),
+      named: 'args',
+      text: asJson(input.args, 2),
       path: 'args.json',
     });
   // (The script and the args that are in the box already; a script of blanks is no script
@@ -902,9 +936,11 @@ export function workflowAsk(req, cwd = '', home = null) {
   for (const [key, value] of Object.entries(input)) {
     if (held(key) || wholeLine(value)) continue;
     const text = typeof value === 'string';
+    const named = key === titled ? key : fieldName(key);
     more.push({
-      head: key === titled ? `${key}: all of it` : key,
-      text: text ? value : (JSON.stringify(value, null, 2) ?? ''),
+      head: key === titled ? `${key}: all of it` : named,
+      named,
+      text: text ? value : (asJson(value, 2) ?? ''),
       path: text ? '' : 'value.json',
     });
     if (key !== titled) drawn.push(key);
@@ -917,7 +953,7 @@ export function workflowAsk(req, cwd = '', home = null) {
         ? `Run the workflow in ${wholeLine(file) ? shortPath(file, cwd, home) : short(file)}?`
         : `Run the workflow ${short(name)}?`,
     line: word(req.description),
-    code: script || (given ? JSON.stringify(input.args, null, 2) : ''),
+    code: script || (given ? asJson(input.args, 2) : ''),
     path: script ? 'workflow.js' : 'args.json',
     more,
     drawn,
@@ -928,7 +964,7 @@ export function workflowAsk(req, cwd = '', home = null) {
 // it holds under its first part is said, since the rows that name it are not in sight.
 export function belowSays(flow, rows) {
   if (!flow?.more.length || rows.length <= CAPS.card) return [];
-  const keys = flow.more.map(part => seen(part.head).split(':')[0]);
+  const keys = flow.more.map(part => part.named);
   return [
     {
       text: `In the box${flow.code ? ` under the ${flow.path === 'workflow.js' ? 'script' : 'args'}` : ''}, further down: ${keys.join(', ')}.`,
@@ -1034,12 +1070,12 @@ function permissionBody(v, ask) {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
-    body = codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId);
+    body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
     title = `Allow ${d.title}?`;
     body = Object.keys(input).length
-      ? codeBox(v, () => JSON.stringify(input, null, 2), 'json', boxId)
+      ? codeBox(v, () => asJson(input, 2), 'json', boxId)
       : null;
   }
   const why = seen(stripAnsi(req.decision_reason));
@@ -1059,6 +1095,7 @@ function permissionBody(v, ask) {
   const fields = kept(v, `${boxId}|unseen`, () => [
     ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
     ...unseen(name, input),
+    ...[deepSays(input)].filter(Boolean).map(text => ({ text, warn: false })),
   ]);
   return {
     title: headed(seen(title)),
@@ -2082,12 +2119,13 @@ export class Asks {
   // answer is words only) and stays for the next message. An answer that did not get
   // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
-    // (A shell line in the box is no word of his to Claude: the "no" of a click or of
-    // Esc goes without it, and it stays where it is. composer.js `shell`.)
+    // (A shell line or a "/" line in the box is no word of his to Claude: the "no" of a
+    // click or of Esc goes without it, and it stays where it is, as Enter there would
+    // not have given it to the card. composer.js `forNo`.)
     // (Nor where the "no" has no place for words, a server's request that is no form:
     // the draft stays in the box, his until he sends it. `noSays`.)
     const goes = key === 'deny' && noSays(ask);
-    const said = !goes ? '' : (text ?? (this.v.composer.shell() ? '' : this.v.composer.said()));
+    const said = !goes ? '' : (text ?? this.v.composer.forNo());
     const response = responseFor(ask, key, said);
     if (said) this.wordsUsed(ask, cx, said);
     const sent = await this.respond(ask, response, cx);

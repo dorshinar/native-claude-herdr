@@ -747,6 +747,13 @@ test('the list comes every ten seconds while agents only work on: the last one s
     ['c', tick],
   ]);
   assert.equal(shown(on).d.meta, '2/7 agents done · 1 failed · 1 blocked · running');
+  // 16Q2: a wait with no time to say (Claude Code's own words allow it: "resets", and the
+  // hold for a login) is a wait as well.
+  const timeless = fed([...RUNNING, ['c', { ...tick, usage_limit_wait: {} }]]);
+  assert.equal(shown(timeless).d.meta, '2/7 agents done · 1 failed · 1 blocked · waiting');
+  assert.match(shown(timeless).d.under, / · waits for the usage limit to reset$/);
+  const after = fed([...RUNNING, ['c', { ...tick, usage_limit_wait: {} }], ['c', tick]]);
+  assert.equal(shown(after).d.meta, '2/7 agents done · 1 failed · 1 blocked · running');
 });
 
 test('a run of very many agents lists the ones that are not done first, and says how many it leaves out', () => {

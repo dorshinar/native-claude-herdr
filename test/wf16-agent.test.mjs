@@ -284,6 +284,14 @@ test('flowPrompt: the task the script worked out, out of the frame Claude Code p
     flowPrompt([told[0], framed('  Read:\n    a.js\n\n  Then say ok.')]),
     'Read:\n  a.js\n\nThen say ok.'
   );
+  // 16Q3: a run a schedule started has no request of a person to relay: one message, the
+  // harness's line about the trigger and then the task's frame.
+  assert.equal(
+    flowPrompt([
+      `[Workflow harness — automated trigger] This workflow run was started by an automated trigger.\n${framed('  Reply ok.\n  Use no tools.')}`,
+    ]),
+    'Reply ok.\nUse no tools.'
+  );
   // No such frame (another wording, a line at the edge): all it was told, as it stands.
   assert.equal(flowPrompt(['Do this.', 'And that.']), 'Do this.\n\nAnd that.');
   assert.equal(

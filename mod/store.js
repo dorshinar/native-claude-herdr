@@ -1758,9 +1758,10 @@ function system(state, d, at) {
         // every ten seconds, and the totals (`usage`) with every word. The last list
         // stands until the next.
         workflow: Array.isArray(d.workflow_progress) ? d.workflow_progress : null,
-        // While a workflow waits for a usage limit to reset, each word says until when;
-        // the first without it says the run goes on.
-        limitWait: d.usage_limit_wait?.resets_at ?? (state.tasks.get(d.task_id)?.limitWait ? 0 : null),
+        // While a workflow waits for a usage limit to reset, each word says so, and
+        // until when where Claude Code knows (it may not: a hold for a login has no
+        // time); the first without it says the run goes on.
+        limitWait: wait(d.usage_limit_wait) ?? (state.tasks.get(d.task_id)?.limitWait ? 0 : null),
       });
       return;
     case 'task_updated': {
@@ -2236,6 +2237,11 @@ function stopTasks(state, at) {
     if (!t.status || t.status === 'running' || t.status === 'pending')
       task(state, t.id, { status: 'stopped', endedAt: at });
 }
+
+// A workflow's wait for a usage limit as a `task_progress` says it: until when, or just
+// that it waits (true); null where the word names no wait.
+const wait = said =>
+  said && typeof said === 'object' ? (said.resets_at ?? true) : null;
 
 function task(state, id, patch) {
   if (!id) return;

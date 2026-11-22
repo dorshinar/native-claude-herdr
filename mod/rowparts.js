@@ -439,7 +439,10 @@ export function flowAgent(task, run, agent) {
 // The task is the agent's prompt, shown as the script wrote it. Where no message has that
 // frame (another Claude Code's wording), everything it was told, as it stands; with
 // nothing read, what the wire said of it (`preview`, cut at 400).
-const TASK_FRAME = /^\[Workflow harness — computed task\][^\n]*\n/;
+// A run that a schedule or an outside event started relays no request: its one message
+// begins with the harness's line about the trigger, then the same frame.
+const TASK_FRAME =
+  /^(?:\[Workflow harness — automated trigger\][^\n]*\n)?\[Workflow harness — computed task\][^\n]*\n/;
 export function flowPrompt(told, preview = '') {
   const texts = (Array.isArray(told) ? told : []).filter(t => typeof t === 'string' && t.trim());
   if (!texts.length) return word(preview);

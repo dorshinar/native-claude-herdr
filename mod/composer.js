@@ -2057,6 +2057,9 @@ export class Composer {
     this.files = this.files.filter(f => f.id !== id);
     // (It may have been all there was in the box of a message without words.)
     this.leftBox();
+    // (And what a line over the box spoke of: "Take the file off to run the line" stood
+    // on over a line with no file, until the log's next word. Under a card there is none.)
+    this.v.errorPassed(cx);
     this.input.focus();
     cx.notify();
   }

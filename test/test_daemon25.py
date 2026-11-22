@@ -356,21 +356,24 @@ class AMessageStoredAnewAsClaudeCodesLoaderGivesItBack(unittest.TestCase):
     def test_behind_one_that_kept_rows_with_a_row_that_is_no_message_after_it(self):
         """(Only a message of the person's or Claude's is hung on the last kept row:
         any other row has no parent then, and Claude Code goes on by time, here to
-        nothing: the conversation begins there.)"""
+        nothing: the conversation begins there. What is shown goes on from the
+        compaction the row stands behind: 15D1, see test_low15.)"""
         note = at(60, {"type": "system", "subtype": "informational", "uuid": "n2", "parentUuid": "sent-2", "content": "a note", "level": "info"})
         path = self.file("kn", self.HEAD + self.FIRST + [self.boundary(True), self.SUMMARY] + self.tail()[:1] + [note, at(61, tb.said_by("assistant", "a2", "n2", "done"))])
         self.assertEqual(list(bridge.picked(path)), ["a2", "n2"])
-        self.assertEqual(self.read(path), (["n2", "a2"], 1))
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "x1", "B", "sum", "n2", "a2"], 1))
 
     def test_behind_one_that_kept_rows_with_such_a_row_written_with_the_message(self):
         """(By time, within five seconds: to the row stored anew, which Claude Code
-        has under its fresh number. Both readers go the same way.)"""
+        has under its fresh number. Both readers go the same way, and the message
+        is shown once, there, under the number it was sent under: 15B2, see
+        test_low15.)"""
         hook = at(31, {"type": "attachment", "uuid": "h2", "parentUuid": "sent-2", "attachment": {"type": "hook_success", "content": "ok"}})
         path = self.file("kh", self.HEAD + self.FIRST + [self.boundary(True), self.SUMMARY] + self.tail()[:1]
                          + [hook, at(60, tb.said_by("assistant", "a2", "h2", "done"))])
         self.assertEqual(list(bridge.picked(path)), ["a2", "h2", "fresh-2", "x1", "sum", "B"])
-        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "x1", "B", "sum", "fresh-2", "a2"], 1))
-        self.assertEqual(bridge.entries_before(path, ["sent-2", "fresh-2"]), {"sent-2": "a1", "fresh-2": "x1"})
+        self.assertEqual(self.read(path), (["u1", "a1", "x1", "B", "sum", "sent-2", "a2"], 1))
+        self.assertEqual(bridge.entries_before(path, ["sent-2", "fresh-2"]), {"sent-2": "x1", "fresh-2": "x1"})
 
     def test_behind_a_compaction_that_kept_nothing(self):
         """In a file the loader reads whole, the first row is there when it comes to

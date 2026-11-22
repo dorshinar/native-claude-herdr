@@ -154,6 +154,17 @@ let it go (a held Enter after Ctrl+Enter or after naming the conversation sent w
 was in the box); a Write that changed nothing says "no change"; /add-dir no longer
 holds the pane while Claude Code is slow to answer; a conversation's folder that is
 a link is refused with a line that says so.
+From pass 14: what the pane keeps "where ↑ brings it back" (a command or a "!" line
+that did not go while you typed something else) is kept across a reload of the pane
+too, and sent again it is the same message, not a second one; a command that was on
+its way when a pane closed comes back the same way, not as a token above your draft;
+a sentence that begins with a path ("/tmp/out.png looks wrong") is words everywhere;
+when a message's copy is taken out of the box above a line of yours that begins with
+"!" or "/", an empty line stays above it and a line says why (Enter ran it); a "!"
+line or a command that comes back while a paste is still being read waits for ↑
+instead of joining the paste; digits typed fast in the rename field all arrive; a
+Write over a large file whose changes Claude Code could not work out says "N lines
+written", not "no change".
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core

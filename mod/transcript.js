@@ -1440,7 +1440,7 @@ function clock(v, since) {
   return s ? duration(s * 1000) : '0s';
 }
 
-// A workflow's phases, each with its agents (rowparts.js `workflowGroups` says what each
+// A workflow's phases, each with its agents (workflow.js `workflowGroups` says what each
 // line says): a phase's name and how many of its agents are done; an agent's dot, its
 // label and how it stands, then what is known of it and what it does or answered, a line
 // each, cut at the pane's edge. One that runs counts its time. The word beside the dot and

@@ -21,7 +21,6 @@ import {
 } from './format.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
-import { AGENT_STATES, flowAgent } from './rowparts.js';
 import {
   askSheet,
   closeSheet,
@@ -51,6 +50,7 @@ import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
+import { AGENT_STATES, flowAgent } from './workflow.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -278,7 +278,7 @@ const ticking = task =>
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
 // agent of the conversation does: what it was told, what it did, how it ended, read from
-// its own file (steps.js). `flow`: what names that file (rowparts.js `flowAgent`); `row`:
+// its own file (steps.js). `flow`: what names that file (workflow.js `flowAgent`); `row`:
 // the call it is shown under (steps.js `flowCall`: no call of the conversation started
 // it); `shows`: the run's row, where "Show in conversation" goes. Null while no such
 // agent was opened, or the run is not this conversation's.

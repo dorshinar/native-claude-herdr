@@ -1,5 +1,5 @@
 // tools/test.sh node test/t16-task.test.mjs
-// 16C1: "a task still runs" was written four times (tools.js `taskEnded`, rowparts.js
+// 16C1: "a task still runs" was written four times (tools.js `taskEnded`, workflow.js
 // `flowAgent`, store.js `stopTasks` and `runs`), and all four took "paused" for an end:
 // a paused run's row read "… · paused" with every agent at work "stopped", while
 // "Background work" listed the run as running, with a clock. One rule now (tasks.js
@@ -26,7 +26,8 @@ const { sheetTick, sheetView } = await import('../mod/sheet.js');
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { taskPaused, taskRuns } = await import('../mod/tasks.js');
 const { describe } = await import('../mod/tools.js');
-const { bodyParts, flowAgent, ids } = await import('../mod/rowparts.js');
+const { bodyParts, ids } = await import('../mod/rowparts.js');
+const { flowAgent } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 
 const NOW = 1_800_000_000_000;
@@ -182,7 +183,7 @@ for (const [name, [word, runs]] of Object.entries(WORDS))
       assert.equal(said(w.row()).running, runs, "the run's row");
     }
     {
-      // rowparts.js `flowAgent`: an agent at work is "running" while the run goes on.
+      // workflow.js `flowAgent`: an agent at work is "running" while the run goes on.
       const w = made();
       const agent = flowAgent(w.task(), 'wf_1', 'a2');
       assert.equal(

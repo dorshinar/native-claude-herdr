@@ -22,7 +22,8 @@ holdClock();
 await import('../mod/main.js');
 const { sheetView } = await import('../mod/sheet.js');
 const { apply, createState } = await import('../mod/store.js');
-const { AGENT_STATES, flowAgent, ids } = await import('../mod/rowparts.js');
+const { ids } = await import('../mod/rowparts.js');
+const { AGENT_STATES, flowAgent } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 
 const LINES = fs

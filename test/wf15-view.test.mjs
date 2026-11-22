@@ -21,8 +21,8 @@ import { fakePane, holdClock, logged, realPane } from './stubs/pane.mjs';
 holdClock();
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
-const { AGENT_STATES, agentState, bodyParts, ids, rowTexts } =
-  await import('../mod/rowparts.js');
+const { bodyParts, ids, rowTexts } = await import('../mod/rowparts.js');
+const { AGENT_STATES, agentState } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 const { elements, entities, texts, theme } = await import('./stubs/tree.mjs');
 const { stateOf } = await import('./stubs/views.mjs');

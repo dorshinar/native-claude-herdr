@@ -1,9 +1,8 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
 import { duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
-// (rowparts.js reads this file too: neither uses the other's names before both are read.)
-import { runNamed, workflowCounts } from './rowparts.js';
 import { taskPaused, taskRuns } from './tasks.js';
+import { runNamed, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);

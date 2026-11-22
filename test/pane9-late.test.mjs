@@ -130,17 +130,21 @@ test('with a message that was on its way too, the line speaks of the message, an
   }
 });
 
-test('what was pasted into the kept draft is written out in it: the box has other pastes by now', async () => {
+// (It waited written out, until pass 12: a draft whose first line was the token of a
+// paste that begins with "!" began as a shell line so, and came back as one token of
+// all of it. It waits as it was kept, and its pastes are the box's when it comes.)
+test('what was pasted into the kept draft waits with it, and is a paste of the box again when the draft comes back', async () => {
   const { app, a } = await typedBeforeTheAnswer({
     draft: 'see [Pasted text #1 +1 lines] above',
     pastes: JSON.stringify([[1, 'the pasted lines']]),
   });
   try {
-    assert.deepEqual(asideIn(app), ['see the pasted lines above']);
+    assert.deepEqual(asideIn(app), ['see [Pasted text #1 +1 lines] above']);
     a.typed('');
     await turns();
     await app.settled();
-    assert.equal(a.v.composer.text(), 'see the pasted lines above');
+    assert.equal(a.v.composer.text(), 'see [Pasted text #1 +1 lines] above');
+    assert.equal(a.v.composer.said(), 'see the pasted lines above');
   } finally {
     app.over();
   }
@@ -157,6 +161,24 @@ test('a pane that closes while the draft waits leaves it in the file: the next p
     assert.equal(back.v.composer.text(), 'the plan so far\ntyped since');
     assert.equal(back.v.failed?.text ?? null, null, 'it was never being sent');
     assert.equal(unsent(back.v.session) ?? null, null);
+  } finally {
+    app.over();
+  }
+});
+
+// (12T7's sibling: words shown as they were typed that begin as a shell line are that
+// at the box's top, with whatever stands under them for the rest of it.)
+test('…and a kept draft that was a "!" line makes no shell line of what was typed since: above it, it is a token', async () => {
+  const { app, late } = await typedBeforeTheAnswer({
+    draft: '!make test',
+  });
+  try {
+    app.again();
+    late.over();
+    const back = await app.pane(app.copy(), 'A');
+    assert.equal(back.v.composer.said(), '!make test\ntyped since');
+    assert.equal(back.v.composer.text().startsWith('!'), false);
+    assert.notEqual(back.v.composer.mode, 'bash');
   } finally {
     app.over();
   }

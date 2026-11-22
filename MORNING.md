@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-21, during the twelfth review pass. PLAN.md has the phases
+Last written 2026-11-22, during the thirteenth review pass. PLAN.md has the phases
 and what is next, FEATURES.md the full list with status (110 done, 6 partly, 3 n/a),
 LOG.md every finding, `tools/reviews/findings.md` every review finding and what was done.
 
@@ -136,13 +136,15 @@ helper is killed and started again comes back to the box instead of vanishing; a
 message never goes to a Claude Code started after the one it was written for ("Not
 sent: Claude Code was started again meanwhile", the words back); two panes on one
 conversation each keep their own message on its way across a reload; an agent for a
-closed pane on another machine leaves Herdr's list within a minute. From pass 12 (under
-way): Enter right after Shift+Enter sends (it was taken for the same key still held),
+closed pane on another machine leaves Herdr's list within a minute. From pass 12:
+Enter right after Shift+Enter sends (it was taken for the same key still held),
 and a held Shift+Enter whose Shift you let go first sends nothing; a word you type
 again after its message arrived is yours (it was cut as that message's copy); a "!"
 line on its way when the pane is reloaded comes back as a line and runs once; a
 message that wakes a conversation whose Claude Code then fails to start comes back
-to the box.
+to the box; a "!" typed alone, or a "!" line you had drafted, that comes back above
+words you typed since stands there as a paste's token and makes no shell line of
+your words (Enter ran them).
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core
@@ -459,9 +461,9 @@ fixed with a test that fails without the fix (node tests 264 → 520, python 19 
 Eleven reviewers again, on the merged second-pass fixes; about 170 findings with what the
 fixers met on the way, fixed as before (a test that fails without the fix). One of them
 broke 531 single lines of the code in a copy to see which the tests would not notice: 167
-then, 126 of those caught since (node tests 520 → 3003, python 129 → 1011 by now). The fourth pass
+then, 126 of those caught since (node tests 520 → 3021, python 129 → 1013 by now). The fourth pass
 (88 findings), the fifth (about 60), the sixth (about 70), the seventh, the eighth and
-the ninth, the tenth and the eleventh are done, fixed the same way; the twelfth is under way.
+the ninth, the tenth, the eleventh and the twelfth are done, fixed the same way; the thirteenth is under way.
 
 - **Each row is a view of its own.** A frame of the pane on a conversation of 40 diffs
   takes 2 ms instead of 24, an idle one 1 instead of 13: a row is drawn again only when it

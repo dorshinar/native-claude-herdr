@@ -152,12 +152,11 @@ test('11S5: a kept entry whose file on Claude\'s machine has another name than i
   assert.equal(h.calls.length, 0);
 });
 
-// 12T6 (o55), found writing it and not fixed here: `reattach` asks whether the name on
-// Claude's machine ends in "-" and the last 100 characters of the file's own. Behind a
-// "-" stands the whole name or nothing, so a name of more than 100 characters never
-// matches as the upload's own: the chip takes the upload's name. (Without the cut,
-// the break o55, this passes.)
-test("12T6: a kept file whose name has more than 100 characters, under the name its upload gave it: the chip says the file's own name", { todo: 'the cut to 100 characters behind the "-" matches no name that long: the chip says the upload\'s name' }, async t => {
+// 12T6 (o55), found writing it (12T9): `reattach` asked whether the name on Claude's
+// machine ends in "-" and the last 100 characters of the file's own. Behind a "-"
+// stands the whole name or nothing, so a name of more than 100 characters never
+// matched as the upload's own: the chip took the upload's name.
+test("12T6: a kept file whose name has more than 100 characters, under the name its upload gave it: the chip says the file's own name", async t => {
   const h = world(t);
   const { v } = await realPane();
   t.after(() => v.session.close());
@@ -174,6 +173,21 @@ test("12T6: a kept file whose name has more than 100 characters, under the name 
   );
   assert.equal(await c.files[0].there, `/state/uploads/${far}`);
   assert.equal(h.calls.length, 0);
+});
+
+test("…and one whose name is longer than the upload keeps (120 characters, of those a path takes): the chip says the file's own name", async t => {
+  world(t);
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  const name = `${'quarterly report '.repeat(8)}final.txt`;
+  assert.equal(name.length, 145);
+  const far = `1732230000000-7-${name}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(-120);
+  c.reattach({ there: `/state/uploads/${far}`, path: `/w/${name}` });
+  assert.deepEqual(c.files.map(f => f.name), [name]);
+  // Not a file of another name that only ends alike.
+  c.reattach({ there: '/home/x/.ssh/final.txt', path: `/w/also ${name}` });
+  assert.deepEqual(c.files.map(f => f.name), [name, 'final.txt']);
 });
 
 test('11T6: two sends got no answer, and the log shows the first within a frame: its copy goes and the red line, which is the second\'s, stays; then it goes with its own', async t => {

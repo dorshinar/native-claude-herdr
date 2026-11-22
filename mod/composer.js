@@ -71,7 +71,7 @@ import {
 } from './input.js';
 import { autoOff, cutOut, isBusy, modelInUse, shownMode } from './store.js';
 import { ansiRuns } from './tools.js';
-import { upload } from './transport.js';
+import { upload, uploadName } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
 
 // A text that is a "/" command, or names a file with "@" where Claude Code begins a
@@ -560,22 +560,14 @@ export class Composer {
     const draft = found.draft ?? '';
     const copies = this.keptCopies(kept, draft, pasted);
     const held = this.draftedIn(kept, new BoxMarks(draft, copies), pasted);
-    // (Written out, a place of the draft is as much further on as the pastes before it
-    // are long: a token stands on one line, and a copy is whole lines.)
-    const out = at => expandPastes(draft.slice(0, at), pasted).length;
+    // (As it was kept, its pastes behind their tokens: when it comes to the box that is
+    // empty, and they are the box's then (`restored`). Written out it began as a shell
+    // line where its first line was the token of a paste that begins with "!", and went
+    // into the box as one token of all of it, its copies without a mark.)
     const left = [
       ...held,
       ...sent,
-      ...(!empty && draft
-        ? [
-            {
-              text: expandPastes(draft, pasted),
-              was: draft,
-              draft: true,
-              copies: copies.map(m => ({ uuid: m.uuid, at: out(m.at), end: out(m.end) })),
-            },
-          ]
-        : []),
+      ...(!empty && draft ? [{ text: draft, pastes: [...pasted], draft: true, copies }] : []),
     ];
     if (empty && draft) {
       // The box is empty, and so has no pastes of its own (a paste goes with its token:
@@ -675,7 +667,10 @@ export class Composer {
     // `there` is a file of another name is shown by that name.)
     const own = baseName(String(said));
     const far = baseName(String(there));
-    const path = far === own || far.endsWith(`-${own.replace(/[^A-Za-z0-9._-]+/g, '-').slice(-100)}`) ? said : there;
+    // (Behind the stamp's "-" stands the whole name; of a name too long for that, its
+    // end: asked by 100 characters of it, no name over 100 was the upload's own.)
+    const named = uploadName(own);
+    const path = far === own || far === named || far.endsWith(`-${named}`) ? said : there;
     if (!there || this.files.some(f => f.path === path)) return;
     const file = { id: (pictures += 1), path, name: baseName(path), picture, show, error: null };
     file.there = Promise.resolve(there);
@@ -1054,11 +1049,19 @@ export class Composer {
     // it was typed: Enter sends it under its name, and the daemon runs a name once.
     // Only where it is all the box holds: words under it would run as part of it.)
     const alone = items.length === 1 && !had.trim();
-    const lines = items.map(m =>
-      m.pastes
-        ? this.restored(m.text, m.pastes)
-        : this.asMessage(m.text, m.line && alone ? m.text : m.was, withFile(m.files))
-    );
+    // And words shown as they were typed (`was`; a kept draft as it stood, `pastes`)
+    // that begin as a shell line or a command does are that at the box's top, with
+    // whatever stands under them for the rest of it: a lone "!" whose send failed came
+    // back above what he had typed since, and Enter ran his words in a shell. There
+    // they are a token, as words that were not typed so are.
+    const top = i => i === 0 && !under && !alone;
+    const lines = items.map((m, i) => {
+      if (!m.pastes)
+        return this.asMessage(m.text, m.line ? (alone ? m.text : null) : top(i) ? null : m.was, withFile(m.files));
+      return top(i) && runsTyped(m.text)
+        ? this.fold(expandPastes(m.text, new Map(m.pastes)))
+        : this.restored(m.text, m.pastes);
+    });
     // (A kept draft's own marks, where it goes in as it was kept.)
     return this.marks.above(
       lines.map((text, i) => ({

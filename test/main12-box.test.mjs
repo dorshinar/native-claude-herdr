@@ -216,10 +216,10 @@ test('12T5: a lone "!" went to Claude as words and got no answer: back in the bo
   assert.deepEqual([h.calls[b.n].cmd.text, b.uuid], ['!', a.uuid]);
 });
 
-// Found writing 12T5, not fixed here: shown as typed above words typed since, the lone
-// "!" makes a "!" line of those words (what `asMessage` folds a token for, and what
+// Found writing 12T5 (12T7): shown as typed above words typed since, the lone
+// "!" made a "!" line of those words (what `asMessage` folds a token for, and what
 // `withAbove` keeps a kept "!" line from: "only where it is all the box holds").
-test('12T5: …and where he typed since, the "!" that comes back above his words makes no shell line of them: Enter sends words to Claude', { todo: 'the box is "!" and his words under it, a "!" line: Enter runs his words in a shell' }, async t => {
+test('12T5: …and where he typed since, the "!" that comes back above his words makes no shell line of them: Enter sends words to Claude', async t => {
   const h = world(t, ['user', 'bash']);
   const pane = await realPane(BUSY);
   const { v, cx } = pane;

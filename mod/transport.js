@@ -540,10 +540,15 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
 const sleep = (cx, ms) =>
   new Promise(resolve => cx.timer.after(ms, () => resolve()));
 
+// The name a file has among the uploads on Claude's machine: its own, in characters
+// any shell and any path take, and its last 120 of them (the stamp that makes it
+// another file than the one before goes in front: composer.js `attach`).
+export const uploadName = name => String(name).replace(/[^A-Za-z0-9._-]+/g, '-').slice(-120);
+
 // Copies a file of this machine to Claude's and answers its path there. The bytes go
 // through herdr-core (`hc file write --on`), which takes them from stdin as they are.
 export async function upload(machine, localPath, name) {
-  const safe = String(name).replace(/[^A-Za-z0-9._-]+/g, '-').slice(-120);
+  const safe = uploadName(name);
   // Into the daemon's state folder there, which XDG_STATE_HOME may have moved: where the
   // pane's helper was put. The daemon tidies its uploads in that folder, and a picture is
   // read back from nowhere else (see fetchBlob).

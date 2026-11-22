@@ -157,15 +157,9 @@ const KEPT = [
     rest: 'and then rest',
     said: 'and then rest',
     as: null,
-    // (Found writing this, not fixed here: the kept draft that waits aside is written
-    // out, begins with "!" then, and goes into the box as one token of all of it
-    // (`asMessage`), with no mark: the copy stays, and Enter says the message again.)
-    todo: Object.fromEntries(
-      ['late, typed since', 'late, typed since, and the pane closed'].map(start => [
-        start,
-        'a kept draft that begins with such a token comes back from aside as one token, and its copy has no mark',
-      ])
-    ),
+    // (The kept draft that waits aside comes back as it was kept. Written out it
+    // began with "!" here, and went into the box as one token of all of it, with no
+    // mark: the copy stayed, and Enter said the message again.)
   },
   // 12T3: the two kept files are written at different moments: the one beside the
   // draft still says "ok" at 0..2, the draft says "ok then". No copy, and the message
@@ -201,8 +195,8 @@ const STARTS = {
     await cx.settle();
     return { v, cx, rest: k.rest };
   },
-  // …and he had typed by then: the kept draft waits, and comes written out when the
-  // box is empty.
+  // …and he had typed by then: the kept draft waits, and comes as it was kept (its
+  // pastes behind their tokens) when the box is empty.
   'late, typed since': async (st, k) => {
     const { v, cx } = await realPane(BUSY);
     types(v, cx, 'typed since');
@@ -211,7 +205,7 @@ const STARTS = {
     assert.equal(v.composer.text(), 'typed since');
     types(v, cx, '');
     await moment(cx);
-    return { v, cx, rest: k.said };
+    return { v, cx, rest: k.rest };
   },
   // …or the pane closed before the box was empty: the next one has the kept draft
   // above what he typed (`under`), from the file beside the draft.
@@ -223,7 +217,7 @@ const STARTS = {
     one.v.composer.saveDraft();
     one.v.session.close();
     const { v, cx } = await realPane(BUSY);
-    return { v, cx, rest: k.said, under: '\ntyped since' };
+    return { v, cx, rest: k.rest, under: '\ntyped since' };
   },
 };
 const found = k => ({

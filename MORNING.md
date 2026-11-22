@@ -67,7 +67,7 @@ Cards:
 
 The workflow row:
 
-- The row of a Workflow call shows how each agent stands and what it does now, each phase's count, the run's totals and its script; an ended run stays in "Background work". Seen with a real run on 2026-11-22. Merged later that day, by tests alone and not yet looked at live: what the run returned shown as it ends, the script as code on the permission card, one agent of a run opened by a click on its line.
+- The row of a Workflow call shows how each agent stands and what it does now, each phase's count, the run's totals and its script; an ended run stays in "Background work". Also: what the run returned shows as it ends, the permission card of the call shows the script as code, and a click on an agent's line opens that agent in "Background work". All seen with real runs on 2026-11-22.
 
 Quoting and selection:
 
@@ -150,13 +150,10 @@ The helper and its files:
 
 1. The tests lens of pass 15. It breaks each of the pass's fixes on purpose, one at a
    time, and looks whether a test notices.
-2. A live look at what the fixer wf16 merged for the workflow view on 2026-11-22 (what
-   a run returned, the permission card of a Workflow call, one agent of a run opened):
-   it was built by tests on a real run's own files.
-3. Pass 16. Pass 15 was not clean: ten of its eleven lenses are in, robustness came
+2. Pass 16. Pass 15 was not clean: ten of its eleven lenses are in, robustness came
    back clean, the others found no high finding, three medium ones and lows. All are
-   fixed or queued (PLAN.md has the table of passes).
-4. The twelfth install, on three conditions: a pass that came back clean; a clean tree
+   fixed but one low that is queued (PLAN.md has the table of passes).
+3. The twelfth install, on three conditions: a pass that came back clean; a clean tree
    in the repo (the install copies whatever `mod/` holds, so never with a fixer's
    branch half merged); none of your conversations running (the install reloads open
    panes).
@@ -387,12 +384,12 @@ twelfth install.
   and agents (also in a conversation opened again later: read from the run's folder), hooks
   that block a tool or a prompt. A turn a schedule started says so. (What a workflow's row
   says more since FB3: how each agent stands and what it does now, the run's totals, what
-  it returned, its script. Seen with a live run of three agents. Since then, by tests on
-  that run's own log and files and not yet looked at live: what the run returned shows as
-  it ends, not only after a reload; the permission card of the call shows the script as
-  code; a click on an agent's line opens that agent in Background work, with what it was
-  told, its steps and its last words read from its own file, and "Read again" while it
-  works. Not from this pane: skip or restart one agent, pause a run.)
+  it returned, its script. Seen with live runs of three agents, and with the second of
+  them: what the run returned shows as it ends, not only after a reload; the permission
+  card of the call shows the script as code; a click on an agent's line opens that agent
+  in Background work, with what it was told, its steps and its last words read from its
+  own file ("Read again" while it works: by tests, not seen live). Not from this pane:
+  skip or restart one agent, pause a run.)
 - **Watches.** A `Monitor`'s events wake Claude with nothing in the stream to say why; the
   pane reads them from the session's file and shows each ("Watch for …: tick 2") before
   the turn it starts. The Watch row counts them.
@@ -580,9 +577,6 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
   and dragged on selects no more than the word: that is the app's text view.
 - With a sheet open and the keyboard in the box (the help sheet, the side question) the
   box's own keys stay the box's (Shift+Tab, Ctrl+R): on purpose.
-- Small slips of wording found by pass 15 are queued (15W1 to 15W5 in the ledger). One
-  of them: a card still says "Text in the box, then Enter, denies with those words."
-  where a "!" line in the box now runs instead.
 - Sidebar status: Herdr itself knows a pane that is one of its agents; only a pane that is
   not (`"agent": false`, or `/agent off`) publishes `shared("my-claude.status")[slot] =
   { status, space, tab, … }` in Herdr's own words (working, blocked, done until looked at,

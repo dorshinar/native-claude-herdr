@@ -11,8 +11,14 @@
 // No drawing here. The sheet says which agent is open (`earlierFor`) and draws the row it
 // gets (`withEarlier`); the steps' own drawing asks what the line over the first step
 // says and does (`earlierSteps`).
+//
+// One agent of a workflow is read the same way. The log has nothing of it (no step, no
+// call that started it): the call is made here as the store makes an Agent call's row
+// (`flowCall`), every step of it is a page of its file (in the run's own folder: `run`),
+// and the first page says what it was told (`told`). One that still runs is read again
+// when asked, and once more when it ended (`readAgain`).
 import { oneLine } from './format.js';
-import { ids } from './rowparts.js';
+import { flowPrompt, ids } from './rowparts.js';
 import { apply, createState } from './store.js';
 
 export const PAGE = 60; // steps asked for at a time
@@ -35,7 +41,9 @@ let looks = 0; // every asking of `earlierFor`, counted: which agent was looked 
 // a call among them with no answer was cut short, as at the end of a conversation read
 // back. Before steps the pane has, such a call was answered in a step the pane does not
 // have (its answer came after the first of those): it is done, with nothing to show.
-export function stepRows(toolId, steps, last = false) {
+// `live`: the agent still runs (one of a workflow, read from its file while it works): its
+// last call is under way, and waits as it does in the conversation.
+export function stepRows(toolId, steps, last = false, live = false) {
   const state = createState();
   const log = (k, d) => apply(state, { k, d });
   log('b', { type: 'history_begin' });
@@ -53,10 +61,62 @@ export function stepRows(toolId, steps, last = false) {
     // names a message's parts by their number among the ones it saw: these are told apart
     // from the log's own. (A call is named by its own id.)
     if (row.kind !== 'tool') row.id = `earlier:${row.id}`;
-    else if (!row.result && row.state === 'pending')
+    else if (!row.result && row.state === 'pending' && !(last && live))
       row.state = last ? 'interrupted' : 'done';
   }
   return rows;
+}
+
+// The call a workflow's agent is shown under, in "Background work": a row as the store
+// makes one of an Agent call, with what the agent was told as its prompt. No such call is
+// in the conversation (the script started the agent, not Claude). `agent`: rowparts.js
+// `flowAgent`; `told`: what its file says it was told, once that was read. The same row
+// for as long as nothing it shows changed (a drawing keeps what it made of a row by the
+// row's id and `rev`: a row made anew counts on).
+let made = 0;
+export function flowCall(kept, agent, told = null) {
+  const prompt = flowPrompt(told, agent.preview);
+  const key = [agent.id, agent.run, agent.state, agent.label, agent.error, prompt].join('\u0000');
+  if (kept.call?.key === key) return kept.call.row;
+  const toolId = `flow:${agent.id}`;
+  const state = createState();
+  const log = (k, d) => apply(state, { k, d });
+  log('b', { type: 'history_begin' });
+  log('h', {
+    type: 'assistant',
+    message: {
+      id: 'call',
+      content: [
+        {
+          type: 'tool_use',
+          id: toolId,
+          name: 'Agent',
+          input: { description: agent.label, prompt },
+        },
+      ],
+    },
+  });
+  // How it ended: answered (what it said last is its last step), failed with a reason,
+  // or cut short with its run. One that runs has no answer yet.
+  if (agent.state === 'done' || agent.error)
+    log('h', {
+      type: 'user',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: toolId,
+            content: agent.error,
+            is_error: agent.state !== 'done',
+          },
+        ],
+      },
+    });
+  else if (!agent.running) log('b', { type: 'history_end' });
+  const row = state.tools.get(toolId);
+  row.rev = `flow:${(made += 1)}`;
+  kept.call = { key, row };
+  return row;
 }
 
 // What the sheet keeps of agents' earlier steps: by the name of the agent's steps (`ids`),
@@ -86,9 +146,12 @@ function shelf(v) {
 //            still before it (large ones: an agent full of pictures or of very long
 //            lines): it brought fewer steps than were asked for, or none
 //   said     why nothing more can be read, in words for the line
+//   run      the agent is one of this run of a workflow: its file is in the run's folder
+//   told     what the first page said such an agent was told (rowparts.js `flowPrompt`)
+//   live     its steps were read while it ran: read again when it ended (`readAgain`)
 // Null where there is nothing to read from: a recorded conversation, one with no id yet,
 // an agent whose id nothing said.
-export function earlierFor(v, row, agent) {
+export function earlierFor(v, row, agent, run = null) {
   const of = v.session.recorded ? null : shelf(v);
   if (!of || !agent || !row?.toolId || !v.session.state.session.id) return null;
   const name = ids.steps(ids.tool(v.key, row));
@@ -96,6 +159,9 @@ export function earlierFor(v, row, agent) {
   if (!rec) {
     rec = {
       agent,
+      run,
+      told: null,
+      live: false,
       tool: row.toolId,
       raw: [],
       rows: [],
@@ -177,12 +243,34 @@ export function tookPage(rec, data) {
   }
   const steps = Array.isArray(data?.steps) ? data.steps : [];
   rec.before = typeof data?.before === 'number' ? data.before : null;
+  if (Array.isArray(data?.told)) rec.told = data.told.filter(text => typeof text === 'string');
   if (!steps.length) return rec.before !== null;
   rec.size += JSON.stringify(steps).length;
   rec.raw = [...steps, ...rec.raw];
-  rec.rows = stepRows(rec.tool, rec.raw, rec.last);
+  rec.rows = stepRows(rec.tool, rec.raw, rec.last, rec.live);
   return false;
 }
+
+// One page of an agent's file, asked of the far side: the one that ends at `before` (a
+// place the last answer named, the uuid of the oldest step the pane has, or null: the
+// file's end).
+const askPage = (v, rec, session, before) =>
+  v.session.far(
+    [
+      'steps',
+      '--session',
+      session,
+      '--agent',
+      rec.agent,
+      ...(rec.run ? ['--run', rec.run] : []),
+      ...(before === null ? [] : ['--before', String(before)]),
+      '--limit',
+      String(PAGE),
+      '--tool',
+      rec.tool,
+    ],
+    WAIT_MS
+  );
 
 // The page before what is there is read: asked of the far side, which reads the agent's
 // file. The first question names the oldest step the pane has by its uuid (no step: the
@@ -203,24 +291,37 @@ export async function readEarlier(v, rec, cx) {
         rec.before ??
         (rec.row.children ?? []).find(step => step.wire)?.wire ??
         null;
-      got = await v.session.far(
-        [
-          'steps',
-          '--session',
-          session,
-          '--agent',
-          rec.agent,
-          ...(before === null ? [] : ['--before', String(before)]),
-          '--limit',
-          String(PAGE),
-          '--tool',
-          rec.tool,
-        ],
-        WAIT_MS
-      );
+      got = await askPage(v, rec, session, before);
       // (Another conversation by now: this answer is nobody's.)
       if (v.session.state.session.id !== session) return;
       again = got.ok ? tookPage(rec, got.data) : false;
+    }
+  } catch (e) {
+    got = { error: String(e?.message ?? e) };
+  } finally {
+    rec.reading = false;
+  }
+  rec.failed = got?.error ? oneLine(String(got.error), 200) : null;
+  keepEarlier(v, rec);
+  cx.notify();
+}
+
+// The steps of a workflow's agent from its file's end, anew: what it did since they were
+// last read (`running`: it still works). What was read stays in sight until the answer
+// is there, and stays if none comes; the pages before it are let go of (they are asked
+// for again from where the new page begins).
+export async function readAgain(v, rec, cx, running) {
+  if (rec.reading) return;
+  const session = v.session.state.session.id;
+  rec.reading = true;
+  cx.notify();
+  let got = null;
+  try {
+    got = await askPage(v, rec, session, null);
+    if (v.session.state.session.id !== session) return;
+    if (got.ok && !got.data?.missing) {
+      Object.assign(rec, { raw: [], rows: [], size: 0, last: true, live: running, said: null });
+      tookPage(rec, got.data);
     }
   } catch (e) {
     got = { error: String(e?.message ?? e) };

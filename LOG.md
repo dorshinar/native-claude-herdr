@@ -255,7 +255,7 @@ run); the later ones say their day, up to 2026-11-22.
   with no user message: only `command_lifecycle {state: started, wakeup_source:
   'schedule_wakeup'}` says why (`loop_wakeup` for a `/loop`); the transcript notes it.
 - **Workflow**: the tool answers at once (`async_launched`, `taskId`, `workflowName`,
-  `transcriptDir`); `task_progress.workflow_progress` then carries the whole plan each time:
+  `runId`, `summary`, `transcriptDir`, `scriptPath`); `task_progress.workflow_progress` then carries the whole plan each time:
   `workflow_phase {index, title}` and `workflow_agent {index, phaseIndex, label, state,
   tokens, durationMs, resultPreview, model}`. None of it is in the session file.
   From 2.1.328's own text (FB3; no live run looked at yet): an agent's `state` is one of
@@ -287,6 +287,50 @@ run); the later ones say their day, up to 2026-11-22.
   summary, workflowName`. The daemon reads it back as the events above, and adds one word
   of its own to the end's news, `workflow_result` (the file's `result` as JSON), for a run
   whose message to Claude the conversation lacks.
+  A live run of 2.1.330 (three haiku agents in two phases, 2026-11-22; the pane's log of it
+  is `fixtures/workflow.jsonl`, the files it left `fixtures/workflow-run/`) showed the rest:
+  - **Two ids.** Every event of the task carries `run_id` ("0mwrqzcim-99128d54": the
+    task's run). The call's answer and the files carry `runId` ("wf_e2b287e4-384": the
+    workflow's run), which names the run's file and the folder of its agents' files.
+    `task_id` / `taskId` joins the two. The pane keeps the second (tools.js `runId`); a
+    run read back says it as `workflow_run`, the daemon's word.
+  - **No message to Claude on the stream.** After `task_updated {patch: {status,
+    end_time}}` and `task_notification {status, output_file, summary, usage, run_id}` the
+    stream has `background_tasks_changed`, then the `init` of the turn the news starts,
+    and no `user` line with `<task-notification>`. The session's file has that message 77
+    ms after the news (`origin {kind: "task-notification", producer: "session-task",
+    runId: <the task's run>}`, `<task-id>`, `<tool-use-id>`, `<output-file>`, `<status>`,
+    `<summary>`, `<result>`, `<diagnostics>`, `<usage>`): the daemon takes it from there
+    for the tasks it knows as workflows (`watch_file`), so the row has what failed and
+    Claude Code's count live, and the line of the end stands before the turn it starts.
+  - **The result at the end.** The news says nothing of what the run returned. The
+    daemon reads it from the run's file as the news comes (`on_task_notification`,
+    `workflow_result`). Claude Code starts writing that file and the task's output file
+    and says the end without waiting for either (`doa(…)` with no `await`; all three
+    within one 4 ms tick of the file system's clock, live): the daemon looks for the
+    run's file until it is there and whole, 0.3 s at most. The `output_file`
+    (`/tmp/claude-<uid>/<folder>/<session>/tasks/<task>.output`, JSON: `summary,
+    agentCount, logs, result, workflowProgress, totalTokens, totalToolCalls`; completed
+    runs only) is never opened: a path of the wire in a shared temporary folder, with
+    nothing the run's file lacks. The run's file is named by the run's id as a plain
+    name and not followed through a link, live and read back.
+  - **The agents' files.** `transcriptDir` is `<session>/subagents/workflows/<runId>/`:
+    `agent-<agentId>.jsonl` (a sub-agent's transcript: `isSidechain`, `agentId`),
+    `agent-<agentId>.meta.json` (`agentType: "workflow-subagent"`, `description` = the
+    label, `workflowPhase`, `model`) and `journal.jsonl` (`{type: "launched"}`, `{type:
+    "started", key, agentId, label, phase}`, `{type: "result", key, agentId, result,
+    toolsUsed, sessionId}`: the agent's whole answer). An agent's file begins with TWO
+    `user` messages, both framed by the harness: "[Workflow harness — user request] …"
+    (the person's request, relayed, the same for every agent) and "[Workflow harness —
+    computed task] … The computed task text follows:" with the script's prompt under it,
+    each line two blanks in (`promptFramed: true` on the wire's row). The pane shows the
+    second without its frame as the agent's prompt (rowparts.js `flowPrompt`). None of an
+    agent's steps is on the stream: `bridge.py steps --run <runId>` reads them, and what
+    it was told, from that file (the path made of the session's own folder, never of
+    `transcriptDir`).
+  - **The request for permission** is `can_use_tool {tool_name: "Workflow", input:
+    {script}, description: <the script's meta.description>}`; `task_started.prompt` is
+    the same script. A queued agent's row has `queuedAt` and no `agentId` yet.
 - **Hooks** (a test `.claude/settings.json`): a PreToolUse hook that exits 2 gives a denied
   tool row with the hook's words and a `hook_response` with `outcome` not success; a
   UserPromptSubmit hook that blocks gives an `informational` line with the reason and the

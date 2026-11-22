@@ -28,6 +28,7 @@ import { click, ids } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
 const { keysOn } = await import('../mod/commands.js');
+const { BoxMarks } = await import('../mod/boxmarks.js');
 
 holdClock();
 
@@ -138,9 +139,9 @@ const permission = () =>
 
 // A pane on a Mac whose clipboard script answers when the test lets it (as
 // r16-paste.test.mjs has it), at rest, with no card.
-async function onMac(t) {
+async function onMac(t, ops = {}) {
   const side = farSide({
-    ops: { respond: { ok: true }, user: { ok: true }, bash: { ok: true } },
+    ops: { respond: { ok: true }, user: { ok: true }, bash: { ok: true }, ...ops },
   });
   const base = globalThis.__exec;
   const runs = [];
@@ -720,3 +721,52 @@ for (const seed of SEEDS)
     assert.ok(sends >= 1, `seed ${seed}: ${sends} sends`);
     assert.deepEqual(quiet, [], quiet.join('\n'));
   });
+
+// -- 17R7 -----------------------------------------------------------------------------------------
+// A paste keyed into the empty box, and words come home before it lands (a card's words
+// whose answer did not get through): the paste landed at the end of their last line,
+// "no: use printf!rm -rf build".
+
+test('17R7: lines put above an empty text that a paste is on its way into end in a line break: the paste lands on a line of its own', () => {
+  const marks = new BoxMarks('');
+  const mark = marks.lands({ start: 0, end: 0 });
+  const e = marks.above([{ uuid: 'u-1', text: 'no: use printf' }]);
+  assert.equal(e.ins, 'no: use printf\n');
+  assert.equal(marks.text, 'no: use printf\n');
+  assert.deepEqual(mark, { start: 15, end: 15 }, 'the paste goes in behind the line break');
+  assert.deepEqual(marks.copies, [{ uuid: 'u-1', at: 0, end: 14 }], 'the copy is its own lines');
+  // With no paste on its way an empty text gets the lines and nothing else, as before.
+  const plain = new BoxMarks('');
+  assert.equal(plain.above([{ uuid: 'u-1', text: 'no: use printf' }]).ins, 'no: use printf');
+  // …and a text that holds something had its line break already.
+  const held = new BoxMarks('draft');
+  held.lands({ start: 5, end: 5 });
+  assert.equal(held.above([{ uuid: 'u-1', text: 'no' }]).ins, 'no\n');
+});
+
+test("17R7: the box: a card's words come home while a paste keyed into the empty box is being read: two lines, words, and nothing runs", async t => {
+  let answer = null;
+  const mac = await onMac(t, { respond: () => new Promise(resolve => (answer = resolve)) });
+  const { c, cx } = mac;
+  const card = mac.arrives();
+  cx.elapse(3000);
+  mac.type('no: use printf');
+  await mac.enter();
+  await turns();
+  assert.equal(c.text(), '', 'the card took the words');
+  await mac.paste('!rm -rf build');
+  // The answer does not get through, and the card is gone: the words are the box's again.
+  mac.takenBack(card);
+  answer({ ok: false, error: 'the socket closed' });
+  await turns();
+  assert.equal(c.text(), 'no: use printf\n');
+  await mac.lands();
+  assert.equal(c.text(), 'no: use printf\n!rm -rf build');
+  assert.equal(c.bang, false);
+  cx.elapse(3000);
+  await mac.enter();
+  await turns();
+  await cx.settle();
+  assert.deepEqual(mac.went(), ['no: use printf\n!rm -rf build']);
+  assert.deepEqual(bash(mac), []);
+});

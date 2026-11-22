@@ -50,6 +50,7 @@ import {
 import {
   agentSwitch,
   ending,
+  endsAgain,
   forgetSwitch,
   layoutUnread,
   machineOff,
@@ -97,6 +98,7 @@ const REMAKE_LONGEST = 20000; // …and from its end, where the new one is not m
 let remakeAt = 0; // when the next one may be ended (see remake)
 let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
 const SWEEP_EVERY = 20000; // how often stand-ins whose native pane is gone are looked for
+const END_OUT = 20000; // an end asked for a switch this long ago with no answer gets none: its asker closed (see retireAgain)
 let othersAt = 0; // when those of machines no copy of this app holds a pane on are next looked for (see sweepOthers)
 // Such a machine, while the lists have an orphan of it → { n: how often in a row it was asked in vain, at: not again before, ended: the stand-ins whose end was last asked for there }
 const others = new Map();
@@ -445,12 +447,11 @@ export class Agent {
   // props. What stands for the pane ends, once: the one it knows, and any that carries
   // its conversation's name (one an earlier run of the app left, which this copy of the
   // pane never looked for). A stand-in nobody tells anything would show its last state
-  // for good. The app takes a dead terminal's block out itself.
+  // for good. The app takes a dead terminal's block out itself. (Once for this copy:
+  // what a switch that went off still has to end after that is `retireAgain`'s.)
   retire() {
     this.error = null;
-    if (this.retired || checking() || this.view.p.fixture) return;
-    this.retired = true;
-    const left = this.leftovers().map(s => s.address);
+    if (checking() || this.view.p.fixture) return;
     // The switch is for every pane it names (the app's: all; a machine's: those of its
     // spaces): also for those of tabs not shown since the app started, which have no
     // copy running to end theirs. Every such stand-in the app lists ends, once for all
@@ -458,6 +459,12 @@ export class Agent {
     const off = agentSwitch(this.machine);
     const ended = off ? ending(off) : null;
     const whose = off?.machine === undefined ? {} : { machine: off.machine };
+    // (And they are looked for again when that is due, by whichever copy asks then,
+    // whether or not it has ended its own.)
+    if (ended?.again) this.retireAgain(ended.round, whose);
+    if (this.retired) return;
+    this.retired = true;
+    const left = this.leftovers().map(s => s.address);
     if (ended?.first) left.push(...standIns(whose).map(s => s.address));
     for (const address of new Set([this.address, ...left])) {
       // Not twice for the same switch: another copy may have ended this one already.
@@ -465,13 +472,68 @@ export class Agent {
       // The one it remembers, where the list above does not have it as a stand-in:
       // not where that address is another terminal's by now (see `anothers`).
       if (!left.includes(address) && this.anothers(address)) continue;
-      ended?.done.add(address);
-      void this.end(address);
+      this.endFor(ended?.round, address);
     }
     this.address = null;
     this.seen = false;
     this.told = null;
     this.toldStatus = null;
+  }
+
+  // Ends a stand-in for a switch that went off, and keeps whether that end landed
+  // (`round`: agentswitch.js `ending`; none where the pane's own props keep it out).
+  endFor(round, address) {
+    if (!round) return void this.end(address);
+    round.done.add(address);
+    round.open.set(address, Date.now());
+    void this.end(address).then(result => {
+      if (result?.code === 0) return void round.open.delete(address);
+      if (!round.open.has(address)) return;
+      round.open.set(address, 0);
+      // (Its answer may come after the last look that was due.)
+      endsAgain(round, true);
+    });
+  }
+
+  // A switch's stand-ins are looked for again (agentswitch.js `ending` says when, and
+  // why once was not enough), by the app's list:
+  // - one whose end was asked and did not land is asked to end again while the list
+  //   has it, ever more rarely (`backoff`: every five minutes in the end, for as long
+  //   as the switch is off and it is listed). Each kill was asked once: with a remote
+  //   space's machine away at `/agent off` it failed, and when the machine was back
+  //   its stand-in said "working" in Herdr's list for good. One the list has no more
+  //   is gone, unless its machine's lists say nothing now;
+  // - where the list is to be read again, every stand-in the switch names that nobody
+  //   asked to end yet ends: a pane that made one for a pane that does not run closed
+  //   while `hc run` was out, as the switch went off, and the terminal lived on with
+  //   its label and no block, nobody's.
+  retireAgain(round, whose) {
+    const now = Date.now();
+    const listed = new Set(standIns(whose).map(s => s.address));
+    const retry = round.retry > 0 && now >= round.retry;
+    if (retry) round.retry = 0;
+    let open = false; // an end is still to land
+    for (const [address, at] of [...round.open]) {
+      if (!listed.has(address)) {
+        // (A machine the app knows no more has no lists to wait for.)
+        const layout = layoutOf(machineOf(address));
+        if (layout === 'unavailable' || layout === 'loading') open = true;
+        else round.open.delete(address);
+        continue;
+      }
+      open = true;
+      // (Not beside an answer that is still to come: one asked END_OUT ago gets none.)
+      if (retry && (!at || now - at >= END_OUT)) this.endFor(round, address);
+    }
+    if (round.after.length && now >= round.after[0]) {
+      round.after.shift();
+      for (const address of listed) {
+        if (round.done.has(address)) continue;
+        this.endFor(round, address);
+        open = true;
+      }
+    }
+    endsAgain(round, open);
   }
 
   // The stand-ins that carry this pane's conversation's name, by the app's list alone:
@@ -871,6 +933,17 @@ export class Agent {
     if (address && (await this.gone)) await this.end(address);
   }
 
+  // The switch went off while attach was out. It was asked before the look began
+  // (tick), several waits ago, and is asked again after each wait that is followed by
+  // something started or written (as agentabsent.js `standFor` asks it): `/agent off`
+  // ended the stand-ins the app listed at that moment, and this look went on to start
+  // one and to write its block, once or twice, for the next tick to end. Nothing more
+  // is started or written, and what stands for the pane by now ends, started here or
+  // found (a block written for it the app takes out with its terminal).
+  async unwanted(address) {
+    if (address) await this.end(address);
+  }
+
   async attach() {
     const found = await this.locate();
     if (this.closed) return;
@@ -882,6 +955,7 @@ export class Agent {
     const listed = await this.standIn(doc.value);
     let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
+    if (!this.wanted) return this.unwanted(address);
     // What stands for the pane says that a turn runs or waits, and this copy has told
     // it nothing yet: it has said so since before this copy (the app was closed, the
     // mod's files were saved). The pane hears of it: a conversation that broke off
@@ -916,6 +990,7 @@ export class Agent {
     if (!address || placeOf(doc.value, bare(address))?.tab !== tab) {
       if (await this.switchedOff(machine)) return;
       if (this.closed) return this.leave(address);
+      if (!this.wanted) return this.unwanted(address);
     }
     if (!address) {
       // The log is being read anew since this look began: what the pane would say of
@@ -935,6 +1010,7 @@ export class Agent {
       address = await this.start(said.lines, folder);
       this.heard(said);
       if (this.closed) return this.leave(address);
+      if (!this.wanted) return this.unwanted(address);
     }
     // Its block, written into the tab unless it is there. Another writer (the app, at
     // any change of a space or tab) makes the version stale: read again, then.
@@ -959,6 +1035,8 @@ export class Agent {
         break;
       } catch (error) {
         if (this.closed) return this.leave(address);
+        // (Not written, and the switch is off: there is no next look to place it.)
+        if (!this.wanted) return this.unwanted(address);
         if (error.kind !== 'conflict' || attempt >= 3) throw error;
         // The other writer may be tools/standin-clean.py, which sets the machine's
         // switch before it takes blocks out: then this one is not put back.
@@ -966,8 +1044,12 @@ export class Agent {
         doc = await this.core('doc.get', { name: DOC, on: machine });
       }
       if (this.closed) return this.leave(address);
+      // (Before the next write, where another writer came first.)
+      if (!this.wanted) return this.unwanted(address);
     }
     if (this.closed) return this.leave(address);
+    // (Its block was being written as the switch went off: not left for the next tick.)
+    if (!this.wanted) return this.unwanted(address);
     this.address = address;
     this.order = null;
     this.remadeNow();

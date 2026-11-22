@@ -6553,7 +6553,6 @@ class Daemon:
             self.news_until = time.time() + NEWS_SOON
         return msg, False
 
-<<<<<<< HEAD
     def file_nap(self, now=None):
         """How long watch_file sleeps before it looks at the session's file again. A
         second; a tenth for the two seconds after the news of a workflow's end: the
@@ -6564,10 +6563,7 @@ class Daemon:
         again."""
         return NEWS_NAP if (time.time() if now is None else now) < self.news_until else FILE_NAP
 
-    def flow_returned(self, run_id):
-=======
     def flow_returned(self, run_id, task_id):
->>>>>>> agent/q16
         """What a run of this conversation returned, from the file the run leaves in the
         session's folder (run_file: the path is the daemon's own, made of the session's
         folder and the run's id; never the `output_file` the news names, a path of the

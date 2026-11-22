@@ -378,7 +378,7 @@ test('"it may have run already" stays over the box as long as the message it spe
   frame(woken.v, woken.cx);
   assert.match(woken.v.error, MAYBE, 'a turn began');
   // More typed after it: still there. The message taken out of the box: the line goes.
-  woken.c.input.text += '\nand one more thing';
+  woken.c.setValue(woken.c.text() + '\nand one more thing');
   woken.c.changed(woken.cx);
   assert.match(woken.v.error, MAYBE);
   woken.c.setText('something else', woken.cx);

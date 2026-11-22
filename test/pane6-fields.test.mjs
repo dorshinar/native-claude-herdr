@@ -154,7 +154,7 @@ test('a pane that has been through a conversation, its session and its composer 
   await cx.settle();
   v.render(cx);
   v.sheet = null;
-  v.composer.input.text = 'go on';
+  v.composer.setValue('go on');
   v.composer.input.say('change', {}, cx);
   v.composer.input.say('submit', {});
   await cx.settle();

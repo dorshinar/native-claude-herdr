@@ -107,7 +107,7 @@ async function startedWithout({ draft = null } = {}) {
   assert.equal(a.v.composer.text(), '', 'with nothing kept');
   // The person types (the box holds `text`); the pane's clock comes by.
   a.typed = text => {
-    a.v.composer.input.text = text;
+    a.v.composer.setValue(text);
     a.copy.run(() => {
       a.v.composer.changed(a.cx);
       a.cx.elapse(1000);

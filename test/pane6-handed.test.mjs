@@ -106,7 +106,7 @@ test('…and once Claude Code was quit there, it starts here and the note goes',
 
 test('a message that the daemon refuses for the terminal leaves the note under the conversation, with the line', async () => {
   const pane = await refused({ ops: { user: { ok: false, error: WHERE } } });
-  pane.v.composer.input.text = 'go on';
+  pane.v.composer.setValue('go on');
   pane.v.composer.input.say('submit', {});
   await pane.cx.settle();
   assert.match(

@@ -23,11 +23,11 @@ async function typedSince() {
   const far = farSide({ ops: { bash: () => said.answer } });
   const { v, cx } = await realPane();
   const c = v.composer;
-  c.input.text = LINE;
+  c.setValue(LINE);
   const enter = c.submit(cx, { person: true });
   await settled();
   assert.equal(c.text(), '', 'the box is free while the line is on its way');
-  c.input.text = WORDS;
+  c.setValue(WORDS);
   c.changed(cx);
   v.session.tick(Date.now() + 60000); // the call's own deadline: no answer
   await enter;
@@ -44,21 +44,21 @@ test('a "!" line that failed leaves what was typed since as it is, and says wher
 
 test('the line says so while the person types on, and goes with the words', async () => {
   const { v, cx, c } = await typedSince();
-  c.input.text = `${WORDS} too`;
+  c.setValue(`${WORDS} too`);
   c.changed(cx);
   assert.match(
     v.error,
     /^Not run: no answer/,
     'a key typed does not take the line away'
   );
-  c.input.text = '';
+  c.setValue('');
   c.changed(cx);
   assert.equal(v.error, null);
 });
 
 test('↑ in the emptied box brings the line back, and Enter sends the same one', async () => {
   const { far, cx, c, said } = await typedSince();
-  c.input.text = '';
+  c.setValue('');
   c.changed(cx);
   c.listKey('up', cx);
   await cx.settle();
@@ -94,7 +94,7 @@ test('with a file attached since, the line is not put under it either', async ()
   farSide({ ops: { bash: () => said.answer } });
   const { v, cx } = await realPane();
   const c = v.composer;
-  c.input.text = LINE;
+  c.setValue(LINE);
   const enter = c.submit(cx, { person: true });
   await settled();
   c.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
@@ -110,7 +110,7 @@ test('into a box that is still empty the line comes back as before', async () =>
   farSide({ ops: { bash: () => LOST } });
   const { v, cx } = await realPane();
   const c = v.composer;
-  c.input.text = LINE;
+  c.setValue(LINE);
   const enter = c.submit(cx, { person: true });
   await settled();
   v.session.tick(Date.now() + 60000);

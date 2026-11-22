@@ -25,7 +25,7 @@ const T2 = '[Pasted text #2 +20 lines]';
 
 // One change of the box's text, as the field says it (`at`: where the cursor is left).
 const types = (v, cx, text, at) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   if (at !== undefined)
     v.composer.input.set_selected_range({ start: at, end: at });
   v.composer.changed(cx);

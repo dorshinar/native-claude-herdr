@@ -121,7 +121,7 @@ export async function walk(seed, busy, steps, reloads, { names = STOCK, drops = 
   const box = () => cur.v.composer.text();
   const set = text => {
     const c = cur.v.composer;
-    c.input.text = text;
+    c.setValue(text);
     c.input.set_selected_range({ start: text.length, end: text.length });
     c.changed(cur.cx);
   };

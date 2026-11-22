@@ -157,7 +157,7 @@ const FOLDERS = 1000; // the folders one listing of a folder brings; with that m
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
 // The key contexts of the box, by where the table of keys says a key is taken (commands.js).
-const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList' };
+const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList', bang: 'MyClaudeBang' };
 let keysBound = false;
 let pictures = 0;
 
@@ -211,6 +211,7 @@ export class Composer {
     this.sign = null; // what of the text the frame shows beside the field: a change of it is a frame
     this.tall = null; // how tall the box was drawn: a card over it is drawn again when that changes
     this.error = null; // the line under the box: why the last message did not go
+    this.bang = false; // the box is a shell line: its "!" is the mark beside the field, not a character in it (`text`)
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
     this.saidOf = null; // the box's words written out, of the text it was asked for last (`said`)
     this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token: those whose token the box holds (`pastesNow`)
@@ -318,14 +319,16 @@ export class Composer {
     // saved in that time forgot the message's name. Written once, when the ledger has
     // what was left: at the end.)
     this.opening = true;
+    // (A kept "!" line: the mark beside the field, the field without it: `text`.)
+    this.bang = draft.startsWith('!');
     this.input = TextareaState.new({
       placeholder: 'Ask Claude…',
-      value: draft,
+      value: this.bang ? draft.slice(1) : draft,
     });
     this.input.set_auto_grow(1, MAX_ROWS);
     // (A field made with a text has its cursor at the text's start: a key typed on the
     // pane, or a quote, would go in before the draft.)
-    if (draft) this.input.set_selected_range({ start: draft.length, end: draft.length });
+    if (draft) this.setRange({ start: draft.length, end: draft.length });
     this.typed = [draft, draft];
     // (What the draft is, before any key: a "!" line that was kept shows as one at once.)
     this.mode = modeOf(draft);
@@ -840,8 +843,54 @@ export class Composer {
     return true;
   }
 
+  // The box's text. A shell line's "!" is no character of the field: typed first, it
+  // is taken out of it and stands as the mark beside it (`bang`, `swallow`), as in
+  // Claude Code's own box; here it is the text's first character all the same, and
+  // everything that reads the box goes by this (`modeOf`, commands.js `reads`, the
+  // marks, the kept draft). The field alone is read and set in four places, below.
   text() {
-    return this.input.value();
+    return (this.bang ? '!' : '') + this.input.value();
+  }
+
+  // The cursor, or what is selected, in that text: one further on than the field says
+  // where the mark stands.
+  range() {
+    const at = this.input.selected_range();
+    const by = this.bang ? 1 : 0;
+    return at ? { start: at.start + by, end: at.end + by } : at;
+  }
+
+  setRange(range) {
+    const by = this.bang ? 1 : 0;
+    this.input.set_selected_range({ start: Math.max(0, range.start - by), end: Math.max(0, range.end - by) });
+  }
+
+  // That text, set: its "!" goes to the mark.
+  setValue(text) {
+    this.bang = text.startsWith('!');
+    this.input.set_value(this.bang ? text.slice(1) : text);
+  }
+
+  // A "!" that came into the field as its first character (typed, pasted, put there)
+  // while the box was no shell line: it is the mark from here on. (Asked before
+  // anything reads a change: `changed`. The text is the same before and after.)
+  swallow() {
+    const raw = this.input.value();
+    if (this.bang || !raw.startsWith('!')) return;
+    const at = this.input.selected_range();
+    this.bang = true;
+    this.input.set_value(raw.slice(1));
+    if (at) this.input.set_selected_range({ start: Math.max(0, at.start - 1), end: Math.max(0, at.end - 1) });
+  }
+
+  // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
+  // (The keys are bound only while that holds: `drawn`, CONTEXTS.bang.)
+  unbang(cx) {
+    if (!this.bang || this.input.value()) return false;
+    this.bang = false;
+    this.changed(cx, { person: true });
+    cx.notify();
+    return true;
   }
 
   // The words in the box as they go out: what was folded away when it was pasted, in full.
@@ -1035,7 +1084,8 @@ export class Composer {
   // -- what follows the text ------------------------------------------------------------------
 
   changed(cx, { person = false } = {}) {
-    const text = this.input.value();
+    this.swallow();
+    const text = this.text();
     if (text !== this.typed[1]) {
       // The repeat of a digit that is still down since it answered a card writes nothing
       // (asks.js `heldDigit`): the box is as it was before it.
@@ -1063,7 +1113,7 @@ export class Composer {
       // along, one that came is words (`pastesNow`).
       const held = this.pastesNow(text, true);
       if (held !== text)
-        return this.place(held, cx, shifted(text, held, this.input.selected_range()?.start));
+        return this.place(held, cx, shifted(text, held, this.range()?.start));
       this.typed = [this.typed[1], text];
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
@@ -1081,10 +1131,7 @@ export class Composer {
     const mode = modeOf(text);
     if (mode === 'slash') this.picks.turn(`slash|${text}`);
     this.mode = mode;
-    const cursor = Math.min(
-      this.input.selected_range()?.start ?? text.length,
-      text.length
-    );
+    const cursor = Math.min(this.range()?.start ?? text.length, text.length);
     const mention = mentionAt(text, cursor) ?? folderArgAt(text, cursor);
     if (mention) {
       this.fileKey = `${this.v.cwd ?? ''}|${mention.dir ? 'dir:' : ''}${mention.query}`;
@@ -1099,6 +1146,8 @@ export class Composer {
     const sign = [
       mode,
       Boolean(text.trim()),
+      // (A shell line with nothing typed binds Backspace: `unbang`.)
+      text === '!',
       Boolean(mention),
       mode === 'slash' || mention ? text : '',
       Boolean(this.suggestion) && !text,
@@ -1119,7 +1168,7 @@ export class Composer {
     if (this.limbo && Date.now() - this.limbo.at >= LIMBO_MS) this.limbo = null;
     if (!this.draftDirty || checking()) return;
     this.draftDirty = false;
-    this.keeps.draft.set(this.input.value());
+    this.keeps.draft.set(this.text());
     this.leftBox();
     // (Where the copies stand in that draft: the file beside it says it.)
     this.keepSending();
@@ -1189,7 +1238,7 @@ export class Composer {
   // or when a Stop gave another one back. `uuids`: whose lines the splice is about.
   spliced(cx, uuids, make) {
     const had = this.text();
-    const range = this.input.selected_range();
+    const range = this.range();
     // (The marks are of the text the box holds now, reported or not.)
     this.marksTo(had, true);
     const e = make(had);
@@ -1327,9 +1376,9 @@ export class Composer {
   // the pastes (its callers have made it).
   place(text, cx, cursor) {
     this.typed = [text, text];
-    this.input.set_value(text);
+    this.setValue(text);
     const at = cursor ?? text.length;
-    this.input.set_selected_range(typeof at === 'number' ? { start: at, end: at } : at);
+    this.setRange(typeof at === 'number' ? { start: at, end: at } : at);
     this.changed(cx);
   }
 
@@ -1346,14 +1395,14 @@ export class Composer {
   // (`set_value` is none: the person could not take it back). It is no paste: nothing
   // of it is folded.
   put(range, text, cx) {
-    const now = this.input.value();
+    const now = this.text();
     const next = now.slice(0, range.start) + text + now.slice(range.end);
     // (A token in it that is the same as one of the box's own: that one is renumbered,
     // which is no single step of the undo. Seldom enough to go without one.)
     const held = this.pastesNow(next, false);
     if (held !== next) return this.place(held, cx, shifted(next, held, range.start + text.length));
     this.typed = [next, next];
-    this.input.set_selected_range(range);
+    this.setRange(range);
     this.input.replace(text);
     this.changed(cx);
   }
@@ -1531,10 +1580,7 @@ export class Composer {
 
   acceptFile(path, cx) {
     const text = this.text();
-    const cursor = Math.min(
-      this.input.selected_range()?.start ?? text.length,
-      text.length
-    );
+    const cursor = Math.min(this.range()?.start ?? text.length, text.length);
     const folder = folderArgAt(text, cursor);
     if (folder) {
       // A folder argument is completed as typed in a shell: no "@", and one can go deeper.
@@ -1603,6 +1649,8 @@ export class Composer {
       this.picks.closed = m.id;
       return cx.notify();
     }
+    // (A shell line with nothing typed: out of it, as Backspace there.)
+    if (this.unbang(cx)) return;
     this.v.escape(cx);
   }
 
@@ -1717,8 +1765,8 @@ export class Composer {
     // (An earlier prompt's own "[Pasted text #N …]" is words: `pastesNow`.)
     this.pastesNow(text, false);
     this.typed = [text, text];
-    this.input.set_value(text);
-    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.setValue(text);
+    this.setRange({ start: text.length, end: text.length });
     this.mode = modeOf(text);
     cx.notify();
   }
@@ -1941,7 +1989,7 @@ export class Composer {
     const asked = appWindow()?.platform === 'macos' && !checking();
     // (Where no script is asked the text is in the box before this returns.)
     if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
-    const mark = this.search ? null : this.placed().lands(this.input.selected_range());
+    const mark = this.search ? null : this.placed().lands(this.range());
     const run = async () => {
       const items = asked ? await this.copied() : [];
       this.pasted(items ?? [], text, mark, cx);
@@ -3036,6 +3084,18 @@ export class Composer {
           v
         )
           .child(
+            // (A shell line with nothing typed: Backspace there is the box's, `unbang`.
+            // Bound in a context of its own, which the field is in only then: every
+            // other Backspace is the field's and never comes by here.)
+            keyedOn(
+              div()
+                .id(`${v.key}-field-bang`)
+                .w_full()
+                .when(this.bang && !this.search && !this.input.value(), el => el.key_context(CONTEXTS.bang)),
+              'bang',
+              platform,
+              v
+            ).child(
             // While earlier prompts are looked through, their field stands in for the box's.
             this.search
               ? Input.new(this.search.input)
@@ -3047,6 +3107,7 @@ export class Composer {
                   .text_size(SIZE.text)
                   .text_color(t.foreground)
                   .when(bash || this.mode === 'slash', el => el.font_family(v.font))
+            )
           )
       );
 

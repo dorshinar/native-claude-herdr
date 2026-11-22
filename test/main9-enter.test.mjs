@@ -19,7 +19,7 @@ await import('../mod/main.js');
 holdClock();
 
 const types = (v, cx, text, at) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   if (at !== undefined) v.composer.input.set_selected_range({ start: at, end: at });
   v.composer.changed(cx);
 };

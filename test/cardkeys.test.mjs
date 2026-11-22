@@ -363,7 +363,7 @@ async function untrusted({ box = '' } = {}) {
   const side = farSide();
   const { v, cx } = await realPane();
   v.composer.input.focus();
-  v.composer.input.text = box;
+  v.composer.setValue(box);
   const s = v.session.state;
   apply(s, {
     s: s.seq + 1,
@@ -505,7 +505,7 @@ test('the question of a move: the Enter of the /cd, still down, is no yes either
     },
   });
   const { v, cx } = await realPane();
-  v.composer.input.text = '/cd /x';
+  v.composer.setValue('/cd /x');
   await v.composer.submit(cx);
   await cx.settle();
   assert.equal(v.sheet?.what, 'trust');

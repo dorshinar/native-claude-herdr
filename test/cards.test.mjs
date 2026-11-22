@@ -51,7 +51,7 @@ async function asking({
       await cx.settle();
     },
     async type(text) {
-      v.composer.input.text = text;
+      v.composer.setValue(text);
       await v.composer.submit(cx);
       await cx.settle();
     },
@@ -205,13 +205,13 @@ test('words in the box go with a "no" from a button or a key, and stay for a yes
     pane => pane.key('3'),
   ]) {
     const pane = await asking();
-    pane.v.composer.input.text = 'smaller steps';
+    pane.v.composer.setValue('smaller steps');
     await act(pane);
     assert.match(pane.answers()[0].message, /The user said:\nsmaller steps$/);
     assert.equal(pane.v.composer.text(), '');
   }
   const yes = await asking();
-  yes.v.composer.input.text = 'and then the tests';
+  yes.v.composer.setValue('and then the tests');
   await yes.click('allow');
   assert.deepEqual(yes.answers(), [ALLOW]);
   assert.equal(yes.v.composer.text(), 'and then the tests');
@@ -253,7 +253,7 @@ test('a card takes the keyboard only from the empty box of its own pane', async 
     const { v, cx } = await askingPane({ until: ASKS_AT });
     if (focus) v.composer.input.focus();
     else elsewhere();
-    v.composer.input.text = text;
+    v.composer.setValue(text);
     await prepare?.(v, cx);
     const handle = given(v.render(cx), `${v.key}-asks`, 'track_focus')[0];
     cx.elapse(0);

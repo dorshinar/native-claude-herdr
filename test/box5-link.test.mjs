@@ -84,7 +84,7 @@ test('/cd: a path typed key by key lists each folder once, and the list follows 
   cx.timer.after = (_ms, fn) => fn(cx); // the pause before a search goes out
   const asked = () => far.ran().filter(call => call.startsWith('dirs'));
   const type = async text => {
-    c.input.text = text;
+    c.setValue(text);
     c.changed(cx);
     await cx.settle();
     return c.menu()?.items ?? [];
@@ -153,7 +153,7 @@ test('/cd: keys typed while the listing is on its way start no second one; one t
   cx.timer.after = (_ms, fn) => fn(cx);
   const asked = () => far.ran().filter(call => call.startsWith('dirs')).length;
   const type = async text => {
-    c.input.text = text;
+    c.setValue(text);
     c.changed(cx);
     for (let turn = 0; turn < 10; turn += 1)
       await new Promise(resolve => setImmediate(resolve));
@@ -189,7 +189,7 @@ test('/cd: a folder with more folders than one listing holds is asked for what i
   const { v, cx } = await realPane();
   const c = v.composer;
   cx.timer.after = (_ms, fn) => fn(cx);
-  c.input.text = '/cd pkg-11';
+  c.setValue('/cd pkg-11');
   c.changed(cx);
   await cx.settle();
   // (Names past the first thousand: the listing alone would not have them.)

@@ -32,7 +32,7 @@ async function until(what, holds) {
 async function typed(text, { fixture } = {}) {
   const far = farSide();
   const { v, cx } = await realPane({ fixture });
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   await v.composer.submit(cx);
   await cx.settle();
   return { far, v, cx };

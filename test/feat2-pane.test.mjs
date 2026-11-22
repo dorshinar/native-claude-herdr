@@ -237,7 +237,7 @@ test('the key: an empty box sends what waits; with nothing waiting, or Claude at
 test('the key with words in the box: they are sent, and while Claude works they are asked for by name', async () => {
   const far = farSide(answers('delivering'));
   const { v, cx } = await working([]);
-  v.composer.input.text = 'say hi';
+  v.composer.setValue('say hi');
   await v.sendNowKey(cx);
   const sent = toDaemon(far);
   assert.deepEqual(
@@ -256,7 +256,7 @@ test('the key with words in the box: they are sent, and while Claude works they 
   // At rest it is Enter: the message opens a turn.
   const idle = farSide(answers('nothing_waiting'));
   const rest = await realPane();
-  rest.v.composer.input.text = 'hello';
+  rest.v.composer.setValue('hello');
   await rest.v.sendNowKey(rest.cx);
   assert.deepEqual(idle.sent(), ['user hello']);
   assert.equal(rest.v.error, null);
@@ -297,7 +297,7 @@ test('a message still on its way to the daemon is delivered first, and never sen
     },
   });
   const { v, cx } = await working([]);
-  v.composer.input.text = 'say hi';
+  v.composer.setValue('say hi');
   const sending = v.composer.submit(cx);
   await flush();
   // It waits over the box already (Claude works), and the daemon has not answered yet.
@@ -326,7 +326,7 @@ test('a message that was not delivered is not asked for', async () => {
     ops: { user: { ok: false, error: 'no room' } },
   });
   const { v, cx } = await working([]);
-  v.composer.input.text = 'say hi';
+  v.composer.setValue('say hi');
   await v.sendNowKey(cx);
   assert.deepEqual(
     toDaemon(far).map(cmd => cmd.op),
@@ -341,7 +341,7 @@ test("a command the pane sends in the person's name is not said to be typed by a
   const far = farSide();
   const { v, cx } = await realPane();
   await v.say('/compact', cx);
-  v.composer.input.text = 'and then the tests';
+  v.composer.setValue('and then the tests');
   // (His own Enter: the text field says it. See box5-sending.test.mjs for who pressed.)
   v.composer.input.say('submit', {});
   await cx.settle();

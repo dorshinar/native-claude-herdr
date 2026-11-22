@@ -58,7 +58,7 @@ test('"Trust and move" by Enter, and the move refused: the keyboard is in the bo
   const pane = await realPane();
   const { v, cx } = pane;
   v.composer.input.focus();
-  v.composer.input.text = '/cd /x';
+  v.composer.setValue('/cd /x');
   await v.composer.submit(cx);
   await cx.settle();
   keyUp(pane, 'enter');
@@ -121,7 +121,7 @@ test('the Enter of /rename, still down, renames nothing: the name is sent by an 
   const { v, cx } = pane;
   v.session.state.session.title = 'old name';
   v.composer.input.focus();
-  v.composer.input.text = '/rename';
+  v.composer.setValue('/rename');
   // The box's own word of its Enter going down.
   v.composer.input.say('submit', {});
   await cx.settle();

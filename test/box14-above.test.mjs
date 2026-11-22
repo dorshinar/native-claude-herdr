@@ -46,7 +46,7 @@ const SELECTED = 'and say';
 
 // One change of the box's text, as the field says it.
 const types = (v, cx, text) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.changed(cx);
 };
 // The draft: words, a paste, words; "and say" selected.

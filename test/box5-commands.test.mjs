@@ -24,7 +24,7 @@ const flush = async (turns = 20) => {
 const typed = async (text, { fixture, far = {} } = {}) => {
   const side = farSide(far);
   const { v, cx } = await realPane({ fixture });
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   await v.composer.submit(cx);
   await cx.settle();
   return { far: side, v, cx };

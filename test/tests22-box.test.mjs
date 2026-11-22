@@ -29,7 +29,7 @@ const { tokenOf } = await import('../mod/input.js');
 holdClock();
 
 const types = (v, cx, text) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.input.set_selected_range({ start: text.length, end: text.length });
   v.composer.changed(cx);
 };
@@ -64,7 +64,7 @@ const keptIn = st => JSON.parse(st.get('sending:t') ?? '[]');
 // "change" a moment later (the stand-in field says nothing by itself: stubs/focus.mjs).
 // What asks the box in between must read his change first (composer.js `placed`).
 const keyed = (v, text, at = text.length) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.input.set_selected_range({ start: at, end: at });
 };
 // …and now the field says it.

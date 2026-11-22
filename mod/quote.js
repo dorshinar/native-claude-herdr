@@ -694,7 +694,7 @@ export class Quote {
     }
     // Where the text was typed: before the cursor (the same letter twice says no place).
     const c = this.v.composer;
-    const end = c.input.selected_range?.()?.start;
+    const end = c.range()?.start;
     const from = end - step.text.length;
     const at =
       from >= 0 && now.slice(0, from) + now.slice(end) === before ? from : step.at;
@@ -795,7 +795,7 @@ const NOT_INTO = {
 export function quoteText(v, text, cx) {
   const c = v.composer;
   const draft = c.text();
-  const at = Math.min(c.input.selected_range?.()?.start ?? draft.length, draft.length);
+  const at = Math.min(c.range()?.start ?? draft.length, draft.length);
   // Not into a shell line or a command being typed: Claude's text would run as part of
   // it (each "> word rest" line of a quote is a redirect and a command to a shell).
   // Nor behind a command's name and its blank ("/rename ", "/btw "): it would be the

@@ -103,7 +103,7 @@ test('scripted: sendnow does what the key does, with the guards of send', async 
   // Words in the box: sent, then asked for.
   const words = farSide(NOW);
   const typed = await working([]);
-  typed.v.composer.input.text = 'say hi';
+  typed.v.composer.setValue('say hi');
   await typed.v.command('sendnow', typed.cx);
   await typed.cx.settle();
   assert.deepEqual(ops(words), ['user', 'interrupt']);
@@ -112,7 +112,7 @@ test('scripted: sendnow does what the key does, with the guards of send', async 
   for (const text of ['/mode bypass', '!touch /tmp/x', '/compact']) {
     const none = farSide(NOW);
     const pane = await working();
-    pane.v.composer.input.text = text;
+    pane.v.composer.setValue(text);
     await pane.v.command('sendnow', pane.cx);
     await pane.cx.settle();
     assert.deepEqual(ops(none), [], text);

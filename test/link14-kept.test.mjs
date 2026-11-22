@@ -270,7 +270,7 @@ test("the pane's clock says it: a copy of the mod closed, and what a dropped wri
     await turns();
     const slot = v.slot;
     // The person types; the write of the draft is on its way when another pane closes.
-    v.composer.input.text = 'typed as the other pane closed';
+    v.composer.setValue('typed as the other pane closed');
     app.disk.lost.add('writeTextFile');
     copy.run(() => {
       v.composer.changed(cx);

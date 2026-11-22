@@ -75,7 +75,7 @@ test('a message given back cut to a pane that did not send it: the line says tha
   logged(v, 'b', { type: 'spawn', pid: 7, session_id: 's', argv: [] });
   frame(v, cx);
   assert.match(v.error, NOT_WHOLE);
-  c.input.text += '\nand one more thing';
+  c.setValue(c.text() + '\nand one more thing');
   c.changed(cx);
   assert.match(v.error, NOT_WHOLE);
   // Mended by hand, or thrown away: nothing left to warn of.
@@ -130,7 +130,7 @@ test('a message given back whole says nothing; the pane that sent a long one get
 
 test('what was in the box already is not what the line speaks of: only what came back cut', async () => {
   const { v, cx, c } = await busy();
-  c.input.text = 'half a thought';
+  c.setValue('half a thought');
   queued(v, 'elsewhere-4', 'a short one');
   cancelled(v, 'elsewhere-4');
   frame(v, cx);
@@ -202,7 +202,7 @@ test('the two lines in their order, and each is said for as long as what it spea
 
 test('a cut text the box held already is not what came back: a whole message over it brings no line', async () => {
   const { v, cx, c } = await busy();
-  c.input.text = CUT;
+  c.setValue(CUT);
   queued(v, 'short-7', 'a short one');
   cancelled(v, 'short-7');
   frame(v, cx);

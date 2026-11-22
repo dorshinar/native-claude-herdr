@@ -22,7 +22,7 @@ const { apply, createState, takenBack } = await import('../mod/store.js');
 holdClock();
 
 const types = (v, cx, text, at = text.length) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.input.set_selected_range({ start: at, end: at });
   v.composer.changed(cx);
 };
@@ -299,7 +299,7 @@ test('the mark: it is asked of the text the box holds now, not of the one it las
   assert.equal(c.cameEnd, 'first typed'.length);
   // The box holds other words by now and has not said so yet (the kit reports a change
   // a moment after it): the mark is of words that are gone, and nothing goes by it.
-  c.input.text = 'other words the box has not reported';
+  c.setValue('other words the box has not reported');
   givenBack('second typed', 'two');
   assert.equal(
     c.text(),
@@ -307,7 +307,7 @@ test('the mark: it is asked of the text the box holds now, not of the one it las
   );
   assert.equal(c.cameEnd, 'second typed'.length);
   // …also where the stale mark would fall on a line's end of the new words.
-  c.input.text = 'twelve chars\nand a second line';
+  c.setValue('twelve chars\nand a second line');
   givenBack('third typed', 'three');
   assert.equal(c.text(), 'third typed\ntwelve chars\nand a second line');
 });

@@ -78,7 +78,7 @@ test('each of the four choices asks for its own thing', async () => {
 
 test('words already in the box stay when the conversation goes back', async () => {
   const pane = await picked();
-  pane.v.composer.input.text = 'half a thought';
+  pane.v.composer.setValue('half a thought');
   await press(pane, '2');
   assert.equal(pane.v.composer.text(), 'half a thought');
 });

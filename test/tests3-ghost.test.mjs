@@ -21,7 +21,7 @@ async function box() {
   const { v, cx } = await realPane();
   const c = v.composer;
   const type = text => {
-    c.input.text = text;
+    c.setValue(text);
     c.changed(cx);
   };
   const has = (e, id) =>

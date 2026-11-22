@@ -202,7 +202,7 @@ test('who pressed crosses every layer as { person }: asked of each layer by itse
   // The box's words, sent for Send now's key and for its command.
   for (const person of [true, false]) {
     const { far, v, cx } = await pane();
-    v.composer.input.text = 'go on';
+    v.composer.setValue('go on');
     await v.sendThenNow(cx, { person });
     await cx.settle();
     assert.deepEqual(said(far), [['go on', person]]);

@@ -30,7 +30,7 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
   const { v, cx } = await realPane();
   if (focus) v.composer.input.focus();
   else elsewhere();
-  v.composer.input.text = box;
+  v.composer.setValue(box);
   await prepare?.(v, cx);
   logged(v, cx, { type: 'untrusted', cwd: FOLDER });
   const pane = {
@@ -50,7 +50,7 @@ async function waiting({ box = '', focus = true, prepare, ...far } = {}) {
     // Enter in the box, pressed and let go (the pane hears a key let go wherever the
     // keyboard is; one that stays down: cardkeys.test.mjs).
     async send(text) {
-      if (text !== undefined) v.composer.input.text = text;
+      if (text !== undefined) v.composer.setValue(text);
       await v.composer.submit(cx, { person: true });
       await cx.settle();
       given(v.render(cx), `${v.key}-root`, 'on_key_up')[0]({ key: 'enter', modifiers: {} }, cx);
@@ -195,7 +195,7 @@ test('a message sent by a command opens the question without handing it the keyb
   const pane = await waiting({ focus: false });
   await pane.key('escape');
   elsewhere(); // (closed, the keyboard would be in the box: they went on in the terminal)
-  pane.v.composer.input.text = 'hello';
+  pane.v.composer.setValue('hello');
   await pane.v.command('send', pane.cx);
   await pane.cx.settle();
   assert.equal(pane.shown(), true);
@@ -223,7 +223,7 @@ test('the question of a move (/cd) is the person\'s own: it has the keyboard, an
   });
   const { v, cx } = await realPane();
   v.composer.input.focus();
-  v.composer.input.text = '/cd /x';
+  v.composer.setValue('/cd /x');
   await v.composer.submit(cx);
   await cx.settle();
   // (The Enter of the command is let go.)

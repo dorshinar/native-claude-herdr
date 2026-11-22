@@ -64,7 +64,7 @@ async function typedBeforeTheAnswer({
   assert.equal(a.v.ready, true, 'started all the same');
   assert.equal(a.v.composer.text(), '', 'with nothing kept');
   a.typed = text => {
-    a.v.composer.input.text = text;
+    a.v.composer.setValue(text);
     a.copy.run(() => {
       a.v.composer.changed(a.cx);
       a.cx.elapse(1000);

@@ -223,7 +223,7 @@ test('in the pane: a message sent at rest that Claude Code refuses is in the box
     files: [],
   });
   assert.equal(isBusy(s), true);
-  v.composer.input.text = 'typed since';
+  v.composer.setValue('typed since');
   v.composer.changed(cx);
   logged(v, cx, 'c', lifecycle('u1', 'refused'));
   assert.equal(v.composer.text(), 'are you there\ntyped since');

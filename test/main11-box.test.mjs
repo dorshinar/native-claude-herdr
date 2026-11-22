@@ -24,7 +24,7 @@ const { apply, reset } = await import('../mod/store.js');
 holdClock();
 
 const types = (v, cx, text) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.input.set_selected_range({ start: text.length, end: text.length });
   v.composer.changed(cx);
 };
@@ -243,7 +243,7 @@ test('11T6: a frame finds the red line\'s message arrived, and its copy is no co
   // He pasted over it: words that hold the message's own on a line of theirs. The kit
   // holds the new text and says "change" a moment later: until then no change of the
   // box has taken the red line off, and the box still has the message (by its words).
-  v.composer.input.text = 'deploy it once, I said\ndeploy it once';
+  v.composer.setValue('deploy it once, I said\ndeploy it once');
   shows(v, u(a.uuid, 'deploy it once'), started(a.uuid));
   const within = texts(cx.frame(v));
   assert.deepEqual(red(within), ['Not sent: no answer (sending)']);

@@ -58,7 +58,7 @@ test('a change of the box is counted once, and the line goes when the text is wh
   const first = c.lacking;
   assert.ok(first);
   // Typed under it: still cut.
-  c.input.text = `${CUT}\nand one more thing`;
+  c.setValue(`${CUT}\nand one more thing`);
   c.changed(cx);
   assert.match(v.error, NOT_WHOLE);
   const second = c.lacking;
@@ -68,7 +68,7 @@ test('a change of the box is counted once, and the line goes when the text is wh
   v.errorPassed(cx);
   assert.equal(c.lacking, second);
   // The gap filled by hand: the mark is gone.
-  c.input.text = WHOLE;
+  c.setValue(WHOLE);
   c.changed(cx);
   assert.equal(v.error, null);
   assert.equal(c.lacks(), 0);

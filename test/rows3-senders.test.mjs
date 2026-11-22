@@ -103,7 +103,7 @@ test('a message nobody here is known to have sent comes back to one pane of the 
   assert.equal(a.v.composer.text(), '');
 
   // The next one comes back while only the first pane is drawn: that one has it.
-  b.v.composer.input.text = '';
+  b.v.composer.setValue('');
   back('from-another-computer', 'and this');
   frame(a.v, a.cx);
   assert.equal(a.v.composer.text(), 'and this');
@@ -112,7 +112,7 @@ test('a message nobody here is known to have sent comes back to one pane of the 
 
   // A pane that took one and closed before the other was drawn: the words are in no box
   // that is left, so the pane that is left takes them.
-  a.v.composer.input.text = '';
+  a.v.composer.setValue('');
   back('taken-then-closed', 'a third');
   frame(a.v, a.cx);
   assert.equal(a.v.composer.text(), 'a third');

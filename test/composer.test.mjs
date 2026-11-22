@@ -19,7 +19,7 @@ async function typed(text, { ops, fixture, until, files = [] } = {}) {
   const far = farSide({ ops });
   const { v, cx } = await realPane({ fixture, until });
   for (const path of files) v.composer.attach(path, cx);
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   await v.composer.submit(cx);
   await cx.settle();
   return { far, v, cx, c: v.composer };
@@ -75,7 +75,7 @@ async function twoPanes() {
 }
 // Typed in one pane while Claude works: sent, and logged by the daemon for every reader.
 async function queuedFrom(pane, both, far, text) {
-  pane.v.composer.input.text = text;
+  pane.v.composer.setValue(text);
   await pane.v.composer.submit(pane.cx);
   await pane.cx.settle();
   const sent = far.asked.findLast(a => a.op === 'user');
@@ -97,7 +97,7 @@ test('a queued message that is cancelled comes back to the pane that sent it, no
   assert.deepEqual(b.v.session.state.returned, []);
 
   // Its pane closed meanwhile: the words go to the pane that is left.
-  a.v.composer.input.text = '';
+  a.v.composer.setValue('');
   const orphan = await queuedFrom(a, both, far, 'typed, then the tab was closed');
   a.v.session.close();
   logged(b.v, 'c', { type: 'command_lifecycle', command_uuid: orphan, state: 'cancelled' });
@@ -147,7 +147,7 @@ test('a queued message comes back with what was attached to it: a picture-only m
   assert.deepEqual([again.text, again.images, again.files], ['what is wrong here', ['/x/uploads/shot.png'], ['/x/uploads/trace.log']]);
   // Only a picture: it comes back as the attachment it was, the box's words untouched.
   logged(v, 'c', { type: 'stream_event', event: { type: 'message_start', message: { id: 'm9' } } });
-  c.input.text = 'half a thought';
+  c.setValue('half a thought');
   queued('only-a-picture', { images: ['/x/uploads/photo.jpg'], local: { images: [null] } });
   cancelled('only-a-picture');
   frame(v, cx);
@@ -176,7 +176,7 @@ async function hangs(text, files = []) {
   const far = farSide({ ops: { user: LOST } });
   const { v, cx } = await realPane();
   for (const path of files) v.composer.attach(path, cx);
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.submit(cx);
   await flush();
   return { far, v, cx, c: v.composer };
@@ -269,7 +269,7 @@ test('a message is kept beside the draft only while nobody knows what became of 
     const slow = await realPane();
     slow.v.composer.attach('/w/big.bin', slow.cx);
     slow.v.composer.files[0].there = new Promise(() => {});
-    slow.v.composer.input.text = 'with a file';
+    slow.v.composer.setValue('with a file');
     slow.v.composer.submit(slow.cx);
     await flush();
     slow.v.session.close();
@@ -292,7 +292,7 @@ test('a file that could not be copied to Claude\'s machine holds the message bac
   c.attach('/w/huge.bin', cx);
   c.files[0].error = 'no space left on device';
   c.files[0].there = Promise.resolve(null);
-  c.input.text = 'look at this';
+  c.setValue('look at this');
   await c.submit(cx);
   await cx.settle();
   assert.deepEqual(far.sent(), []);
@@ -306,7 +306,7 @@ test("Enter in the box is the person's own message: it brings back a conversatio
   const far = farSide({ daemon: 'dead' });
   const { v, cx } = await realPane();
   v.session.wentToTerminal();
-  v.composer.input.text = 'back here now';
+  v.composer.setValue('back here now');
   await v.composer.submit(cx);
   await cx.settle();
   assert.equal(v.composer.error, null);
@@ -321,7 +321,7 @@ test('what was typed while the send was out stays, under the message that came b
     ops: {
       user: () => {
         // The answer is on its way; the person goes on typing and attaches something.
-        pane.v.composer.input.text = 'and one more thing';
+        pane.v.composer.setValue('and one more thing');
         pane.v.composer.attach('/w/later.txt', pane.cx);
         return REFUSED;
       },
@@ -330,7 +330,7 @@ test('what was typed while the send was out stays, under the message that came b
   pane = await realPane();
   const c = pane.v.composer;
   c.attach('/w/first.txt', pane.cx);
-  c.input.text = 'the message';
+  c.setValue('the message');
   await c.submit(pane.cx);
   await pane.cx.settle();
   assert.equal(far.sent().length, 1);
@@ -373,7 +373,7 @@ test('messages a Stop gave back come to the box once, in the order typed, above 
     uuid: 'second-uuid',
     text: 'and then the tests',
   });
-  c.input.text = 'half a thought';
+  c.setValue('half a thought');
   frame(v, cx);
   assert.equal(c.text(), 'half a thought', 'nothing came back yet');
   for (const uuid of [waiting.uuid, 'second-uuid'])
@@ -388,7 +388,7 @@ test('messages a Stop gave back come to the box once, in the order typed, above 
     'queued while busy: say hi after you finish\nand then the tests\nhalf a thought'
   );
   // The frames after that bring nothing back again, whatever the person did with it.
-  c.input.text = '';
+  c.setValue('');
   frame(v, cx);
   frame(v, cx);
   assert.equal(c.text(), '');
@@ -469,7 +469,7 @@ test('a message said to be not sent that arrived all the same: its copy leaves t
 
   // Words the person changed meanwhile are theirs: they stay.
   const edited = await failed();
-  edited.c.input.text = 'did this arrive? (again)';
+  edited.c.setValue('did this arrive? (again)');
   echo(edited);
   frame(edited.v, edited.cx);
   assert.equal(edited.c.text(), 'did this arrive? (again)');
@@ -500,7 +500,7 @@ test('a message given back after the daemon was replaced still reaches the box',
   logged(v, 'c', { type: 'command_lifecycle', command_uuid: waiting.uuid, state: 'cancelled' });
   frame(v, cx);
   assert.equal(c.text(), waiting.text);
-  c.input.text = '';
+  c.setValue('');
   // A new daemon: its log starts over, and so do the numbers of its lines.
   let seq = 0;
   const anew = (k, d) => {
@@ -516,7 +516,7 @@ test('a message given back after the daemon was replaced still reaches the box',
   frame(v, cx);
   assert.equal(c.text(), 'typed ahead');
   // Once: the frames after bring nothing back again.
-  c.input.text = '';
+  c.setValue('');
   frame(v, cx);
   assert.equal(c.text(), '');
   v.session.close();
@@ -579,7 +579,7 @@ test('a suggestion that would run as a command of the person\'s own is not offer
   assert.deepEqual(far.sent(), []);
   // One that may be offered does not replace words already in the box.
   logged(v, 'c', { type: 'prompt_suggestion', suggestion: 'run the tests' });
-  v.composer.input.text = 'my own words';
+  v.composer.setValue('my own words');
   v.composer.acceptSuggestion(cx);
   assert.equal(v.composer.text(), 'my own words');
 });
@@ -602,7 +602,7 @@ test('Ctrl+J breaks the line in the box, and writes nothing into the one-line se
   farSide();
   const { v, cx } = await realPane();
   const c = v.composer;
-  c.input.text = 'first';
+  c.setValue('first');
   action(v, cx, 'my_claude_newline');
   assert.equal(c.text(), 'first\n');
   c.searchInput = field();

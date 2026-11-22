@@ -66,7 +66,7 @@ async function quitRightAfterEnter(far) {
   farSide(far);
   const kept = app();
   const a = await kept.pane();
-  a.v.composer.input.text = WORDS;
+  a.v.composer.setValue(WORDS);
   a.copy.run(() => {
     a.v.composer.changed(a.cx);
     a.cx.elapse(1000);
@@ -77,7 +77,7 @@ async function quitRightAfterEnter(far) {
     WORDS,
     'the typed words are the kept draft'
   );
-  a.v.composer.input.text = `${WORDS}\n`;
+  a.v.composer.setValue(`${WORDS}\n`);
   a.copy.run(() => {
     a.v.composer.submit(a.cx, { person: true });
   });

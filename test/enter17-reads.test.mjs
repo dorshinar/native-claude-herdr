@@ -377,7 +377,7 @@ holdClock();
 
 const users = far => far.asked.filter(a => a.op === 'user').map(a => a.text);
 const types = (c, cx, text) => {
-  c.input.text = text;
+  c.setValue(text);
   c.changed(cx);
 };
 async function pane(t) {

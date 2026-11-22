@@ -107,7 +107,7 @@ function fillBox(pane) {
   const c = pane.v.composer;
   c.pastes = new Map([[1, PASTED]]);
   c.reattach({ there: '/far/shot.png', path: '/w/shot.png' });
-  c.input.text = 'no, run this instead: [Pasted text #1 +20 lines]';
+  c.setValue('no, run this instead: [Pasted text #1 +20 lines]');
   c.typed = [c.input.text, c.input.text];
   return c;
 }
@@ -251,7 +251,7 @@ test("the person's own answer leaves the keyboard on the next card that waits, w
   // With words in the box the keyboard goes there: they are a draft, or a reason.
   const draft = await asking();
   draft.v.session.state.asks.push({ ...structuredClone(draft.ask), id: 'second' });
-  draft.v.composer.input.text = 'and then';
+  draft.v.composer.setValue('and then');
   await draft.click('-allow');
   assert.equal(draft.v.composer.input.focused, true);
 });

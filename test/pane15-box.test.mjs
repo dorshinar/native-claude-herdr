@@ -22,6 +22,7 @@ import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
 import { elements, given } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
+const { SCRIPTED } = await import('../mod/commands.js');
 
 holdClock();
 
@@ -269,4 +270,105 @@ test('15C2: nothing else in the box writes a text into its field at a place: `pu
     );
   for (const name of ['put', 'land'])
     assert.match(body(name), /this\.insert\(/, name);
+});
+
+// -- 15T9: the box's lows -----------------------------------------------------------------------
+
+// (c54, c55: 15W1's test above takes the file off. The line speaks of three things.)
+for (const [what, goes] of [
+  ['the card was answered', async pane => pane.click('allow')],
+  ['the shell line was left for words', async ({ v, cx }) => v.composer.setText('cat notes.txt', cx)],
+])
+  test(`15T9: the line about a "!" line with a file under a card goes when ${what}, the file still attached`, async () => {
+    const pane = await waiting();
+    const { v, cx } = pane;
+    const c = v.composer;
+    c.reattach({ there: '/w/notes.txt' });
+    keys(c, '!cat notes.txt');
+    await enter(c, cx);
+    assert.match(String(v.error), /^Not sent: a "!" line with a file attached/);
+    await goes(pane);
+    await cx.settle();
+    v.changed(cx);
+    assert.equal(c.files.length, 1);
+    assert.equal(v.error ?? null, null);
+  });
+
+// (c57: decided at 5b95800: dim. A click on it sends nothing either way.)
+test('15T9: the send button is dim in a shell line with nothing typed, as in an empty box, and lit once a command stands there', async t => {
+  farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.input.focus();
+  // (Lit: the button answers the pointer, `hover`. The stand-in theme has no colours
+  // to tell the two by.)
+  const lit = () =>
+    withId(v.render(cx), `${v.key}-send`).calls.some(([n]) => n === 'hover');
+  assert.equal(lit(), false);
+  keys(c, '!');
+  assert.deepEqual([c.bang, c.text()], [true, '!']);
+  assert.equal(lit(), false);
+  keys(c, '   ');
+  assert.equal(lit(), false, 'blanks behind the mark are no command');
+  keys(c, 'ls');
+  assert.equal(lit(), true);
+});
+
+// (c40, c42, c45, c46: 14S5's and 15S2's class. The file is data.)
+test('15T9: of a kept file of messages on their way: an entry without a text, a file that is no object, a copy whose place or end is no whole number from 0 on are left out', async t => {
+  farSide();
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const left = v.composer.leftUnsent(
+    JSON.stringify([
+      { uuid: 'a' },
+      { text: 5 },
+      null,
+      'words',
+      {
+        text: 'one',
+        files: [5, 'x', null, { path: 7 }, { path: '/w/a.txt' }, { there: '/w/b' }],
+      },
+      {
+        text: 'two',
+        copies: [
+          { at: 0, end: 3 },
+          { at: 1 },
+          { at: 1, end: 2.5 },
+          { at: -1, end: 2 },
+          { at: 1, end: -2 },
+          { at: '1', end: 2 },
+          'x',
+          null,
+        ],
+      },
+    ])
+  );
+  assert.deepEqual(left, [
+    {
+      text: 'one',
+      files: [{ path: '/w/a.txt' }, { there: '/w/b' }],
+      pastes: undefined,
+      copies: undefined,
+    },
+    { text: 'two', files: [], pastes: undefined, copies: [{ at: 0, end: 3 }] },
+  ]);
+});
+
+// (e26: commands.js `refused`. With nothing in the box a scripted send has nothing that
+// could answer the card: it says nothing, as with no card.)
+test('15T9: a scripted send with an empty box under a card says nothing and answers nothing; with words in the box it says to answer the card first', async () => {
+  const pane = await waiting();
+  const { v, cx, side } = pane;
+  await SCRIPTED.send(v, null, cx);
+  await cx.settle();
+  assert.equal(v.error ?? null, null);
+  assert.deepEqual(pane.answers(), []);
+  keys(v.composer, 'do the other thing');
+  await SCRIPTED.send(v, null, cx);
+  await cx.settle();
+  assert.equal(v.error, 'Not sent: answer what Claude asks in the pane first');
+  assert.deepEqual(pane.answers(), []);
+  assert.equal(ops(side, 'user').length, 0);
 });

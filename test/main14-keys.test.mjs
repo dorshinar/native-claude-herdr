@@ -336,3 +336,17 @@ test('15T2: /cd, its Enter held, the answer 4 s late, a repeat every 600 ms: non
     [false, true]
   );
 });
+
+// 15T9 (e35): Enter in a sheet's field is a press, not only asked about as a character
+// typed there is: its repeat is stopped, and it is down for whatever takes the keyboard
+// when the field's Enter closed the sheet.
+test("15T9: Enter in /rename's field is said down: held, its repeat is stopped", async t => {
+  const { v, cx, kcx, stopped } = await renameSheet(t);
+  assert.equal(v.keyboard.place(), 'field', 'the keyboard is in the field');
+  sheetKey(v, { key: 'enter', modifiers: {} }, kcx);
+  assert.equal(v.asks.down?.key, 'enter');
+  const before = stopped();
+  cx.elapse(33);
+  sheetKey(v, { key: 'enter', modifiers: {} }, kcx);
+  assert.equal(stopped(), before + 1, 'the repeat is stopped');
+});

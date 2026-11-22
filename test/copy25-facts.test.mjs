@@ -30,6 +30,9 @@ test("a click on a row of the session's facts copies its value, and the row says
   given(v.render(cx), `${v.key}-facts-fact-0`, 'on_click')[0]({}, click);
   assert.deepEqual(copied, ['f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7']);
   assert.ok(texts(v.render(cx)).includes('Copied'));
+  // (15T9, e39: the row that was clicked says so, and no other of the sheet's rows.)
+  assert.ok(given(v.render(cx), `${v.key}-facts-fact-1`, 'on_click').length > 0, 'a second row');
+  assert.equal(texts(v.render(cx)).filter(text => text === 'Copied').length, 1);
   cx.elapse(1500);
   assert.equal(texts(v.render(cx)).includes('Copied'), false);
 });

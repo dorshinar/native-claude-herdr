@@ -117,7 +117,9 @@ export class Keyboard {
   }
 
   // The same key heard going down (main.js `rootKey`, `cardKey`): true where it was the
-  // table's, and it goes no further then (but Esc, which the app hears as well). A key
+  // table's, and it goes no further then (but Esc on the pane itself, which the app
+  // hears as well; a card's stays in the pane, where the pane's own handler would take
+  // it a second time: the sheet closed, and then the card denied). A key
   // with no action comes by this door alone; where it is nothing in its place now, it
   // is not the pane's at all and goes on: false. (Home and End in a field, and a Linux
   // Ctrl+V there: the kit's field pastes by itself, and a paste by the pane beside it
@@ -125,7 +127,7 @@ export class Keyboard {
   down(place, key, e, cx) {
     const does = this.does(place, key);
     if (!does && !key.action) return false;
-    if (e.key !== 'escape') cx.stop_propagation();
+    if (e.key !== 'escape' || place === 'card') cx.stop_propagation();
     does?.(this.v, cx);
     return true;
   }

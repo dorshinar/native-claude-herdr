@@ -12,9 +12,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { askingPane, holdClock } from './stubs/pane.mjs';
-import { click, elements, ids as idsOf, texts, theme } from './stubs/tree.mjs';
+import { click, elements, given, ids as idsOf, texts, theme } from './stubs/tree.mjs';
 
 holdClock();
+await import('../mod/main.js');
+const { KEYS, SCRIPTED, keyAt } = await import('../mod/commands.js');
 const { CAPS } = await import('../mod/rowparts.js');
 const { Asks, askCard, belowSays, boxRows, unseen, workflowAsk } =
   await import('../mod/asks.js');
@@ -393,4 +395,80 @@ test('16H6: a card with no size heard yet does not scroll, whatever id is asked'
   asks.body = { id: 'b', height: 100, inner: 300 };
   assert.equal(asks.scrolls('b'), true);
   assert.equal(asks.scrolls('other'), false);
+});
+
+// -- 16H5: Esc on a card under a sheet ------------------------------------------------------------
+
+// Esc as the kit hands it on: the card's handler first and, where that does not stop it,
+// the pane's own. How many handlers it reached.
+function esc(v, cx) {
+  const e = { key: 'escape', key_char: null, modifiers: {} };
+  let stopped = false;
+  const kcx = new Proxy(cx, {
+    get: (of, name) => (name === 'stop_propagation' ? () => (stopped = true) : of[name]),
+  });
+  given(v.render(cx), `${v.key}-asks`, 'on_key_down')[0](e, kcx);
+  if (!stopped) v.rootKey(e, kcx);
+  return stopped ? 1 : 2;
+}
+
+test('Esc with the keyboard on a card and a sheet open closes the sheet; the next one says no', async () => {
+  const p = await askingPane({});
+  const { v, cx } = p;
+  v.changed(cx);
+  p.draw();
+  cx.elapse(3000);
+  SCRIPTED.sheet(v, 'help', cx);
+  await cx.settle();
+  v.render(cx);
+  v.keyboard.card.focus();
+  assert.equal(v.sheet?.what, 'help');
+  // The sheet goes, the card waits: one Esc is one thing.
+  assert.equal(esc(v, cx), 1);
+  await cx.settle();
+  assert.deepEqual([v.sheet ?? null, p.answers(), v.session.state.asks.length], [null, [], 1]);
+  // Nothing open now: the card's "no".
+  v.keyboard.card.focus();
+  assert.equal(esc(v, cx), 1);
+  await cx.settle();
+  assert.equal(p.answers().length, 1);
+  assert.equal(p.answers()[0].behavior ?? p.answers()[0].response?.behavior, 'deny');
+  v.session.close?.();
+});
+
+test('Esc in a field of a form under a sheet closes the sheet: what was typed stays, the form waits', async () => {
+  const p = await askingPane({ fixture: 'elicitation.jsonl', until: Infinity });
+  const { v, cx } = p;
+  v.changed(cx);
+  p.draw();
+  cx.elapse(3000);
+  const field = [...v.asks.state(p.ask).inputs.values()][0];
+  field.set_value('typed so far', cx);
+  SCRIPTED.sheet(v, 'help', cx);
+  await cx.settle();
+  v.render(cx);
+  field.focus();
+  assert.equal(v.keyboard.where(), 'field');
+  assert.equal(esc(v, cx), 1);
+  await cx.settle();
+  assert.deepEqual([v.sheet ?? null, p.answers(), v.session.state.asks.length], [null, [], 1]);
+  assert.equal(field.value(), 'typed so far');
+  // With no sheet, Esc in the field cancels the form, as before.
+  field.focus();
+  assert.equal(esc(v, cx), 1);
+  await cx.settle();
+  assert.equal(p.answers().length, 1);
+  v.session.close?.();
+});
+
+test("Esc is one row of the table for the pane and for a card: what it runs and what it is instead are the same", () => {
+  const e = { key: 'escape', modifiers: {} };
+  const [pane, card] = [keyAt('pane', e, 'linux'), keyAt('card', e, 'linux')];
+  assert.equal(Boolean(pane) && Boolean(card), true);
+  assert.equal(pane.run, card.run);
+  assert.equal(card.instead, card.run);
+  // One row holds both places, and no other row has Esc for a card.
+  const rows = KEYS.flatMap(row => row.keys).filter(k => k.key === 'escape' && k.on?.includes('card'));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].on.includes('pane'), true);
 });

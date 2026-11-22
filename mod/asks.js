@@ -2392,20 +2392,18 @@ export class Asks {
     const held =
       (key === 'enter' || /^[1-9]$/.test(key)) &&
       (isForm(ask) ? this.repeat(key) : !this.goesDown(key) || Boolean(e.is_held));
-    // A card that just appeared takes no answer for a moment. Esc ("no") is always taken.
+    // A card that just appeared takes no answer for a moment. Esc ("no") is always taken:
+    // it is not this door's, but the pane's one Esc (commands.js KEYS, `v.escape`: what
+    // is open closes first, then the card gets its "no").
     // A letter typed in that moment goes to the box, as it does later: a card takes the
     // keyboard only from an empty box, so these are the first letters of the next
     // message. Not a digit (it may be an answer on its way to the card before), and not
     // on a form, whose fields take the typing themselves.
-    if (key !== 'escape' && this.fresh(ask)) {
+    if (this.fresh(ask)) {
       if (isForm(ask) || digit || !this.v.composer.type(e, cx)) stopIt();
       return;
     }
-    if (key === 'escape') {
-      stopIt();
-      return this.deny(ask, cx);
-    }
-    // A form's fields take the typing themselves; only Esc is the card's.
+    // A form's fields take the typing themselves.
     if (isForm(ask)) return;
     if (held) return stopIt();
     if (digit) {

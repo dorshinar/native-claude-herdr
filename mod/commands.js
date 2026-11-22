@@ -1003,7 +1003,10 @@ export const KEYS = [
   {
     keys: [
       { key: 'escape', on: ['box'], name: 'escape', run: (v, cx) => v.composer.escape(cx) },
-      { key: 'escape', on: ['pane'], run: escapes, instead: escapes },
+      // (On a card too, and in a field of its form: Esc there was the card's own key,
+      // and said "no" or cancelled the form, with all that was typed in it, under a sheet
+      // that stayed open.)
+      { key: 'escape', on: ['pane', 'card'], run: escapes, instead: escapes },
       { key: 'escape', on: ['find'], name: 'find_close', run: (v, cx) => closeFind(v, cx) },
     ],
     help: 'close what is open; else say no to what Claude asks; else stop Claude. Twice on an empty box: the rewind list',

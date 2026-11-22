@@ -356,7 +356,7 @@ test('workflowAsk: each way a call gives its script, and what is no script at al
     line: 'Review the diff',
     code: 'return 1',
     path: 'workflow.js',
-    more: [{ head: 'args: what the call hands the script', text: '[\n  1\n]', path: 'args.json' }],
+    more: [{ head: 'args: what the call hands the script', named: 'args', text: '[\n  1\n]', path: 'args.json' }],
     drawn: ['script', 'args'],
   });
   assert.deepEqual(ask({ name: 'review' }), {

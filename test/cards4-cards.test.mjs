@@ -366,7 +366,7 @@ test('a right-to-left override and characters of no width are written out on a c
   assert.ok(!edited.includes(RLO) && !edited.includes(ZWSP), edited);
   assert.ok(edit.said().some(text => /^Edit .*a\\u\{202E\}txt\.sh\?$/.test(text)), edited);
   assert.ok(edit.said().join('').includes('one\\u{200B}'), edited);
-  assert.ok(edit.said().includes('extra\\u{200B}: v\\u{202E}'), edited);
+  assert.ok(edit.said().includes('"extra\\u{200B}": v\\u{202E}'), edited);
   // A card with nothing hidden says nothing of it.
   const clean = await asking();
   assert.ok(!clean.said().some(text => /do not show/.test(text)));

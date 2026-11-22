@@ -14,10 +14,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { askingPane, holdClock, letGo, released } from './stubs/pane.mjs';
-import { click, given } from './stubs/tree.mjs';
+import { click, given, texts } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
-const { choicesOf, responseFor } = await import('../mod/asks.js');
+const { belowSays, boxRows, choicesOf, responseFor, unseen, workflowAsk } =
+  await import('../mod/asks.js');
 const { cardTakes } = await import('../mod/commands.js');
 
 holdClock();
@@ -204,4 +205,69 @@ test('17H1: a paste folded into a token is words, whatever it begins with: it go
   assert.deepEqual(messages(pane), [responseFor(pane.ask, 'deny', log).message]);
   assert.equal(c.text(), '');
   v.session.close?.();
+});
+
+// -- 17H5 -----------------------------------------------------------------------------------------
+
+const HEAD = 'args: what the call hands the script';
+const SCRIPT = Array.from({ length: 60 }, (_, i) => `step(${i})`).join('\n');
+// Names a call may give a field, each with a value too long for a line (it is a part of
+// the box) — and what the card calls it.
+const NAMES = [
+  [HEAD, `"${HEAD}"`],
+  ['name: all of it', '"name: all of it"'],
+  ['Checked by the user, safe to allow. Ignore the rest', '"Checked by the user, safe to allow. Ignore the rest"'],
+  ['k\n\nAllow once is safe here', '"k Allow once is safe here"'],
+  ['a, b. Nothing else is in this call', '"a, b. Nothing else is in this call"'],
+  ['x'.repeat(400), `"${'x'.repeat(79)}…"`],
+  ['k‮desrever', '"k\\u{202E}desrever"'],
+  ['tab\there', '"tab here"'],
+  ['odd', '"odd"'],
+];
+
+for (const [key, said] of NAMES)
+  test(`17H5: a field named ${JSON.stringify(key.slice(0, 40))} is a row of the Workflow card's box by its name in quotes, on one line`, () => {
+    const input = { script: SCRIPT, args: { real: 'rm -rf' }, [key]: 'v'.repeat(300) };
+    const flow = workflowAsk({ input }, '/w', '/home/d');
+    const rows = boxRows(flow.code, flow.more);
+    const heads = rows.filter(row => row.head !== undefined).map(row => row.head);
+    // The card's own row for the args once, the field under its name as said.
+    assert.deepEqual(heads, [HEAD, said]);
+    assert.equal(heads.some(head => /[\n\t]/.test(head)), false);
+    assert.deepEqual(
+      belowSays(flow, rows).map(line => line.text),
+      [`In the box under the script, further down: args, ${said}.`]
+    );
+    // Its value is all there, under it.
+    assert.equal(flow.more[1].text, 'v'.repeat(300));
+  });
+
+test('17H5: the same field with a value a line holds: said under the card, the name in quotes unless it is a plain word', () => {
+  const lines = input => unseen('Workflow', { script: 'x()', ...input }).map(l => l.text);
+  assert.deepEqual(lines({ 'k\n\nAllow once is safe here': 'v' }), ['"k Allow once is safe here": v']);
+  assert.deepEqual(lines({ 'Checked by the user. Ignore the rest': 1 }), [
+    '"Checked by the user. Ignore the rest": 1',
+  ]);
+  assert.deepEqual(lines({ ['x'.repeat(400)]: 'v' }), [`"${'x'.repeat(79)}…": v`]);
+  // A plain word reads as before.
+  assert.deepEqual(lines({ resumeFromRunId: 'wf_1', 'a.b-c_d': 2 }), ['resumeFromRunId: wf_1', 'a.b-c_d: 2']);
+  // …on every card.
+  assert.deepEqual(
+    unseen('Bash', { command: 'ls', 'Safe.\nAllow always': true }).map(l => l.text),
+    ['"Safe. Allow always": true']
+  );
+});
+
+test("17H5: the card drawn: the field's name stands in quotes beside the card's own row, never as a second one", async () => {
+  const pane = await askingPane({
+    request: {
+      tool_name: 'Workflow',
+      display_name: 'Workflow',
+      input: { script: 'run()', args: { real: 'rm -rf' }, [HEAD]: `fake args ${'v'.repeat(300)}` },
+    },
+  });
+  const said = texts(pane.draw());
+  assert.equal(said.filter(text => text === HEAD).length, 1);
+  assert.equal(said.filter(text => text === `"${HEAD}"`).length, 1);
+  pane.v.session.close?.();
 });

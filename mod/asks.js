@@ -848,8 +848,18 @@ const wholeLine = value => {
   return seen(text).length <= VALUE && text.replace(/\s+/g, ' ').trim() === text;
 };
 
+// A name of the call's own that the pane has no word for, as a card says it: one line,
+// in quotes. As it was written it read as the card's own words: a key named "args: what
+// the call hands the script" was a second such row of the Workflow card's box, one with
+// line breaks was lines of the card, one worded as a sentence was the card's sentence.
+// (Written out first, `seen`: a space of another kind is not made a blank unseen.)
+const fieldName = key => `"${oneLine(seen(key), NAMED)}"`;
+// …and under a card, where a name stands before its value ("timeout: 5000"): a plain
+// word as it is, any other as above.
+const PLAIN_NAME = /^[\w.-]{1,80}$/;
+
 function asItIs(name, value) {
-  const key = seen(name);
+  const key = PLAIN_NAME.test(name) ? name : fieldName(name);
   const text = seen(lineOf(value))
     .replace(/\s+/g, ' ')
     .trim();
@@ -868,9 +878,11 @@ function asItIs(name, value) {
 //   code   what the box holds, as code: the script (`path`: what it is coloured as); for a
 //          call without one, what the call hands the script (`args`), as JSON
 //   more   what the box holds under that, each part under a row that names it
-//          ([{ head, text, path }], asks.js `boxRows`): beside a script its `args`, as
-//          JSON; and any other word of the call that a line does not say whole
-//          (`wholeLine`), as it is written: a name of several lines, a long path
+//          ([{ head, named, text, path }], asks.js `boxRows`): beside a script its `args`,
+//          as JSON; and any other word of the call that a line does not say whole
+//          (`wholeLine`), as it is written: a name of several lines, a long path.
+//          `named`: the part in a word, for the line under the box (`belowSays`); a key
+//          the pane does not know is in quotes there and in its row (`fieldName`)
 //   drawn  the keys of the input that the title and the box hold: any other is said under
 //          the box, as for every card (`unseen`), and is whole there
 // The script is shown from its first line, and the box opens to the rest of it as the box
@@ -893,6 +905,7 @@ export function workflowAsk(req, cwd = '', home = null) {
   if (script && given)
     more.push({
       head: 'args: what the call hands the script',
+      named: 'args',
       text: JSON.stringify(input.args, null, 2),
       path: 'args.json',
     });
@@ -902,8 +915,10 @@ export function workflowAsk(req, cwd = '', home = null) {
   for (const [key, value] of Object.entries(input)) {
     if (held(key) || wholeLine(value)) continue;
     const text = typeof value === 'string';
+    const named = key === titled ? key : fieldName(key);
     more.push({
-      head: key === titled ? `${key}: all of it` : key,
+      head: key === titled ? `${key}: all of it` : named,
+      named,
       text: text ? value : (JSON.stringify(value, null, 2) ?? ''),
       path: text ? '' : 'value.json',
     });
@@ -928,7 +943,7 @@ export function workflowAsk(req, cwd = '', home = null) {
 // it holds under its first part is said, since the rows that name it are not in sight.
 export function belowSays(flow, rows) {
   if (!flow?.more.length || rows.length <= CAPS.card) return [];
-  const keys = flow.more.map(part => seen(part.head).split(':')[0]);
+  const keys = flow.more.map(part => part.named);
   return [
     {
       text: `In the box${flow.code ? ` under the ${flow.path === 'workflow.js' ? 'script' : 'args'}` : ''}, further down: ${keys.join(', ')}.`,

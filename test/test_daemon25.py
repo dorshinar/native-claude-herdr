@@ -272,5 +272,134 @@ class ASecondNameOfAFileOfHisUnderANameInASlot(unittest.TestCase):
         self.assertEqual(set(modes.values()), {0o600}, modes)
 
 
+def at(sec, e, **more):
+    """A row of a session's file, written `sec` seconds into the conversation."""
+    return dict(e, timestamp="2026-11-21T10:%02d:%02d.000Z" % divmod(sec, 60), **more)
+
+
+class AMessageStoredAnewAsClaudeCodesLoaderGivesItBack(unittest.TestCase):
+    """14D1: a message stored anew stands in the file under a fresh number, and the row
+    AFTER it hangs on the number it was sent under (Claude Code's writer goes on from
+    the message as it has it). `PickedUp` kept the row under the fresh number alone:
+    the row after it had no parent, the conversation went on by time, and "began"
+    there whenever Claude's first row came more than five seconds after the message
+    (a "Go back" that works was refused, a cut read as gone). The tests of 13Q2 hung
+    that row on the fresh number, with no times. What the loader does with the number
+    (2.1.328, from the program's text: `Htn`, `dropPreBoundaryEntries`, `w_r`) is in
+    the rules above `PickedUp`; a message is stored anew when its first row stands
+    before a compaction, so the cases are those of that compaction."""
+
+    HEAD = [at(0, tb.said_by("user", "u1", None, "hello")), at(1, tb.said_by("assistant", "a1", "u1", "hi"))]
+    FIRST = [at(10, tb.said_by("user", "sent-2", "a1", "and now this")), at(12, tb.said_by("assistant", "x1", "sent-2", "on it"))]
+    SUMMARY = at(21, tb.said_by("user", "sum", "B", "summary of it"), isCompactSummary=True)
+
+    def tail(self, hangs_on="sent-2", on="sum"):
+        """The message stored anew, and what follows it: Claude's first row half a
+        minute later, on the number the message was sent under."""
+        return [at(30, tb.said_by("user", "fresh-2", on, "and now this"), sentAsUuid="sent-2"), at(60, tb.said_by("assistant", "a2", hangs_on, "done")),
+                at(90, tb.said_by("user", "u3", "a2", "third")), at(91, tb.said_by("assistant", "a3", "u3", "ok"))]
+
+    def boundary(self, kept):
+        meta = {"trigger": "auto", "preTokens": 5}
+        if kept:
+            meta.update(preservedSegment={"headUuid": "x1", "anchorUuid": "sum", "tailUuid": "x1"},
+                        preservedMessages={"anchorUuid": "sum", "uuids": ["x1"], "allUuids": ["x1"]})
+        return at(20, {"type": "system", "subtype": "compact_boundary", "uuid": "B", "parentUuid": None, "logicalParentUuid": "x1",
+                       "content": "Conversation compacted", "compactMetadata": meta})
+
+    def file(self, name, rows):
+        return tb.transcript("sess-d25-" + name, tempfile.mkdtemp(prefix="mc-test-cwd-"), rows)
+
+    def read(self, path):
+        history, extras = bridge.read_history(path)
+        return [e["uuid"] for e in history], extras.get("damaged")
+
+    def goes_back_to(self, name, path, uuids):
+        d = tb.a_daemon("d25-" + name, cwd=os.path.dirname(path), resume=None)
+        d.session_id = "sess-d25-" + name
+        d.transcript = lambda sid: path
+        return d.goes_back_to(uuids)
+
+    def test_with_no_row_under_the_sent_number_before_it(self):
+        """The loader gives it the sent number back: what follows hangs on it."""
+        path = self.file("n", self.HEAD + self.tail(on="a1"))
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
+        self.assertEqual((bridge.picked_up(path, "sent-2"), bridge.picked_up(path, "fresh-2")), (True, False))
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
+        found = []
+        self.assertEqual(bridge.entries_before(path, ["u3", "a2", "sent-2", "u1"], found), {"u3": "a2", "a2": "sent-2", "sent-2": "a1", "u1": None})
+        self.assertEqual(sorted(e["uuid"] for e in found), ["a2", "fresh-2", "u1", "u3"])
+        self.assertEqual(self.goes_back_to("n", path, ["u3", "sent-2", "u1"]), {"u3": True, "sent-2": True, "u1": True})
+
+    def test_what_follows_it_hangs_on_the_fresh_number(self):
+        """(No writer does that; read as 13Q2's tests have it, by either number.)"""
+        path = self.file("f", self.HEAD + self.tail(hangs_on="fresh-2", on="a1"))
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
+
+    def test_behind_a_compaction_that_kept_rows(self):
+        """As 2.1.328's own compaction does (Claude's last message). The loader has
+        the message's first row when it comes to the one stored anew, which keeps
+        its fresh number; then the first row goes with the compaction, and what hung
+        on the sent number hangs on the last kept row. Claude Code has the message
+        under neither number: it is shown where it first stood, before the
+        compaction, and nothing goes back to before it."""
+        path = self.file("k", self.HEAD + self.FIRST + [self.boundary(True), self.SUMMARY] + self.tail())
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "x1", "sum", "B"])
+        self.assertEqual((bridge.picked_up(path, "sent-2"), bridge.picked_up(path, "fresh-2")), (False, False))
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "x1", "B", "sum", "a2", "u3", "a3"], None))
+        found = []
+        self.assertEqual(bridge.entries_before(path, ["u3", "a2", "sent-2"], found), {"u3": "a2", "a2": "x1", "sent-2": "a1"})
+        self.assertEqual(sorted((e["uuid"], e.get("sentAsUuid")) for e in found), [("a2", None), ("sent-2", None), ("u3", None)])
+        self.assertEqual(self.goes_back_to("k", path, ["u3", "sent-2"]), {"u3": True, "sent-2": False})
+
+    def test_behind_one_that_kept_rows_with_a_row_that_is_no_message_after_it(self):
+        """(Only a message of the person's or Claude's is hung on the last kept row:
+        any other row has no parent then, and Claude Code goes on by time, here to
+        nothing: the conversation begins there.)"""
+        note = at(60, {"type": "system", "subtype": "informational", "uuid": "n2", "parentUuid": "sent-2", "content": "a note", "level": "info"})
+        path = self.file("kn", self.HEAD + self.FIRST + [self.boundary(True), self.SUMMARY] + self.tail()[:1] + [note, at(61, tb.said_by("assistant", "a2", "n2", "done"))])
+        self.assertEqual(list(bridge.picked(path)), ["a2", "n2"])
+        self.assertEqual(self.read(path), (["n2", "a2"], 1))
+
+    def test_behind_one_that_kept_rows_with_such_a_row_written_with_the_message(self):
+        """(By time, within five seconds: to the row stored anew, which Claude Code
+        has under its fresh number. Both readers go the same way.)"""
+        hook = at(31, {"type": "attachment", "uuid": "h2", "parentUuid": "sent-2", "attachment": {"type": "hook_success", "content": "ok"}})
+        path = self.file("kh", self.HEAD + self.FIRST + [self.boundary(True), self.SUMMARY] + self.tail()[:1]
+                         + [hook, at(60, tb.said_by("assistant", "a2", "h2", "done"))])
+        self.assertEqual(list(bridge.picked(path)), ["a2", "h2", "fresh-2", "x1", "sum", "B"])
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "x1", "B", "sum", "fresh-2", "a2"], 1))
+        self.assertEqual(bridge.entries_before(path, ["sent-2", "fresh-2"]), {"sent-2": "a1", "fresh-2": "x1"})
+
+    def test_behind_a_compaction_that_kept_nothing(self):
+        """In a file the loader reads whole, the first row is there when it comes to
+        the one stored anew, and nothing is taken out at the end: what follows the
+        message is followed to its first row, past the boundary and the summary."""
+        path = self.file("p", self.HEAD + self.FIRST[:1] + [dict(self.boundary(False), logicalParentUuid="sent-2"), self.SUMMARY] + self.tail())
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
+        self.assertEqual((bridge.picked_up(path, "sum"), bridge.picked_up(path, "fresh-2")), (False, False))
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
+        self.assertEqual(bridge.entries_before(path, ["u3", "sent-2", "u1"]), {"u3": "a2", "sent-2": "a1", "u1": None})
+        self.assertEqual(self.goes_back_to("p", path, ["u3", "sent-2", "u1"]), {"u3": True, "sent-2": True, "u1": True})
+
+    def test_behind_one_that_kept_nothing_in_a_file_the_loader_does_not_read_whole(self):
+        """Of a file over 5 MB the loader reads nothing before such a compaction: the
+        message stored anew is the sent number's row, behind the summary. It is
+        shown there, once."""
+        ballast = {"type": "file-history-snapshot", "messageId": "m", "snapshot": {"padding": "x" * (bridge.SKIP_OVER + 1000)}}
+        path = self.file("pl", self.HEAD + self.FIRST + [ballast, self.boundary(False), self.SUMMARY] + self.tail())
+        self.assertGreater(os.path.getsize(path), bridge.SKIP_OVER)
+        self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "sum", "B"])
+        self.assertEqual(self.read(path), (["u1", "a1", "x1", "B", "sum", "sent-2", "a2", "u3", "a3"], None))
+        self.assertEqual(bridge.entries_before(path, ["u3", "sent-2"]), {"u3": "a2", "sent-2": "sum"})
+        self.assertEqual(self.goes_back_to("pl", path, ["u3", "sent-2"]), {"u3": True, "sent-2": True})
+
+    def test_the_message_is_the_files_last_row(self):
+        path = self.file("l", self.HEAD + self.tail(on="a1")[:1])
+        self.assertEqual((list(bridge.picked(path)), bridge.ends_at(path)), (["sent-2", "a1", "u1"], "sent-2"))
+        self.assertEqual(self.read(path), (["u1", "a1", "sent-2"], None))
+
+
 if __name__ == "__main__":
     unittest.main()

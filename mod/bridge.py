@@ -925,6 +925,7 @@ def read_history(path, limit=600, leaf=None):
     past a compaction, to what Claude Code no longer has: a line it drops is passed
     over, and from a row whose parent the file lacks it goes on by time (`damaged` in
     what is given beside the entries counts those rows: the file is damaged there).
+    So from a row whose parent Claude Code took out with a compaction, too.
     A long conversation's file runs to hundreds of megabytes: the first pass keeps only
     who follows whom and where each line begins, the second reads the lines that are shown."""
     places = {}  # uuid -> where the line of a shown entry begins
@@ -936,6 +937,10 @@ def read_history(path, limit=600, leaf=None):
     calls = {}  # the calls that make a schedule or end one, until each is answered
     scheduled = []  # what the file says of the session's schedules: (uuid, tool, what it gave, when)
     anew, stored = {}, {}  # a message stored anew: the number it stands under -> the one it was sent under, and back
+    parts = {}  # uuid -> how many compactions stand before the line in the file
+    part, cleared = 0, 0  # …before the line that is read; and before the lines Claude Code's loader reads (see SKIP_OVER)
+    keeps = {}  # the compactions that kept rows, by that count behind them: (the anchor, the kept rows where they are listed)
+    lost = set()  # the rows whose parent went with a compaction, and that Claude Code hangs on no other: by time from there
     last = None
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
@@ -953,6 +958,7 @@ def read_history(path, limit=600, leaf=None):
     with f:
         try:
             start = 0
+            long = os.fstat(f.fileno()).st_size > SKIP_OVER
             for raw in f:
                 at, start = start, start + len(raw)
                 # The bulky bookkeeping lines are dropped before they are parsed.
@@ -969,15 +975,63 @@ def read_history(path, limit=600, leaf=None):
                 uuid = e.get("uuid")
                 if not uuid or e.get("isSidechain"):
                     continue
+                boundary = t == "system" and e.get("subtype") == "compact_boundary"
+                if boundary:
+                    part += 1
+                    meta = e.get("compactMetadata") if isinstance(e.get("compactMetadata"), dict) else {}
+                    listed, segment = meta.get("preservedMessages"), meta.get("preservedSegment")
+                    if listed or segment:
+                        named = listed if isinstance(listed, dict) else segment if isinstance(segment, dict) else {}
+                        rows = listed.get("uuids") if isinstance(listed, dict) else None
+                        keeps[part] = (named.get("anchorUuid"), set(u for u in rows if isinstance(u, str)) if isinstance(rows, list) else None)
+                    elif long:
+                        cleared = part
                 # A message stored anew stands under a fresh number, the one it was sent
                 # under beside it: its row is that one's, as Claude Code's own loader
-                # gives it back, unless a row has the number already (2.1.328). What
+                # gives it back, unless a row has the number already (2.1.328: of the
+                # rows the loader has read by then, see the rules above PickedUp). What
                 # follows it may name either as its parent.
                 sent = sent_under(e) if t == "user" else None
-                if sent and sent not in links:
+                if sent and (sent not in links or parts[sent] < cleared):
+                    if sent in links:
+                        # The row it was first stored as stands where the loader reads
+                        # nothing: the message is shown once, where Claude Code has
+                        # it, and where it first stood what hung on it hangs on the
+                        # row before.
+                        first = "%s, first stored" % sent
+                        for other, up in links.items():
+                            if up == sent:
+                                links[other] = first
+                        links[first], parts[first] = links.pop(sent), parts.pop(sent)
+                        over.add(first)
+                        places.pop(sent, None)
+                        stamps.pop(sent, None)
+                        if sent in answers:
+                            answers[first] = answers.pop(sent)
                     anew[uuid], stored[sent], uuid = sent, uuid, sent
                 parent = e.get("parentUuid") or e.get("logicalParentUuid")
-                links[uuid] = anew.get(parent, parent)
+                hangs = links[uuid] = anew.get(parent, parent)
+                parts[uuid] = part
+                # A row behind a compaction that hangs on one before it (the row after a
+                # message stored anew, whose first row stood there; an answer to a call
+                # made before a compaction that ran in the turn). Where the compaction
+                # kept rows Claude Code has taken the others out: a message of the
+                # person's or Claude's hangs on the last kept row then, and so here
+                # behind the anchor, which the kept rows hang behind (they are shown
+                # where they stood); any other row has no parent, and it goes on by
+                # time. Nor has any row one where Claude Code has nothing from before
+                # the compaction (a long file; an earlier compaction that kept rows).
+                # (In a file it reads whole, whose compactions kept none, it follows
+                # the row to before the compaction: so here.)
+                if part and not boundary and parts.get(hangs, part) < part:
+                    kept = keeps.get(part)
+                    if not kept:
+                        if long or keeps:
+                            lost.add(uuid)
+                    elif t not in ("user", "assistant") and kept[1] is not None and hangs not in kept[1]:
+                        lost.add(uuid)
+                    elif kept[0] in links and kept[0] != uuid:
+                        links[uuid] = kept[0]
                 if loaded_as(e) != "row":
                     # Never shown, and no place to go on from: what hangs on it hangs on
                     # the row before. (A line of a kind this daemon does not know is
@@ -997,9 +1051,9 @@ def read_history(path, limit=600, leaf=None):
                     scheduled.append((uuid,) + word + (e.get("timestamp"),))
                 if t == "assistant" and isinstance(message.get("id"), str):
                     said[uuid] = message["id"]
-                    answers.setdefault(links[uuid], []).append(uuid)
+                    answers.setdefault(hangs, []).append(uuid)
                 elif t == "user" and isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-                    answers.setdefault(links[uuid], []).append(uuid)
+                    answers.setdefault(hangs, []).append(uuid)
         except OSError:
             return [], extras
         if last is None or emptied:
@@ -1019,7 +1073,7 @@ def read_history(path, limit=600, leaf=None):
             while at in over and at not in passed:
                 passed.add(at)
                 at = links[at]
-            if at and (at not in links or at in seen):
+            if at and (at not in links or at in seen or row in lost):
                 # The file lacks the row before this one: on from the newest row written
                 # no later, when that is at most BRIDGE_MS older (see PickedUp.by_time).
                 damaged += 1
@@ -1682,11 +1736,34 @@ def picked(path, view=None):
 #   `preservedSegment`; 2.1.328's /compact writes both, and keeps Claude's last message).
 #   Those are hung in behind the summary (the "anchor"): the first on the anchor, each
 #   next on the one before, and what the file hangs on the anchor on the last of them.
+# - A message stored anew stands in the file under a fresh number, the one it was sent
+#   under beside it (`sentAsUuid`), and what is written after it hangs on the SENT number
+#   (the writer goes on from the message as it has it). The loader gives the row its
+#   sent number back, unless it has a row under that number when it comes to the line
+#   (`Htn(row, rows so far)`): then the row keeps the fresh number, and the sent one is
+#   the earlier row's. Which rows it has by then is a matter of how it reads the file:
+#   every line of a file of up to SKIP_OVER bytes; of a longer one nothing from before
+#   its last compaction that kept no rows, and from before one that kept rows only
+#   those, and what a row behind it hangs on (the first row of a message stored anew,
+#   as soon as a row follows the message: taken as read here). A message is stored
+#   anew when its first row stands before a compaction (it opened the turn that the
+#   compaction ran in, and is given again to a Claude Code that resumed): so in a
+#   short file, and behind a compaction that kept rows, the sent number stays the
+#   first row's, which then goes with the compaction like any row before it (what
+#   hung on it hangs on the last kept row), and the row stored anew is a branch that
+#   nothing follows.
+# - Rows are taken out only at the end of the load, and only where a compaction kept
+#   rows: in a short file whose compactions kept none, a row behind the compaction
+#   that hangs on one before it (the row after a message stored anew does) is followed
+#   there, past the boundary and the summary.
 
 # The lines of a session's file that are neither a row nor a checkpoint, by how they begin
 # (see SKIP_HISTORY: bulky, and dropped before they are parsed).
 BESIDE = tuple(('"type":"%s"' % t).encode() for t in SKIP_HISTORY if t not in ("last-prompt", "progress"))
 BRIDGE_MS = 5000
+# Claude Code's loader reads a file up to this long whole; of a longer one it passes over
+# what stands before the last compaction (2.1.328: 5242880, `dropPreBoundaryEntries`).
+SKIP_OVER = 5 << 20
 # The checkpoint before a file's last row is looked for in so much of the file before that
 # row: Claude Code writes one with every request it makes, and a file of a version that
 # wrote none would be read to its start for nothing, at every look.
@@ -1722,7 +1799,7 @@ def loaded_as(e):
 class Row:
     """A line of a session's file that others may hang on, as PickedUp keeps it."""
 
-    __slots__ = ("uuid", "n", "place", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms")
+    __slots__ = ("uuid", "n", "place", "parent", "logical", "how", "type", "stamp", "side", "snapshot", "ends", "boundary", "summary", "kept", "ms", "under")
 
     def __init__(self, e, how, n, place):
         t = e.get("type")
@@ -1740,6 +1817,9 @@ class Row:
         # the briefing of a copy, a line Claude Code drops.
         self.ends = how == "row" and not self.side and not self.snapshot and att.get("type") != "fork_briefing"
         self.ms = UNREAD
+        # For a message stored anew: the number it was sent under (`uuid` is that one
+        # once the row is known to be the number's: see PickedUp.settle).
+        self.under = None
 
     def when(self):
         if self.ms is UNREAD:
@@ -1753,13 +1833,22 @@ class PickedUp:
     whoever asks goes: a conversation's file runs to hundreds of megabytes, and what is
     asked is nearly always of its last turns. Nothing here reads beyond the last
     compaction but for the rows that compaction kept, a message that is looked for by
-    its uuid (`row`), and a file that is damaged."""
+    its uuid (`row`), a file that is damaged, and the two cases of a message stored
+    anew (`settle`: whose the number is that it was sent under; `all_there`: a short
+    file whose compactions kept no rows)."""
 
     def __init__(self, path, wanted=()):
         self.wanted = set(wanted)  # the uuids whose lines are kept whole (see entries_before)
         self.lines_of = {}  # …those lines, by the uuid asked for
         self.rows = {}  # uuid -> Row, of every row passed so far
         self.sent = {}  # the uuid a message was sent under -> the Row of the turn's note of it (see shown_entry)
+        # The number a message stored anew was sent under -> its Row (of several, the
+        # first in the file), until it is known whose the number is (see settle).
+        self.anew = {}
+        self.whole = True  # Claude Code's loader reads the file whole (see SKIP_OVER)
+        self.cleared = False  # …or nothing before where this reading is: a compaction that kept no rows is passed
+        self.keeps = False  # a compaction passed so far kept rows
+        self.there = UNREAD
         self.marks = []  # the checkpoints passed so far, the newest first: (which line from the end, the line)
         self.boundary = None  # the file's last compaction, once it is passed
         self.last = None  # the file's last row that a conversation ends in, once it is passed
@@ -1769,7 +1858,8 @@ class PickedUp:
         self.all_kept = self.picked = UNREAD
         try:
             self.f = open(path, "rb")
-            self.lines = lines_before(self.f, self.f.seek(0, os.SEEK_END), 1 << 16)
+            size = self.f.seek(0, os.SEEK_END)
+            self.lines, self.whole = lines_before(self.f, size, 1 << 16), size <= SKIP_OVER
         except (OSError, TypeError):
             self.f, self.lines = None, iter(())
 
@@ -1784,6 +1874,7 @@ class PickedUp:
             self.place, raw = next(self.lines)
         except (StopIteration, OSError):
             self.close()
+            self.given()
             return False
         self.n += 1
         if any(t in raw[:60] for t in BESIDE):
@@ -1798,13 +1889,28 @@ class PickedUp:
         # (A row written twice: the later line is the one Claude Code keeps.)
         if how is None or e["uuid"] in self.rows:
             return True
+        # The number a message stored anew was sent under has a row before it: its own.
+        if self.anew.pop(e["uuid"], None) is not None and e["uuid"] in self.wanted:
+            self.lines_of.pop(e["uuid"], None)  # (the line of this row, not of the one stored anew)
         row = self.rows[e["uuid"]] = Row(e, how, self.n, self.place)
         under = sent_under(e)
         if under:
             self.sent.setdefault(under, row)
+            if row.type == "user":
+                row.under = under
+                if under not in self.rows:
+                    self.anew[under] = row  # (of several, the first in the file)
         for uuid in (row.uuid, under):
             if uuid in self.wanted:
                 self.lines_of.setdefault(uuid, e)
+        if row.boundary:
+            if isinstance(row.kept, dict) and (row.kept.get("preservedMessages") or row.kept.get("preservedSegment")):
+                self.keeps = True
+            elif not self.whole:
+                # Of a long file nothing before this is read: whatever number a
+                # message behind it was sent under is that message's.
+                self.cleared = True
+                self.given()
         if row.boundary and self.boundary is None:
             self.boundary = row
         if self.last is None and row.ends:
@@ -1817,15 +1923,59 @@ class PickedUp:
         anew), wherever the file has it; None where it has none."""
         while uuid not in self.rows and uuid not in self.sent and self.more():
             pass
-        return self.rows.get(uuid) or self.sent.get(uuid)
+        self.settle(uuid)
+        return self.settled(self.rows.get(uuid) or self.sent.get(uuid))
+
+    def given(self, anew=None):
+        """The messages stored anew that are still asked after (or those named) are
+        given the numbers they were sent under: Claude Code's loader has no row under
+        such a number when it comes to the message."""
+        for under, row in (self.anew if anew is None else anew).items():
+            row.uuid = under
+            self.rows.setdefault(under, row)
+        if anew is None:
+            self.anew = {}
+
+    def settle(self, uuid):
+        """Whose a number is that a message stored anew was sent under (see the rules
+        above): the file is read on until a row under the number comes, which keeps
+        it, or to where the loader reads nothing more, and the message has it."""
+        while uuid in self.anew and uuid not in self.rows and self.more():
+            pass
+        if uuid in self.anew:
+            self.given({uuid: self.anew.pop(uuid)})
+
+    def settled(self, row):
+        """The row, under the number Claude Code has it under."""
+        if row is not None and row.under:
+            self.settle(row.under)
+        return row
 
     def near(self, uuid):
         """The row with that uuid when it is one written after the last compaction (or one
         that was read already); None for any other. Nothing before a compaction is
-        looked for: Claude Code has none of it but what the compaction kept (see kept)."""
+        looked for: Claude Code has none of it but what the compaction kept (see kept).
+        But for the number a message stored anew was sent under (see settle), and for
+        a file of which Claude Code has all (see all_there)."""
         while uuid not in self.rows and self.boundary is None and self.more():
             pass
-        return self.rows.get(uuid)
+        self.settle(uuid)
+        if uuid not in self.rows and self.boundary is not None:
+            self.all_there()
+        return self.settled(self.rows.get(uuid))
+
+    def all_there(self):
+        """Whether Claude Code has what stands before the file's last compaction too:
+        it reads a file of up to SKIP_OVER bytes whole, and takes the rows before the
+        last compaction out again only where a compaction of the file kept rows (see
+        the rules above). The file is read whole for it."""
+        if self.there is UNREAD:
+            self.there = False
+            if self.whole:
+                while not self.keeps and self.more():
+                    pass
+                self.there = not self.keeps
+        return self.there
 
     def above(self, row, look=None):
         """The row's parent as Claude Code reads it from the file: by `parentUuid`, past
@@ -1881,7 +2031,7 @@ class PickedUp:
         if self.boundary is None or row.n <= self.boundary.n:
             return True
         kept = self.kept()
-        return bool(kept) and row.uuid in kept[1]
+        return row.uuid in kept[1] if kept else self.all_there()
 
     def find(self, uuid):
         """The row with that uuid when Claude Code has it (see has), else None."""
@@ -1932,8 +2082,11 @@ class PickedUp:
         while self.boundary is None and self.more():
             pass
         self.kept()
+        self.all_there()
+        for under in list(self.anew):
+            self.settle(under)
         best = None
-        for other in self.rows.values():
+        for other in list(self.rows.values()):
             if other.uuid in seen or other.snapshot or not self.has(other):
                 continue
             t = other.when()
@@ -1961,7 +2114,7 @@ class PickedUp:
         self.picked = None
         while self.last is None and self.more():
             pass
-        last, named, explicit, told = self.last, None, False, False
+        last, named, explicit, told = self.settled(self.last), None, False, False
         # The checkpoints after the last row, as they were written. (Whoever asked
         # something else first may have read the file further back: by their lines.)
         for n, mark in self.marks[::-1]:
@@ -2002,8 +2155,11 @@ class PickedUp:
         at = start
         while at and at not in seen:
             row = self.find(at)
-            if row is None:
+            # (Under the number Claude Code has it under: a message stored anew is
+            # found by the one it stands under in the file too.)
+            if row is None or row.uuid in seen:
                 break
+            at = row.uuid
             seen.add(at)
             yield at
             at = self.before(row)

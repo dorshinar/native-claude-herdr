@@ -165,7 +165,8 @@ test('12T6: a "!" line left beside a message on its way: said as a message that 
   assert.notEqual(v.composer.mode, 'bash');
   assert.equal(
     v.error,
-    'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again.'
+    // (13W1: and what the token above is, which he did not paste.)
+    'Back in the box: the pane closed while this was being sent. It may or may not have arrived: look above before sending it again. What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
   );
 });
 

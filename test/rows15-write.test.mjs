@@ -13,9 +13,9 @@ import test from 'node:test';
 
 const { describe, diffLines, diffStats } =
   await import('../mod/tools.js');
-const { diffRuns, diffView } = await import('../mod/transcript.js');
+const { diffRuns, diffView, toolRow } = await import('../mod/transcript.js');
 const { fakePane } = await import('./stubs/pane.mjs');
-const { elements, theme } = await import('./stubs/tree.mjs');
+const { elements, texts, theme } = await import('./stubs/tree.mjs');
 
 // A file of `count` lines, each `width` characters with its line break and beginning
 // with its number, and the log's copy of it once it was cut at `limit` (bridge.py
@@ -64,7 +64,7 @@ test('the same over a file that was there, where the answer has no patch and no 
   const d = describe(row, '/w', null);
   assert.equal(d.title, 'Update');
   assert.equal(d.stats, null);
-  assert.equal(d.meta, 'over 392 lines');
+  assert.equal(d.meta, 'over 392 lines written');
   assert.deepEqual([...new Set(diffLines(row).map(l => l.type))].sort(), ['ctx', 'gap']);
   // A whole one.
   const whole = describe(
@@ -72,7 +72,7 @@ test('the same over a file that was there, where the answer has no patch and no 
     '/w',
     null
   );
-  assert.deepEqual([whole.meta, whole.stats], ['30 lines', null]);
+  assert.deepEqual([whole.meta, whole.stats], ['30 lines written', null]);
 });
 
 test("the cut's own line is no line that was added: a gap with its words, and every other line as before", () => {
@@ -151,9 +151,14 @@ test('a Write over a file that held those very lines says "no change", and shows
   assert.deepEqual(diffLines(row), []);
   const d = describe(row, '/w', null);
   assert.deepEqual([d.title, d.meta, d.body, d.open], ['Update', 'no change', 'none', false]);
-  assert.deepEqual(d.stats, { added: 0, removed: 0 });
+  assert.equal(d.stats, null);
+  // (13W2: as drawn: the counts took the words' place, and "no change" was never shown.)
+  const v = fakePane({ t: theme });
+  const said = texts(toolRow(v, row, 0));
+  assert.ok(said.includes('no change'), said.join(' | '));
+  assert.equal(said.some(text => /^[+−]\d/.test(text)), false, said.join(' | '));
   // (With no file as it was, Claude Code computed no patch: the lines written are shown.)
   const large = describe(write(content, { type: 'update', structuredPatch: [], originalFile: null }), '/w', null);
-  assert.deepEqual([large.meta, large.body, large.open], ['4 lines', 'diff', true]);
+  assert.deepEqual([large.meta, large.body, large.open], ['4 lines written', 'diff', true]);
 });
 

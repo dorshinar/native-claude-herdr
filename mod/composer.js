@@ -230,6 +230,7 @@ export class Composer {
     this.sending = 0; // messages on their way to the daemon
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
     this.beside = null; // what is kept beside the draft that is no message of the session's ledger, by a name (`keepUnsent`; made with the first): a card's words, a message whose files are still being copied, what waits aside
+    this.tokened = []; // words the person typed that `withAbove` made a paste's token of, until a line said so (`tokenNote`): { begins, token, name }
     this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     this.words = new Set(); // …and those of them that went to Claude as a message though they begin as a shell line or a command does (`recalled`)
@@ -343,6 +344,7 @@ export class Composer {
     );
     bindKeys(cx);
     if (left.length || held.length) this.takeLeft([...held, ...left], cx);
+    this.sayTokens();
     this.opening = false;
     if (kept.length) this.keepSending(true);
   }
@@ -623,6 +625,7 @@ export class Composer {
     if (words.length) this.above(words, cx);
     left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
     this.takeLeft(left, cx);
+    this.sayTokens();
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
@@ -669,14 +672,20 @@ export class Composer {
     // words to Claude: said, since nothing else in the box shows it.)
     const lines = unsure.every(m => m.line);
     const [came, again] = lines ? ['ran', 'running it again'] : ['arrived', 'sending it again'];
-    const asWords = lines && modeOf(this.text()) !== 'bash' ? ' Enter here says it to Claude as words, not as a "!" line.' : '';
+    // (Where the pane made a token of what he typed, that is what is said: `tokenNote`.)
+    const note = this.tokenNote();
+    const asWords = note
+      ? ` ${note.text}`
+      : lines && modeOf(this.text()) !== 'bash'
+        ? ' Enter here says it to Claude as words, not as a "!" line.'
+        : '';
     this.v.errorWhile(
       unsure.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
         : unsure.every(m => m.drafted)
           ? `Still in the box: this was sent, and nothing said that it ${came}. Look above before ${again}.${asWords}`
           : `Back in the box: the pane closed while this was being sent. It may or may not have ${lines ? 'run' : 'arrived'}: look above before ${again}.${asWords}`,
-      () => unsure.some(there)
+      () => unsure.some(there) || Boolean(note?.stays())
     );
   }
 
@@ -752,6 +761,30 @@ export class Composer {
   // back", an earlier prompt. What comes back above the box's words: `withAbove`.)
   asMessage(text) {
     return runsTyped(text) ? this.fold(text) : text;
+  }
+
+  // What is said of words the person typed that stand in the box as a paste's token
+  // (`withAbove`: they begin as a shell line or a command, and something stands under
+  // them): he pasted nothing, and Enter does another thing with them than when he
+  // typed them. Said once, by whoever put them there, for as long as the token stands;
+  // null where there is none.
+  tokenNote() {
+    const made = this.tokened.splice(0);
+    if (!made.length) return null;
+    const shell = made.some(m => m.begins === 'shell');
+    return {
+      text: shell
+        ? 'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+        : `"${made[0].name}" stands in the box as a paste's token: Enter here says it to Claude as words, not as the command.`,
+      stays: () => made.some(m => this.text().includes(m.token)),
+    };
+  }
+
+  // …and where nobody else says a line (a kept draft that came back above the box's
+  // words: nothing was sent, and nothing else is said of it).
+  sayTokens() {
+    const note = this.tokenNote();
+    if (note) this.v.errorWhile(note.text, note.stays);
   }
 
   // The words of a message of the conversation that "Go back" brings to the box (main.js
@@ -1084,8 +1117,12 @@ export class Composer {
       const begins = reads(m.text ?? '').begins;
       const under = rest || items.slice(i + 1).some(later => later.text);
       const typed = !begins || (!under && (begins === 'claude' || typedSo(m, alone)));
-      if (m.pastes) return typed ? this.restored(m.text, m.pastes) : this.fold(expandPastes(m.text, new Map(m.pastes)));
-      return typed ? m.text : this.fold(m.text);
+      if (typed) return m.pastes ? this.restored(m.text, m.pastes) : m.text;
+      const token = this.fold(m.pastes ? expandPastes(m.text, new Map(m.pastes)) : m.text);
+      // (Words he typed, where anyone knows: he pasted nothing, and sees a paste.)
+      if (m.line || m.pastes || (m.was != null ? reads(m.was).begins : !foldable(m.text)))
+        this.tokened.push({ begins, token, name: begins === 'shell' ? '!' : `/${reads(m.text).name}` });
+      return token;
     });
     // (A kept draft's own marks, where it goes in as it was kept.)
     return this.marks.above(
@@ -2084,7 +2121,8 @@ export class Composer {
       } else if (!log?.back) {
         // (Not of one the log gave back: what is said of that is said where it lands,
         // `takeReturned`. The red line stood or went by which of the two came first.)
-        this.error = `Not sent: ${e?.message ?? e}`;
+        const note = this.tokenNote();
+        this.error = `Not sent: ${e?.message ?? e}${note ? ` ${note.text}` : ''}`;
         this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
       }
     }
@@ -2235,6 +2273,8 @@ export class Composer {
           "Back in the box: the pane's helper was started again before Claude Code took this.",
           () => anew.some(r => this.shown(r)),
         ]);
+      const tokens = this.tokenNote();
+      if (tokens) notes.push([tokens.text, tokens.stays]);
       if (notes.length)
         this.v.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
       cx.notify();

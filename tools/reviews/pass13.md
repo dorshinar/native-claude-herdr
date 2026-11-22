@@ -66,7 +66,8 @@
     `mod/sheet.js` `sheetKey` saying `asks.pressed` for every sheet's picking key;
     `mod/commands.js` `words` waiting for a paste; `mod/asks.js` `repeat`'s cadence
     (`gap`, `REPEATS_MOST_MS`); `mod/tools.js` `unchanged(s)` (a Write that changed
-    nothing), `mod/transcript.js` `hasNumbers`; daemon24 (`mod/bridge.py`: /add-dir's
+    nothing), `mod/transcript.js` `hasNumbers`; daemon24 (on `agent/daemon24` until it is
+    merged: if `test/test_daemon24.py` is not at HEAD, say so; `mod/bridge.py`: /add-dir's
     ask with a bound, a linked slot refused by `ensure` too)
     (`test/main13-box.test.mjs`, `test/main13-keys.test.mjs`, `test/keys7-enter.test.mjs`,
     `test/rows15-write.test.mjs`, `test/test_daemon24.py`).

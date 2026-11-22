@@ -64,6 +64,7 @@ test('13H1: a pasted log behind its token, sent with a picture, not sent: still 
   await enter(v, cx);
   noCommand(c, 'not sent');
   assert.equal(c.said(), LOG);
+  assert.equal(c.error, 'Not sent: no answer (sending)', 'a paste he made himself needs no word');
   fail = false;
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
   assert.deepEqual(ops(far, 'bash'), []);
@@ -83,6 +84,11 @@ test('13H1: "!ls" typed with a picture, no answer, words typed since: a token ab
   await cx.settle();
   assert.equal(c.said(), '!ls\nand the tests');
   noCommand(c, 'above what he typed');
+  // (13W1: he pasted nothing: the line says what the token is and what Enter does.)
+  assert.equal(
+    c.error,
+    'Not sent: no answer (sending) What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+  );
   fail = false;
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
   assert.deepEqual(ops(far, 'bash'), []);
@@ -126,6 +132,10 @@ test("13H3: a Claude Code command whose send got no answer, above what was typed
   await going;
   await cx.settle();
   noCommand(c, 'above what he typed');
+  assert.equal(
+    c.error,
+    'Not sent: no answer (sending) "/deploy" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as the command.'
+  );
   fail = false;
   await enter(v, cx);
   const said = ops(far, 'user').at(-1).text;
@@ -157,6 +167,7 @@ test('13R1: a message of files alone ahead of a kept "!" draft that waited aside
   t.after(() => v.session.close());
   assert.equal(v.composer.said(), '!ls -la\nrm these words');
   noCommand(v.composer, 'the next pane');
+  assert.match(v.error ?? '', /What you typed with "!" stands in the box as a paste's token: Enter here says it to Claude as words, not as a "!" line\.$/);
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
   assert.deepEqual(ops(far, 'bash'), []);
 });
@@ -257,3 +268,27 @@ test('13S4: a given-back message that begins as a pane command the pane never se
     'words for Claude, and nothing else asked of the daemon'
   );
 });
+
+
+test('13W1: a lone "!" given back by a Stop above a draft: a token, and a line says what it is for as long as it stands', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  types(v, cx, 'my draft');
+  logged(v, cx, 'u', { type: 'user', uuid: 'elsewhere-3', text: '!', images: [], files: [] });
+  logged(v, cx, 'c', lifecycle('elsewhere-3', 'cancelled'));
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  noCommand(v.composer, 'given back');
+  assert.equal(v.composer.said(), '!\nmy draft');
+  assert.equal(
+    v.error,
+    'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+  );
+  // The token gone, so is the line.
+  types(v, cx, 'my draft');
+  v.errorPassed(cx);
+  assert.equal(v.error ?? null, null);
+});
+

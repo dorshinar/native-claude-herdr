@@ -665,13 +665,19 @@ function describeCall(row, cwd, home) {
       const lines = content.split('\n').length - (cut ? 1 : 0);
       const update = s?.type === 'update';
       const same = unchanged(s);
-      const stats = update && !unknown(s) ? diffStats(diffLines(row)) : null;
+      // (No counts for a Write that changed nothing or says nothing of what changed:
+      // the row draws them in place of the words beside it.)
+      const stats = update && !same && !unknown(s) ? diffStats(diffLines(row)) : null;
       return {
         ...base,
         title: update ? 'Update' : 'Write',
         detail: short(input.file_path),
         mono: true,
-        meta: same ? 'no change' : stats ? counted(stats) : `${cut ? 'over ' : ''}${plural(lines, 'line')}`,
+        meta: same
+          ? 'no change'
+          : stats
+            ? counted(stats)
+            : `${cut ? 'over ' : ''}${plural(lines, 'line')}${unknown(s) ? ' written' : ''}`,
         body: same ? 'none' : 'diff',
         open: !same,
         path: input.file_path,

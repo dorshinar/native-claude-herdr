@@ -26,8 +26,8 @@ const { sheetTick, sheetView } = await import('../mod/sheet.js');
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { flowCall, stepRows } = await import('../mod/steps.js');
 const { describe } = await import('../mod/tools.js');
-const { bodyParts, flowAgent, flowPrompt, ids, runNamed } =
-  await import('../mod/rowparts.js');
+const { bodyParts, ids } = await import('../mod/rowparts.js');
+const { flowAgent, flowPrompt, runNamed } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);

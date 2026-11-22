@@ -18,8 +18,9 @@
 // and the first page says what it was told (`told`). One that still runs is read again
 // when asked, and once more when it ended (`readAgain`).
 import { oneLine } from './format.js';
-import { flowPrompt, ids } from './rowparts.js';
+import { ids } from './rowparts.js';
 import { apply, createState } from './store.js';
+import { flowPrompt } from './workflow.js';
 
 export const PAGE = 60; // steps asked for at a time
 const WAIT_MS = 30000;
@@ -69,7 +70,7 @@ export function stepRows(toolId, steps, last = false, live = false) {
 
 // The call a workflow's agent is shown under, in "Background work": a row as the store
 // makes one of an Agent call, with what the agent was told as its prompt. No such call is
-// in the conversation (the script started the agent, not Claude). `agent`: rowparts.js
+// in the conversation (the script started the agent, not Claude). `agent`: workflow.js
 // `flowAgent`; `told`: what its file says it was told, once that was read. The same row
 // for as long as nothing it shows changed (a drawing keeps what it made of a row by the
 // row's id and `rev`: a row made anew counts on).
@@ -147,7 +148,7 @@ function shelf(v) {
 //            lines): it brought fewer steps than were asked for, or none
 //   said     why nothing more can be read, in words for the line
 //   run      the agent is one of this run of a workflow: its file is in the run's folder
-//   told     what the first page said such an agent was told (rowparts.js `flowPrompt`)
+//   told     what the first page said such an agent was told (workflow.js `flowPrompt`)
 //   live     its steps were read while it ran: read again when it ended (`readAgain`)
 //   stale    why the last such reading brought nothing (`againSays`); null when it worked
 // Null where there is nothing to read from: a recorded conversation, one with no id yet,

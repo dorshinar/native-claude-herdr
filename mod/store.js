@@ -9,6 +9,7 @@
 
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
+import { taskPaused, taskRuns } from './tasks.js';
 import { cutMarks } from './tools.js';
 
 export function createState() {
@@ -2234,7 +2235,7 @@ function endRows(had, told) {
 // a workflow) and never said it ended: it ended with the process.
 function stopTasks(state, at) {
   for (const t of [...state.tasks.values()])
-    if (!t.status || t.status === 'running' || t.status === 'pending')
+    if (taskRuns(t.status))
       task(state, t.id, { status: 'stopped', endedAt: at });
 }
 
@@ -3161,8 +3162,6 @@ export function ownBackground(state) {
 const AGENT_CALLS = new Set(['Agent', 'Task']);
 const ENDED = 20; // of what ended, so many are listed: the newest
 
-const runs = status => !status || status === 'running' || status === 'pending';
-
 // Whether an agent's call has begun. One still being written, one that waits (for its
 // turn, or for the person's word on its card), one that was refused and one that Claude
 // Code says was not run (`denied`: cancelled, or interrupted before it began) did
@@ -3184,7 +3183,7 @@ function agentEntry(row, id) {
   // says whether it still runs. One that Claude waits for runs until it answers.
   const detached = Boolean(answer?.isAsync);
   const running = detached
-    ? Boolean(task) && runs(task.status)
+    ? Boolean(task) && taskRuns(task.status)
     : !row.result && (row.state === 'running' || row.state === 'pending');
   // Cut short (its turn was stopped, or its process ended): "stopped" where something
   // shows that it ran, a task or a step of its own. With neither there is no telling
@@ -3206,7 +3205,16 @@ function agentEntry(row, id) {
     agent: row.input?.subagent_type ?? task?.type ?? null,
     live: false,
     running,
-    status: running ? 'running' : task && !runs(task.status) ? task.status : detached && !task ? null : ended,
+    // (One that is held runs, and says so: no clock counts for it. tasks.js.)
+    status: running
+      ? taskPaused(task?.status)
+        ? 'paused'
+        : 'running'
+      : task && !taskRuns(task.status)
+        ? task.status
+        : detached && !task
+          ? null
+          : ended,
     startedAt: task?.startedAt ?? row.startedAt ?? row.at ?? null,
     endedAt: task?.endedAt ?? row.endedAt ?? null,
     // (Read back, one started in the background says nothing of what it used: its
@@ -3292,7 +3300,7 @@ function tasksNow(state) {
     ...[...state.tasks.values()]
       // (A workflow is background work whatever its task says: Claude Code starts none
       // that Claude waits for, and says `is_backgrounded` of none.)
-      .filter(x => x.id && (x.background || x.kind === 'local_workflow') && !seen.has(x.id) && !runs(x.status))
+      .filter(x => x.id && (x.background || x.kind === 'local_workflow') && !seen.has(x.id) && !taskRuns(x.status))
       .map(x => ({ ...x, live: false })),
     ...agents.filter(x => !x.running),
   ].sort((a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0));

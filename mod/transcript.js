@@ -1440,10 +1440,12 @@ function clock(v, since) {
   return s ? duration(s * 1000) : '0s';
 }
 
-// A workflow's phases, each with its agents (rowparts.js `workflowGroups` says what each
+// A workflow's phases, each with its agents (workflow.js `workflowGroups` says what each
 // line says): a phase's name and how many of its agents are done; an agent's dot, its
 // label and how it stands, then what is known of it and what it does or answered, a line
-// each, cut at the pane's edge. One that runs counts its time.
+// each, cut at the pane's edge. One that runs counts its time. The word beside the dot and
+// the reason under it are in the dot's colour (`tone`, the table's: a blocked agent had
+// an amber dot beside a red "blocked"); how long a done one took stays dim.
 // A click on an agent that began opens it in "Background work": what it was told, what
 // it did step by step, how it ended (sheets.js `flowEntry`; `task`: the run's task, where
 // the run's own id is known: the agent's file is found by both). An agent that waits has
@@ -1466,6 +1468,7 @@ function workflowBody(v, groups, id, task) {
       : null;
   const under = (text, color) =>
     div().w_full().pl(14).truncate().text_size(SIZE.tiny).text_color(color).child(text);
+  const toned = a => t[a.tone] ?? t.dim;
   return v_flex()
     .w_full()
     .gap(6)
@@ -1520,7 +1523,7 @@ function workflowBody(v, groups, id, task) {
                         .h(6)
                         .flex_none()
                         .rounded(3)
-                        .bg(t[a.tone] ?? t.dim)
+                        .bg(toned(a))
                     )
                     .child(
                       div()
@@ -1534,12 +1537,12 @@ function workflowBody(v, groups, id, task) {
                       div()
                         .flex_none()
                         .text_size(SIZE.tiny)
-                        .text_color(a.bad ? t.bad : a.state === 'running' ? t.accent : t.dim)
+                        .text_color(a.state === 'done' ? t.dim : toned(a))
                         .child(a.since ? `${a.right} ${clock(v, a.since)}` : a.right)
                     )
                 )
                 .when(Boolean(a.facts), el => el.child(under(a.facts, t.dim)))
-                .when(Boolean(a.what), el => el.child(under(a.what, a.bad ? t.bad : t.muted)))
+                .when(Boolean(a.what), el => el.child(under(a.what, a.bad ? toned(a) : t.muted)))
                 .when(Boolean(a.result), el => el.child(under(`→ ${a.result}`, t.muted)))
             )
           )

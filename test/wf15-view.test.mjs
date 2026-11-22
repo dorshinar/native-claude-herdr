@@ -21,8 +21,8 @@ import { fakePane, holdClock, logged, realPane } from './stubs/pane.mjs';
 holdClock();
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
-const { AGENT_STATES, agentState, bodyParts, ids, rowTexts } =
-  await import('../mod/rowparts.js');
+const { bodyParts, ids, rowTexts } = await import('../mod/rowparts.js');
+const { AGENT_STATES, agentState } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 const { elements, entities, texts, theme } = await import('./stubs/tree.mjs');
 const { stateOf } = await import('./stubs/views.mjs');
@@ -660,8 +660,8 @@ test("the dots have each state's tone, and every line of an agent is cut at the 
     assert.ok(el, `not drawn: ${said}`);
     return el.calls.some(([n]) => n === 'truncate');
   };
-  // 15T9 (v12, v13): why an agent failed and the word of its state are red, for one
-  // that failed and one that is blocked; no other line or word is.
+  // 15T9 (v12, v13): why an agent failed and the word of its state are red; no other
+  // line or word is. (16C3: one that is blocked has both in its dot's amber.)
   const colour = begins => {
     const el = all.find(el =>
       called(el, 'child').some(
@@ -681,7 +681,7 @@ test("the dots have each state's tone, and every line of an agent is cut at the 
       'skipped',
       'queued',
     ].map(colour),
-    [theme.bad, theme.bad, theme.muted, theme.bad, theme.bad, theme.dim, theme.dim]
+    [theme.bad, theme.warn, theme.muted, theme.bad, theme.warn, theme.dim, theme.dim]
   );
   for (const said of [
     'read ui',

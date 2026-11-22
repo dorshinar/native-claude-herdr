@@ -431,10 +431,7 @@ export default class MyClaude extends View {
   everySecond(cx) {
     this.ringDue();
     const looking = this.looking();
-    // (Here, for a notification meant for a person who is away: also before a pane that
-    // rests in view, which has no frame. By frames alone it was raised over the pane
-    // he sat at.)
-    this.raiseHeld(looking || this.inView());
+    this.raiseHeld(looking);
     this.session.tick();
     this.askThawed(cx);
     this.agent.tick(true);
@@ -468,7 +465,12 @@ export default class MyClaude extends View {
 
   // Notifications asked for later are raised when due. One meant for a person who is
   // away ("until back") is dropped when they came back first, or are here when it is due.
-  raiseHeld(here) {
+  // (He is here also before a pane that rests in view, which has no frame, `inView`:
+  // by frames alone such a notification was raised over the pane he sat at. Asked of
+  // the app only while one is kept.)
+  raiseHeld(looking) {
+    if (!this.held.length) return;
+    const here = looking || this.inView();
     for (const toast of this.held) {
       if (toast.untilBack && !here) toast.away = true;
       else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
@@ -1178,8 +1180,8 @@ export default class MyClaude extends View {
   // no frame of the pane to it. `looking` says no of a pane that is in view and has
   // nothing to draw (Claude rests, a card waits; a run's clock ticks its row alone):
   // right for what asks to be drawn first or comes with a frame of its own, and wrong
-  // for the one rule that asks whether a pane that fills its tab is before the person
-  // (agent.js `say`).
+  // for what asks whether the person is before a pane that rests (agent.js `say`: a
+  // pane that fills its tab; `raiseHeld`, by `inView`).
   inFront(tab) {
     return Boolean(tab) && appWindow()?.active !== false && this.tabShown() === tab;
   }

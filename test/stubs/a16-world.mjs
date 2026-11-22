@@ -18,8 +18,8 @@ registerHooks({
 
 export const { world } = await import('./core.mjs');
 const { farSide } = await import('./far.mjs');
-const pane_ = await import('./pane.mjs');
-const { context, holdClock } = pane_;
+const stub = await import('./pane.mjs');
+const { context, holdClock } = stub;
 const { forgetAll } = await import('../../mod/agent.js');
 const { default: MyClaude } = await import('../../mod/main.js');
 const store = await import('../../mod/store.js');
@@ -109,7 +109,7 @@ export function feed(p, from, to) {
 }
 // A line arrives in the pane's log (pane.mjs `logged`), and a frame is asked for.
 export function logged(v, cx, k, d) {
-  pane_.logged(v, cx, k, d);
+  stub.logged(v, cx, k, d);
   cx.notify();
 }
 

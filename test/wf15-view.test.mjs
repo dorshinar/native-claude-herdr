@@ -488,6 +488,9 @@ test('15T: an agent with no label goes by what it was told, else by its number; 
   const bare = more => ({ ...AT_WORK, label: undefined, ...more });
   assert.equal(lineOf(bare()).label, 'Read src/ui');
   assert.equal(lineOf(bare({ promptPreview: undefined })).label, 'agent 2');
+  // A label of blanks alone is no label.
+  assert.equal(lineOf(bare({ label: '  ' })).label, 'Read src/ui');
+  assert.equal(lineOf(bare({ label: ' ', promptPreview: '\n' })).label, 'agent 2');
   // Said out of order, and a third phase that only an agent names.
   const groups = part(
     listing([

@@ -285,7 +285,7 @@ function findingOf(raw) {
 // -- a workflow ----------------------------------------------------------------------------------
 
 // What a run's file and the wire say is checked where it is read: a word, an amount.
-const word = value => (typeof value === 'string' ? value : '');
+const word = value => (typeof value === 'string' && value.trim() ? value : '');
 const amount = value => (Number.isFinite(value) && value > 0 ? value : 0);
 // An id that names a file on Claude's machine (an agent's, a run's): a plain name or none.
 // (The helper checks again, where the file is opened: bridge.py `agent_file`.)

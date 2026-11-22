@@ -164,7 +164,7 @@ class ACacheThatIsALink(unittest.TestCase):
                 mock.patch.object(urllib.request, "urlopen", lambda *a, **k: asked.append(a) or Answer(NOTES)):
             said = tb.said(bridge.cmd_notes, {"fetch": True})
         link = os.path.join(bridge.STATE, "cache")
-        self.assertEqual(said, {"missing": True, "fetch_error": "%s is a symlink, and my-claude serves nothing through one: remove it" % link})
+        self.assertEqual(said, {"missing": True, "fetch_error": "%s is a symlink, and my-claude keeps nothing through one: remove it" % link})
         self.assertEqual((asked, t24.as_it_is(his)), ([], was))
 
     def test_a_folders_prompts_are_counted_and_the_count_written_nowhere(self):

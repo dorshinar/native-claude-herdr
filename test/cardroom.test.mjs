@@ -13,7 +13,7 @@ import { click, elements, given, ids, texts } from './stubs/tree.mjs';
 
 holdClock();
 
-const HINT = 'Text in the box, then Enter, denies with those words.';
+const HINT = 'Words in the box, then Enter, deny with those words; a "/" or "!" line runs instead.';
 const SCROLLS = 'Not all of it shows: scroll the card (PgDn).';
 
 // A pane at a recorded card. `laid({ body, inner, card, under, view })` is the kit after a

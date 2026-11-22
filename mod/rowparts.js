@@ -481,7 +481,10 @@ function workflowGroups(d) {
     .map(key => {
       const all = groups.get(key).map(a => agentLine(a, live));
       const ended = all.filter(a => a.state === 'done').length;
-      const failed = all.filter(a => a.bad).length;
+      // (Each by its own word: "2 failed" of one that failed and one that was blocked by it
+      // was no count of anything.)
+      const failed = all.filter(a => a.state === 'failed').length;
+      const blocked = all.filter(a => a.state === 'blocked').length;
       const agents = all.filter(a =>
         a.state === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0
       );
@@ -489,7 +492,9 @@ function workflowGroups(d) {
       return {
         title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',
         says: all.length
-          ? `${ended}/${all.length} done${failed ? ` · ${failed} failed` : ''}`
+          ? [`${ended}/${all.length} done`, failed ? `${failed} failed` : '', blocked ? `${blocked} blocked` : '']
+              .filter(Boolean)
+              .join(' · ')
           : live
             ? 'not started yet'
             : 'no agents',
@@ -510,7 +515,8 @@ export function workflowCounts(phases, agents, live) {
   return {
     total: agents.length,
     done: states.filter(s => s === 'done').length,
-    failed: states.filter(s => s === 'failed' || s === 'blocked').length,
+    failed: states.filter(s => s === 'failed').length,
+    blocked: states.filter(s => s === 'blocked').length,
     phase: at === undefined ? 0 : order.indexOf(at) + 1,
     phases: order.length,
   };

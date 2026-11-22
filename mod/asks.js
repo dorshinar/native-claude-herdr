@@ -1399,7 +1399,7 @@ export function askCard(v, ask) {
         : div()
             .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child('Text in the box, then Enter, denies with those words.'),
+            .child('Words in the box, then Enter, deny with those words; a "/" or "!" line runs instead.'),
     ].filter(Boolean));
   }
   const req = ask.request ?? {};

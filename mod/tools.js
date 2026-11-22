@@ -1323,9 +1323,11 @@ function describeCall(row, cwd, home) {
         title: 'Workflow',
         detail: oneLine([name, about].filter(Boolean).join(' · '), 160),
         meta: [
-          agents.length ? `${n.done}/${plural(n.total, 'agent')}` : '',
+          agents.length ? `${n.done}/${plural(n.total, 'agent')} done` : '',
           n.failed ? `${n.failed} failed` : '',
-          running ? (waits ? 'waiting' : 'running') : (ended ?? ''),
+          n.blocked ? `${n.blocked} blocked` : '',
+          // ("2 failed · failed" read as one thing said twice: the second is the run's.)
+          running ? (waits ? 'waiting' : 'running') : ended === 'failed' ? 'run failed' : (ended ?? ''),
         ]
           .filter(Boolean)
           .join(' · '),

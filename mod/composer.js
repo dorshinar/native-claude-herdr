@@ -2288,8 +2288,11 @@ export class Composer {
     // answer to a card either, by what the box shows: it stays, and a line says why.)
     if (asked && read.kind !== 'shell') {
       this.setText(typed, cx);
-      this.error =
-        'Not sent: a "!" line with a file attached is no shell command, and no answer to what Claude asks. Take the file off to run the line.';
+      // (For as long as it is so: the file taken off, the line runs at the next Enter.)
+      this.v.errorWhile(
+        'Not sent: a "!" line with a file attached is no shell command, and no answer to what Claude asks. Take the file off to run the line.',
+        () => this.bang && this.files.length > 0 && this.v.session.state.asks.length > 0
+      );
       cx.notify();
       return null;
     }

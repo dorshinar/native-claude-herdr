@@ -323,7 +323,7 @@ test('the four words of the wire are the seven states the terminal tells apart',
 
 test('a run under way: its line, the line under it, each phase and each agent', () => {
   const { d, parts } = shown(fed(RUNNING));
-  assert.equal(d.meta, '2/7 agents · 2 failed · running');
+  assert.equal(d.meta, '2/7 agents done · 1 failed · 1 blocked · running');
   assert.equal(d.under, 'phase 1 of 2 · 40k tokens · 18 tool uses');
   assert.equal(d.since, NOW - 62000);
   assert.deepEqual([d.body, d.open, d.running], ['workflow', true, true]);
@@ -331,7 +331,7 @@ test('a run under way: its line, the line under it, each phase and each agent', 
   assert.deepEqual(
     groups.map(g => [g.title, g.says]),
     [
-      ['Read', '2/7 done · 2 failed'],
+      ['Read', '2/7 done · 1 failed · 1 blocked'],
       ['Fix', 'not started yet'],
     ]
   );
@@ -404,7 +404,7 @@ test('a find and Copy read what the row draws, and no word of the wire', () => {
   const lines = read(state);
   for (const said of [
     'phase 1 of 2 · 40k tokens · 18 tool uses',
-    '2/7 done · 2 failed',
+    '2/7 done · 1 failed · 1 blocked',
     'not started yet',
     'running',
     'queued',
@@ -514,7 +514,7 @@ test('the list comes every ten seconds while agents only work on: the last one s
       },
     ],
   ]);
-  assert.equal(shown(waits).d.meta, '2/7 agents · 2 failed · waiting');
+  assert.equal(shown(waits).d.meta, '2/7 agents done · 1 failed · 1 blocked · waiting');
   assert.match(shown(waits).d.under, / · waits for the usage limit to reset$/);
   // The first word without it: the run goes on.
   const on = fed([
@@ -522,7 +522,7 @@ test('the list comes every ten seconds while agents only work on: the last one s
     ['c', { ...tick, usage_limit_wait: { resets_at: 1790000000 } }],
     ['c', tick],
   ]);
-  assert.equal(shown(on).d.meta, '2/7 agents · 2 failed · running');
+  assert.equal(shown(on).d.meta, '2/7 agents done · 1 failed · 1 blocked · running');
 });
 
 test('a run of very many agents lists the ones that are not done first, and says how many it leaves out', () => {
@@ -672,7 +672,7 @@ test('a clock notes the moment its words change: the next second, the next minut
 
 test('a run that ended: how it ended, what failed, what it returned, read from the report Claude was given', () => {
   const { d, parts } = shown(fed(ENDED));
-  assert.equal(d.meta, '3/7 agents · 2 failed · finished');
+  assert.equal(d.meta, '3/7 agents done · 1 failed · 1 blocked · finished');
   assert.equal(d.under, '52k tokens · 25 tool uses · 1m 30s');
   assert.deepEqual([d.since, d.open, d.running], [null, false, false]);
   assert.deepEqual(
@@ -683,7 +683,7 @@ test('a run that ended: how it ended, what failed, what it returned, read from t
   const [group] = part(parts, 'workflow').groups;
   assert.deepEqual(
     [group.says, group.agents.find(a => a.label === 'read db').right],
-    ['3/7 done · 2 failed', 'stopped']
+    ['3/7 done · 1 failed · 1 blocked', 'stopped']
   );
   assert.equal(part(parts, 'workflow').groups[1].says, 'no agents');
   const outcome = part(parts, 'outcome');
@@ -753,7 +753,7 @@ test('a text a run returned shows as the text it is; a run that failed says why'
     ],
   ]);
   const { d, parts } = shown(failed);
-  assert.match(d.meta, / · failed$/);
+  assert.match(d.meta, / · run failed$/);
   assert.equal(
     part(parts, 'outcome').error,
     'TypeError: agent is not a function'

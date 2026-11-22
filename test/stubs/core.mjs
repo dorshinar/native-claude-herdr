@@ -67,6 +67,8 @@ class World {
     this.focus = null; // { pane, terminal }
     this.focusLag = 0; // ms from pane.focus to the focus being there (0: at once; the app: a moment later)
     this.zoomed = null; // the pane that fills its tab, as the app names it
+    this.shown = null; // the tab the app shows, as it names it (null: whichever is asked about)
+    this.active = true; // the app's window is the one in front
     this.ran = []; // app commands: [name, args]
     this.log = []; // what reached the core: { what, machine, ... }
     this.timers = [];
@@ -285,6 +287,8 @@ class World {
     });
     // The pane's own word on whether the person sees it (main.js `looking`).
     view.looking = () => this.now - view.lastRender < 1500;
+    // And the app's: its window is in front and shows that tab (main.js `inFront`).
+    view.inFront = tab => this.active && (this.shown ?? tab) === tab;
     return view;
   }
 
@@ -574,7 +578,7 @@ export const world = new World();
 
 export const appHome = () => '/tmp/mc-test-app',
   checking = () => world.isChecking,
-  window = () => ({ active: true, platform: 'linux' }),
+  window = () => ({ active: world.active, platform: 'linux' }),
   panes = () => world.panes(),
   props = () => world.paneProps,
   run = (name, args) => world.run(name, args),

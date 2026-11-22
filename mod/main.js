@@ -1163,6 +1163,16 @@ export default class MyClaude extends View {
     return Date.now() - this.lastRender < 1500 && appWindow()?.active !== false;
   }
 
+  // True while the app shows that tab in the window in front: the app's own word, with
+  // no frame of the pane to it. `looking` says no of a pane that is in view and has
+  // nothing to draw (Claude rests, a card waits; a run's clock ticks its row alone):
+  // right for what asks to be drawn first or comes with a frame of its own, and wrong
+  // for the one rule that asks whether a pane that fills its tab is before the person
+  // (agent.js `say`).
+  inFront(tab) {
+    return Boolean(tab) && appWindow()?.active !== false && this.tabShown() === tab;
+  }
+
   // What the pane says of itself now, in Herdr's words: by how the conversation stood
   // when it was last heard of (states.js `standsAs`: a link that drops under a turn is
   // not the turn's end). A turn that ended unseen stays "done" until looked at; one that

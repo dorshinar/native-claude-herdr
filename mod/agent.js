@@ -388,10 +388,17 @@ export class Agent {
     // hides the stand-in's: the end of a turn would ring and toast in front of the
     // person. So what starts while the pane is zoomed and in view is not told at all;
     // it is told as soon as the person looks away.
-    const quiet =
-      v.looking() &&
-      this.toldStatus === 'idle' &&
-      panes().some(p => p.pane === this.paneId && p.zoomed);
+    // "In view" is the app's word here (main.js `inFront`: its window is in front and
+    // shows the pane's tab, which the pane fills), not a frame of the pane a moment
+    // ago: a pane at rest or with a card waiting has no frames, and a run's clock
+    // ticks its row alone. By frames a card of a run's agent was told at once, the
+    // turn Claude began by itself at the run's end too, and a turn's card some seconds
+    // after it came: rung and toasted over the pane the person was looking at.
+    const mine =
+      this.toldStatus === 'idle'
+        ? panes().find(p => p.pane === this.paneId)
+        : null;
+    const quiet = Boolean(mine?.zoomed) && v.inFront(mine.tab);
     const status = quiet ? 'idle' : stateOf(report.status);
     return {
       status,

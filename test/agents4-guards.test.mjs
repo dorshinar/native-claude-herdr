@@ -200,13 +200,14 @@ test('told as working, a zoomed pane goes on being told as it is, watched or not
   const terminal = standIn(p);
   const said = () => terminal.heard.findLast(line => line.startsWith('s '));
   world.zoomed = p.pane;
-  // The turn starts while nobody looks: told.
-  p.view.drawnAt = world.now - 5000;
+  // The turn starts while nobody looks (16A1: by the app's word, another tab shown,
+  // not by a pane without a frame): told.
+  world.shown = 'another tab';
   p.view.status = 'working';
   await world.advance(1000);
   assert.equal(said(), 's state=working:app=claude-code');
   // The person comes back to the zoomed pane mid-turn: for Herdr nothing ends.
-  p.view.drawnAt = undefined;
+  world.shown = null;
   const feeds = world.count('feed');
   await world.advance(3000);
   assert.equal(said(), 's state=working:app=claude-code');

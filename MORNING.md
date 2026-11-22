@@ -184,6 +184,17 @@ The key for it is bound (keys.json, `global`): Cmd+Shift+J.
 "cmd-shift-j": { "command": "tab.new", "args": { "mod": "my-claude", "name": "claude" } }
 ```
 
+A native pane in the same tab, as `cmd-d` and `cmd-shift-d` make a terminal: two more keys
+to add there (these chords are a suggestion: any free chord).
+
+```json
+"cmd-alt-j": { "command": "pane.split", "args": { "direction": "right", "mod": "my-claude", "props": { "new": true } } },
+"cmd-alt-shift-j": { "command": "pane.split", "args": { "direction": "down", "mod": "my-claude", "props": { "new": true } } }
+```
+
+Each opens a new conversation beside the pane you are in, starting in its folder (a
+terminal's folder, or the folder of the conversation in a native pane).
+
 With explicit props (scripts, a second native pane in the same tab, continuing a session):
 
 ```bash
@@ -192,7 +203,8 @@ herdr-app do tab.new --name claude --mod my-claude \
 ```
 
 - `slot`: a name of your choice (a-z 0-9 - _, up to 28), one per pane. A pane opened without
-  props is known by its tab, so only one prop-less native pane per tab.
+  props is known by its tab, so only one prop-less native pane per tab; more panes in a
+  tab come by the two split keys above (`"new": true` makes the pane a slot of its own).
 - Other props: `opts` (`{"model": "...", "mode": "plan", "effort": "high"}`), `font` (a font
   family for Claude's prose), `agent` (`false` keeps the pane out of Herdr's agents). What
   you choose in the pane later (mode, model) outlives them. `opts.env` is added to Claude

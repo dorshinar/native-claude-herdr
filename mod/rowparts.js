@@ -482,15 +482,18 @@ function workflowGroups(d) {
   return [...groups.keys()]
     .sort((a, b) => a - b)
     .map(key => {
-      const all = groups.get(key).map(a => agentLine(a, live));
-      const ended = all.filter(a => a.state === 'done').length;
+      // (The counts and the choice by each agent's state alone; its lines are made only
+      // for the ones listed: a run of 2,000 made 2,000 of them a second to show 60.)
+      const all = groups.get(key);
+      const states = all.map(a => agentState(a, live));
+      const ended = states.filter(state => state === 'done').length;
       // (Each by its own word: "2 failed" of one that failed and one that was blocked by it
       // was no count of anything.)
-      const failed = all.filter(a => a.state === 'failed').length;
-      const blocked = all.filter(a => a.state === 'blocked').length;
-      const agents = all.filter(a =>
-        a.state === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0
-      );
+      const failed = states.filter(state => state === 'failed').length;
+      const blocked = states.filter(state => state === 'blocked').length;
+      const agents = all
+        .filter((_, i) => (states[i] === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0))
+        .map(a => agentLine(a, live));
       const left = all.length - agents.length;
       return {
         title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',

@@ -1571,6 +1571,7 @@ export default class MyClaude extends View {
     }
     // (Closed, not only dropped: after "Trust and move" by Enter the keyboard is on it.)
     if (this.sheet?.what === 'trust') closeSheet(this, cx);
+    const asked = Date.now();
     await this.attempt('Not moved', async () => {
       const reply = await this.session.send(
         { op: 'cd', path, trusted: trusted ?? null },
@@ -1582,8 +1583,11 @@ export default class MyClaude extends View {
         // still in this pane (the person may be in a terminal by now).
         const state = { path, directory: r.directory, root: r.trust_root ?? null };
         openSheet(this, 'trust', { ...state, keyboard: this.hasKeyboard() }, cx);
-        // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.)
-        this.asks.pressed('enter', false);
+        // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.
+        // Not where it was heard let go while the answer was on its way: said down
+        // anew then, it was down for the question however long ago it went up, and the
+        // person's Enter on the question did nothing.)
+        if (!((this.letGo?.enter ?? -1) >= asked)) this.asks.pressed('enter', false);
       } else if (r.status !== 'ok' && !reply.recorded)
         this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
       else {
@@ -2323,7 +2327,7 @@ export default class MyClaude extends View {
   // The box's words are sent, and asked for by name when they then wait behind a turn.
   // `person`: he pressed for it himself.
   async sendThenNow(cx, { person }) {
-    const uuid = await this.composer.submit(cx, { person });
+    const uuid = await this.composer.submit(cx, { person, words: !person });
     // (None: nothing went to Claude: a command of the pane, an answer to a card, a send
     // that failed. Not waiting: it opened a turn. Nothing to do.)
     if (uuid && this.session.waiting().some(m => m.uuid === uuid)) await this.sendNow(uuid, cx);

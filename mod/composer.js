@@ -19,7 +19,9 @@ import {
   commandNamed,
   keyedOn,
   keysOn,
+  namesCommand,
   reads,
+  refused,
   runsHere,
   runsTyped,
   saidHere,
@@ -143,17 +145,14 @@ const commandSaid = m => !attached(m) && saidHere(m.text);
 // Whether a message that comes back is a command and no words to put other words
 // under: the pane's (`commandSaid`), or one the person typed for Claude Code to carry
 // out ("/deploy", "/compact"): above a draft, Enter sent both as one message, and
-// Claude Code took the draft for the command's arguments. By its name: one Claude Code
-// lists (`commands`), or one shaped as a command's name is. A message that begins with
-// a path ("/tmp/out.png looks wrong") is words, and so is whatever went with a file
-// (it comes back with the file, into the box: `withAbove`).
-const NAMED = /^[\w:-]+$/;
-function commandBack(m, commands) {
-  if (commandSaid(m)) return true;
-  if (attached(m)) return false;
-  const read = reads(m.text, { commands });
-  return read.kind === 'claude' && (read.known || NAMED.test(read.name));
-}
+// Claude Code took the draft for the command's arguments. By its name (commands.js
+// `namesCommand`: one Claude Code lists, or a name shaped as a command's is). A message that begins with a path ("/tmp/out.png looks wrong") is words, and so
+// is whatever went with a file (it comes back with the file, into the box: `withAbove`).
+const commandBack = (m, commands) => commandSaid(m) || (!attached(m) && namesCommand(m.text, commands));
+// …and of what a pane that closed left on its way (`init`, `takeAside`): a message that
+// was sent, not a draft, not the words of an answer to a card, not a "!" line.
+const commandLeft = (m, commands) =>
+  Boolean(m.text) && !m.draft && !m.card && !m.line && commandBack({ text: m.text, files: m.files }, commands);
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
@@ -303,7 +302,12 @@ export class Composer {
           ? this.session.sent.has(m.uuid) || [...(this.beside?.values() ?? [])].some(mine => mine.uuid === m.uuid)
           : this.entries().some(mine => JSON.stringify(mine) === JSON.stringify(m)),
     });
-    const left = kept.filter(m => !m.drafted);
+    // (A command among them lands only where it is all the box holds; else it is where
+    // ↑ brings it back: `leftPlaced`.)
+    const [left, up] = this.leftPlaced(
+      kept.filter(m => !m.drafted),
+      !draft.trim()
+    );
     this.marks = new BoxMarks(was, this.keptCopies(kept, was, this.pastes));
     const put = this.withAbove(left, draft);
     draft = this.pastesNow(this.marks.text, false, put);
@@ -325,7 +329,12 @@ export class Composer {
     this.typed = [draft, draft];
     // (What the draft is, before any key: a "!" line that was kept shows as one at once.)
     this.mode = modeOf(draft);
-    this.input.on('change', (_e, cx) => this.changed(cx));
+    this.input.on('change', (_e, cx) => {
+      // (The person's own change, and no line break of Enter's: asks.js `typed`.)
+      const now = this.input.value();
+      if (now !== this.typed[1] && insertedChunk(this.typed[1], now)?.text !== '\n') this.v.asks.typed();
+      this.changed(cx);
+    });
     this.input.on('submit', (e, cx) => {
       // Not the repeat of an Enter that is still down: one that went down elsewhere and
       // brought the keyboard here (it picked an earlier prompt, answered a card with a
@@ -352,7 +361,7 @@ export class Composer {
       cx.spawn(async cx => this.paste(cx, undefined))
     );
     bindKeys(cx);
-    if (left.length || held.length) this.takeLeft([...held, ...left], cx);
+    this.leftUp(up, left.length || held.length ? this.takeLeft([...held, ...left], cx) : null);
     this.sayTokens();
     this.opening = false;
     if (kept.length) this.keepSending(true);
@@ -634,20 +643,54 @@ export class Composer {
     this.aside = null;
     // The draft at once (`above`), then out of the other file: never in neither.
     // (But for one whose words the draft holds already: `drafted`.)
-    const words = left.filter(m => !m.drafted);
+    const [words, up] = this.leftPlaced(
+      left.filter(m => !m.drafted),
+      this.free()
+    );
     if (words.length) this.above(words, cx);
     left.forEach((_, i) => this.keepUnsent(`late-${i}`, null));
-    this.takeLeft(left, cx);
+    this.leftUp(
+      up,
+      this.takeLeft(
+        left.filter(m => !up.includes(m)),
+        cx
+      )
+    );
     this.sayTokens();
+  }
+
+  // Of what a pane that closed left on its way, what lands in the box and the commands
+  // that do not (`commandsPlaced`). `free`: the box holds nothing. A command that lands
+  // stands as it was typed (`typedSo`: its `pastes`).
+  leftPlaced(left, free) {
+    const known = this.session.state.commands ?? [];
+    const commands = left.filter(m => commandLeft(m, known));
+    const rest = left.filter(m => !commands.includes(m));
+    const { lone, up } = this.commandsPlaced(commands, free && !rest.length);
+    return [left.filter(m => !up.includes(m)).map(m => (m === lone ? { ...m, pastes: [] } : m)), up];
+  }
+
+  // …and what is said of those: nobody knows whether they arrived, and the box does not
+  // show them. `said`: the line `takeLeft` just said of the others, which stays too.
+  leftUp(up, said) {
+    const unsure = up.filter(m => !m.shown);
+    if (!unsure.length) return;
+    const one = unsure.length === 1;
+    const named = unsure.map(m => `"${oneLine(m.text, 80)}"`);
+    const line = `${one ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`} ${
+      one ? 'was on its way' : 'were on their way'
+    } when the pane closed, and may or may not have arrived: look above. ${one ? 'It is' : 'They are'} kept: ↑ in an empty box brings ${one ? 'it' : 'them'} back.`;
+    this.v.errorWhile(said ? `${said.text} ${line}` : line, () => !this.empty() || Boolean(said?.stays()));
   }
 
   // Nobody knows whether they arrived. Their files are attached again; sent again as they
   // are, they go under the same name (uuid), so a daemon that has one takes no second;
   // and when the log shows one, its copy leaves the box (`settleUnsent`). (A draft that
   // waited beside them was never on its way: nothing is said of it.)
+  // Answers the line it said ({ text, stays }), null where it said none.
   takeLeft(all, cx) {
     const left = all.filter(m => !m.draft);
-    if (!left.length) return;
+    if (!left.length) return null;
     for (const message of left)
       for (const file of message.files ?? [])
         if (file.there) this.reattach(file);
@@ -669,7 +712,7 @@ export class Composer {
     }
     // (Nothing is said of one the log had shown: it arrived, and its copy goes.)
     const unsure = left.filter(m => !m.shown);
-    if (!unsure.length) return;
+    if (!unsure.length) return null;
     // For as long as the words of one are to be seen in the box (or the file of one
     // without words is attached: `shown`), and the log has not spoken of it.
     const there = m => {
@@ -692,14 +735,16 @@ export class Composer {
       : lines && modeOf(this.text()) !== 'bash'
         ? ' Enter here says it to Claude as words, not as a "!" line.'
         : '';
-    this.v.errorWhile(
-      unsure.every(m => m.card)
+    const said = {
+      text: unsure.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
         : unsure.every(m => m.drafted)
           ? `Still in the box: this was sent, and nothing said that it ${came}. Look above before ${again}.${asWords}`
           : `Back in the box: the pane closed while this was being sent. It may or may not have ${lines ? 'run' : 'arrived'}: look above before ${again}.${asWords}`,
-      () => unsure.some(there) || Boolean(note?.stays())
-    );
+      stays: () => unsure.some(there) || Boolean(note?.stays()),
+    };
+    this.v.errorWhile(said.text, said.stays);
+    return said;
   }
 
   // A file that is on Claude's machine already (it went with a message that came back):
@@ -936,6 +981,14 @@ export class Composer {
     return !this.text().trim() && !this.files.length;
   }
 
+  // …and nothing is on its way into it: a paste that was keyed into the empty box and
+  // is still being read lands where its key found the cursor. A "!" line or a command
+  // that came back meanwhile stood as typed, and the paste landed behind it on its
+  // line: "!make test" and a pasted error ran in a shell as one.
+  free() {
+    return this.empty() && !this.pasting;
+  }
+
   // -- what follows the text ------------------------------------------------------------------
 
   changed(cx) {
@@ -1118,6 +1171,34 @@ export class Composer {
   // the cursor: in the words it was typed into, not in those that came back above
   // them), and what the splice kept need not be read (`pastesNow`).
   // Answers the splice: whoever asked counts the pastes for the text it made.
+  // What words begin as, for the box's rule (`withAbove`, `opens`): a shell line, one
+  // of the pane's commands, a command for Claude Code by its name, or null: words. (A
+  // path is words: commands.js `namesCommand`. His sentence "/tmp/out.png looks wrong"
+  // stood above his draft as a paste's token, named a command by the line over it.)
+  beginsAs(text) {
+    const { begins } = reads(text);
+    return begins === 'claude' && !namesCommand(text, this.session.state.commands ?? []) ? null : begins;
+  }
+
+  // The same rule where the pane takes the box's first lines away (a copy whose message
+  // arrived after all, the words of a "no" that got through): what stays is not made a
+  // shell line or a command by that. Whether `rest`, left alone, would begin as one
+  // where the box (`had`) does not: then the line break that set the lines apart stays
+  // above it, and a box that begins with an empty line is words. ("look at the failing
+  // test" came back, he typed "!important: …" under it, the message arrived: his line
+  // was the box's first, and Enter ran it in a shell.)
+  opens(had, rest) {
+    return !this.beginsAs(had) && Boolean(this.beginsAs(rest));
+  }
+
+  // …and the line that says why the empty line is there, for as long as it is.
+  sayOpened() {
+    this.v.errorWhile(
+      'An empty line stands above what you typed: without it, Enter would take your first line for a command or a "!" line.',
+      () => this.text().startsWith('\n')
+    );
+  }
+
   withAbove(items, had, under = 0, came = false) {
     this.numberPast([...items.map(m => m.text), had]);
     // Words the pane puts in the box are never a shell line or a command with what
@@ -1133,11 +1214,13 @@ export class Composer {
     //   pasted log that begins with "!").
     // (What they begin as, whatever is attached: commands.js `reads`. A file that
     // makes words of them now can be taken off.)
-    const below = reads(had).begins ? 0 : under;
-    const rest = Boolean(had.slice(below).trim());
-    const alone = items.length === 1 && !had.trim();
+    // (A paste under way lands where its key found the cursor: it is under them too.)
+    const coming = this.marks.landing.length > 0;
+    const below = this.beginsAs(had) ? 0 : under;
+    const rest = coming || Boolean(had.slice(below).trim());
+    const alone = items.length === 1 && !had.trim() && !coming;
     const lines = items.map((m, i) => {
-      const begins = reads(m.text ?? '').begins;
+      const begins = this.beginsAs(m.text ?? '');
       const under = rest || items.slice(i + 1).some(later => later.text);
       const typed = !begins || (!under && (begins === 'claude' || typedSo(m, alone)));
       if (typed) return m.pastes ? this.restored(m.text, m.pastes) : m.text;
@@ -1216,13 +1299,14 @@ export class Composer {
 
   // Whether Enter on a text would run a command with what follows its name as that
   // command's words: one of the pane's, or one Claude Code has said it knows, by its
-  // name or another name of it; the "/" is the text's first character (commands.js
-  // `reads`: what the text begins as, whatever is attached).
+  // name or another name of it (commands.js `namesCommand`, `listed`: and while it has
+  // listed none yet, any name shaped as a command's: "/deploy " took a quote under it
+  // before the list came); the "/" is the text's first character (commands.js `reads`:
+  // what the text begins as, whatever is attached).
   // Asked before Claude's own text goes into the box (quote.js); a name that is still
   // being typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
   commandIn(text) {
-    const read = reads(text, { commands: this.session.state.commands ?? [] });
-    return read.begins === 'pane' || (read.begins === 'claude' && read.known);
+    return reads(text).begins === 'pane' || namesCommand(text, this.session.state.commands ?? [], { listed: true });
   }
 
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
@@ -1903,7 +1987,9 @@ export class Composer {
   // `enter`: it is the box's own Enter, which wrote its line break into the text.
   // Answers the uuid of the message that went to Claude, null when none did: a command
   // of the pane, an answer to a card, a list's pick, a send that failed.
-  async submit(cx, { person = false, enter = false } = {}) {
+  // `words`: a command sends the box's words, and only words (commands.js `refused`):
+  // asked here of the box as it stands when it goes, a paste under way landed.
+  async submit(cx, { person = false, enter = false, words = false } = {}) {
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
     if (this.search) {
@@ -1916,7 +2002,11 @@ export class Composer {
     if (this.pasting) {
       if (enter) this.unbroken(cx);
       broke = false;
-      await this.pasting;
+      while (this.pasting) await this.pasting;
+    }
+    if (words && refused(this.v)) {
+      cx.notify();
+      return null;
     }
     try {
       const sent = await this.submitText(cx, { person, enter: broke });
@@ -2046,7 +2136,7 @@ export class Composer {
       this.wentAs(text, false);
     } catch (e) {
       const why = `Not run: ${e?.message ?? e}`;
-      if (this.empty()) {
+      if (this.free()) {
         // (As it stood, no message's token: `pastes`. The kept draft at once, and the
         // line's name beside it: the box has it again, `above`.)
         this.above([{ uuid: out.uuid, text, pastes: new Map() }], cx);
@@ -2198,15 +2288,22 @@ export class Composer {
   // made a token above them (Enter said it to Claude as words: 13H3 did that for a
   // send that failed, while a Stop's give-back went to ↑: two answers for one thing).
   // Answers those kept for ↑: whoever asked says so in its line.
+  // (And a pane that closed left them on their way: `leftPlaced`, which has no box yet at
+  // a pane's start and asks `commandsPlaced` itself.)
   commandsBack(commands, cx) {
-    const left = [...commands];
+    const { lone, up } = this.commandsPlaced(commands, this.free());
     // (As it stood, no message's token: `pastes`. Its row goes as a message's does.)
-    if (left.length && this.empty()) {
-      const first = left.shift();
-      this.above([{ uuid: first.uuid, text: first.text, pastes: new Map() }], cx);
-    }
-    for (const m of left) this.wentAs(m.text, false);
-    return left;
+    if (lone) this.above([{ uuid: lone.uuid, text: lone.text, pastes: new Map() }], cx);
+    return up;
+  }
+
+  // `free`: the box holds nothing, and nothing else lands in it. Answers the one that
+  // lands (`lone`) and those kept for ↑ (`up`).
+  commandsPlaced(commands, free) {
+    const lone = free ? (commands[0] ?? null) : null;
+    const up = commands.filter(m => m !== lone);
+    for (const m of up) this.wentAs(m.text, false);
+    return { lone, up };
   }
 
   // A queued message that was cancelled comes back to the box. Asked when the log
@@ -2391,7 +2488,13 @@ export class Composer {
     if (!mark) return true;
     // One splice (boxmarks.js `cut`): the marks behind it, and a paste's landing, move
     // up by it.
-    this.spliced(cx, [out.uuid], () => this.marks.cut(mark));
+    // (At the box's top, what stays is not made a shell line or a command: `opens`.)
+    let opened = false;
+    this.spliced(cx, [out.uuid], had => {
+      opened = mark.at === 0 && mark.end < had.length && this.opens(had, had.slice(mark.end + 1));
+      return this.marks.cut(mark, opened);
+    });
+    if (opened) this.sayOpened();
     this.saveDraft();
     return true;
   }

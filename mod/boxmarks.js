@@ -236,11 +236,11 @@ export class BoxMarks {
   }
 
   // The lines from `at` to `end` go out of the text, with the line break that set them
-  // apart. Answers the splice.
-  cut({ at, end }) {
+  // apart (`open`: without it; it stays above what follows). Answers the splice.
+  cut({ at, end }, open = false) {
     const last = end >= this.text.length;
     const from = last ? Math.max(0, at - 1) : at;
-    const e = { at: from, del: (last ? end : end + 1) - from, ins: '' };
+    const e = { at: from, del: (last || open ? end : end + 1) - from, ins: '' };
     this.across(e);
     return e;
   }

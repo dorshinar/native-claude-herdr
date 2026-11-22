@@ -1734,7 +1734,7 @@ export class Asks {
     }
     // (Between two repeats only: from the key going down to its first repeat is the
     // system's delay, several times longer.)
-    this.down = { key, at: now, sure: true, chord: was.chord ?? null, gap: was.sure ? now - was.at : null };
+    this.down = { key, at: now, sure: true, chord: was.chord ?? null, gap: was.sure && !was.typed ? now - was.at : null };
     return true;
   }
 
@@ -1750,6 +1750,17 @@ export class Asks {
     if (this.repeat(key, chord)) return false;
     this.pressed(key, sure, chord);
     return true;
+  }
+
+  // The person typed something else in the box while an Enter counts as down: how long
+  // that took says nothing of how fast the key repeats (`gap`). Where no key-up is
+  // heard under Shift, a Shift+Enter stayed "down" over the line typed behind it, the
+  // next one was its repeat, the time he took typing became the key's beat (up to a
+  // second), and his plain Enter within that was eaten. (The key is not said to be up
+  // by it: an Enter that is held and repeats under words that came into the box is
+  // still nobody's Enter.)
+  typed() {
+    if (this.down?.key === 'enter') this.down = { ...this.down, gap: null, typed: true };
   }
 
   // Whether `key`, a character that just came into the box, is the repeat of the digit
@@ -2015,8 +2026,11 @@ export class Asks {
     cx.timer.after(0, cx => {
       const rest = besides();
       if (rest === null) return;
-      if (rest) c.setText(rest, cx);
+      // (What stays is not made a shell line or a command by that: composer.js `opens`.)
+      const opened = Boolean(rest) && c.opens(c.text(), rest);
+      if (rest) c.setText(opened ? `\n${rest}` : rest, cx);
       else c.clearText(cx);
+      if (opened) c.sayOpened();
       if (back.line && this.v.error === back.line) this.v.error = null;
       cx.notify();
     });

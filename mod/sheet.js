@@ -184,8 +184,13 @@ export function sheetKey(v, e, cx) {
   // elsewhere, or when the first moment is over: said here for every sheet, of every
   // such key (asks.js `goesDown`). (Enter on a row of the earlier conversations closed
   // the list and gave the box the keyboard: held, its repeat sent the draft.)
-  if (picks(e) && (!v.asks.goesDown(e.key) || Boolean(e.is_held) || freshSheet(v)))
-    return cx.stop_propagation();
+  // (Not of a digit typed in a field of the sheet: a printable key going down reaches
+  // the field's ancestors too, and it is the field's character, nobody's pick: said
+  // as a press, the second "1" of "v11" typed fast was the first one's repeat. Only
+  // asked there, as a card asks on a form.)
+  const typing = e.key !== 'enter' && v.keyboard.place() === 'field';
+  const held = picks(e) && (typing ? v.asks.repeat(e.key) : !v.asks.goesDown(e.key));
+  if (picks(e) && (held || Boolean(e.is_held) || freshSheet(v))) return cx.stop_propagation();
   return entryOf(v)?.key?.(v, e, cx);
 }
 

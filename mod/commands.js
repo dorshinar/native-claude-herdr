@@ -624,6 +624,23 @@ export function reads(typed, { files = false, commands = [], said } = {}) {
   };
 }
 
+// Whether a text is a command for Claude Code by its name: one it listed, or a name
+// shaped as a command's is. "/tmp/out.png looks wrong" names none (Claude Code reads
+// it as words too). The one answer for whoever asks whether words that begin with "/"
+// and no name of the pane's are a command: what comes back to the box (composer.js
+// `commandBack`, `beginsAs`), what a quote may go under (`commandIn`). They asked
+// three ways, and a path was a command to one and words to the next.
+// `listed`: only a name Claude Code listed, once it has listed any (a name it does not
+// know it reads as words: "/nonsense is what he said" takes a quote). Without it the
+// shape is enough: what comes back over a draft is kept apart from it when in doubt,
+// and at a pane's start the list has not come yet.
+const NAMED = /^[\w:-]+$/;
+export function namesCommand(text, commands = [], { listed = false } = {}) {
+  const read = reads(text, { commands });
+  if (read.kind !== 'claude') return false;
+  return read.known || (NAMED.test(read.name) && !(listed && commands.length));
+}
+
 // Whether a text as it stands in the box begins as something carried out here: a "!"
 // shell line, or one of the pane's commands (`reads`: what it begins as, not what Enter
 // does at this moment: a lone "!" put above a draft makes a shell line of the draft).
@@ -763,21 +780,24 @@ const keyed = run => (v, arg, cx) =>
 // `submit`).
 // They go out in the order the commands came (main.js `inTurn`): what the box holds
 // when its turn comes is what is looked at, and sent.
+// `refused`: why they do not go, said in the pane; false where they may. Asked here,
+// and again by the send itself when it has the box's text in hand (composer.js
+// `submit`, `words`): between the two a paste may land, and what it brought
+// ("!touch …", "/mode bypass") was read as Enter reads the box.
+export function refused(v) {
+  if (!v.composer.plain()) v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+  else if (v.session.state.asks.length && !v.composer.empty())
+    // (The line goes with the card it speaks of.)
+    v.errorWhile('Not sent: answer what Claude asks in the pane first', () => v.session.state.asks.length > 0);
+  else return false;
+  return true;
+}
 const words = send => (v, _arg, cx) =>
   v.inTurn(async () => {
     // (A paste under way is part of what is asked about: the send waits for it, and
-    // what it brought ("!touch …", "/mode bypass") was read as Enter reads the box.)
-    await v.composer.pasting;
-    if (!v.composer.plain())
-      v.error = 'Not sent: press Enter in the pane for a command or a shell line';
-    else if (v.session.state.asks.length && !v.composer.empty())
-      // (The line goes with the card it speaks of.)
-      v.errorWhile(
-        'Not sent: answer what Claude asks in the pane first',
-        () => v.session.state.asks.length > 0
-      );
-    else return send(v, cx);
-    return undefined;
+    // for one keyed behind it meanwhile.)
+    while (v.composer.pasting) await v.composer.pasting;
+    return refused(v) ? undefined : send(v, cx);
   });
 
 export const SCRIPTED = {
@@ -798,7 +818,7 @@ export const SCRIPTED = {
   typed: (v, text, cx) =>
     text === null ? undefined : void v.agent.keys.typed(text, cx),
   // send: the box's words, to Claude (`words`).
-  send: one(words((v, cx) => v.composer.submit(cx))),
+  send: one(words((v, cx) => v.composer.submit(cx, { words: true }))),
   // sendnow: as Ctrl+Enter in the box (the words in it, or what waits, reach Claude
   // now). The same words as `send` takes, and no others.
   sendnow: one(words((v, cx) => v.sendNowScripted(cx))),

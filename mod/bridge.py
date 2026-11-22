@@ -869,10 +869,27 @@ def plain_row(row):
             if isinstance(value, (str, bool)) or whole(value) is not None}
 
 
+# An id of the wire that names a file or a folder here, or a row the pane opens by it:
+# plain letters, digits, "_" and "-", in the pane's own alphabet letter for letter
+# (mod/workflow.js `AGENT_ID`, `RUN_ID`). Python's `\w` is every alphabet's letters and
+# digits, JavaScript's is ASCII: "wf_é" and "wf_１" were a run's id to the daemon, which
+# read the run back, and none to the pane, whose agents' lines then took no click. One
+# rule for each kind, asked wherever such an id is taken (test_d16.py holds every
+# character against the pane's own rule; d16-lists.test.mjs runs the two side by side).
+PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")  # an agent's, a task's, a conversation's (cmd_todos)
+RUN_ID = re.compile(r"[A-Za-z0-9_.-]{1,120}")  # a run's: dots too
+
+
+def id_named(value):
+    """Whether a word is an agent's or a task's id as a file is named by it: letters,
+    digits, "_" and "-"."""
+    return isinstance(value, str) and bool(PLAIN_ID.fullmatch(value))
+
+
 def run_named(run_id):
     """Whether a word is a run's id as a file is named by it: letters, digits, "_", "-"
     and ".", and not dots alone."""
-    return isinstance(run_id, str) and bool(re.fullmatch(r"[\w.-]{1,120}", run_id)) and bool(run_id.strip("."))
+    return isinstance(run_id, str) and bool(RUN_ID.fullmatch(run_id)) and bool(run_id.strip("."))
 
 
 def run_file(path, run_id):
@@ -1444,7 +1461,7 @@ def agent_file(folder, agent_id, run=None):
     the run's (<session>/subagents/workflows/<run id>/, seen live with 2.1.330: the
     `transcriptDir` of the call's answer). The path is made here, of the session's own
     folder and the run's id as a plain name (run_named): never of a path the wire said."""
-    if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", agent_id):
+    if not id_named(agent_id):
         return None
     if run is not None and not run_named(run):
         return None
@@ -3959,7 +3976,7 @@ def cmd_todos(args):
     """A conversation's task list as Claude Code keeps it (tasks/<session id>/<n>.json)."""
     session = args.get("session") if isinstance(args.get("session"), str) else ""
     tasks = []
-    if re.fullmatch(r"[\w-]{1,80}", session):
+    if id_named(session):
         folder = claude_keeps(slot_env(args.get("slot")), "tasks", session)
         try:
             names = [n for n in os.listdir(folder) if n.endswith(".json")]
@@ -6522,7 +6539,7 @@ class Daemon:
         names the run (`runId` "wf_…": the name of the run's file and of the folder
         of its agents' files; the `run_id` the task's events carry is another id, the
         task's own). Both ids are words of the wire: kept only as plain names."""
-        if not isinstance(task_id, str) or not re.fullmatch(r"[\w-]{1,80}", task_id):
+        if not id_named(task_id):
             return
         if not run_named(run_id):
             run_id = None

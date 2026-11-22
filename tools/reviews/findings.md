@@ -2985,4 +2985,5 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - h17's leftover: Background work says "waiting · resets in 1h 30m".
 - Seen, not fixed: an earlier try stays only if it was open when its id changed; after "Open the new try" there is no way back; the wait row's line takes no click; where the list has no row of that index (17B1's cut) the entry still vanishes; an elicitation form's head: a server's own `title` or `display_name` replaces the configured server's name ("jira asks" can be lost); `decision_reason` is drawn like the pane's "Path:" line; the heading "Allow <subagent_type>?" takes the model's word; the table still flags cells where Claude Code's list names a task ended by another word (as before).
 - To look at live: the "Claude:" line, the earlier-try line and button, "waiting · resets in …", the dim "paused".
+- SEEN LIVE after h17 and q17 (the test window, slot sbx-live3): a Bash card reads "Claude: Create empty file" over the command, the pane's "Path: …" under it; "/model opus" typed in the box and Deny clicked: the call denied with no words ("The Bash command was rejected"), the line still in the box.
 

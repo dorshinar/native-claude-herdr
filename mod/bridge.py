@@ -843,7 +843,7 @@ def given_once(result):
     return result
 
 
-RUN_FILE = 32 * 1024 * 1024  # a workflow run's file longer than this is not read back
+RUN_FILE = 4 * 1024 * 1024  # a workflow run's file longer than this is not read (a real one: 3.5 KB; 2,000 rows about 1.5 MB; 30 MB of small values held the reader for 5 s)
 RUN_ROWS = 2000  # of its phases and agents, so many are told
 RUN_RESULT = 8000  # letters of what it returned: where Claude Code cuts what it tells Claude (2.1.328)
 RUN_WAIT = 0.3  # seconds the news of a run's end waits for the run's file (see Daemon.flow_returned)
@@ -2222,6 +2222,12 @@ class PickedUp:
         others = [one for one in self.again.get(uuid, ()) if one is not row and one.uuid != uuid]
         if others and self.way is UNREAD:
             self.way = set(self.chain(self.leaf()))
+        # (Where the compaction kept the message's first row and Claude Code's chain
+        # holds it too, the message is that row: answered with the later copy, a "Go
+        # back" ended the conversation AT the message, which stayed on screen and
+        # went into the box as well.)
+        if others and row is not None and row.uuid in self.way:
+            return row
         # (Read from the file's end: the first of the list is the last in the file.)
         return next((one for one in others if one.uuid in self.way), row)
 

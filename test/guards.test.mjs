@@ -94,11 +94,11 @@ test('the keyboard, come from outside, goes to a card only over an empty box', a
   logged(v, cx, 'c', CARD);
   v.composer.input.focused = false;
   // Words are in the box: Enter must stay theirs, not become the card's "yes".
-  v.composer.input.text = 'wait, not that one';
+  v.composer.setValue('wait, not that one');
   v.takeKeyboard();
   assert.deepEqual([focused, v.composer.input.focused], [[], true]);
   // An empty box: the card takes it, as when it arrived.
-  v.composer.input.text = '';
+  v.composer.setValue('');
   v.composer.input.focused = false;
   v.takeKeyboard();
   assert.deepEqual([focused, v.composer.input.focused], [['q1'], false]);
@@ -151,7 +151,7 @@ test('/cd while Claude works is refused here, and nothing is asked of Claude Cod
 test('Esc twice goes back in time only from an empty box', async () => {
   farSide();
   const { v, cx } = await realPane();
-  v.composer.input.text = 'half a thought';
+  v.composer.setValue('half a thought');
   v.escape(cx);
   cx.elapse(200);
   v.escape(cx);
@@ -159,7 +159,7 @@ test('Esc twice goes back in time only from an empty box', async () => {
   assert.equal(v.composer.text(), 'half a thought');
   // Empty, and twice within the moment: the rewind list.
   cx.elapse(1000);
-  v.composer.input.text = '';
+  v.composer.setValue('');
   v.escape(cx);
   assert.equal(v.sheet, null, 'once is not twice');
   cx.elapse(200);

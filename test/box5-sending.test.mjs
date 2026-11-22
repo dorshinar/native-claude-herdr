@@ -85,7 +85,7 @@ test("who pressed: Enter, the send button and Ctrl+Enter send the message as the
       for (const text of ['go on', '/compact']) {
         const far = farSide(NOW);
         const { v, cx } = await pane();
-        v.composer.input.text = text;
+        v.composer.setValue(text);
         await press(v, cx);
         assert.deepEqual(
           said(far),
@@ -203,7 +203,7 @@ test('a send answers which message it was: the session gives the entry at once, 
 
   const { v, cx } = await realPane();
   const submit = async text => {
-    v.composer.input.text = text;
+    v.composer.setValue(text);
     return v.composer.submit(cx);
   };
   const uuid = await submit('to Claude');
@@ -213,7 +213,7 @@ test('a send answers which message it was: the session gives the entry at once, 
   assert.equal(await submit(''), null);
   assert.equal(await submit('/help'), null);
   assert.equal(await submit('lost'), null);
-  v.composer.input.text = '';
+  v.composer.setValue('');
   v.composer.openSearch(cx, 'to');
   assert.equal(await v.composer.submit(cx), null);
   // Nor an answer to a card.
@@ -239,10 +239,10 @@ test('Ctrl+Enter asks Send now for the message it sent itself, never for another
     },
   });
   const { v, cx } = await working();
-  v.composer.input.text = 'first';
+  v.composer.setValue('first');
   const first = v.composer.submit(cx, { person: true });
   await flush();
-  v.composer.input.text = 'second';
+  v.composer.setValue('second');
   const key = v.sendNowKey(cx);
   await flush();
   answers.get('first')({ ok: true });
@@ -266,7 +266,7 @@ test("what waits behind the turn is the session's to say: the log's queue, then 
     },
   });
   const { v, cx } = await working(['t2']);
-  v.composer.input.text = 'on its way';
+  v.composer.setValue('on its way');
   const sending = v.composer.submit(cx);
   await flush();
   assert.deepEqual(
@@ -317,7 +317,7 @@ test('a failed send tried again is one message: back in the box each time, no "N
   const far = farSide({ ops: { user: { ok: false, error: 'no room' } } });
   const { v, cx } = await realPane();
   for (let tries = 1; tries <= 3; tries += 1) {
-    v.composer.input.text = 'hello';
+    v.composer.setValue('hello');
     // (The send button: a second Enter with no key let go between is a held key's repeat,
     // which sends nothing, so that only the first of three such tries ever left the box.)
     await v.composer.submit(cx, { person: true });

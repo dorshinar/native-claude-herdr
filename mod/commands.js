@@ -994,10 +994,11 @@ export const KEYS = [
     help: "complete the list's pick; take the suggested prompt (empty box)",
   },
   {
-    // Typed, not keys of their own: the box reads its text (input.js).
+    // Typed, not keys of their own: the box reads its text (input.js). (But for the way
+    // out of a shell line with nothing typed: composer.js `unbang`.)
     label: '/ @ !',
-    keys: [],
-    help: 'commands and skills; files of the folder; (first character) a shell command',
+    keys: [{ key: 'backspace', on: ['bang'], name: 'unbang', run: (v, cx) => v.composer.unbang(cx) }],
+    help: 'commands and skills; files of the folder; (first character) a shell command: Backspace or Esc on an empty one leaves it',
   },
   {
     // Bound in the box on a Mac only (Ctrl+V as Claude Code has it there for pictures):
@@ -1116,6 +1117,7 @@ const SPELLED = {
   pagedown: 'PgDn',
   home: 'Home',
   end: 'End',
+  backspace: 'Backspace',
   ctrl: 'Ctrl',
   shift: 'Shift',
   cmd: 'Cmd',

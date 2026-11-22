@@ -42,7 +42,7 @@ async function typing(far = {}) {
   const side = farSide(far);
   const { v, cx } = await realPane();
   v.composer.input.focus();
-  v.composer.input.text = 'fix the te';
+  v.composer.setValue('fix the te');
   logged(v, cx, { type: 'untrusted', cwd: FOLDER });
   return {
     v,
@@ -78,7 +78,7 @@ test("a message sent by a command never hands the folder question the keyboard, 
   }
   // His Enter a moment later is the box's: it trusts nothing.
   cx.elapse(700);
-  v.composer.input.text = 'fix the tests';
+  v.composer.setValue('fix the tests');
   v.composer.input.say('submit', {});
   await cx.settle();
   assert.deepEqual(trusted(), []);
@@ -102,7 +102,7 @@ test("a command's message does not start the first moment of a question that has
   cx.elapse(5000);
   // He clicked into the box and typed; a command sends it.
   v.composer.input.focus();
-  v.composer.input.text = 'hello';
+  v.composer.setValue('hello');
   await v.command('send', cx);
   await cx.settle();
   assert.equal(v.sheet.shownAt, shownAt);
@@ -130,7 +130,7 @@ test('/cd answered while the person is in a terminal: neither the box nor the fo
     farSide({ ops: { cd: () => new Promise(resolve => (answer = resolve)) } });
     const { v, cx } = await realPane();
     v.composer.input.focus();
-    v.composer.input.text = '/cd /x';
+    v.composer.setValue('/cd /x');
     v.composer.input.say('submit', {});
     for (let i = 0; i < 5 && !answer; i += 1) await flush();
     assert.ok(answer, 'the daemon was asked');
@@ -154,7 +154,7 @@ test('/cd answered while he is still in the pane: the box keeps the keyboard, th
     farSide({ ops: { cd: { ok: true, result } } });
     const { v, cx } = await realPane();
     v.composer.input.focus();
-    v.composer.input.text = '/cd /x';
+    v.composer.setValue('/cd /x');
     v.composer.input.say('submit', {});
     await cx.settle();
     assert.equal(v.keyboard.where(), where);
@@ -257,7 +257,7 @@ test('the same folder named with another repository around it is a new question:
   assert.equal(v.sheet?.root, '/w');
   // His next message brings the question as it stands now.
   v.composer.input.focus();
-  v.composer.input.text = 'go on';
+  v.composer.setValue('go on');
   v.composer.input.say('submit', {});
   await cx.settle();
   assert.deepEqual([v.sheet?.directory, v.sheet?.root], [FOLDER, '/w/clone/..']);

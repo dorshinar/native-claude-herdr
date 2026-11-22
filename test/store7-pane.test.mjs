@@ -103,7 +103,7 @@ test('…and where no whole text came, the cut one is not put there without a wo
   logged(pane, 'b', { type: 'spawn', cwd: '/w' });
   assert.match(pane.v.error, /too long to bring back whole/);
   // Mended by hand, or thrown away: nothing left to warn of.
-  pane.v.composer.input.text = 'the part that matters';
+  pane.v.composer.setValue('the part that matters');
   pane.v.changed(pane.cx);
   assert.equal(pane.v.error, null);
 });

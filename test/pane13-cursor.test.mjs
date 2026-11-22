@@ -18,8 +18,8 @@ holdClock();
 
 // One change of the box's text, as the field says it, with the cursor left at `at`.
 const types = (v, cx, text, at = text.length) => {
-  v.composer.input.text = text;
-  v.composer.input.set_selected_range({ start: at, end: at });
+  v.composer.setValue(text);
+  v.composer.setRange({ start: at, end: at });
   v.composer.changed(cx);
 };
 const cursor = c => c.input.selected_range().start;

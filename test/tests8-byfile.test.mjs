@@ -19,7 +19,7 @@ const COMMAND = /\/command-[0-9a-f-]+\.json$/;
 
 // The box as the person fills it, and Enter.
 async function sends(v, cx, text) {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.changed(cx);
   await v.composer.submit(cx, { person: true });
   await cx.settle();

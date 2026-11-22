@@ -235,7 +235,7 @@ test('an Enter held in the empty box when a first card takes the keyboard answer
 test('a list of choices takes no key in its first moment and none that is held: the Enter that ran its command picks nothing', async () => {
   const pane = await boxed({ fixture: 'tools.jsonl', until: Infinity });
   const open = () => pane.v.sheet?.what ?? null;
-  pane.v.composer.input.text = '/color';
+  pane.v.composer.setValue('/color');
   await pane.enter(); // and it stays down
   assert.equal(open(), 'choice');
   pane.cx.elapse(650);
@@ -250,7 +250,7 @@ test('a list of choices takes no key in its first moment and none that is held: 
 
   // Its first moment: a digit on its way picks nothing; then it does.
   const fresh = await boxed({ fixture: 'tools.jsonl', until: Infinity });
-  fresh.v.composer.input.text = '/color';
+  fresh.v.composer.setValue('/color');
   await fresh.enter();
   fresh.up('enter');
   fresh.cx.elapse(300);
@@ -268,7 +268,7 @@ test('a list of choices takes no key in its first moment and none that is held: 
   assert.match(fresh.far.sent()[0], /^user \/color \w+$/);
   // The arrows move at once: they pick nothing.
   const walked = await boxed({ fixture: 'tools.jsonl', until: Infinity });
-  walked.v.composer.input.text = '/color';
+  walked.v.composer.setValue('/color');
   await walked.enter();
   await walked.key('down', 'sheet');
   assert.equal(walked.v.sheet.pick, 1);
@@ -284,7 +284,7 @@ test('the Enter that opened the list of earlier conversations, still down, resum
     until: Infinity,
     bridge: { sessions: { cwd: '/w', sessions } },
   });
-  pane.v.composer.input.text = '/resume';
+  pane.v.composer.setValue('/resume');
   await pane.enter();
   assert.equal(pane.v.sheet?.what, 'resume');
   assert.equal(pane.v.sheet.sessions?.length, 2, 'the list is there');

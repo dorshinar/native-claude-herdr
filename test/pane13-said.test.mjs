@@ -21,7 +21,7 @@ const { runsTyped, saidHere } = await import('../mod/commands.js');
 holdClock();
 
 const types = (v, cx, text) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.changed(cx);
 };
 const enter = async (v, cx) => {

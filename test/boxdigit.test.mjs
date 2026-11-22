@@ -27,7 +27,7 @@ test('a digit typed in the box while a card waits answers nothing: it is a lette
   for (const digit of ['1', '2', '3']) {
     const pane = await asking();
     pane.v.composer.input.focus();
-    pane.v.composer.input.text = 'no, use v';
+    pane.v.composer.setValue('no, use v');
     await pane.key(digit);
     assert.deepEqual(pane.answers(), [], `"${digit}" in the box is no answer`);
     assert.equal(pane.v.session.state.asks.length, 1, 'the card still waits');
@@ -51,7 +51,7 @@ test('the same digit on the pane itself, the keyboard not in the box, answers th
 test('with a draft in the box a digit typed on the pane goes on with the draft', async () => {
   for (const digit of ['1', '2', '3']) {
     const pane = await asking();
-    pane.v.composer.input.text = 'use v';
+    pane.v.composer.setValue('use v');
     pane.v.keyboard.pane.focus();
     await pane.key(digit);
     assert.deepEqual(pane.answers(), [], `"${digit}" after "use v" is no answer`);

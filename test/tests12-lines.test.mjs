@@ -11,19 +11,32 @@ import { realPane } from './stubs/pane.mjs';
 
 const { quoteText } = await import('../mod/quote.js');
 
-test('a quote goes in above a "!" line or a command when the cursor stands at the box’s start', async () => {
+test('a quote goes in above a command when the cursor stands at the box’s start; a "!" line has no such place', async () => {
   // (It is refused inside such a line: Claude's words would run as part of it. Above
   // it the box begins with the quote, and is a message.)
   farSide({});
-  for (const draft of ['!git status', '/comp']) {
+  {
     const { v, cx } = await realPane();
-    v.composer.setText(draft, cx);
+    v.composer.setText('/comp', cx);
     v.composer.input.set_selected_range({ start: 0, end: 0 });
-    assert.equal(quoteText(v, 'the answer', cx), true, draft);
+    assert.equal(quoteText(v, 'the answer', cx), true);
     assert.equal(v.error ?? null, null);
     assert.match(v.composer.text(), /^> the answer\n/);
-    assert.ok(v.composer.text().endsWith(draft), v.composer.text());
+    assert.ok(v.composer.text().endsWith('/comp'), v.composer.text());
   }
+  // A shell line's "!" is the mark beside the field: the cursor at the field's start
+  // stands behind it, inside the line, and the quote is refused there as anywhere in it.
+  const { v, cx } = await realPane();
+  v.composer.setText('!git status', cx);
+  v.composer.input.set_selected_range({ start: 0, end: 0 });
+  assert.deepEqual(v.composer.range(), { start: 1, end: 1 });
+  assert.equal(quoteText(v, 'the answer', cx), false);
+  assert.equal(
+    v.error,
+    'Not quoted: the box holds a "!" line, and the quote would run as part of it. Clear the box first.'
+  );
+  assert.equal(v.composer.text(), '!git status');
+  assert.equal(v.composer.input.value(), 'git status');
 });
 
 test('a press of another button does not end the selection a held left button began', async () => {

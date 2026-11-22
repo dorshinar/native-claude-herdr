@@ -72,7 +72,7 @@ export function world() {
       },
       // The person types (the box holds `text`), and the pane's clock comes by.
       async types(text) {
-        v.composer.input.text = text;
+        v.composer.setValue(text);
         copy.run(() => {
           v.composer.changed(cx);
           cx.elapse(1000);

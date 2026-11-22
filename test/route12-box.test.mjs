@@ -38,7 +38,7 @@ const LOG = [
 // The box as the person fills it: each step is one change of its text (a long one in one
 // step is a paste).
 const types = (v, cx, text) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.changed(cx);
 };
 const enter = async (v, cx) => {

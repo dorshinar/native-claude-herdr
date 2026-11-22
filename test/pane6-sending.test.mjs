@@ -55,7 +55,7 @@ test("who pressed: a command of the pane that Claude Code carries out goes as th
     for (const text of TYPED) {
       const far = farSide();
       const { v, cx } = await realPane();
-      v.composer.input.text = text;
+      v.composer.setValue(text);
       await press(v, cx);
       assert.deepEqual(said(far), [[text, true]], `${how}: ${text}`);
     }

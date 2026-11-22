@@ -25,7 +25,7 @@ async function lost(text = '!make test') {
   const said = { answer: LOST };
   const far = farSide({ ops: { bash: () => said.answer } });
   const { v, cx } = await realPane();
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   const enter = v.composer.submit(cx, { person: true });
   await settled();
   v.session.tick(Date.now() + 60000); // the call's own deadline: no answer
@@ -63,7 +63,7 @@ test('Enter on the same line sends the same one: the daemon that has it does not
     ['', null, null]
   );
   // The next line is another one.
-  v.composer.input.text = '!make test';
+  v.composer.setValue('!make test');
   await v.composer.submit(cx, { person: true });
   assert.notEqual(lines(far)[2].uuid, first.uuid);
 });
@@ -71,7 +71,7 @@ test('Enter on the same line sends the same one: the daemon that has it does not
 test('a line that was changed since is another line', async () => {
   const { far, v, cx, said } = await lost();
   said.answer = { ok: true };
-  v.composer.input.text = '!make test2';
+  v.composer.setValue('!make test2');
   await v.composer.submit(cx, { person: true });
   assert.notEqual(lines(far)[1].uuid, lines(far)[0].uuid);
   assert.equal(lines(far)[1].command, 'make test2');
@@ -100,7 +100,7 @@ test('when the log shows the line, the box\'s copy and its "Not run" go', async 
 
 test('typed on since, the box keeps its words: only the name is forgotten', async () => {
   const { far, v, cx } = await lost();
-  v.composer.input.text = '!make test && echo done';
+  v.composer.setValue('!make test && echo done');
   assert.equal(unsent(v.session).uuid, lines(far)[0].uuid);
   logged(v, cx, 'u', {
     type: 'bash',
@@ -125,7 +125,7 @@ test('a line the daemon refused did not run, and is sent again under the same na
   };
   const far = farSide({ ops: { bash: () => said.answer } });
   const { v, cx } = await realPane();
-  v.composer.input.text = '!ls';
+  v.composer.setValue('!ls');
   await v.composer.submit(cx, { person: true });
   assert.match(v.composer.error, /^Not run: this folder is not trusted yet/);
   said.answer = { ok: true };
@@ -139,7 +139,7 @@ test('a message of the same words is no "!" line, and a "!" line no message', as
   // (One `unsent` for both: told apart by their words, the "!" among them.)
   const { far, v, cx, said } = await lost('!ls');
   said.answer = { ok: true };
-  v.composer.input.text = 'ls';
+  v.composer.setValue('ls');
   await v.composer.submit(cx, { person: true });
   const message = far.asked.find(a => a.op === 'user');
   assert.equal(message.text, 'ls');

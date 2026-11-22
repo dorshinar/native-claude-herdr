@@ -20,7 +20,7 @@ const shown = v => v.sheet?.what ?? null;
 async function typed(text, { fixture } = {}) {
   const far = farSide({ bridge: { sessions: { sessions: [] } } });
   const { v, cx } = await realPane({ fixture });
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   await v.composer.submit(cx);
   await cx.settle();
   return { far, v, cx };
@@ -364,7 +364,7 @@ test('a screen of the terminal that Claude Code does not offer here is said, not
   const known = farSide();
   const pane = await realPane();
   pane.v.session.state.commands = [{ name: 'doctor' }];
-  pane.v.composer.input.text = '/doctor';
+  pane.v.composer.setValue('/doctor');
   await pane.v.composer.submit(pane.cx);
   assert.deepEqual(known.sent(), ['user /doctor']);
 });
@@ -385,7 +385,7 @@ test('scripted: the box', async () => {
   const fill = await scripted('fill:hello: there');
   assert.equal(fill.v.composer.text(), 'hello: there');
   assert.equal(fill.v.composer.input.focused, true);
-  const send = await scripted('send', v => (v.composer.input.text = 'hi'));
+  const send = await scripted('send', v => v.composer.setValue('hi'));
   assert.deepEqual(send.far.sent(), ['user hi']);
   assert.equal((await scripted('focus')).v.composer.input.focused, true);
 });
@@ -511,7 +511,7 @@ test('scripted: no command answers a card; its own keys do', async () => {
 test('scripted: send sends words for Claude, never what the pane would carry out itself', async () => {
   const sent = async (text, prepare) => {
     const pane = await scripted('send', v => {
-      v.composer.input.text = text;
+      v.composer.setValue(text);
       prepare?.(v);
     });
     return { said: pane.far.sent(), error: pane.v.error, box: pane.v.composer.text(), v: pane.v };
@@ -547,7 +547,7 @@ test('scripted: send sends words for Claude, never what the pane would carry out
   ]) {
     const far = farSide();
     const { v, cx } = await realPane();
-    v.composer.input.text = text;
+    v.composer.setValue(text);
     await v.composer.submit(cx);
     await cx.settle();
     assert.deepEqual(far.sent(), [did], text);
@@ -612,7 +612,7 @@ test('scripted: a command for one pane of a tab is not carried out by the others
   ];
   const inTab = v => {
     v.p.tab = 'T';
-    v.composer.input.text = 'hi';
+    v.composer.setValue('hi');
   };
   const withKeys = v => {
     inTab(v);
@@ -814,7 +814,7 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
   const far = farSide();
   const pane = await realPane();
   pane.v.session.state.session.account = { apiProvider: 'vertex' };
-  pane.v.composer.input.text = '/teleport';
+  pane.v.composer.setValue('/teleport');
   await pane.v.composer.submit(pane.cx);
   await pane.cx.settle();
   assert.deepEqual(far.sent(), []);

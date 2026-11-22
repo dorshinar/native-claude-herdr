@@ -30,7 +30,7 @@ async function pane(t, more) {
 test('a command that sends the box\'s words takes what Enter sends as words: a blank before "/" or "!"', async t => {
   for (const text of [' /clear', ' !ls', '\n/mode bypass', '  /compact now']) {
     const { far, v, cx, c } = await pane(t);
-    c.input.text = text;
+    c.setValue(text);
     c.changed(cx);
     assert.equal(c.plain(), true, JSON.stringify(text));
     await v.command('send', cx);
@@ -50,7 +50,7 @@ test('a command that sends the box\'s words takes what Enter sends as words: a b
 test('…and still none of what Enter would carry out: "/" or "!" first', async t => {
   for (const text of ['/clear', '!ls', '/mode bypass', '/cle', '/compact']) {
     const { far, v, cx, c } = await pane(t);
-    c.input.text = text;
+    c.setValue(text);
     c.changed(cx);
     assert.equal(c.plain(), false, text);
     await v.command('send', cx);
@@ -73,7 +73,7 @@ test("two of the box's tokens take a longer number at once: a cursor between the
     ]);
     c.pasteSeq = 9;
     const had = `first ${T(9)} between ${T(8)} behind`;
-    c.input.text = had;
+    c.setValue(had);
     c.typed = [had, had];
     // A text put in the box that holds both tokens a second time, as words: the box's
     // own take new numbers, #11 and #10.
@@ -95,7 +95,7 @@ test('a cursor inside a token that takes another number stays inside that token'
   c.pastes = new Map([[9, 'd\ne\nf']]);
   c.pasteSeq = 9;
   const had = `first ${T(9)} behind`;
-  c.input.text = had;
+  c.setValue(had);
   c.typed = [had, had];
   const text = `${had}\nquoted: ${T(9)}`;
   c.setText(text, cx, had.indexOf('+3'));
@@ -125,13 +125,13 @@ test('a message Claude Code refused comes back with a line that says so, for as 
     images: [],
     files: [],
   });
-  c.input.text = 'typed since';
+  c.setValue('typed since');
   c.changed(cx);
   logged(v, cx, 'c', lifecycle('u1', 'refused'));
   assert.equal(c.text(), 'are you there\ntyped since');
   assert.equal(v.error, REFUSED);
   // The words leave the box: the line goes with them.
-  c.input.text = 'typed since';
+  c.setValue('typed since');
   c.changed(cx);
   assert.equal(v.error, null);
 });

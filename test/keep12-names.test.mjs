@@ -27,7 +27,7 @@ const { agentMention, applyMention, mention, unnamed } = await import('../mod/in
 holdClock();
 
 const types = (v, cx, text) => {
-  v.composer.input.text = text;
+  v.composer.setValue(text);
   v.composer.changed(cx);
 };
 // What the "@" list writes for a name picked while "look at @" is in the box.

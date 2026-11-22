@@ -28,7 +28,11 @@ const bound = [];
   v.start({ slot: 'first', cwd: '/w', machine: null }, cx);
 }
 
-const CONTEXT = { box: 'MyClaudeBox > Input', list: 'MyClaudeList > Input' };
+const CONTEXT = {
+  box: 'MyClaudeBox > Input',
+  list: 'MyClaudeList > Input',
+  bang: 'MyClaudeBang > Input',
+};
 // The table's keys of the box and its list on a platform, as bindings: read from KEYS
 // directly, not through what the box uses.
 const tabled = platform =>
@@ -94,6 +98,7 @@ test('each key bound in the box does something there: its action is on the eleme
     const places = {
       'MyClaudeBox > Input': at('field'),
       'MyClaudeList > Input': at('field-list'),
+      'MyClaudeBang > Input': at('field-bang'),
     };
     // (An empty box walks the earlier prompts: its list's keys are on.)
     assert.deepEqual(of(places['MyClaudeBox > Input'], 'key_context'), [
@@ -102,6 +107,8 @@ test('each key bound in the box does something there: its action is on the eleme
     assert.deepEqual(of(places['MyClaudeList > Input'], 'key_context'), [
       'MyClaudeList',
     ]);
+    // (No shell line: its Backspace is bound nowhere. bang25-box.test.mjs has the rest.)
+    assert.deepEqual(of(places['MyClaudeBang > Input'], 'key_context'), []);
     const wanted = boxBindings(platform);
     for (const [context, el] of Object.entries(places))
       assert.deepEqual(

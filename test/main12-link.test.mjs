@@ -79,7 +79,7 @@ test('12P1: a message adrift, given back when the next daemon dies without a wor
   assert.notEqual(s.sent.get('A').log, 'adrift', 'the ledger has read that it came back');
   assert.deepEqual(s.unsettled().filter(m => m.log === 'adrift'), [], 'and keeps it as adrift no longer');
   // He takes the words out of the box. The next log reads its conversation back.
-  v.composer.input.text = '';
+  v.composer.setValue('');
   v.composer.changed(cx);
   await moment();
   const n = given.length;

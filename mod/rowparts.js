@@ -281,9 +281,9 @@ function findingOf(raw) {
 
 // -- a workflow ----------------------------------------------------------------------------------
 
-// What a run's file and the wire say is checked where it is read: a word, a count.
+// What a run's file and the wire say is checked where it is read: a word, an amount.
 const word = value => (typeof value === 'string' ? value : '');
-const count = value => (Number.isFinite(value) && value > 0 ? value : 0);
+const amount = value => (Number.isFinite(value) && value > 0 ? value : 0);
 
 // How one agent of a workflow stands. The wire has four words for it (`state`: start,
 // progress, done, error) and says the rest in what rides with them; the terminal tells
@@ -341,7 +341,7 @@ function agentLine(a, live) {
   const state = agentState(a, live);
   const model = modelName(word(a.model));
   const fallback = modelName(word(a.fallbackModel));
-  const tries = count(a.attempt);
+  const tries = amount(a.attempt);
   const why = AGAIN[a.lastAttemptReason] ?? '';
   const facts = [
     word(a.agentType),
@@ -349,22 +349,22 @@ function agentLine(a, live) {
     word(a.isolation),
     tries > 1 ? `attempt ${tries}${why ? ` (${why})` : ''}` : '',
     a.cached === true ? 'from an earlier run' : '',
-    count(a.tokens) ? `${tokens(a.tokens)} tokens` : '',
-    count(a.toolCalls) ? plural(a.toolCalls, 'tool use') : '',
+    amount(a.tokens) ? `${tokens(a.tokens)} tokens` : '',
+    amount(a.toolCalls) ? plural(a.toolCalls, 'tool use') : '',
   ]
     .filter(Boolean)
     .join(' · ');
   const call = word(a.lastToolName);
   const about = oneLine(word(a.lastToolSummary), 100);
   const bad = state === 'failed' || state === 'blocked';
-  const took = count(a.durationMs) ? duration(a.durationMs) : '';
+  const took = amount(a.durationMs) ? duration(a.durationMs) : '';
   return {
     index: a.index,
     state,
     tone: AGENT_STATES[state].tone,
     label: oneLine(word(a.label) || word(a.promptPreview) || `agent ${a.index}`, 120),
     right: [state === 'done' ? '' : AGENT_STATES[state].word, took].filter(Boolean).join(' · '),
-    since: state === 'running' && count(a.startedAt) ? a.startedAt : null,
+    since: state === 'running' && amount(a.startedAt) ? a.startedAt : null,
     facts,
     what: bad
       ? oneLine(word(a.error), 200)
@@ -446,14 +446,14 @@ export function workflowCounts(phases, agents, live) {
 function workflowOutcome(d) {
   const c = d.counts ?? {};
   const counted = [
-    count(c.done) ? `${c.done} done` : '',
+    amount(c.done) ? `${c.done} done` : '',
     // (Claude Code's count of errors: an agent that ended with its run is one too.)
-    count(c.failed) ? `${c.failed} with an error` : '',
-    count(c.skipped) ? `${c.skipped} skipped` : '',
-    count(c.empty) ? `${c.empty} with an empty result` : '',
+    amount(c.failed) ? `${c.failed} with an error` : '',
+    amount(c.skipped) ? `${c.skipped} skipped` : '',
+    amount(c.empty) ? `${c.empty} with an empty result` : '',
   ].filter(Boolean);
   return {
-    counts: counted.length ? `${plural(count(c.total), 'agent')}: ${counted.join(' · ')}` : '',
+    counts: counted.length ? `${plural(amount(c.total), 'agent')}: ${counted.join(' · ')}` : '',
     error: oneLine(word(d.error), 300),
     failures: word(d.failures).trim(),
   };

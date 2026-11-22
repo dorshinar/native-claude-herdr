@@ -144,6 +144,27 @@ class ACompactionThatSaysOnlyWhereItsKeptRowsBeginAndEnd(unittest.TestCase):
         self.assertEqual(read(taken), (["u1", "a1", "sent-2", "x1", "x2", "B", "sum", "n2", "a2"], 1))
         self.assertEqual(list(bridge.picked(taken)), ["a2", "n2"])
 
+    def test_15T9_the_walk_of_a_segment_asked_by_itself(self):
+        """(d40, d41, d42: `segment_rows`. Through `read_history` each of the three
+        breaks read the files above the same: a walk that fails and a walk that
+        gives every row read alike where the rows hang in one line.)"""
+        links = {"a": None, "b": "a", "p": "b", "c": "p", "d": "c"}
+
+        def walk(tail, head, over=(), anew=None, walls=()):
+            return bridge.segment_rows({"tailUuid": tail, "headUuid": head}, links, set(over), anew or {}, set(walls))
+        self.assertEqual(walk("d", "b"), {"d", "c", "p", "b"})
+        # Past a line Claude Code drops, which is no row of the segment.
+        self.assertEqual(walk("d", "b", over={"p"}), {"d", "c", "b"})
+        # A first row the walk does not come to: none of them (not what it passed).
+        self.assertIsNone(walk("d", "nowhere"))
+        self.assertIsNone(walk("nowhere", "b"))
+        # Nor through a compaction's boundary, which names no parent.
+        self.assertIsNone(walk("d", "a", walls={"c"}))
+        # Its ends named by the numbers messages were sent under: the rows stored anew.
+        self.assertEqual(walk("sent-d", "sent-b", anew={"sent-d": "d", "sent-b": "b"}), {"d", "c", "p", "b"})
+        self.assertIsNone(bridge.segment_rows(None, links, set(), {}, set()))
+        self.assertIsNone(bridge.segment_rows({"tailUuid": 5, "headUuid": ["b"]}, links, set(), {}, set()))
+
     def test_a_segment_whose_first_row_the_file_lacks_reads_as_before(self):
         """(Every row is taken for one it kept: the note hangs behind the anchor.)"""
         path = file("seg-x", self.rows(1, listed=False, head="nowhere"))

@@ -148,6 +148,29 @@ class TheEndOfALiveRun(unittest.TestCase):
         self.assertNotIn("workflow_result", end)
         self.assertTrue(bridge.RUN_WAIT <= took < bridge.RUN_WAIT + 2, took)
 
+    def test_15T9_the_tasks_start_said_after_the_calls_answer_keeps_the_run(self):
+        # (p45.) The answer names the run, the start names none: said in the other
+        # order, the start left the run unnamed and the end came with no result.
+        started = next(line for line in LIVE if line.get("subtype") == "task_started")
+        answer = next(i for i, line in enumerate(LIVE) if line.get("type") == "user")
+        self.assertLess(LIVE.index(started), answer, "the real run said the start first")
+        turned = [line for line in LIVE[:answer + 1] if line is not started] + [started] + LIVE[answer + 1:]
+        d, _ = a_session("wf16p45", ANSWERED)
+        run_live(d, turned)
+        self.assertEqual(d.flows, {TASK: RUN})
+        self.assertEqual(told(d, "task_notification")[0].get("workflow_result"), RETURNED)
+
+    def test_15T9_letters_beyond_ascii_in_what_a_run_returned_stand_as_they_are(self):
+        # (p15.) As the run read back is told, and as Claude Code writes them to Claude.
+        d, folder = a_session("wf16p15", ANSWERED, run=False)
+        returned = {"readA": "naïve — ok", "sum": "完了 ✓"}
+        with open(os.path.join(folder, "workflows", RUN + ".json"), "w", encoding="utf-8") as f:
+            json.dump(dict(RUN_FILE, result=returned), f, ensure_ascii=False)
+        run_live(d)
+        result = told(d, "task_notification")[0]["workflow_result"]
+        self.assertEqual(result, '{"readA":"naïve — ok","sum":"完了 ✓"}')
+        self.assertNotIn("\\u", result)
+
     def test_only_a_workflow_that_completed_is_read(self):
         # A run that failed or was stopped returned nothing, and no other task has a run.
         for slot, change in (("wf16e", {"status": "failed"}), ("wf16f", {"status": "stopped"}), ("wf16g", {"task_id": "b1"})):

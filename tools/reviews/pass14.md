@@ -49,9 +49,25 @@
     (`test/test_daemon24.py`, `test/daemon24-readback.test.mjs`); `mod/agent.js`,
     `mod/agentkeys.js` (`labelled`), `mod/keyboard.js` (`othersIn`),
     `mod/agentabsent.js` (agents24: `test/agents24-*.test.mjs`).
-  - tests24: tests only, for `## 13T`'s items (on `agent/tests24` until it is merged: if
-    the ledger has no "Left by tests24" yet, it is still out);
+  - tests24: tests only, for `## 13T`'s items (the ledger's "Left by tests24");
     `tools/reviews/mutations-pass13.tsv` (268 single breaks).
+  - **this pass's own fixes** (the ledger's sections after `# Pass 14`: `14D`, `14C`,
+    `14H` and "14C, 14H fixed by the main session"; for the lenses that come after
+    them, and the tests lens): `mod/commands.js` `namesCommand(text, commands,
+    { listed })` (the one answer to "a command for Claude Code by its name"),
+    `refused(v)` and `words` (a scripted send waits while any paste is under way, and
+    `submit` asks again: `words`); `mod/composer.js` `beginsAs`, `leftPlaced` /
+    `commandsPlaced` / `leftUp` (a command a pane that closed left on its way: where
+    ↑ brings it back, with a line; `takeLeft` answers the line it said), `free()` (a
+    paste under way is a box that is not empty), `opens` / `sayOpened` with
+    `mod/boxmarks.js` `cut(mark, open)` (a copy cut from the box's top leaves an
+    empty line above a line that would run; the same in `mod/asks.js` `settleWords`),
+    `withAbove`'s `coming`; `mod/asks.js` `typed()` (what is typed between two
+    Shift+Enter is no repeat's beat); `mod/sheet.js` `sheetKey`'s `typing` (a digit
+    in a sheet's field is only asked about); `mod/main.js` `changeFolder` (/cd's
+    Enter heard let go) (`test/main14-box.test.mjs`, `test/main14-keys.test.mjs`).
+    daemon25 (14D1 to 14D3, `mod/bridge.py`, `mod/tail.py`) is on `agent/daemon25`
+    until the ledger has a "Left by daemon25".
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
@@ -61,7 +77,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 3087, python 1043; python takes about 220 s of its 300 s
+  whole suite is green (node 3142, python 1050; python takes about 220 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

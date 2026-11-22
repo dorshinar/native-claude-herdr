@@ -153,10 +153,14 @@ test('13A3: something new ends on a machine that was asked in vain for an hour: 
   await here();
   await listOrphan('y', 3);
   await world.advance(HOUR);
+  // (14A1. To just after an asking: the machine's turn is five minutes from here, and
+  // an orphan the lists did not have then does not wait for it.)
+  const before = asked('y');
+  while (asked('y') === before) await world.advance(20000);
   const first = await orphan('y', 6);
   world.machine('y').model = { spaces: [] };
-  await world.advance(300000);
-  assert.deepEqual(kills(), [first.terminal.address]);
+  await world.advance(60000);
+  assert.deepEqual(kills(), [first.terminal.address], 'within the minute');
   const second = await orphan('y', 7);
   world.machine('y').model = { spaces: [] };
   await world.advance(60000);

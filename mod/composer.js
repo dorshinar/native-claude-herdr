@@ -329,12 +329,8 @@ export class Composer {
     this.typed = [draft, draft];
     // (What the draft is, before any key: a "!" line that was kept shows as one at once.)
     this.mode = modeOf(draft);
-    this.input.on('change', (_e, cx) => {
-      // (The person's own change, and no line break of Enter's: asks.js `typed`.)
-      const now = this.input.value();
-      if (now !== this.typed[1] && insertedChunk(this.typed[1], now)?.text !== '\n') this.v.asks.typed();
-      this.changed(cx);
-    });
+    // (`person`: the field's own word of a change: his, not one the pane made.)
+    this.input.on('change', (_e, cx) => this.changed(cx, { person: true }));
     this.input.on('submit', (e, cx) => {
       // Not the repeat of an Enter that is still down: one that went down elsewhere and
       // brought the keyboard here (it picked an earlier prompt, answered a card with a
@@ -485,6 +481,10 @@ export class Composer {
   shown(m) {
     if (!m.text) return this.has(m);
     if (this.copyOf(m.uuid)) return true;
+    // (The box as it shows first: every key throws what `said()` remembers away, and
+    // with a line standing over a message whose mark is gone each key wrote all the
+    // box's pastes out again.)
+    if (this.text().includes(m.text)) return true;
     const said = this.said();
     const { holds } = this.saidOf;
     if (!holds.has(m.text)) holds.set(m.text, said.includes(m.text));
@@ -1026,12 +1026,15 @@ export class Composer {
 
   // -- what follows the text ------------------------------------------------------------------
 
-  changed(cx) {
+  changed(cx, { person = false } = {}) {
     const text = this.input.value();
     if (text !== this.typed[1]) {
       // The repeat of a digit that is still down since it answered a card writes nothing
       // (asks.js `heldDigit`): the box is as it was before it.
       const one = insertedChunk(this.typed[1], text);
+      // (His own change, and no line break of Enter's: asks.js `typed`. Asked of the
+      // one reading of the change: the text is read against the last once per key.)
+      if (person && one?.text !== '\n') this.v.asks.typed();
       if (one?.text.length === 1 && this.v.asks.heldDigit(one.text))
         return this.place(this.typed[1], cx, one.at);
       // While the Quote button is offered, the first text typed comes after the quote.

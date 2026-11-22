@@ -1165,13 +1165,17 @@ export class Agent {
       if (!left.size) continue;
       asked.add(machine);
       const was = others.get(machine);
-      if (now < (was?.at ?? 0)) continue;
+      // (Held back only for the orphans it was asked about: one the lists did not have
+      // then is a pane that closed since, and waited up to five minutes beside an
+      // orphan that machine never ends.)
+      const seen = [...left];
+      if (now < (was?.at ?? 0) && seen.every(address => was.seen?.includes(address))) continue;
       // In vain, until it ends something there that it did not ask to end before
       // (counted as it is asked: an answer that is long in coming is not asked for
       // again every round meanwhile).
       const n = (was?.n ?? 0) + 1;
       const before = was?.ended ?? [];
-      others.set(machine, { n, at: backoff(SWEEP_EVERY, n), ended: before });
+      others.set(machine, { n, at: backoff(SWEEP_EVERY, n), ended: before, seen });
       // Beside the pane's own work, and no failure of its own.
       this.endOrphans(machine, listed.filter(s => left.has(s.address))).then(
         ended => {
@@ -1179,7 +1183,7 @@ export class Agent {
           // next copy that asks begins anew.)
           if (!ended) others.delete(machine);
           else if (ended.some(address => !before.includes(address)))
-            others.set(machine, { n: 0, at: 0, ended });
+            others.set(machine, { n: 0, at: 0, ended, seen });
         },
         () => {}
       );

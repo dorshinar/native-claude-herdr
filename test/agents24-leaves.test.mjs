@@ -154,6 +154,8 @@ for (const off of [false, true])
       await app.closes(a, P1, true);
       assert.deepEqual(app.names().filter(mine), []);
       assert.equal(app.file('draft-another'), 'its own');
+      // (Not left among the open panes of tab "A" for the tests after this one: 14A3.)
+      other.v.keyboard.close();
     } finally {
       app.over();
     }

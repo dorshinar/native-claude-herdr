@@ -60,6 +60,10 @@ const BUSY = { fixture: 'interrupt.jsonl', until: 172 }; // a turn runs
 
 const PASTE = 'alpha\nbeta\ngamma';
 const TOKEN = tokenOf(1, PASTE);
+// A pasted text that begins as a shell line does: sent, and back in the box with no
+// answer, it stands there as a token again (composer.js `asMessage`).
+const LOG = '!! build failed\nexit 2';
+const LOG_TOKEN = tokenOf(1, LOG);
 const copy = (uuid, text, at) => ({
   text,
   uuid,
@@ -74,6 +78,10 @@ const copy = (uuid, text, at) => ({
 // that: `rest` as the box that took the draft as it was kept shows it, `said` as it
 // goes out; `as`: the name Enter sends it under, null for a new one. `above`: what the
 // box holds above the kept draft (a message that was still on its way comes back there).
+// `key`: before the log shows it he types in the box, [what stood there, what stands
+// there now]; `quiet`: nothing under the box says that a message is in it; `then`: what
+// the case shows, where no copy goes; `todo`: by start, where the code does not hold it.
+const GOES = 'the log shows the message, its copy goes, and Enter sends the rest once';
 const KEPT = [
   {
     name: 'a line under the copy',
@@ -120,6 +128,58 @@ const KEPT = [
     above: 'on its way\n',
     rest: 'and then rest',
     said: 'and then rest',
+    as: null,
+  },
+  // 12T1: two sends got no answer, the second one's copy came back above the first
+  // one's: the kept file names them in the order they were sent, the draft has them in
+  // the other. The marks are the text's order (boxmarks.js: `reach` is the last one's
+  // end, and a key behind it reads no change): taken in the file's order, a key in the
+  // lower copy left its mark, and the changed line was cut when its message arrived.
+  {
+    name: "two copies, the later one's above, and a key in the lower one",
+    then: 'his changed line is no copy: the log shows its message, the line stays whole, and Enter sends the box',
+    draft: 'second one\nfirst one',
+    sending: [copy('u-1', 'first one', 11), copy('u-2', 'second one', 0)],
+    order: ['u-2', 'u-1'],
+    key: ['first one', 'first Xone'],
+    rest: 'second one\nfirst Xone',
+    said: 'second one\nfirst Xone',
+    as: null,
+  },
+  // 12T2: the copy stands in the draft as a token, and the kept file has its words
+  // written out: compared as the draft shows them it had no mark, stayed under his
+  // line when the log showed the message, and Enter said it a second time.
+  {
+    name: "the copy is a paste's token, above a line",
+    draft: `${LOG_TOKEN}\nand then rest`,
+    pastes: [[1, LOG]],
+    sending: [{ ...copy('u-1', LOG, 0), end: LOG_TOKEN.length }],
+    rest: 'and then rest',
+    said: 'and then rest',
+    as: null,
+    // (Found writing this, not fixed here: the kept draft that waits aside is written
+    // out, begins with "!" then, and goes into the box as one token of all of it
+    // (`asMessage`), with no mark: the copy stays, and Enter says the message again.)
+    todo: Object.fromEntries(
+      ['late, typed since', 'late, typed since, and the pane closed'].map(start => [
+        start,
+        'a kept draft that begins with such a token comes back from aside as one token, and its copy has no mark',
+      ])
+    ),
+  },
+  // 12T3: the two kept files are written at different moments: the one beside the
+  // draft still says "ok" at 0..2, the draft says "ok then". No copy, and the message
+  // is over: taken for one all the same, the start whose files answer late said "Still
+  // in the box: this was sent…" over words that are his. (The start that has them in
+  // time lets such a mark go at its first splice: boxmarks.js `across`.)
+  {
+    name: 'a mark the draft no longer has as lines of its own',
+    then: 'the words are his: nothing is said of a message, the log shows it, the line stays whole, and Enter sends it as a new one',
+    draft: 'ok then',
+    sending: [copy('u-1', 'ok', 0)],
+    quiet: true,
+    rest: 'ok then',
+    said: 'ok then',
     as: null,
   },
 ];
@@ -174,7 +234,7 @@ const found = k => ({
 
 for (const k of KEPT)
   for (const [start, begin] of Object.entries(STARTS))
-    test(`${k.name} (${start}): the log shows the message, its copy goes, and Enter sends the rest once`, async t => {
+    test(`${k.name} (${start}): ${k.then ?? GOES}`, { todo: k.todo?.[start] }, async t => {
       const st = storage();
       t.after(() => st.end());
       globalThis.__disk.files.set(
@@ -195,8 +255,30 @@ for (const k of KEPT)
         `${above}${expand(k.draft, k)}${under}`,
         'the box holds the kept draft'
       );
-      drawn(v, cx);
+      const first = drawn(v, cx);
       await moment(cx);
+      if (k.quiet)
+        assert.deepEqual(
+          first.filter(x => /^(Still|Back) in the box/.test(x)),
+          [],
+          'no line under the box speaks of a message in it'
+        );
+      if (k.order)
+        assert.deepEqual(
+          v.composer.marks.copies.map(m => m.uuid),
+          k.order,
+          "the marks stand in the text's order"
+        );
+      if (k.key) {
+        types(v, cx, v.composer.text().replace(...k.key));
+        drawn(v, cx);
+        await moment(cx);
+        assert.equal(
+          v.composer.copyOf('u-1') ?? null,
+          null,
+          'a key inside the copy ends its mark'
+        );
+      }
       const arrived = k.sending.find(m => m.uuid === 'u-1');
       reads(v, cx, u('u-1', arrived.text), started('u-1'));
       drawn(v, cx);
@@ -231,5 +313,8 @@ for (const k of KEPT)
 
 // The kept draft as it goes out.
 function expand(draft, k) {
-  return k.pastes ? draft.replace(TOKEN, PASTE) : draft;
+  return (k.pastes ?? []).reduce(
+    (said, [n, whole]) => said.replace(tokenOf(n, whole), () => whole),
+    draft
+  );
 }

@@ -361,7 +361,7 @@ export function againSays(rec) {
   const why = `could not be read again: ${oneLine(rec.stale, 80)}`;
   return {
     why,
-    says: any(rec) ? `These steps are as of the last read that worked: they ${why}.` : null,
+    says: any(rec) ? `These steps are as of the last read that worked. They ${why}` : null,
   };
 }
 

@@ -195,7 +195,7 @@ lost, something sent or run that the person did not ask for, a crash or a stuck 
 | 2 | 2026-11-18 | about 95 | closed |
 | 3 | 2026-11-19 | about 170 | closed |
 | 4 | 2026-11-19 | 88 | closed |
-| 5 | 2026-11-19 | 8 high; about 60 findings | closed; the last pass that is partly in the installed build |
+| 5 | 2026-11-19 | 8 high; about 60 findings | closed |
 | 6 | 2026-11-19 to 20, night | 5 high; about 70 findings | closed; 6P1 (the helper's way to a remote machine) tried over a real ssh hop on 2026-11-21 |
 | 7 | 2026-11-20 | 5 high, about 14 medium | closed; 7A3's layout document not yet compared on the Mac |
 | 8 | 2026-11-21 | 2 high (8Q1: a "!" line's output attached the files it named; 8S1: the helper's folder), 1 structural high (8H1: five ways back into the box), about 8 medium, about 30 low | pane13, box14, agents14, daemon13, link14, oracle14, cut15, rows15. Open on purpose: 8D2's one line (the fixer's edits were denied by the permission classifier: for Dor), 8P3 (needs a measurement on his link), lows |

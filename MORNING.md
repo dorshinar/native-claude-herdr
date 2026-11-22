@@ -217,7 +217,7 @@ Each item says what happens if you say nothing ("By default").
      look at it. A card that comes, or a run that ends, should bring no ring, no toast
      and no Done mark; a change of tab tells Herdr.
    - After the thirteenth install: three new lines above the box, seen by tests only.
-     "Not sent: the request above takes no words. Accept or decline it first (Esc
+     "Not sent: the card above takes no words. Accept or decline it first (Esc
      declines it)." (Enter on words under a server's request that takes none.)
      "Skipped: what you typed as an answer did not go. Your words are back in the
      box." (Skip on a two-question card after a typed answer.) "Not sent: what Claude

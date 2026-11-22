@@ -366,7 +366,7 @@ for (const kind of Object.keys(KINDS))
           line,
           isForm(pane.ask)
             ? /^Fill in the form above first/
-            : /^Not sent: the request above takes no words\./
+            : /^Not sent: the card above takes no words\./
         );
       } else assert.equal(line, '', 'nothing to say');
     });
@@ -399,7 +399,7 @@ for (const kind of [
     await enter(c, cx);
     assert.match(
       String(v.error),
-      /^Not sent: the request above takes no words\. Accept or decline it first \(Esc declines it\)\.$/
+      /^Not sent: the card above takes no words\. Accept or decline it first \(Esc declines it\)\.$/
     );
     assert.equal(v.session.state.asks.length, 1, 'the card waits on');
     // Esc declines it; the draft stays and the line about the card goes.

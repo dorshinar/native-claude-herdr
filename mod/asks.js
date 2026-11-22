@@ -2401,7 +2401,7 @@ export class Asks {
       // Nor does a server's request that is no form take words, with a yes or a "no":
       // they stay in the box, and the line stays while its card waits.
       this.v.errorWhile(
-        'Not sent: the request above takes no words. Accept or decline it first (Esc declines it).',
+        'Not sent: the card above takes no words. Accept or decline it first (Esc declines it).',
         () => this.session.state.asks[0]?.id === ask.id
       );
       return cx.notify();

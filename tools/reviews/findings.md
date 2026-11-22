@@ -2893,3 +2893,14 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 
 # Pass 17 (2026-11-22; over pass 16's fixes and FB5; the brief: `tools/reviews/pass17.md`; main at cefbf46 and after: node 3487, python 1195, lint 0)
 
+## 17W (words and documents; at 2e299fb on a copy; no high, no medium; six low: four on screen, two in the documents; probes in `/tmp/p17-words/probes/`)
+[ ] 17W1 (low; ran it) tools.js 1338, 1351; sheets.js 686-692; workflow.js 101: a run that waits for the usage limit: the row says "waiting" and "waits for the usage limit to reset", never until when (the store keeps `resets_at`; its only reader takes it as a Boolean); Background work lists the same run as "running <clock>"; each agent keeps "running" with a counting clock. Fix: "… to reset at 14:30" where the wait has a time (its unit unverified); "waiting" in the sheet where the clock stands, as "paused"; the agents' clocks held.
+[ ] 17W2 (low; ran it on a made-up row; reach: a retry that clears `startedAt`) workflow.js 136 counts "queued" as running; sheets.js 501 `runningFor(null)` reads "running 0ms" for ever. Fix: with no `startedAt`, the entry's word ("queued") in the clock's place.
+[x] 17W3 (low, voice) asks.js 2404 is the only line that says "request": "Not sent: the card above takes no words. Accept or decline it first (Esc declines it)."
+[x] 17W4 (low; ran it) steps.js 364 adds a period after the reason (a cut reason ends "….", one with a period ".."), and the sentence has two colons: "These steps are as of the last read that worked. They could not be read again: <reason>", no period added.
+[x] 17W5 (low) PLAN.md 198: pass 5's row still says "the last pass that is partly in the installed build".
+[x] 17W6 (low) tools/test.sh 4: the header says the python run "ends itself after five minutes": it is 480 s.
+- Unverified, not counted: asks.js 552-570 `scrollLine` is a fixed 22 px row with untruncated text: in a 250 px pane the key (its last word) would fall out. If so: the key first, `.truncate()`.
+- Sound: twelve card kinds drawn in the real pane: the hint about words only on permission-kind cards (true there); the form's and 16R1's lines; the Workflow card's lines and counts; "Skipped…" whole; the workflow's row in every state, each agent state, the three "Stopped because…" sentences; Background work for a run and one agent; the split pane's line; /help unchanged but Esc's `on`. Documents: every path exists; 72 commits past 123717d; every merge on the right side of the install; FEATURES 110 / 7 / 3; pass 16's outcome as the ledger has it; every "seen live" has its entry; LOG's numbers; FB5's two rows parse, are free chords, `new` is what the code reads; "Waiting for you" holds each of Dor's decisions with its default; the `jq` line works on a sample.
+- Not got to: anything at 250 px by layout; LOG.md before today's second half; MORNING.md 470-690 beyond docs17's edits; FEATURES' unchanged rows.
+

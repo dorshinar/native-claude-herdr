@@ -142,7 +142,7 @@ async function atWork(upTo, instead = () => null) {
 
 const FAILED = 'could not be read again: ';
 const STALE =
-  'These steps are as of the last read that worked: they could not be read again: ';
+  'These steps are as of the last read that worked. They could not be read again: ';
 
 // -- 16H2 -----------------------------------------------------------------------------------------
 

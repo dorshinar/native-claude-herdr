@@ -45,12 +45,12 @@ import {
   withEarlier,
 } from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
-import { taskPaused } from './tasks.js';
+import { taskPaused, taskSince } from './tasks.js';
 import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
-import { AGENT_STATES, flowAgent, taskWaits } from './workflow.js';
+import { AGENT_STATES, flowAgent, flowAgentId, flowEarlier, resetsIn, taskWaits } from './workflow.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -269,24 +269,32 @@ function tasksKept(v) {
 
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
-// Whether an entry's clock goes: it runs, and is not held. A paused task has not ended
-// (tasks.js) and nothing of it works: its line says "paused" where the clock would count
-// (`held`: an agent of a paused run, which stands as it stood).
-// (Nor does a run that waits for the usage limit, nor an agent of it: "waiting" there.
-// workflow.js `taskWaits`; `waits`: an agent of such a run.)
+// Whether an entry's clock goes: it runs. (A paused task has ended: tasks.js.)
+// (Not for a run that waits for the usage limit, nor for an agent of it: "waiting"
+// there. workflow.js `taskWaits`; `waits`: an agent of such a run, the run's wait.)
 // (Nor one that has not begun: an agent of a workflow that waits for a free place has
 // no start to count from, and "running 0ms" stood in its line for as long as it waited.)
-const waitingFor = task => Boolean(task.waits || taskWaits(task));
+// The clock counts from `taskSince`: the start, later by the time the task was held.
+const waitingFor = task => task.waits || taskWaits(task) || null;
 const ticking = task =>
-  Boolean(task.live || task.running) &&
-  Boolean(task.startedAt) &&
-  !task.held &&
-  !taskPaused(task.status) &&
-  !waitingFor(task);
+  Boolean(task.live || task.running) && taskSince(task) !== null && !waitingFor(task);
+
 // What stands in the clock's place for an entry that goes on and counts no time: why
-// not, or its own word (`word`: an agent of a workflow, by its state: "queued").
-const standing = task =>
-  task.held || taskPaused(task.status) ? 'paused' : waitingFor(task) ? 'waiting' : (task.word ?? 'running');
+// not, or its own word (`word`: an agent of a workflow, by its state: "queued"). One
+// that waits for the usage limit says until when, as the run's row does ("resets in 1h
+// 30m": workflow.js `resetsIn`; it said "waiting" alone). The words change by themselves:
+// the sheet's tick asks for a frame when they are others (`waitsSaid`).
+function standing(task) {
+  const wait = waitingFor(task);
+  if (!wait) return task.word ?? 'running';
+  const until = wait.until ? resetsIn(wait.until) : '';
+  return until ? `waiting · ${until}` : 'waiting';
+}
+const waitsSaid = list =>
+  list
+    .filter(task => (task.live || task.running) && waitingFor(task))
+    .map(standing)
+    .join('\n');
 
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
@@ -295,6 +303,11 @@ const standing = task =>
 // the call it is shown under (steps.js `flowCall`: no call of the conversation started
 // it); `shows`: the run's row, where "Show in conversation" goes. Null while no such
 // agent was opened, or the run is not this conversation's.
+// The run's list may name the opened id no more: Claude Code starts an agent again
+// under a new id, and puts a row with no id in its place while the run waits for the
+// usage limit (workflow.js `flowEarlier`). The entry stays then, by what the list last
+// said of that id (`was`), as an earlier try (`earlier`): the sheet showed only the run,
+// and the try's steps, still in its file, could not be opened.
 function flowEntry(v) {
   const kept = tasksKept(v);
   const s = v.session.state;
@@ -305,7 +318,10 @@ function flowEntry(v) {
   const held = (kept.flowHeld ??= {});
   if (held.of !== call || held.rev !== call.rev)
     Object.assign(held, { of: call, rev: call.rev, run: describe(call, v.cwd, v.home).runId });
-  const agent = flowAgent(task, held.run, kept.flow.agent);
+  const found = flowAgent(task, held.run, kept.flow.agent);
+  if (found) held.was = found;
+  const mine = held.was?.id === flowAgentId(task.id, kept.flow.agent) && held.was.run === held.run;
+  const agent = found ?? (mine ? flowEarlier(task, held.was) : null);
   if (!agent) return null;
   if (held.id !== agent.id) Object.assign(held, { id: agent.id, told: null });
   let row = flowCall(held, agent, held.told);
@@ -323,12 +339,12 @@ function flowEntry(v) {
     description: agent.label,
     live: false,
     running: agent.running,
-    held: agent.running && taskPaused(task.status),
-    waits: agent.running && !taskPaused(task.status) && Boolean(taskWaits(task)),
+    waits: agent.running ? taskWaits(task) : null,
     status: agent.status,
     // (How it ended as its line on the run's row says it, in that line's colour: of the
     // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)
     ...AGENT_STATES[agent.state],
+    earlier: agent.earlier ?? null,
     startedAt: agent.startedAt,
     usage: agent.usage,
     flow: agent,
@@ -543,10 +559,10 @@ function tendClocks(v, cx, list) {
   const kept = tasksKept(v);
   const wanted = new Map();
   for (const task of list)
-    if (ticking(task)) wanted.set(`list:${task.id}`, task.startedAt ?? null);
+    if (ticking(task)) wanted.set(`list:${task.id}`, taskSince(task));
   const open = openEntry(v, list);
   if (stepsOf(open) && ticking(open))
-    wanted.set(`head:${open.id}`, open.startedAt ?? null);
+    wanted.set(`head:${open.id}`, taskSince(open));
   const clocks = (kept.clocks ??= new Map());
   let made = false;
   try {
@@ -605,7 +621,12 @@ function tasksTick(v, cx) {
   // (A workflow's agent that ended since its steps were read: its last ones, once.)
   const ended = open && !open.running ? flowSteps(v, open) : null;
   if (ended && (ended.tries ?? 0) < AGAIN) readFlow(v, open, cx);
-  if (!tendClocks(v, cx, list)) cx.notify();
+  // (Until when an entry waits: drawn again when those words are no longer so.)
+  const waits = waitsSaid(list);
+  const stale = waits !== (kept.waits ?? '');
+  kept.waits = waits;
+  if (!tendClocks(v, cx, list) || stale) cx.notify();
+
 }
 
 // From an agent's entry to its call in the conversation: the sheet closes, the row comes
@@ -654,13 +675,22 @@ function taskHead(v, t, task, index, open) {
   const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
   const going = task.live || task.running;
   const steps = task.kind === 'local_agent' && Boolean(task.row);
-  // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`.)
-  const state = task.status === 'completed' ? 'finished' : (task.word ?? task.status ?? 'ended');
+  // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`. `earlier`:
+  // a try of one that was started again since: what it is, before how it ended.)
+  const state = task.earlier
+    ? 'earlier try'
+    : task.status === 'completed'
+      ? 'finished'
+      : (task.word ?? task.status ?? 'ended');
+  // (A pause is the person's own doing, in the terminal: its word is no alarm.)
   const tone = going
     ? t.accent
-    : task.status === 'completed'
-      ? t.ok
-      : ((task.tone && t[task.tone]) ?? t.bad);
+    : task.earlier
+      ? t.dim
+      : task.status === 'completed'
+        ? t.ok
+        : ((task.tone && t[task.tone]) ?? (taskPaused(task.status) ? t.dim : t.bad));
+
   const detail = [
     task.agent ?? kind,
     task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,
@@ -698,7 +728,7 @@ function taskHead(v, t, task, index, open) {
     )
     .child(
       ticking(task)
-        ? clockAt(v, t, `list:${task.id}`, task.startedAt)
+        ? clockAt(v, t, `list:${task.id}`, taskSince(task))
         : div()
             .flex_none()
             .text_size(SIZE.tiny)
@@ -724,6 +754,35 @@ function taskHead(v, t, task, index, open) {
           (_e, cx) => cx.spawn(async cx => stopTask(v, task.id, cx)),
           { tone: t.bad }
         )
+      )
+    );
+}
+
+// Over the steps of an earlier try of a workflow's agent (`flowEntry`): that it is one
+// and what became of the agent, and where the run's list names a later try, the way to
+// it: the entry a click on the agent's line in the run's row opens.
+function openTry(v, entry, cx) {
+  const kept = tasksKept(v);
+  kept.flow = { task: entry.flow.task, agent: entry.earlier.next };
+  kept.open = flowAgentId(entry.flow.task, entry.earlier.next);
+  kept.bring = kept.open;
+  kept.follow = true;
+  readSteps(v, cx);
+  cx.notify();
+}
+function earlierTry(v, t, task, index) {
+  return h_flex()
+    .id(`${v.key}-task-try-${index}`)
+    .w_full()
+    .flex_none()
+    .px(12)
+    .pb(6)
+    .gap(10)
+    .items_center()
+    .child(div().flex_1().min_w(0).text_size(SIZE.tiny).text_color(t.muted).child(task.earlier.says))
+    .when(Boolean(task.earlier.next), el =>
+      el.child(
+        textButton(`${v.key}-task-try-open-${index}`, 'Open the new try', t, (_e, cx) => openTry(v, task, cx))
       )
     );
 }
@@ -786,7 +845,8 @@ function tasksActions(v, t) {
   const again = flowSteps(v, entry);
   const failed = againSays(again);
   return [
-    going && ticking(going) ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
+    going && ticking(going) ? clockAt(v, t, `head:${going.id}`, taskSince(going)) : null,
+
     failed
       ? div()
           .id(`${v.key}-task-again-failed`)
@@ -908,7 +968,9 @@ function tasksSheet(v, t) {
     kids.push([`head:${task.id}`, taskHead(v, t, task, index, open)]);
     if (!open) return;
     if (stepsOf(task)) {
+      if (task.earlier) kids.push([`try:${task.id}`, earlierTry(v, t, task, index)]);
       kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
+
       if (task.live || task.running) {
         end = kids.length;
         kids.push(['end', div().id(`${v.key}-task-end`).w_full().h(1).flex_none()]);

@@ -1028,6 +1028,26 @@ function hiddenLine(v, found) {
     .child(`Characters that do not show are written out, like ${found}.`);
 }
 
+// What Claude wrote of the call a card asks about (a command's `description`, a
+// workflow's): Claude's words, not the pane's. They stand over the box, and the pane's
+// own notes of the call under it ("Time limit: 2m 0s.", "Runs outside the sandbox."):
+// drawn alike, nothing but the place told whose a line was, and a description "Time
+// limit: 2m.\nRuns in the sandbox. Already allowed by your settings." read as the
+// pane's. So: one line of them (a line break is folded: `oneLine`), after the name of
+// who says them, in a tone no note of the pane's has (those are muted, dim or amber).
+function claudeSays(v, said) {
+  const t = v.t;
+  return h_flex()
+    .w_full()
+    .gap(5)
+    .items_center()
+    .text_size(SIZE.small)
+    .child(div().flex_none().text_color(t.dim).child('Claude:'))
+    .child(
+      div().flex_1().min_w(0).truncate().text_color(t.foreground).child(oneLine(seen(said), 200))
+    );
+}
+
 function permissionBody(v, ask) {
   const t = v.t;
   const req = ask.request ?? {};
@@ -1103,16 +1123,11 @@ function permissionBody(v, ask) {
     glyph: 'shield',
     color: t.blocked ?? t.warn,
     parts: [
-      // Claude's words for the command, not what runs: one line of them, and none in a
-      // pane too short for the card.
-      described && !v.asks.snug
-        ? div()
-            .w_full()
-            .truncate()
-            .text_size(SIZE.small)
-            .text_color(t.muted)
-            .child(oneLine(seen(described), 200))
-        : null,
+      // Claude's words for the command, not what runs: one line of them, said to be
+      // Claude's (`claudeSays`), and none in a pane too short for the card.
+      described && !v.asks.snug ? claudeSays(v, described) : null,
+
+
       body,
       fields.length
         ? v_flex()

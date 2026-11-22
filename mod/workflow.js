@@ -111,8 +111,8 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   result: what it answered, cut short;
 //   agent: its own id, where it has one that names its file (it began: one that waits
 //     has none yet): what a click on the line opens its steps by.
-// `held`: the run is paused, or waits for the usage limit (`taskWaits`): an agent at
-// work stands as "running", and no clock counts.
+// `held`: the run waits for the usage limit (`taskWaits`): an agent at work stands as
+// "running", and no clock counts.
 function agentLine(a, live, held = false) {
   const state = agentState(a, live);
   const model = modelName(word(a.model));
@@ -167,6 +167,7 @@ export const flowAgentId = (task, agent) => `${task}:agent:${agent}`;
 //   kind: what the entry says it is; usage, startedAt: as a task's
 //   preview: what it was told, cut at 400 by Claude Code (its file has it whole)
 //   error: why it failed, for its row
+//   index: its place in the run, the same for every try of it (`flowEarlier`)
 export function flowAgent(task, run, agent) {
   const rows = Array.isArray(task?.workflow) ? task.workflow : [];
   const a = rows.find(
@@ -181,6 +182,7 @@ export function flowAgent(task, run, agent) {
     task: task.id,
     run,
     agent,
+    index: a.index,
     label: line.label,
     state: line.state,
     running,
@@ -199,7 +201,54 @@ export function flowAgent(task, run, agent) {
   };
 }
 
+// An agent that was opened, when the run's list names its id no more. Claude Code gives
+// an agent a new id each time it starts it again (2.1.328 @45697182: every try, at the
+// same `index`, under the label "… (retry 1)", "… (throttle-retry)" or "… (after usage
+// limit)"), and while the run waits for the usage limit it puts a row with no id at all
+// in the agent's place (@45708186: no `agentId`, no `startedAt`, no `attempt`; `state:
+// "start"`, `queuedAt`), for up to a day. The id that was opened then names an earlier
+// try of that agent: it does not run, and its file is still on Claude's machine.
+// `was`: what `flowAgent` last answered for the id. The same entry, ended (one at work
+// was cut short), with
+//   earlier  { says, next }: that it is an earlier try and what became of the agent, in
+//            words; the id of the try the list names now, or '': what a click opens
+// Null while the list names the id, and where it has no row of that `index` (nothing is
+// known of the agent then: a list cut short says nothing of the rows it lacks).
+export function flowEarlier(task, was) {
+  const rows = Array.isArray(task?.workflow) ? task.workflow : [];
+  const agents = rows.filter(row => row && typeof row === 'object' && row.type === 'workflow_agent');
+  if (!was || task?.id !== was.task || agents.some(row => row.agentId === was.agent)) return null;
+  const now = agents.find(row => row.index === was.index);
+  if (!now) return null;
+  const live = taskRuns(task.status);
+  const next = named(now.agentId, AGENT_ID);
+  const wait = taskWaits(task);
+  const tries = amount(now.attempt);
+  const why = AGAIN[now.lastAttemptReason] ?? '';
+  const label = oneLine(word(now.label), 120);
+  const became = next
+    ? `The agent was started again${label && label !== was.label ? ` as "${label}"` : ''}${
+        tries > 1 ? `: attempt ${tries}${why ? ` (${why})` : ''}` : ''
+      }.`
+    : agentState(now, live) !== 'queued'
+
+      ? 'The agent was not started again.'
+      : wait?.login
+        ? 'The run is held because the login changed: continue it from the terminal.'
+        : wait
+          ? 'The agent waits for the usage limit, and is started again when the limit resets.'
+          : 'The agent waits to be started again.';
+  return {
+    ...was,
+    state: was.running ? 'stopped' : was.state,
+    running: false,
+    status: was.running ? 'stopped' : was.status,
+    earlier: { says: `An earlier try of "${was.label}". ${became}`, next },
+  };
+}
+
 // What a workflow's agent was told, from the messages its file begins with (bridge.py
+
 // `agent_told`). Claude Code frames them (seen live, 2.1.330; the wire's row says so:
 // `promptFramed`): first the person's own request as the harness relays it, the same for
 // every agent of the run, then the task the script worked out for this agent, under a
@@ -263,7 +312,8 @@ export function workflowGroups(d) {
       const blocked = states.filter(state => state === 'blocked').length;
       const agents = all
         .filter((_, i) => (states[i] === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0))
-        .map(a => agentLine(a, live, Boolean(d.paused || d.waits)));
+        .map(a => agentLine(a, live, Boolean(d.waits)));
+
       const left = all.length - agents.length;
       return {
         title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',

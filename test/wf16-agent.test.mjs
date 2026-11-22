@@ -235,8 +235,11 @@ test('flowAgent: one agent of the real run as an entry says it', () => {
     task: TASK,
     run: RUN,
     agent: READ_B,
+    // (Its place in the run, the same for every try of it: 17Q1, `flowEarlier`.)
+    index: 2,
     label: 'read-b',
     state: 'done',
+
     running: false,
     status: 'completed',
     kind: 'Read · workflow agent',

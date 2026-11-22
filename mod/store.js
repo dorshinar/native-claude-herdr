@@ -1775,6 +1775,8 @@ function system(state, d, at) {
       const patch = { ...(d.patch ?? {}) };
       if (patch.is_backgrounded) patch.background = true;
       if (patch.status === 'killed') patch.status = 'stopped';
+      // (A pause is an end that no news follows (tasks.js): this word is when it ended.)
+      if (taskPaused(patch.status)) patch.endedAt = state.tasks.get(d.task_id)?.endedAt ?? at;
       task(state, d.task_id, patch);
       return;
     }
@@ -3176,8 +3178,13 @@ export function lastOf(state, kind) {
 // The background work that ends with Claude Code's process. An `ambient` task is part of
 // the session's furniture and an `off_host` one works somewhere else: neither is counted
 // (the daemon, which stays up for background work, counts the same way).
+// Nor is a task that was paused: it has ended (tasks.js), and Claude Code names it in no
+// later list; one that still does is a list not said again yet.
+const pausedIn = (state, task) => taskPaused(state.tasks.get(task?.task_id)?.status);
 export function ownBackground(state) {
-  return (state.background ?? []).filter(task => !task?.ambient && !task?.off_host);
+  return (state.background ?? []).filter(
+    task => !task?.ambient && !task?.off_host && !pausedIn(state, task)
+  );
 }
 
 const AGENT_CALLS = new Set(['Agent', 'Task']);
@@ -3203,9 +3210,10 @@ function agentEntry(row, id) {
   // One started in the background has its answer at once (a note for Claude): its task
   // says whether it still runs. One that Claude waits for runs until it answers.
   const detached = Boolean(answer?.isAsync);
+  // (One that was paused has ended, whichever way it was started: tasks.js.)
   const running = detached
     ? Boolean(task) && taskRuns(task.status)
-    : !row.result && (row.state === 'running' || row.state === 'pending');
+    : !row.result && (row.state === 'running' || row.state === 'pending') && !taskPaused(task?.status);
   // Cut short (its turn was stopped, or its process ended): "stopped" where something
   // shows that it ran, a task or a step of its own. With neither there is no telling
   // (the call may have been cut while it was written or waited): the word its row has.
@@ -3226,11 +3234,8 @@ function agentEntry(row, id) {
     agent: row.input?.subagent_type ?? task?.type ?? null,
     live: false,
     running,
-    // (One that is held runs, and says so: no clock counts for it. tasks.js.)
     status: running
-      ? taskPaused(task?.status)
-        ? 'paused'
-        : 'running'
+      ? 'running'
       : task && !taskRuns(task.status)
         ? task.status
         : detached && !task
@@ -3305,7 +3310,10 @@ function tasksNow(state) {
   });
   // (What is in the background and not the conversation's own is not listed as an
   // agent's call or as ended either.)
-  const seen = new Set((state.background ?? []).map(b => b.task_id));
+  const seen = new Set(
+    (state.background ?? []).filter(b => !pausedIn(state, b)).map(b => b.task_id)
+  );
+
   const agents = [];
   for (const row of state.tools.values()) {
     if (!AGENT_CALLS.has(row.name) || !begun(row)) continue;

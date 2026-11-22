@@ -440,6 +440,22 @@ export class Rows {
     if (this.tell() || this.left || waits()) this.cx.notify();
   }
 
+  // The pane's clock went on a second and a row counts them (a workflow that runs:
+  // transcript.js `clock`), under a card that waits: the views whose words are due are
+  // told, and each draws alone. No frame of the pane with them, which `refresh` asks
+  // for: nothing but the row's own words changed, and the card may wait all night.
+  // `cx`: the context of the pane's timer, a call the kit takes it in, as `tend` is; a
+  // frame is asked for only where views were left for after one.
+  tick(cx) {
+    if (this.holding || !this.views.size) return;
+    this.cx = cx;
+    this.rest();
+    this.globals = this.around();
+    if (this.tell(true)) this.lookSoon(cx);
+    this.gatherSoon(cx);
+    if (this.left) cx.notify();
+  }
+
   // A click in a row's own view asks something of the pane: `job(cx)` is run by `tend`,
   // after the frame this asks for (57 to 80 ms after the click, in the sandbox). Not at
   // once: every such job makes something that must outlive the row's view (the timer that

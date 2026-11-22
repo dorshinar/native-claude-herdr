@@ -9,15 +9,20 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 
-import { askingPane, holdClock } from './stubs/pane.mjs';
-import { click, elements, given, ids as idsOf, texts, theme } from './stubs/tree.mjs';
+import { farSide } from './stubs/far.mjs';
+import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
+import { click, elements, entities, given, ids as idsOf, texts, theme } from './stubs/tree.mjs';
+import { stateOf } from './stubs/views.mjs';
 
 holdClock();
 await import('../mod/main.js');
 const { KEYS, SCRIPTED, keyAt } = await import('../mod/commands.js');
-const { CAPS } = await import('../mod/rowparts.js');
+const { CAPS, ids: named } = await import('../mod/rowparts.js');
+const { apply, isBusy } = await import('../mod/store.js');
+const { duration } = await import('../mod/format.js');
 const { Asks, askCard, belowSays, boxRows, unseen, workflowAsk } =
   await import('../mod/asks.js');
 
@@ -471,4 +476,86 @@ test("Esc is one row of the table for the pane and for a card: what it runs and 
   const rows = KEYS.flatMap(row => row.keys).filter(k => k.key === 'escape' && k.on?.includes('card'));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].on.includes('pane'), true);
+});
+
+// -- a run's clock under a card that waits --------------------------------------------------------
+
+// The app's part for a while: a frame of the pane whenever the pane asked for one, and a
+// view that was told to draw with no such frame draws alone. How many of each.
+function appFor(v, cx, ms) {
+  let frames = 0;
+  let alone = 0;
+  let seen = cx.notified;
+  for (let t = 0; t < ms; t += 50) {
+    cx.elapse(50);
+    for (let n = 0; cx.notified !== seen && n < 20; n += 1) {
+      seen = cx.notified;
+      cx.frame(v);
+      frames += 1;
+    }
+    for (const entity of cx.kit.mounted) {
+      const s = stateOf(entity);
+      if (!s.dirty || s.released) continue;
+      cx.kit.describe(entity, entities);
+      alone += 1;
+    }
+  }
+  return { frames, alone };
+}
+// The real run at its first list of agents (fixtures/workflow.jsonl), its agents at work
+// since a moment ago by the pane's clock; `card`: a permission card waits.
+async function running(card) {
+  const lines = fs
+    .readFileSync(new URL('../fixtures/workflow.jsonl', import.meta.url), 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map(line => JSON.parse(line));
+  const first = lines.find(line => line.d?.workflow_progress && line.d.workflow_progress.some(r => r.startedAt));
+  farSide();
+  const { v, cx } = await realPane();
+  const s = v.session.state;
+  for (const line of lines) if (line.s <= first.s) apply(s, line);
+  s.session.id ??= 'a-conversation';
+  const task = s.tasks.get(first.d.task_id);
+  const since = Date.now() - 5400;
+  task.workflow = task.workflow.map(r => (r.startedAt ? { ...r, startedAt: since } : r));
+  if (card)
+    s.asks.push({
+      id: 'waits',
+      kind: 'permission',
+      toolId: null,
+      request: { tool_name: 'Bash', input: { command: 'ls' } },
+    });
+  v.open.set(named.tool(v.key, s.tools.get(first.d.tool_use_id)), true);
+  v.changed(cx);
+  cx.frame(v);
+  appFor(v, cx, 3000); // (the first frames settle the view and make the row's own)
+  // What the row's own view shows now of its agents' clocks.
+  const clocks = () =>
+    cx.kit.mounted.flatMap(entity => texts(stateOf(entity).root)).filter(text => /^running \d/.test(text));
+  return { v, cx, s, since, clocks };
+}
+
+test('a run going and a card waiting: a minute draws no frame of the pane, and the row counts its seconds alone', async () => {
+  const { v, cx, s, since, clocks } = await running(true);
+  assert.deepEqual([isBusy(s), s.asks.length], [true, 1]);
+  const before = clocks();
+  assert.equal(before.length > 0, true, 'the row shows a clock');
+  const { frames, alone } = appFor(v, cx, 60000);
+  assert.equal(frames, 0, `${frames} frames of the pane in a minute`);
+  // The row's view drew each second, by itself,
+  assert.equal(alone >= 58 && alone <= 62, true, `${alone} drawings of the row's view`);
+  // and its clock is the time's.
+  const now = `running ${duration(Math.floor((Date.now() - since) / 1000) * 1000)}`;
+  assert.equal(clocks().includes(now), true, `${clocks().join(' | ')} against ${now}`);
+  assert.notDeepEqual(clocks(), before);
+  v.session.close();
+});
+
+test('the same run with no card: the working line counts, a frame of the pane each second as before', async () => {
+  const { v, cx, s } = await running(false);
+  assert.deepEqual([isBusy(s), s.asks.length], [true, 0]);
+  const { frames } = appFor(v, cx, 10000);
+  assert.equal(frames >= 9 && frames <= 12, true, `${frames} frames in ten seconds`);
+  v.session.close();
 });

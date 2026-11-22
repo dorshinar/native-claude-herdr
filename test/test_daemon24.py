@@ -216,6 +216,47 @@ class AFolderAddedToAClaudeCodeThatReadsNothing(unittest.TestCase):
         self.assertTrue(d.starting.acquire(False))
         d.starting.release()
 
+    def test_a_start_between_the_look_and_the_question(self):
+        """13T5: the question is for the Claude Code that was read under the lock, and
+        for that one alone. A start that came before it was written: the one that
+        start brought was asked in the other's place (ahead of what the loop then asks
+        of it by name)."""
+        d = tb.a_daemon("d24i")
+        d.spawn(None)
+        claude = d.started[-1]
+        extra = a_folder()
+        ask, done = d.ask, []
+
+        def swapped(request, *a, **k):
+            if not done:
+                done.append(True)
+                d.handle(RESTART)
+            return ask(request, *a, **k)
+        d.ask = swapped
+        adding, added = asks(d, {"op": "adddir", "path": extra})
+        self.assertTrue(tb.until(lambda: len(d.started) == 2))
+        new = d.started[-1]
+        for nth in (1, 2):
+            m10.answers(new, "apply_flag_settings", nth=nth)
+        adding.join(5)
+        self.assertEqual(added, [{"ok": True, "dirs": [extra], "path": extra}])
+        self.assertEqual((layers(claude), layers(new)), ([], [[extra]]), "asked once, of the one that runs")
+
+    def test_a_request_for_one_claude_code_alone_is_not_written_to_the_next(self):
+        """13T5: …with or without a word of how long to wait behind another write."""
+        d = tb.a_daemon("d24j")
+        d.spawn(None)
+        claude = d.started[-1]
+        d.handle(RESTART)
+        new = d.started[-1]
+        self.assertIsNot(new, claude)
+        request = {"subtype": "apply_flag_settings", "settings": d.flag_layer([a_folder()])}
+        for patience in (None, bridge.STUCK_S):
+            with self.assertRaises(bridge.Shut) as raised:
+                d.control(request, patience=patience, to=claude)
+            self.assertEqual(str(raised.exception), bridge.STARTED_AGAIN)
+        self.assertEqual(layers(new), [])
+
 
 class AWriterThatNeverComesBack(unittest.TestCase):
     def test_the_next_claude_code_is_started_all_the_same(self):
@@ -508,6 +549,32 @@ class NoLinkUnderANameInASlot(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o700)
         with open(os.path.join(folder, "cursor-abc")) as f:
             self.assertEqual(int(f.read()), os.path.getsize(os.path.join(folder, "events.jsonl")))
+
+    def test_a_longer_log_of_a_daemon_before_is_emptied_and_the_persons_alone(self):
+        """13T9, 13T10 (p31): opened under its name, the log still starts over: what a
+        daemon before wrote there, longer than what this one has written, does not
+        stand behind this one's lines; nor in the file a log that starts over is made
+        in. And a log that others could read is the person's alone from here on."""
+        state = tempfile.mkdtemp(prefix="mc-d24-state-")
+        for patch in (mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        folder = os.path.join(state, "slots", "d24-own")
+        os.makedirs(folder)
+        log = os.path.join(folder, "events.jsonl")
+        before = json.dumps({"s": 1, "t": 0, "k": "b", "d": {"type": "error", "text": "of the daemon before"}}) + "\n"
+        for path in (log, log + ".again"):
+            with open(path, "w") as f:
+                f.write(before * 200)
+            os.chmod(path, 0o644)
+        d = self.daemon()
+        d.note("error", text="a line")
+        with open(log) as f:
+            self.assertNotIn("of the daemon before", f.read())
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], ["a line"])
+        self.assertEqual((os.path.getsize(log), stat.S_IMODE(os.stat(log).st_mode)), (d.log.size, 0o600))
+        self.assertTrue(d.log.again([], d.log.seq))
+        self.assertEqual((os.path.getsize(log), stat.S_IMODE(os.stat(log).st_mode)), (0, 0o600))
 
 
 class ALinkPutInTheSlotsPlaceAfterTheLook(unittest.TestCase):

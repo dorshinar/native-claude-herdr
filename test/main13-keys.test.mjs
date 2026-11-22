@@ -222,3 +222,43 @@ test("13T4: an Enter that went down in the rename field's first moment and is st
   assert.equal(v.sheet?.what, 'rename', 'held for a second: its repeats send nothing');
   assert.deepEqual(went(far), []);
 });
+
+// 13T6. Ctrl+Enter is said as a key that only may be down (the kit says nothing of it
+// let go where the keyboard went elsewhere meanwhile), and with its chord: said as
+// surely down, the next one was its repeat for good; said with no chord, so was the
+// plain Enter behind it, for as long as a held key may wait before it repeats.
+test('13T6: Ctrl+Enter, and Ctrl+Enter again three seconds later with no word that the first was let go: both send', async t => {
+  const far = farSide({ ops: { user: { ok: true } } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.prompts = [];
+  c.input.focus();
+  c.setText('first', cx);
+  ctrlEnter(v, cx);
+  await cx.settle();
+  assert.deepEqual(went(far), ['user: first']);
+  cx.elapse(3000);
+  c.setText('second', cx);
+  ctrlEnter(v, cx);
+  await cx.settle();
+  assert.deepEqual(went(far), ['user: first', 'user: second']);
+});
+
+test('13T6: Ctrl+Enter, then a plain Enter 300 ms later with no word that the first was let go: both send', async t => {
+  const far = farSide({ ops: { user: { ok: true } } });
+  const pane = await realPane();
+  const { v, cx } = pane;
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.prompts = [];
+  c.input.focus();
+  c.setText('first', cx);
+  ctrlEnter(v, cx);
+  await cx.settle();
+  cx.elapse(300);
+  c.setText('second', cx);
+  await enter(pane);
+  assert.deepEqual(went(far), ['user: first', 'user: second']);
+  assert.equal(c.text(), '');
+});

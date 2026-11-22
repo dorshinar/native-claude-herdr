@@ -5,7 +5,8 @@
 // itself by a pane with a slot, a folder and a machine spelled out.
 // The app here is as it was seen live: a pane is not listed while its copy's `init`
 // runs, the pane the person was in still has the keyboard then, and the new one is listed
-// and focused a moment later; `run` is a stand-in that lists what a split makes and
+// and focused a moment later; `run` is a stand-in that makes the copy of what a split
+// asks for (its `init` says that it is there: newpane.js `arrived`), lists that pane and
 // takes away what a close closes.
 import './stubs/register-tree.mjs';
 
@@ -21,7 +22,7 @@ holdClock();
 const { default: MyClaude } = await import('../mod/main.js');
 const { tabRecord } = await import('../mod/kept.js');
 const { forgetAll } = await import('../mod/agent.js');
-const { FIND_MS, bornAnew, findSelf, whichIsMine } =
+const { FIND_MS, arrived, bornAnew, tell } =
   await import('../mod/newpane.js');
 
 const MADE_UP = /^p[0-9a-f]{12}$/;
@@ -34,119 +35,58 @@ const turns = async () => {
 
 const pane = (name, focused = false) => ({ pane: name, focused });
 
-test('which of the listed panes a copy made with `new` is: the one pane that was not listed at its `init`; of two births the one born last has the keyboard; nothing is guessed', () => {
+test('which of the fresh panes of a tab are which births’: the eldest births’, in the order the copies were made; several at once only where they are of one kind, or the one born last has the keyboard; nothing else is guessed', () => {
+  const N = 'new';
+  const F = 'flight';
   const rows = [
-    // [what it says, { base, now, taken, births, last }, the pane or null]
-    ['not listed yet', { base: ['a'], now: [pane('a', true)] }, null],
-    [
-      'one pane appeared',
-      { base: ['a'], now: [pane('a'), pane('n', true)] },
-      'n',
-    ],
-    [
-      'one appeared, the keyboard elsewhere',
-      { base: ['a'], now: [pane('a', true), pane('n')] },
-      'n',
-    ],
-    ['the first pane of the mod', { base: [], now: [pane('n', true)] }, 'n'],
-    [
-      'listed at its `init` (the app made every copy anew)',
-      { base: ['a', 'n'], now: [pane('a'), pane('n', true)] },
-      null,
-    ],
+    // [what it says, the births not told yet, the fresh panes, whose each is]
+    ['nothing born', [], [pane('n', true)], []],
+    ['one birth, one pane', [N], [pane('n', true)], ['n']],
+    ['one birth, the keyboard elsewhere', [N], [pane('n')], ['n']],
     // More appeared than were born: one of them is nobody's birth, and which is not said.
+    ['one birth, two panes', [N], [pane('m'), pane('n', true)], [null]],
     [
-      'several appeared, one focused',
-      { base: ['a'], now: [pane('a'), pane('m'), pane('n', true)] },
-      null,
+      'two births, three panes',
+      [N, F],
+      [pane('l'), pane('m'), pane('n', true)],
+      [null, null],
+    ],
+    // The app lists no pane before one it made earlier: the first is the eldest's.
+    ['two births, one pane: the elder’s', [N, N], [pane('m', true)], ['m']],
+    ['a pane asked for, then a key’s: the first', [F, N], [pane('m')], ['m']],
+    ['a key’s, then a pane asked for: the first', [N, F], [pane('m')], ['m']],
+    // Several at once, of one kind: as the app lists them.
+    ['two keys’ at once', [N, N], [pane('m'), pane('n', true)], ['m', 'n']],
+    ['two keys’ at once, the keyboard elsewhere', [N, N], [pane('m'), pane('n')], ['m', 'n']],
+    ['two asked for at once', [F, F, N], [pane('m', true), pane('n')], ['m', 'n']],
+    // Of both kinds: the one born last has the keyboard.
+    ['a key’s and one asked for at once', [N, F], [pane('m'), pane('n', true)], ['m', 'n']],
+    ['…the app lists the later one first', [N, F], [pane('n', true), pane('m')], ['m', 'n']],
+    ['one asked for and a key’s at once', [F, N, N], [pane('n', true), pane('m')], ['m', 'n']],
+    ['…the keyboard elsewhere', [F, N], [pane('m'), pane('n')], [null, null]],
+    ['…both called focused', [N, F], [pane('m', true), pane('n', true)], [null, null]],
+    [
+      'three at once, the last of another kind than the two before it',
+      [N, N, F],
+      [pane('l'), pane('f', true), pane('m')],
+      ['l', 'm', 'f'],
     ],
     [
-      'several appeared, none focused',
-      { base: ['a'], now: [pane('a', true), pane('m'), pane('n')] },
-      null,
+      'three at once, the two eldest of both kinds: only the last is told',
+      [F, N, N],
+      [pane('l'), pane('m'), pane('n', true)],
+      [null, null, 'n'],
     ],
     [
-      'several appeared, two called focused',
-      { base: [], now: [pane('m', true), pane('n', true)] },
-      null,
-    ],
-    [
-      "another copy's pane is not this one's",
-      { base: [], now: [pane('m', true), pane('n')], taken: ['m'] },
-      'n',
-    ],
-    // Two births at once: the one pane that is listed may be either's.
-    [
-      'two births, one pane listed',
-      { base: [], now: [pane('m', true)], births: 2 },
-      null,
-    ],
-    [
-      'two births, one pane listed (the elder asks)',
-      { base: [], now: [pane('m', true)], births: 2, last: false },
-      null,
-    ],
-    [
-      'two births, both listed: the last has the keyboard',
-      { base: [], now: [pane('m'), pane('n', true)], births: 2 },
-      'n',
-    ],
-    [
-      'two births, both listed: the elder is the other',
-      { base: [], now: [pane('m'), pane('n', true)], births: 2, last: false },
-      'm',
-    ],
-    [
-      'two births, both listed, both called focused',
-      { base: [], now: [pane('m', true), pane('n', true)], births: 2 },
-      null,
-    ],
-    [
-      'two births, three panes appeared',
-      { base: [], now: [pane('l'), pane('m'), pane('n', true)], births: 2 },
-      null,
-    ],
-    [
-      'two births, both listed, the keyboard elsewhere',
-      { base: [], now: [pane('m'), pane('n')], births: 2 },
-      null,
-    ],
-    [
-      'three births: the last has the keyboard',
-      { base: [], now: [pane('l'), pane('m'), pane('n', true)], births: 3 },
-      'n',
-    ],
-    [
-      'three births: of the two others nothing says which is which',
-      {
-        base: [],
-        now: [pane('l'), pane('m'), pane('n', true)],
-        births: 3,
-        last: false,
-      },
-      null,
+      'three at once of both kinds, the keyboard elsewhere',
+      [N, F, N],
+      [pane('l'), pane('m'), pane('n')],
+      [null, null, null],
     ],
   ];
-  for (const [what, seen, mine] of rows)
-    assert.equal(whichIsMine(seen), mine, what);
-});
-
-test('a copy that looks for its pane: "me" when it can be told, "wait" until two seconds are over, then "give up"', () => {
-  const found = { base: ['a'], now: [pane('a'), pane('n', true)] };
-  const listed = { base: ['a', 'n'], now: [pane('a'), pane('n', true)] };
+  for (const [what, queue, fresh, theirs] of rows)
+    assert.deepEqual(tell(queue, fresh), theirs, what);
   assert.equal(FIND_MS, 2000);
-  assert.deepEqual(findSelf({ ...found, waited: 20 }), { is: 'me', pane: 'n' });
-  // (Found at its last look: found.)
-  assert.deepEqual(findSelf({ ...found, waited: 2000 }), {
-    is: 'me',
-    pane: 'n',
-  });
-  assert.deepEqual(findSelf({ ...listed, waited: 0 }), { is: 'wait' });
-  assert.deepEqual(findSelf({ ...listed, waited: 1980 }), { is: 'wait' });
-  assert.deepEqual(findSelf({ ...listed, waited: 2000 }), { is: 'give up' });
-  assert.deepEqual(findSelf({ ...listed, waited: 300, limit: 300 }), {
-    is: 'give up',
-  });
 });
 
 // -- the copy's way, in an app --------------------------------------------------------------------
@@ -212,11 +152,14 @@ function world({ machine = null } = {}) {
       app.ran.push([name, args]);
       if (app.refused.has(name)) throw new Error(`${name}: refused`);
       if (app.deaf.has(name)) return;
-      if (name === 'pane.split')
-        app.list(
-          `p${(count += 1)}`,
-          globalThis.__panes.find(x => x.pane === args.pane)?.tab
-        );
+      if (name === 'pane.split') {
+        const pane = `p${(count += 1)}`;
+        const tab = globalThis.__panes.find(x => x.pane === args.pane)?.tab;
+        arrived(args.props);
+        // (The app lists no pane before one it made earlier.)
+        if (unlisted.length) unlisted.push({ pane, tab, asked: true });
+        else app.list(pane, tab);
+      }
       if (name === 'pane.close')
         globalThis.__panes = globalThis.__panes.filter(
           x => x.pane !== args.pane
@@ -233,16 +176,31 @@ function world({ machine = null } = {}) {
     copy.run(() => v.init({}, cx));
     return { v, cx, copy };
   };
+  // The panes made and not listed yet, in the order they were made: a key's until the
+  // test lists it, and behind it what a split asked for.
+  const unlisted = [];
+  const lists = name => {
+    unlisted.splice(
+      unlisted.findIndex(x => x.pane === name),
+      1
+    );
+    app.list(name);
+    while (unlisted[0]?.asked) {
+      const { pane, tab } = unlisted.shift();
+      app.list(pane, tab);
+    }
+  };
   app.key = (props = { new: true }, { listed = false } = {}) => {
     const name = `p${(count += 1)}`;
     if (listed) app.list(name);
+    else unlisted.push({ pane: name });
     const { v, cx, copy } = copyOf(props);
     return {
       v,
       cx,
       copy,
       pane: name,
-      listed: () => app.list(name),
+      listed: () => lists(name),
       passes: ms => copy.run(() => cx.elapse(ms)),
       draw: () => copy.run(() => v.render(cx)),
     };
@@ -455,8 +413,7 @@ test("more panes of the mod appear in the tab than were born (the app lists its 
     const born = app.key();
     born.listed();
     app.list('pOther');
-    born.passes(1980);
-    assert.deepEqual(ids(born.draw()), ['mc-new'], 'it looks on for its two seconds');
+    // (At its first look: nothing that comes later says which of the two it is.)
     born.passes(20);
     assert.deepEqual(app.ran, []);
     await byItsTab(app, born);
@@ -547,6 +504,9 @@ test('born beside one of two native panes of a tab: the conversation of the one 
 
 // The pane goes on by its tab, as a pane opened without props.
 const byItsTab = async (app, born) => {
+  // (Which tab that is it looks a moment after a frame: no other pane there goes by it.)
+  assert.deepEqual(ids(born.draw()), ['mc-new']);
+  born.passes(20);
   assert.equal(born.v.fresh, null);
   assert.deepEqual(ids(born.draw()), ['mc-starting']);
   born.passes(120);
@@ -567,10 +527,15 @@ test('a copy with `new` that was listed at its `init` (the app brought back one 
     assert.deepEqual(app.ran, []);
     await byItsTab(app, born);
     // …by the tab's record at the next start too: no conversation is made up each time.
+    // (Every copy is gone with the app.)
+    born.v.session?.close();
+    born.v.keyboard.close();
     app.restart();
     bornAnew();
     const again = app.key({ new: true }, { listed: true });
     again.passes(2000);
+    again.draw();
+    again.passes(20);
     await app.starts(again);
     assert.equal(again.v.slot, born.v.slot);
     assert.deepEqual(app.ran, []);
@@ -718,7 +683,7 @@ test('a copy that looks for itself in another tab (the app brought it back there
 });
 
 for (const order of ['the elder', 'the younger'])
-  test(`two panes born before the app lists either: nothing is told while one is listed, then each takes its own (${order} looks first)`, () => {
+  test(`two panes born before the app lists either: the first one listed is the elder’s (the app lists no pane before one it made earlier), then each takes its own (${order} looks first)`, () => {
     const app = world();
     try {
       const elder = app.key();
@@ -728,16 +693,20 @@ for (const order of ['the elder', 'the younger'])
       elder.listed();
       look();
       look();
-      assert.deepEqual(app.ran, [], 'the one pane listed may be either copy’s');
+      assert.deepEqual(
+        app.asked('pane.split').map(s => s.pane),
+        [elder.pane],
+        'the elder is replaced without waiting for the younger'
+      );
       younger.listed();
       look();
       look();
       look();
       const splits = app.asked('pane.split');
-      assert.deepEqual(splits.map(s => s.pane).sort(), [
-        elder.pane,
-        younger.pane,
-      ]);
+      assert.deepEqual(
+        splits.map(s => s.pane),
+        [elder.pane, younger.pane]
+      );
       assert.notEqual(splits[0].props.slot, splits[1].props.slot);
       // Each took its own pane for its own (not the other's, which it would close).
       assert.deepEqual(

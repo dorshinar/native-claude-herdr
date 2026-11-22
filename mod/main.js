@@ -64,7 +64,7 @@ import {
 import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
-import { Newcomer, madeUp } from './newpane.js';
+import { Newcomer, arrived, madeUp } from './newpane.js';
 import { authCard } from './notes.js';
 import { STANDS, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
 import {
@@ -272,6 +272,7 @@ export default class MyClaude extends View {
     takeOver(); // what this copy's view of the old storage has (kept.js)
     // A pane opened without props finds out which tab it is in a moment after it is made
     // (the app's own facts still name the tab before it until then).
+    arrived(given); // (the order the copies are made in tells a split key's panes apart: newpane.js)
     if (given.slot || given.fixture || checking()) this.begin(this.identity(given), cx);
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
@@ -2772,7 +2773,7 @@ export default class MyClaude extends View {
       this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
       // (A pane a split key made, replacing itself: it looks for no tab yet.)
-      if (this.fresh) return this.fresh.draw(t);
+      if (this.fresh) return this.fresh.draw(t, cx);
       this.seen = Date.now();
       this.marks.frame ??= this.seen;
       this.lookSoon(cx);

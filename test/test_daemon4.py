@@ -816,11 +816,13 @@ class WhatClaudeCodeIsAskedForACommand(unittest.TestCase):
         reply = self.asked(d, claude, {"op": "adddir", "path": more}, "apply_flag_settings")
         refusal(d, claude, "apply_flag_settings")
         self.assertEqual(reply(), {"ok": False, "error": "Claude Code did not take the folder"})
-        # Nothing, which is said in the same words.
+        # Nothing, from one that ended under the question: nobody is left to say no, and
+        # the folder is for the next start, as it is a moment later (14D3; nothing from
+        # one that still runs is said in the words above: test_daemon25.py).
         reply = self.asked(d, claude, {"op": "adddir", "path": more}, "apply_flag_settings")
         claude.end(0)
-        self.assertEqual(reply(), {"ok": False, "error": "Claude Code did not take the folder"})
-        self.assertEqual((d.opts["add_dirs"], len(tb.notes(d, "dirs"))), ([extra], 1))
+        self.assertEqual(reply(), {"ok": True, "dirs": [extra, more], "path": more})
+        self.assertEqual((d.opts["add_dirs"], len(tb.notes(d, "dirs"))), ([extra, more], 2))
         # With no Claude Code running nobody is asked: the folder is for the next start.
         self.assertTrue(tb.until(lambda: d.state == "exited"))
         self.assertEqual(d.handle({"op": "adddir", "path": more}), {"ok": True, "dirs": [extra, more], "path": more})

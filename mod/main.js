@@ -246,8 +246,8 @@ export default class MyClaude extends View {
     this.letGo = null; // when each key was last let go, by the key (asks.js `repeat`)
     this.trustAsked = null; // the folder the trust question was last asked for by itself
     // -- what it tells the person and Herdr
-    this.alert = null; // what to ring for unless somebody looks within a moment: { kind, at }
-    this.was = { busy: false, ask: null }; // how the conversation stood at the last change
+    this.alert = null; // what to ring for unless somebody looks within a moment: { kind, at, turn }
+    this.was = { busy: false, ask: null, turn: false }; // how the conversation stood at the last change (`turn`: see `changed`)
     this.unseenDone = false; // a turn ended while nobody looked
     this.unseenBreak = false; // a turn was cut off, or Claude Code ended badly, and nobody has looked since (`noteBreak`)
     this.wasBroke = null; // whether the conversation stood so when that was last looked into (null: not yet)
@@ -994,11 +994,19 @@ export default class MyClaude extends View {
     const ask = s.asks[0]?.id ?? null;
     // What a pane reads when it opens (a snapshot, a resumed history) is not news.
     const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
+    // A card alone is busy too (`isBusy`): Claude rests, an agent of a run asks, and the
+    // card goes without the person at this pane (taken back by Claude Code, answered
+    // from another pane). No turn ended then, and nothing "finished" (`fireAlert`: the
+    // pane rang "done" and toasted "… finished" for it). `turn`: a turn is under way
+    // (`run.since`, as the store tells the two apart), or one ended under a card that
+    // still waits (or with a card right behind it, before its "done" was rung), whose
+    // "done" is due when the card has gone.
+    const turn = Boolean(s.run.since) || (busy && (this.was.turn || Boolean(this.alert?.turn)));
     if (settled && ask && ask !== this.was.ask)
       this.alert = { kind: 'blocked', at: Date.now() };
     else if (settled && this.was.busy && !busy && !ask && !lastOf(s, 'turn')?.interrupted)
-      this.alert = { kind: 'done', at: Date.now() };
-    this.was = { busy, ask };
+      this.alert = { kind: 'done', at: Date.now(), turn: this.was.turn };
+    this.was = { busy, ask, turn };
     if (busy) this.unseenDone = false;
     this.noteBreak(this.looking());
     this.publish(this.standing());
@@ -1281,6 +1289,9 @@ export default class MyClaude extends View {
     // does not hear this pane: rung and said here as a card is, in its own words.
     const stands = standsAs(this.session, { link: false });
     const broke = alert.kind === 'done' && STANDS[stands].unseen ? stands : null;
+    // What ended was a card with no turn under way (`changed`): nothing finished. (One
+    // that broke off under such a card is said as any other.)
+    if (alert.kind === 'done' && !broke && !alert.turn) return;
     if (alert.kind === 'done' && !broke) {
       this.unseenDone = true;
       this.publish(this.standing());

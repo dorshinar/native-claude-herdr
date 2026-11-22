@@ -224,8 +224,9 @@ The tests on main, 2026-11-22, after wf16's merge: lint clean, node 3281, python
   whole test run.
 - Fixers are merged into `main` one by one. The backup is pushed by Dor
   (`tools/backup.sh`: ssh is denied in the sandbox).
-- The Mac's live app has the build of 22:59 on 2026-11-19 (commit e282bf2, the eleventh
-  install). Everything since waits for a review pass that comes back clean.
+- The Mac's live app has the build of 14:45 on 2026-11-22 (commit 123717d, the twelfth
+  install, made at Dor's word before a pass came back clean). What is fixed after it
+  waits for the next install: again a clean tree and his conversations at rest.
 
 ### The list
 
@@ -240,7 +241,7 @@ The tests on main, 2026-11-22, after wf16's merge: lint clean, node 3281, python
    open on 2026-11-21 with a tab "real" of Dor's in it: `tools/mac.sh down` only when
    that tab is no longer needed); of the remote helper's trial what was not tried on
    2026-11-21: a paste, a picture, a "!" line, a dropped link.
-4. The twelfth install: `tools/install.sh`, once a pass came back clean, the tree is
+4. The thirteenth install (the twelfth was made on 2026-11-22 at Dor's word): `tools/install.sh`, once a pass came back clean, the tree is
    clean (never while a fixer's branch is half merged: the install takes whatever
    `mod/` holds) and Dor's running conversations rest by Claude Code's own word. After
    his next restart of the app: read `shared.json` (`my-claude.tabs`: four records,

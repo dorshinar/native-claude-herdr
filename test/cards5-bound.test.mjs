@@ -16,6 +16,7 @@ import {
   holdClock,
   keyboardAt,
   realPane,
+  windowAsked,
 } from './stubs/pane.mjs';
 import { elements, given } from './stubs/tree.mjs';
 
@@ -101,7 +102,9 @@ const withId = (root, id) =>
   );
 const actionOn = (el, action) =>
   of(el, 'on_action').find(([name]) => name === action)?.[1];
-// An action dispatched to a handler: whether it let the key go on.
+// An action dispatched to a handler: how often it handed the key on. Never: in the app
+// that is no key for the field, it is a command to the app by the action's name (seen
+// live; test/keys15-handed.test.mjs has what each key is instead).
 function dispatch(handler, cx) {
   let went = 0;
   cx.propagate = () => {
@@ -138,20 +141,23 @@ test('the pane is drawn in its key context, around its root, with what each boun
   assert.equal(dispatch(actionOn(pane, 'my_claude_mode'), cx), 0);
   await cx.settle();
   assert.equal(modeAsked(far), 1);
-  // Under a sheet, and beside a field in use, the key is not the pane's: it goes on to
-  // whoever else binds it (the kit moves the keyboard to the field before).
+  // Under a sheet, and beside a field in use, the key is not the pane's: the mode
+  // stays, and the key ends there (it is handed on to nobody).
   v.sheet = { what: 'help' };
   assert.equal(
     dispatch(actionOn(outermost(v.render(cx)), 'my_claude_mode'), cx),
-    1
+    0
   );
   v.sheet = null;
   v.command('find', cx);
   assert.equal(keyboardAt(), v.find.input);
-  assert.equal(
-    dispatch(actionOn(outermost(v.render(cx)), 'my_claude_mode'), cx),
-    1
-  );
+  // (In the bar's field it is the field before, by the kit's window.)
+  let went = null;
+  const asked = windowAsked(() => {
+    went = dispatch(actionOn(outermost(v.render(cx)), 'my_claude_mode'), cx);
+  });
+  assert.equal(went, 0);
+  assert.deepEqual(asked, ['focus_prev']);
   await cx.settle();
   assert.equal(modeAsked(far), 1);
 });
@@ -187,7 +193,7 @@ test('a card is drawn in its key context: its bound keys act while the card itse
   assert.deepEqual(pane.answers(), []);
 });
 
-test("in a field of a server's form the card's bound keys are not the card's: Shift+Tab goes on to the field before", async () => {
+test("in a field of a server's form the card's bound keys are not the card's: Shift+Tab is the field before, by the card's handler alone", async () => {
   const pane = await askingPane({
     fixture: 'elicitation.jsonl',
     until: Infinity,
@@ -198,12 +204,13 @@ test("in a field of a server's form the card's bound keys are not the card's: Sh
   first.focus();
   assert.equal(v.keyboard.where(), 'field');
   const card = withId(pane.draw(), `${v.key}-asks`);
-  assert.equal(dispatch(actionOn(card, 'my_claude_mode'), cx), 1);
-  // (And the pane's own binding of it, which comes next, lets it go on too.)
-  assert.equal(
-    dispatch(actionOn(outermost(pane.draw()), 'my_claude_mode'), cx),
-    1
-  );
+  let went = null;
+  const asked = windowAsked(() => {
+    went = dispatch(actionOn(card, 'my_claude_mode'), cx);
+  });
+  // (Nothing is handed on, to the pane's handler neither: the card's is the one asked.)
+  assert.equal(went, 0);
+  assert.deepEqual(asked, ['focus_prev']);
   await cx.settle();
   assert.equal(modeAsked(pane.side), 0);
 });

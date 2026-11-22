@@ -493,7 +493,8 @@ function tasksTick(v, cx) {
 }
 
 // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
-// (the key the table has for it: commands.js KEYS).
+// (the key the table has for it: commands.js KEYS). As a key going down; where the kit
+// takes the chord for the pane's binding first, it comes by the table (`unfolds`).
 function tasksKey(v, e, cx) {
   if (keyAt('pane', e, appWindow()?.platform)?.action !== 'my_claude_details') return;
   cx.stop_propagation();
@@ -2107,7 +2108,7 @@ async function loadFile(v, _cx, sheet) {
   });
   // A field of the pane like any other, though nothing is typed in it: clicked into, it
   // has the keyboard (for its selection), and the pane must know the keyboard is here.
-  v.keyboard.field(state, { drawn: () => v.sheet?.state === state });
+  v.keyboard.field(state, { drawn: () => v.sheet?.state === state, typed: false });
   // (Kept for the next file's sheet to let go: one view at a time.)
   sheet.kept.editor = state;
   sheet.state = state;
@@ -2144,6 +2145,7 @@ defineSheets({
     load: loadTasks,
     tick: tasksTick,
     key: tasksKey,
+    unfolds: true,
     actions: tasksActions,
     bare: () => true,
     body: tasksSheet,

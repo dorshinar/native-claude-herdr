@@ -18,11 +18,11 @@
 import { readTextFile, run as runApp, terminals } from 'herdr';
 
 import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
-import { plural } from './format.js';
+import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
 import { quoteAuto, quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
-import { openSheet, toggleSheet } from './sheet.js';
+import { openSheet, sheetUnfolds, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
 
@@ -901,10 +901,12 @@ export function runScripted(v, command, cx) {
 // -- keys ------------------------------------------------------------------------------------------
 
 // PgUp and PgDn first move what a card holds, while not all of it shows (asks.js `page`);
-// with no such card, or at its end, the conversation.
+// with no such card, or at its end, the conversation. Not the conversation under a sheet
+// (pressed in the box, which a sheet does not cover): it moved behind the sheet and lost
+// its place at the end, as under the wheel (sheet.js `sheetVeil`).
 const scrolls = what => (v, cx) => {
   const by = what === 'next' ? 1 : what === 'prev' ? -1 : 0;
-  if (!by || !v.asks.page(by, cx)) v.scrollKey(what, cx);
+  if ((!by || !v.asks.page(by, cx)) && !v.sheet) v.scrollKey(what, cx);
 };
 // The pane reads the clipboard itself: copied files and pictures are attached. Pressed
 // off the box (on the pane itself, on a card), the keyboard goes to the box with it.
@@ -912,6 +914,18 @@ const pastes = (v, cx) => {
   v.composer.focus();
   const text = cx.read_from_clipboard?.();
   cx.spawn(async cx => v.composer.paste(cx, text));
+};
+// The same key where the pane does not take it (`instead`, below). With the keyboard in
+// a field that is not the box (a form's, the name in /rename, the find bar's) the text
+// goes into that field at its cursor, on one line as the field is. A picture or copied
+// files are not attached from there: they would go to the box, which is not where the
+// person is. On a sheet with no such field: nothing.
+const pastesThere = (v, cx) => {
+  const input = v.keyboard.typed();
+  const text = joined(cx.read_from_clipboard?.() ?? '');
+  if (!input || !text) return;
+  input.replace(text);
+  cx.notify();
 };
 
 // One entry is one row of /help: { keys: [{ key, on, name, run(v, cx) }], label, help }.
@@ -928,6 +942,14 @@ const pastes = (v, cx) => {
 //          down. A key with no `on` is taken by the code of the place it is pressed in
 //          (the text field, a card, a sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
+//   instead:  what a bound key of the pane or of a card is where the place does not take
+//          it (keyboard.js `takes`: the keyboard is in a field of a form or of a sheet,
+//          or a sheet covers the conversation). Without one: nothing, and the key ends
+//          there. A bound key cannot be handed on to the field: the kit matches the
+//          pane's binding before the field sees the key, and an action a handler hands
+//          on (`cx.propagate()`) is carried out by the app as a command of the mod by
+//          the action's name (seen live: Shift+Tab in a field of a server's form changed
+//          the mode, Ctrl+R in /rename's field opened the earlier prompts under it).
 //   label: the row's keys in /help, where spelling `keys` out would not say it.
 //   help:  what /help says they do.
 // The keys of Herdr's agents are the person's own (keys.json; agentkeys.js reads them): they
@@ -975,6 +997,9 @@ export const KEYS = [
         on: ['box', 'pane', 'card'],
         name: 'mode',
         run: (v, cx) => v.composer.cycleMode(cx),
+        // (In a field of a form or of a sheet: the field before, as the app's own
+        // Shift+Tab is.)
+        instead: v => v.keyboard.fieldBefore(),
       },
     ],
     help: 'next permission mode',
@@ -1006,8 +1031,8 @@ export const KEYS = [
     // nothing pastes by itself: there the pane reads the key on every platform.
     label: 'Cmd+V or Ctrl+V, drop',
     keys: [
-      { key: { mac: 'cmd-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
-      { key: { mac: 'ctrl-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes },
+      { key: { mac: 'cmd-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes, instead: pastesThere },
+      { key: { mac: 'ctrl-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes, instead: pastesThere },
       { key: { other: 'ctrl-v' }, on: ['pane', 'card'], run: pastes },
     ],
     help: 'attach pictures and files; a long pasted text folds',
@@ -1045,7 +1070,14 @@ export const KEYS = [
   },
   {
     keys: [
-      { key: 'ctrl-o', on: ['box', 'pane'], name: 'details', run: (v, cx) => v.toggleDetails(cx) },
+      {
+        key: 'ctrl-o',
+        on: ['box', 'pane'],
+        name: 'details',
+        run: (v, cx) => v.toggleDetails(cx),
+        // (On a sheet that unfolds by it too: "Background work".)
+        instead: (v, cx) => void (sheetUnfolds(v) && v.toggleDetails(cx)),
+      },
     ],
     help: 'unfold every tool call and thought, or fold them back',
   },
@@ -1154,7 +1186,7 @@ export function keyRows() {
 const TAKEN = new Map();
 
 // The keys taken in one place ("box", "list" or "pane") on a platform, as that platform
-// spells them: [{ keystroke, action, run }].
+// spells them: [{ keystroke, action, run, instead }].
 export function keysOn(place, platform) {
   const mac = platform === 'macos';
   const id = `${place}|${mac}`;
@@ -1167,6 +1199,7 @@ export function keysOn(place, platform) {
           keystroke: typeof k.key === 'string' ? k.key : mac ? k.key.mac : k.key.other,
           action: k.name ? `my_claude_${k.name}` : null,
           run: k.run,
+          instead: k.instead ?? null,
         }))
         .filter(k => k.keystroke)
     );
@@ -1176,12 +1209,13 @@ export function keysOn(place, platform) {
 // An element with what the table's keys of a place do there (each action once: two keys
 // may run one). The place binds the keys (composer.js, findbar.js, keyboard.js); this is
 // what each then does. `takes()`: whether the place takes its keys now; while it does
-// not, a key goes on to whoever else binds it.
+// not, the key is what its row says instead, or nothing. Either way it ends here: no
+// handler hands an action on (the table's `instead` says why).
 export function keyedOn(el, place, platform, v, takes = null) {
-  const runs = new Map(keysOn(place, platform).map(k => [k.action, k.run]));
-  for (const [action, run] of runs)
+  const keys = new Map(keysOn(place, platform).map(k => [k.action, k]));
+  for (const [action, key] of keys)
     if (action)
-      el = el.on_action(action, (_e, cx) => (!takes || takes() ? run(v, cx) : cx.propagate()));
+      el = el.on_action(action, (_e, cx) => (!takes || takes() ? key.run(v, cx) : key.instead?.(v, cx)));
   return el;
 }
 

@@ -81,7 +81,7 @@ export class Keyboard {
     this.sheet = cx.focus_handle();
     this.pane = cx.focus_handle();
     // The text field that last said it has the keyboard, until it says it lost it:
-    // { input, place, drawn }.
+    // { input, place, drawn, typed }.
     this.typing = null;
     this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
     this.text = false; // a press in the pane left the keyboard on a text of the conversation (`onText`)
@@ -102,14 +102,36 @@ export class Keyboard {
     return keyedOn(el.key_context(CONTEXTS[place]), place, appWindow()?.platform, this.v, takes);
   }
 
-  // Whether a bound key of a place is that place's now. The pane's own: not under a sheet
-  // nor beside a field in use (the rule main.js `rootKey` has for a key going down). A
-  // card's: while the card itself has the keyboard, not a field of its form (Shift+Tab
-  // there is the kit's, to the field before).
+  // Whether a bound key of a place is that place's now: one rule, asked once for a key.
+  // (An action is heard by the innermost place that binds it and ends there: commands.js
+  // `keyedOn`. The card's handler used to hand a key it did not take on to the pane's,
+  // which asked again.) A card's: while the card itself has the keyboard. Else, and the
+  // pane's own: not under a sheet nor beside a field in use (the rule main.js `rootKey`
+  // has for a key going down); so a card's key pressed on a text of the card (the kit's
+  // text has the keyboard there: `onText`) is the pane's.
+  // Where the place does not take it, the key is what its row says instead (commands.js
+  // KEYS): Shift+Tab in a field is the field before (`fieldBefore`), a paste goes into
+  // the field (`typed`), the rest is nothing there. The kit's field never gets a key the
+  // pane binds around it, and none can be handed to it.
   takes(place) {
     const at = this.where();
-    if (place === 'card') return at === 'card';
+    if (place === 'card' && at === 'card') return true;
     return Boolean(this.v.ready) && !this.v.sheet && at !== 'field';
+  }
+
+  // Shift+Tab with the keyboard in a field of a form or of a sheet: to the tab stop
+  // before, as the app's own Shift+Tab does where the pane binds nothing (the kit's
+  // `window`, not the app's). Not from a sheet's own list or the pane: there is no field
+  // to leave.
+  fieldBefore() {
+    if (this.where() === 'field') window.focus_prev();
+  }
+
+  // The field that has the keyboard, where it is not the box and text is typed in it
+  // (not a file's view in a sheet, which only takes a selection), or null.
+  typed() {
+    const at = this.typing;
+    return at && at.place === 'field' && at.typed && this.place() === 'field' ? at.input : null;
   }
 
   // The pane closed: it is asked nothing any more.
@@ -125,13 +147,13 @@ export class Keyboard {
   // A text field of the pane, when it is made: from here on it says when the keyboard is
   // in it. `place`: 'box' for the text box, 'field' for any other. `drawn()`: whether it
   // is on screen now. `took(cx)`, `lost(cx)`: what else happens when it gets and loses
-  // the keyboard.
+  // the keyboard. `typed`: false where nothing is typed in it (`typed()`).
   field(
     input,
-    { place = 'field', drawn = null, took = null, lost = null } = {}
+    { place = 'field', drawn = null, took = null, lost = null, typed = true } = {}
   ) {
     input.on('focus', (_e, cx) => {
-      this.typing = { input, place, drawn };
+      this.typing = { input, place, drawn, typed };
       took?.(cx);
     });
     input.on('blur', (_e, cx) => {

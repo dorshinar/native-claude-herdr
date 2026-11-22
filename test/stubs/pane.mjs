@@ -103,6 +103,16 @@ export function context() {
       cx.notified += 1;
     },
     stop_propagation() {},
+    // No handler of the mod hands an action on. In the app that does not reach the kit's
+    // field: the action goes to the handlers above, and one nobody took is carried out
+    // as a command of the mod by its name, or fails with a toast "<name> failed" (seen
+    // live: Shift+Tab in a field of a server's form changed the mode). Here it fails
+    // the test. (A test that counts the calls puts its own in place: it asserts none.)
+    propagate() {
+      throw new Error(
+        'cx.propagate(): an action handed on is a command to the app, not a key for the field (commands.js KEYS `instead`)'
+      );
+    },
     bind_keys() {},
     focus_handle: handle,
     // Kept, and run only when the test lets time pass (`elapse`). As in the kit, each is a
@@ -287,6 +297,20 @@ export function logged(v, cx, k, d) {
 
 // Claude Code's word on a message it was sent: queued, started, completed.
 export const lifecycle = (uuid, state) => ({ type: 'command_lifecycle', command_uuid: uuid, state });
+
+// What the kit's `window` was asked while `f` ran, by name (['focus_prev']): for a test
+// of a key that moves the keyboard by it. (With a register module's `window`: chain.mjs
+// notes its calls.)
+export function windowAsked(f) {
+  const was = globalThis.__kit;
+  globalThis.__kit = { calls: [] };
+  try {
+    f();
+    return globalThis.__kit.calls.map(([name]) => name);
+  } finally {
+    globalThis.__kit = was;
+  }
+}
 
 // One turn of the event loop; `settled`: thirty of them, enough for a chain of promises.
 export const flush = () => new Promise(resolve => setImmediate(resolve));

@@ -843,7 +843,10 @@ export class Composer {
     cx.stop_propagation();
     this.focus();
     (this.search?.input ?? this.input).replace(e.key_char);
-    this.changed(cx);
+    // (His own key, as the field's word of a change is: `person`. The field says its
+    // change after this call, of a text that is read already: said without it here,
+    // nothing told the cards that he typed, asks.js `typed`.)
+    this.changed(cx, { person: true });
     // (The search's field need not say that a call put a text there: its list is drawn
     // again for it from here.)
     if (this.search) cx.notify();
@@ -855,8 +858,9 @@ export class Composer {
   // Claude Code's own box; here it is the text's first character all the same, and
   // everything that reads the box goes by this (`modeOf`, commands.js `reads`, the
   // marks, the kept draft), and the cursor by `range`. The field alone is read and set
-  // here below, and where a text goes in at its cursor (`type`, `newline`, `put`, `land`,
-  // `pasted`): what that made of the text is read by `changed`.
+  // here below, and where a text goes into it: at its cursor (`type`, `newline`,
+  // `pasted`), or at a place the pane names (`insert`, the one door for that: `put`,
+  // `land`). What that made of the text is read by `changed`.
   text() {
     return (this.bang ? '!' : '') + this.input.value();
   }
@@ -892,10 +896,10 @@ export class Composer {
     if (at) this.input.set_selected_range({ start: Math.max(0, at.start - 1), end: Math.max(0, at.end - 1) });
   }
 
-  // The other way, for a change the pane itself makes before the "!" (`put`, `land`:
-  // words that go in at the text's very start, where the field has no place while the
-  // "!" is its mark): a character of the field again, the text and the cursor in it
-  // the same. The next `changed` takes it out again where it still stands first.
+  // The other way, for a change the pane itself makes before the "!" (`insert`: words
+  // that go in at the text's very start, where the field has no place while the "!" is
+  // its mark): a character of the field again, the text and the cursor in it the same.
+  // The next `changed` takes it out again where it still stands first.
   unmark() {
     if (!this.bang) return;
     const at = this.range();
@@ -904,11 +908,29 @@ export class Composer {
     if (at) this.setRange(at);
   }
 
+  // A text into the field in place of `range` of the box's text, as one step of the
+  // field's own undo: the one door for a text that goes in at a place the pane names
+  // (`put`, `land`). At the text's very start a shell line's "!" is a character again
+  // first (`unmark`): put in behind the mark, the words stood in the shell line and
+  // Enter ran them. Its caller reads the change (`changed`).
+  insert(range, text) {
+    if (range.start === 0) this.unmark();
+    this.setRange(range);
+    this.input.replace(text);
+  }
+
   // A shell line with no command: the mark and nothing but blanks behind it. Nothing
   // to send (`submitText`, the send button). (By the mark, not by the text: " !" with
   // a blank before it is words, and goes to Claude.)
   bare() {
     return this.bang && !this.input.value().trim();
+  }
+
+  // Whether the box shows a shell line (the mark, "shell command"). What it holds is
+  // a command for the shell and no word of his to Claude: not the answer to a card
+  // (`submitText`), and not what goes with a card's "no" (asks.js `answer`).
+  shell() {
+    return modeOf(this.text()) === 'bash';
   }
 
   // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
@@ -1451,10 +1473,7 @@ export class Composer {
     const held = this.pastesNow(next, false);
     if (held !== next) return this.place(held, cx, shifted(next, held, range.start + text.length));
     this.typed = [next, next];
-    // (Before a shell line's "!", or in its place: `unmark`.)
-    if (range.start === 0) this.unmark();
-    this.setRange(range);
-    this.input.replace(text);
+    this.insert(range, text);
     this.changed(cx);
   }
 
@@ -2100,15 +2119,14 @@ export class Composer {
   // as much as the text grew (a long one is folded: by its token).
   // (All of it in the text's places, as the mark is: `range`. A paste keyed into the
   // empty box, and a "!" typed since: it lands before the "!", and the box is words,
-  // as when the "!" was a character of the field: `unmark`.)
+  // as when the "!" was a character of the field: `insert`.)
   land(text, mark, cx) {
     const now = this.range();
     const before = this.text().length;
     const same = now.start === mark.start && now.end === mark.end;
     const start = Math.min(mark.start, before);
-    if (!same && start === 0) this.unmark();
-    if (!same) this.setRange({ start, end: start });
-    this.input.replace(text);
+    // (Where the cursor is: in place of what is selected there.)
+    this.insert(same ? now : { start, end: start }, text);
     this.changed(cx);
     const grew = this.text().length - before;
     if (!same && now.start > start) {
@@ -2247,18 +2265,34 @@ export class Composer {
     // log that begins with "!" stood there as a token, with no sign of a shell line, and
     // each of its lines ran; one that began with a command's name ran that command.
     const said = expandPastes(typed, this.pastes);
-    // A prompt Claude waits on takes the text as its answer. The box is as it was typed
-    // until the card took the words (a form takes none); what is attached stays.
-    if (this.session.state.asks.length && said.trim() && !typed.startsWith('/')) {
-      this.setText(typed, cx);
-      await this.v.asks.answerWithText(said, cx);
-      return null;
-    }
     const read = reads(typed, {
       files: files.length > 0,
       commands: this.session.state.commands ?? [],
       said,
     });
+    // A prompt Claude waits on takes the text as its answer. The box is as it was typed
+    // until the card took the words (a form takes none); what is attached stays.
+    // Not a "/" line, and not a shell line: the box shows that as one (the mark, "shell
+    // command"), and he wants to look at something before he answers. It runs under a
+    // card as it does while Claude works (the daemon runs it and writes what came of it
+    // to Claude Code, which keeps that until the turn goes on: bridge.py `shell`), and
+    // the card waits on, a form and a question too. It was the card's "no" with the line
+    // as his words ("The user said: !git status"), and nothing ran.
+    const asked = this.session.state.asks.length > 0 && Boolean(said.trim()) && !typed.startsWith('/');
+    if (asked && read.begins !== 'shell') {
+      this.setText(typed, cx);
+      await this.v.asks.answerWithText(said, cx);
+      return null;
+    }
+    // (With a file a "!" line runs nothing: it goes to Claude as words, `reads`. No
+    // answer to a card either, by what the box shows: it stays, and a line says why.)
+    if (asked && read.kind !== 'shell') {
+      this.setText(typed, cx);
+      this.error =
+        'Not sent: a "!" line with a file attached is no shell command, and no answer to what Claude asks. Take the file off to run the line.';
+      cx.notify();
+      return null;
+    }
     if (read.kind === 'shell') return this.shellLine(read.line, cx);
     if (read.kind === 'pane') {
       // /plan, /fork, /background keep what is behind their name, to be sent next: only

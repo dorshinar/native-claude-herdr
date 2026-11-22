@@ -4,7 +4,7 @@
 // and its keys. The screens of Claude Code's terminal UI are in screens.js.
 import { h_flex, v_flex, Editor, EditorState } from 'gpui-base';
 import { View, div } from 'gpui-kit';
-import { readTextFile, theme, window as appWindow } from 'herdr';
+import { readTextFile, theme } from 'herdr';
 
 import {
   ago,
@@ -19,7 +19,6 @@ import {
   tokens,
   unhidden,
 } from './format.js';
-import { keyAt } from './commands.js';
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
 import {
@@ -490,15 +489,6 @@ function tasksTick(v, cx) {
   // (An agent's entry that the sheet found open as it opened.)
   if (stepsDue(v, open)) readSteps(v, cx);
   if (!tendClocks(v, cx, list)) cx.notify();
-}
-
-// Ctrl+O, as in the conversation: every thought and call unfolded, or back to their own
-// (the key the table has for it: commands.js KEYS). As a key going down; where the kit
-// takes the chord for the pane's binding first, it comes by the table (`unfolds`).
-function tasksKey(v, e, cx) {
-  if (keyAt('pane', e, appWindow()?.platform)?.action !== 'my_claude_details') return;
-  cx.stop_propagation();
-  v.toggleDetails(cx);
 }
 
 // From an agent's entry to its call in the conversation: the sheet closes, the row comes
@@ -2151,7 +2141,10 @@ defineSheets({
     title: 'Background work',
     load: loadTasks,
     tick: tasksTick,
-    key: tasksKey,
+    // Ctrl+O, as in the conversation: every thought and call unfolded, or back to their
+    // own. By the table's key alone (commands.js KEYS, `unfoldsOn`): the pane binds the
+    // chord, which then never comes as a key going down, and a second reader of it here
+    // would unfold and fold back at one press wherever it did.
     unfolds: true,
     actions: tasksActions,
     bare: () => true,

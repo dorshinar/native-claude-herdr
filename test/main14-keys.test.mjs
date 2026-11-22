@@ -32,10 +32,19 @@ const keyUp = ({ v, cx }) =>
     { key: 'enter', modifiers: {} },
     cx
   );
-const word = ({ v }, text) => {
-  const box = v.composer.input;
-  box.replace(text);
-  box.say('change', {});
+// His words as the pane hears them with no sheet open (15H3): each printable key going
+// down reaches the pane's root first, which puts it in the box (main.js `rootKey`,
+// composer.js `type`), and the field's own word of the change comes after that call.
+// (Put into the field with its word alone, the test held where the pane did not: the
+// change was read by `type`, which did not say whose it was.)
+const word = ({ v, cx }, text) => {
+  for (const ch of text) {
+    given(v.render(cx), `${v.key}-root`, 'on_key_down')[0](
+      { key: ch, key_char: ch, modifiers: {} },
+      cx
+    );
+    v.composer.input.say('change', {});
+  }
 };
 const sent = far =>
   far.asked

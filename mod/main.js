@@ -1950,18 +1950,13 @@ export default class MyClaude extends View {
   // the box.
   rootKey(e, cx) {
     if (!this.ready) return;
-    const at = this.keyboard.where();
-    // A sheet whose button was clicked has lost the keyboard to the pane: Esc still
-    // closes it (and the keyboard goes back to the box). Beside a field in use, too,
-    // only Esc is the pane's.
-    if ((this.sheet || at === 'field') && e.key !== 'escape') return;
+    // (What the key is here now is the keyboard's to say, as for its bound action:
+    // keyboard.js `down`. A sheet whose button was clicked has lost the keyboard to the
+    // pane: Esc still closes it, and the keyboard goes back to the box. Beside a field
+    // in use, too, only Esc is the pane's.)
     const key = keyAt('pane', e, appWindow()?.platform);
-    if (key) {
-      // (Esc is left for the app to hear as well.)
-      if (e.key !== 'escape') cx.stop_propagation();
-      return key.run(this, cx);
-    }
-    if (this.sheet || !types(e)) return;
+    if (key && this.keyboard.down('pane', key, e, cx)) return;
+    if (this.sheet || this.keyboard.where() === 'field' || !types(e)) return;
     // A digit answers what Claude asks only where the card shows its digits (asks.js
     // `digits`: the pane itself has the keyboard and the box holds no draft). Anywhere
     // else it is a letter: the app hands the pane the keys typed in the box too, "use v1"
@@ -1974,13 +1969,12 @@ export default class MyClaude extends View {
     this.composer.type(e, cx);
   }
 
-  // A key on the card that has the keyboard: one of the table's keys for a card does
-  // what the table says; any other is the card's own (asks.js `key`).
+  // A key on the card that has the keyboard: one of the table's keys for a card is
+  // what the table says it is there now (keyboard.js `down`: in a field of the card's
+  // form it is not what it is on the card); any other is the card's own (asks.js `key`).
   cardKey(e, cx) {
     const key = keyAt('card', e, appWindow()?.platform);
-    if (!key) return this.asks.key(e, cx);
-    cx.stop_propagation();
-    return key.run(this, cx);
+    if (!key || !this.keyboard.down('card', key, e, cx)) return this.asks.key(e, cx);
   }
 
   // -- small services for the rows --------------------------------------------------------------

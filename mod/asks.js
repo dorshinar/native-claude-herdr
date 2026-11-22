@@ -1910,7 +1910,9 @@ export class Asks {
   // answer is words only) and stays for the next message. An answer that did not get
   // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
-    const said = text ?? this.v.composer.said();
+    // (A shell line in the box is no word of his to Claude: the "no" of a click or of
+    // Esc goes without it, and it stays where it is. composer.js `shell`.)
+    const said = text ?? (this.v.composer.shell() ? '' : this.v.composer.said());
     const response = responseFor(ask, key, said);
     if (said && key === 'deny') this.wordsUsed(ask, cx, said);
     const sent = await this.respond(ask, response, cx);

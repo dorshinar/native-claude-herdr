@@ -17,7 +17,7 @@
 // on it, and the rows /help draws of them.
 import { readTextFile, run as runApp, terminals } from 'herdr';
 
-import { closeFind, findCommand, openFind, stepFind } from './findbar.js';
+import { closeFind, findCommand, findTyped, openFind, stepFind } from './findbar.js';
 import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
 import { quoteAuto, quoteCopied } from './quote.js';
@@ -926,27 +926,44 @@ const pastesThere = (v, cx) => {
   const text = joined(cx.read_from_clipboard?.() ?? '');
   if (!input || !text) return;
   input.replace(text);
+  // (The find bar looks for what its field holds at the field's word of a change.
+  // Whether the kit says that word of a text put in here is not seen on a Mac: asked
+  // for here as well. It looks only for a text that is not the one it looked for last,
+  // so the field's own word after this finds nothing to do.)
+  if (input === v.find?.input) findTyped(v, cx);
   cx.notify();
 };
+// Esc on the pane itself: under a sheet and beside a field in use too (`instead`). A
+// sheet whose button was clicked has lost the keyboard to the pane, and Esc still
+// closes it.
+const escapes = (v, cx) => v.escape(cx);
+// Ctrl+O: every tool call and thought unfolded, or back. On a sheet that unfolds by it
+// too ("Background work"); under any other sheet nothing, by whichever door: pressed in
+// the box, which a sheet does not cover, it unfolded the conversation behind the sheet.
+const unfoldsOn = (v, cx) => void (sheetUnfolds(v) && v.toggleDetails(cx));
+const unfolds = (v, cx) => (v.sheet ? unfoldsOn(v, cx) : v.toggleDetails(cx));
 
 // One entry is one row of /help: { keys: [{ key, on, name, run(v, cx) }], label, help }.
 //   key:   the keystroke as a binding spells it; { mac, other } where the two differ (with
 //          one of them absent it is no key of the pane there).
 //   on:    where the pane takes it. "box": bound while the keyboard is in the box; "list":
-//          bound there only while a list is open or the box walks the earlier prompts
-//          (composer.js binds both). "find": bound while the keyboard is in the find
-//          bar's field (findbar.js binds them). "pane": pressed with the keyboard on the
+//          bound there only while a list is open or the box walks the earlier prompts;
+//          "bang": bound there only in a shell line with nothing typed (composer.js
+//          binds the three). "find": bound while the keyboard is in the find bar's
+//          field (findbar.js binds them). "pane": pressed with the keyboard on the
 //          pane itself and in no field (main.js `rootKey` looks it up here). "card":
 //          pressed with the keyboard on a card (main.js `cardKey`). One of these two
 //          that has a name is bound in the place's own key context as well
 //          (keyboard.js): a chord the app binds for itself never comes as a key going
-//          down. A key with no `on` is taken by the code of the place it is pressed in
-//          (the text field, a card, a sheet): its row only says what it does.
+//          down. By either door it is one decision (keyboard.js `does`). A key with
+//          no `on` is taken by the code of the place it is pressed in (the text field,
+//          a card, a sheet): its row only says what it does.
 //   name:  of the action a bound key runs ("my_claude_<name>").
-//   instead:  what a bound key of the pane or of a card is where the place does not take
+//   instead:  what a key of the pane or of a card is where the place does not take
 //          it (keyboard.js `takes`: the keyboard is in a field of a form or of a sheet,
-//          or a sheet covers the conversation). Without one: nothing, and the key ends
-//          there. A bound key cannot be handed on to the field: the kit matches the
+//          or a sheet covers the conversation). Without one: nothing, and a bound key
+//          ends there (one with no name is the field's own then: keyboard.js `down`).
+//          A bound key cannot be handed on to the field: the kit matches the
 //          pane's binding before the field sees the key, and an action a handler hands
 //          on (`cx.propagate()`) is carried out by the app as a command of the mod by
 //          the action's name (seen live: Shift+Tab in a field of a server's form changed
@@ -986,7 +1003,7 @@ export const KEYS = [
   {
     keys: [
       { key: 'escape', on: ['box'], name: 'escape', run: (v, cx) => v.composer.escape(cx) },
-      { key: 'escape', on: ['pane'], run: (v, cx) => v.escape(cx) },
+      { key: 'escape', on: ['pane'], run: escapes, instead: escapes },
       { key: 'escape', on: ['find'], name: 'find_close', run: (v, cx) => closeFind(v, cx) },
     ],
     help: 'close what is open; else say no to what Claude asks; else stop Claude. Twice on an empty box: the rewind list',
@@ -1029,6 +1046,8 @@ export const KEYS = [
     // Bound in the box on a Mac only (Ctrl+V as Claude Code has it there for pictures):
     // elsewhere the text field pastes by itself. On the pane itself and on a card
     // nothing pastes by itself: there the pane reads the key on every platform.
+    // (The Linux key has no name and nothing `instead`: in a field of a form or of a
+    // sheet it is that field's own paste, and the pane leaves the key alone.)
     label: 'Cmd+V or Ctrl+V, drop',
     keys: [
       { key: { mac: 'cmd-v' }, on: ['box', 'pane', 'card'], name: 'paste', run: pastes, instead: pastesThere },
@@ -1074,9 +1093,8 @@ export const KEYS = [
         key: 'ctrl-o',
         on: ['box', 'pane'],
         name: 'details',
-        run: (v, cx) => v.toggleDetails(cx),
-        // (On a sheet that unfolds by it too: "Background work".)
-        instead: (v, cx) => void (sheetUnfolds(v) && v.toggleDetails(cx)),
+        run: unfolds,
+        instead: unfoldsOn,
       },
     ],
     help: 'unfold every tool call and thought, or fold them back',
@@ -1185,8 +1203,8 @@ export function keyRows() {
 
 const TAKEN = new Map();
 
-// The keys taken in one place ("box", "list" or "pane") on a platform, as that platform
-// spells them: [{ keystroke, action, run, instead }].
+// The keys taken in one place ("box", "list", "bang", "find", "pane" or "card") on a
+// platform, as that platform spells them: [{ keystroke, action, run, instead }].
 export function keysOn(place, platform) {
   const mac = platform === 'macos';
   const id = `${place}|${mac}`;
@@ -1208,14 +1226,14 @@ export function keysOn(place, platform) {
 
 // An element with what the table's keys of a place do there (each action once: two keys
 // may run one). The place binds the keys (composer.js, findbar.js, keyboard.js); this is
-// what each then does. `takes()`: whether the place takes its keys now; while it does
-// not, the key is what its row says instead, or nothing. Either way it ends here: no
-// handler hands an action on (the table's `instead` says why).
-export function keyedOn(el, place, platform, v, takes = null) {
+// what each then does. `act(key, cx)`: of a place that does not always take its keys
+// (the pane, a card: keyboard.js `act`): the key runs, or is what its row says instead,
+// or nothing. Either way it ends here: no handler hands an action on (the table's
+// `instead` says why).
+export function keyedOn(el, place, platform, v, act = null) {
   const keys = new Map(keysOn(place, platform).map(k => [k.action, k]));
   for (const [action, key] of keys)
-    if (action)
-      el = el.on_action(action, (_e, cx) => (!takes || takes() ? key.run(v, cx) : key.instead?.(v, cx)));
+    if (action) el = el.on_action(action, (_e, cx) => (act ? act(key, cx) : key.run(v, cx)));
   return el;
 }
 

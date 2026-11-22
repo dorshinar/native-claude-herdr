@@ -2746,3 +2746,5 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 [ ] 15T10 names that say more than they check: `wf16-agent` 394 ("the entry stands under its run": never the place), `sel15-word` 51, `wf15-view` 528 and 284; tests of the fixture alone (`wf16-live` 161, `test_wf16` `test_the_real_log_has_no_such_message`); tests that read source by regexp and miss another spelling (`pane15-box` 249, `pane15-keys` 268).
 - Seen under load, not counted: `test_tests12` `test_the_folder_is_named_for_the_run_that_the_script_started` red three times beside other runs, green alone.
 
+# Pass 16 (2026-11-22; base 46dcad2, the twelfth install's build plus documents; `tools/reviews/pass16.md`; the goal: a clean pass over what pass 15's fixers and the main session changed, most of it seen by no reviewer since)
+

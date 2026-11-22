@@ -112,7 +112,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's |
 | `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
 | `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
-| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (about 220 s alone) |
+| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (about 220 s alone; the suite ends itself at 480 s) |
 | `tools/reviews/` | the review loop: the reviewers' brief (`brief.md`), the lenses (`lenses.md`), the fixers' brief (`fixer.md`), what each pass's reviewers are told (`pass<N>.md`), the ledger of findings (`findings.md`), the tests lens's breaks (`mutations-pass<N>.tsv`) |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
 | `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
@@ -140,7 +140,7 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 - [x] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
       todo and task lists, skills, MCP tools, code blocks, tables, images, mermaid. (Every
       row of FEATURES.md's sections C and D is done but C12, selection. The Workflow row
-      is being widened: FB3 in the ledger.)
+      was widened on 2026-11-22: FB3 in the ledger.)
 - [x] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
       MCP status, model list, rewind. (All done in FEATURES.md; of the model picker's row
       only fast mode's state is not shown.)
@@ -196,7 +196,7 @@ lost, something sent or run that the person did not ask for, a crash or a stuck 
 | 12 | 2026-11-21 | 2 narrow high (12H1, 12T7), 8 medium, about 30 low; 46 entries | link23, daemon23, box23, tests23, the main session |
 | 13 | 2026-11-22 | 4 narrow high, all of one class: something sent or run that the person did not ask for (13H1, 13H2 in the box; 13C1, 13C2 a held Enter); 44 entries | daemon24, agents24, tests24, the main session. Two rules made one place each: composer.js `withAbove` (words the pane puts in the box are never a shell line or a command with what stands under them), asks.js `goesDown` (a key that is still down is nobody's new press) |
 | 14 | 2026-11-22 | 5 high by the definition, all narrow: the same class by new doors (14C1, 14H1, 14H2, 14R1) and a cache file opened through a planted link (14S1); 44 entries. Ten lenses; the ledger has no tests lens for it | daemon25, the main session. Closed |
-| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 31 entries so far. Robustness came back clean | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. Ten lenses in, the tests lens to come. Queued: 15P2, 15W1 to 15W5; 15Q2 is for Dor. wf16 is at work on the workflow view |
+| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 31 entries so far. Robustness came back clean | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. wf16 (the workflow view's next parts: merged at 6378b38, by tests alone). Ten lenses in, the tests lens to come. Queued: 15P2, 15W1 to 15W5; 15Q2 is for Dor |
 
 Highs per pass from the fifth on: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4, 5,
 0. Open items of a pass: `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
@@ -204,8 +204,9 @@ pass 9; the same for the others). Open on purpose and low, as pass 15's reviewer
 told: 14P3, 14A2, 14H5's bound and chord, 13C4, 13H6, 12H1b, 11P6, 10H3, 10P3, 11H9's
 `shellLine`, 11R3 / 11C4's shared draft, 11C8's write order.
 
-The tests on main, 2026-11-22: lint clean, node 3257, python 1122 (about 220 s; under
-other agents' load one run once met the old 300 s limit).
+The tests on main, 2026-11-22, after wf16's merge: lint clean, node 3281, python 1142
+(about 220 s alone; beside other agents' work a run reached the suite's old limit of
+300 s, which is 480 s now).
 
 ### Rules of the loop
 
@@ -230,9 +231,10 @@ other agents' load one run once met the old 300 s limit).
 
 1. The tests lens of pass 15 (`tools/reviews/pass15.md` is what its reviewers are told
    besides the brief): record it in the ledger, fix what it shows.
-2. wf16 (the workflow view: what a run returned shown as the run ends, the permission
-   card of a Workflow call, opening one agent of a run): merge, then look at it live.
-   The further parts (a `/workflows` sheet, Stop from the row) wait for Dor's word.
+2. wf16's merge (the workflow view: what a run returned shown as the run ends, the
+   permission card of a Workflow call, one agent of a run opened): look at it live, and
+   say in the ledger what it left. The further parts (a `/workflows` sheet, Stop from
+   the row) wait for Dor's word.
 3. The queued lows of pass 15 (15P2, 15W1 to 15W5), then pass 16 (`pass16.md`), and
    again until a pass is clean.
 4. With the Mac reachable (it was not on 2026-11-22): the Mac's keys nobody could press

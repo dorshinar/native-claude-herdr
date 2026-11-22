@@ -1067,9 +1067,10 @@ Claude Code 2.1.328, from the binary's text unless it says otherwise:
 
 The tests:
 
-- The python suite takes about 220 s alone in the OS sandbox (218 s and 223 s
-  measured). Under two fixers' load one run met the old 300 s limit: bound it with
-  `timeout 420`.
+- The python suite takes about 220 s alone in the OS sandbox (218 s, 223 s and 226 s
+  measured). Beside other agents' work a run met the suite's own limit of 300 s, all
+  green, at its cleanup: the limit is 480 s now (`MC_TEST_LIMIT_S`, test_bridge.py).
+  Bound a whole run from outside as well.
 - A test that passes or fails by a few microseconds tells nothing by its count of
   reruns: `test_link11.py`'s "a log that starts over" failed seven runs of eight and
   passed whenever the call under test was wrapped (another thread's line landed inside

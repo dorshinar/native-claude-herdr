@@ -27,13 +27,13 @@ copy of the repo.
 |---|---|
 | The Mac's live Herdr: the pane you use | The eleventh install: commit e282bf2, installed 2026-11-19 at 22:59 by the Mac's clock |
 | The helpers behind your panes on the cloudtop | The same build: a pane brings its helper to Claude's machine |
-| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | About 630 commits newer. Everything under "What changed" is here and nowhere you work |
+| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | About 640 commits newer. Everything under "What changed" is here and nowhere you work |
 | The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build. Only I look at it |
 | The second test window on the Mac (`tools/mac.sh`) | A build of 2026-11-21 (757472b) |
 | The backup on GitHub | Only what you pushed yourself: the session cannot push since 2026-11-21 |
 
 The Mac was unreachable all of 2026-11-22: nothing of that day was looked at there.
-The tests pass on the cloudtop: 3257 node tests, 1122 python tests, lint clean.
+The tests pass on the cloudtop: 3281 node tests, 1142 python tests, lint clean.
 
 ### What changed since the installed build
 
@@ -67,7 +67,7 @@ Cards:
 
 The workflow row:
 
-- The row of a Workflow call shows how each agent stands and what it does now, each phase's count, the run's totals and its script; an ended run stays in "Background work". Seen with a real run on 2026-11-22. More is in work: see "What is next".
+- The row of a Workflow call shows how each agent stands and what it does now, each phase's count, the run's totals and its script; an ended run stays in "Background work". Seen with a real run on 2026-11-22. Merged later that day, by tests alone and not yet looked at live: what the run returned shown as it ends, the script as code on the permission card, one agent of a run opened by a click on its line.
 
 Quoting and selection:
 
@@ -150,8 +150,9 @@ The helper and its files:
 
 1. The tests lens of pass 15. It breaks each of the pass's fixes on purpose, one at a
    time, and looks whether a test notices.
-2. wf16, a fixer still at work on the workflow view: what a run returned shown as the
-   run ends, the permission card of a Workflow call, opening one agent of a run.
+2. A live look at what the fixer wf16 merged for the workflow view on 2026-11-22 (what
+   a run returned, the permission card of a Workflow call, one agent of a run opened):
+   it was built by tests on a real run's own files.
 3. Pass 16. Pass 15 was not clean: ten of its eleven lenses are in, robustness came
    back clean, the others found no high finding, three medium ones and lows. All are
    fixed or queued (PLAN.md has the table of passes).
@@ -605,7 +606,7 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 - Source and tests: `~/Code/herdr-my-claude` on the cloudtop. `tools/test.sh` runs lint,
   the node tests with a timeout and the python tests; all pass there (2026-11-22: node
-  3257, python 1122; the python ones take about 220 s). The python tests also passed
+  3281, python 1142; the python ones take about 220 s). The python tests also passed
   on the Mac's Python 3.9 on 2026-11-19; today's were not run there.
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - The test app on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.

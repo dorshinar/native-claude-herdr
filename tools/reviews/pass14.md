@@ -66,8 +66,17 @@
     Shift+Enter is no repeat's beat); `mod/sheet.js` `sheetKey`'s `typing` (a digit
     in a sheet's field is only asked about); `mod/main.js` `changeFolder` (/cd's
     Enter heard let go) (`test/main14-box.test.mjs`, `test/main14-keys.test.mjs`).
-    daemon25 (14D1 to 14D3, `mod/bridge.py`, `mod/tail.py`) is on `agent/daemon25`
-    until the ledger has a "Left by daemon25".
+    Then, from the robustness, rows and security lenses (`14R`, `14B`, `14S`):
+    `mod/transport.js` `Out.up` / `keptUp` / `found({ up })` / `unsettled()` and
+    `mod/composer.js` `keepUp` / `entries()` / `leftPlaced` (what the pane keeps for
+    ↑ is kept beside the draft too, a "!" line as well), `leftUp`'s `open()`,
+    `named()` (the hello's list and the names Claude Code's start gave), `opens` for
+    a "/" alone, `leftUnsent`'s check of a kept entry; `mod/tools.js`
+    `unchanged(s, input)` / `unknown`; `mod/store.js` `local-command-stderr`
+    (`test/main14-box.test.mjs`, `test/box23-line.test.mjs`,
+    `test/rows15-write.test.mjs`, `test/daemon24-readback.test.mjs`).
+    daemon25 (14D1 to 14D3, 14S1, 14S2: `mod/bridge.py`, `mod/tail.py`) is on
+    `agent/daemon25` until the ledger has a "Left by daemon25".
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
 - Since 2026-11-21 every Bash command of yours runs in an OS sandbox. It lets a command
@@ -77,7 +86,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 3142, python 1050; python takes about 220 s of its 300 s
+  whole suite is green (node 3151, python 1050; python takes about 220 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

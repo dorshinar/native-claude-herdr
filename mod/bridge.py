@@ -4552,6 +4552,7 @@ class Daemon:
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
+        self.said_unread = False  # …that it did not read it (again after a /restart: `unkept`)
         self.vouched = set()  # the folders whose trust this daemon told Claude Code in a start for that alone (see vouch)
         self.adopts = False  # what this daemon's descendants leave behind is handed to it (see adopt_orphans)
         self.ended_before = set()  # children that were over at the last look, and not collected
@@ -5111,12 +5112,15 @@ class Daemon:
 
     def unkept(self, read=True):
         """Claude Code did not keep the person's yes (it could not write its record, or
-        takes the folder for another than the one named): said in the pane, once, and
-        again after a /restart of the person's (op_restart), which the line names.
+        takes the folder for another than the one named): said in the pane, once.
         `read` False: it did not read it at all, and its record may be whole: asking in
-        a terminal cures nothing then, telling it again may."""
-        if not self.said_unkept:
-            self.said_unkept = True
+        a terminal cures nothing then, telling it again may: that line is said again
+        after a /restart of the person's (op_restart), which it names. (Not the first:
+        a record that cannot be written is not written at the next start either, and
+        the line stood in the pane once per restart.)"""
+        said = "said_unkept" if read else "said_unread"
+        if not getattr(self, said):
+            setattr(self, said, True)
             off = "the project's MCP servers, plugins and agent hooks may stay off"
             if read:
                 self.note("error", text="Claude Code did not keep that this folder is trusted: %s here. "
@@ -7111,10 +7115,10 @@ class Daemon:
                 # Let be said again from here on, the one that is still to be ended
                 # said it, ahead of `reset`, and the new one's answer was silent.)
                 self.unruled_next = True
-                # (And a trust that the next one does not keep or read either is said
-                # again: "/restart tells it again", and then nothing came. Only a start
-                # says that line, so it is let be said from here.)
-                self.said_unkept = False
+                # (And a trust that the next one does not read either is said again:
+                # "/restart tells it again", and then nothing came. Only a start says
+                # that line, so it is let be said from here.)
+                self.said_unread = False
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]

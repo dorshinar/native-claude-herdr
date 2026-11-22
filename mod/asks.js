@@ -2387,8 +2387,12 @@ export class Asks {
     const ask = this.session.state.asks[0];
     if (!ask) return;
     if (isForm(ask)) {
-      // A form is answered in its own fields: the words stay in the box.
-      this.v.error = 'Fill in the form above first (Esc cancels it)';
+      // A form is answered in its own fields: the words stay in the box. (The line
+      // while the form waits: it stood on over a form that was sent or cancelled.)
+      this.v.errorWhile(
+        'Fill in the form above first (Esc cancels it)',
+        () => this.session.state.asks[0]?.id === ask.id
+      );
       return cx.notify();
     }
     if (!noSays(ask)) {

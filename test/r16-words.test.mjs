@@ -453,6 +453,50 @@ for (const kind of [
   });
 }
 
+// The form's line under an Enter that sent nothing ("Fill in the form above first") stood
+// on after the form was gone, until the next turn: it goes with the form.
+for (const [how, goes] of [
+  [
+    'he cancels it (Esc)',
+    async pane => {
+      pane.v.escape(pane.cx);
+      await pane.cx.settle();
+      assert.deepEqual(pane.answers(), [{ action: 'cancel' }]);
+      logged(pane.v, pane.cx, 'u', {
+        type: 'control_response',
+        response: {
+          subtype: 'success',
+          request_id: pane.ask.id,
+          response: { action: 'cancel' },
+        },
+      });
+    },
+  ],
+  [
+    'Claude Code takes it back',
+    async pane =>
+      logged(pane.v, pane.cx, 'c', {
+        type: 'control_cancel_request',
+        request_id: pane.ask.id,
+      }),
+  ],
+])
+  test(`16R1: a server's form: the line of an Enter that sent nothing goes with the form when ${how}`, async () => {
+    const pane = await drafted("a server's form");
+    const { v, cx } = pane;
+    const c = v.composer;
+    await enter(c, cx);
+    assert.equal(v.error, 'Fill in the form above first (Esc cancels it)');
+    // (While the form waits the line stays, whatever the log brings.)
+    logged(v, cx, 'c', { type: 'system', subtype: 'status', status: null });
+    assert.equal(v.error, 'Fill in the form above first (Esc cancels it)');
+    await goes(pane);
+    await cx.settle();
+    assert.equal(v.session.state.asks.length, 0);
+    assert.equal(v.error, null, 'the line spoke of a form that is gone');
+    assert.equal(c.text(), WORDS, 'the words are his, in the box');
+  });
+
 // -- 16R2 ------------------------------------------------------------------------------------------
 
 const FIRST = 'the one we used last year';

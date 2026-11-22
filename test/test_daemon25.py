@@ -272,6 +272,86 @@ class ASecondNameOfAFileOfHisUnderANameInASlot(unittest.TestCase):
         self.assertEqual(set(modes.values()), {0o600}, modes)
 
 
+class TheReadersOwnChecksOfWhatStandsUnderAName(unittest.TestCase):
+    """15T9 (h14, h15, h17, h19, h20, h22): tail.py's `_reads`, `_own` and `look` each
+    asked by themselves. The tests above come to them through a whole read, where one
+    check stands behind another (a link under `events.jsonl` is refused by the look
+    before anything is opened): with one of them gone, all of those held."""
+
+    def folder(self):
+        folder = tempfile.mkdtemp(prefix="mc-d25-tail-")
+        his = os.path.join(folder, "his")
+        with open(his, "w") as f:
+            f.write("his words\n")
+        return folder, his
+
+    def refused(self, opens):
+        """Whether an opening is refused; what it opened all the same is closed."""
+        try:
+            os.close(opens())
+        except OSError:
+            return True
+        return False
+
+    def test_a_link_is_not_read_through_nor_what_is_no_file(self):
+        folder, his = self.folder()
+        link, pipe, inner = (os.path.join(folder, name) for name in ("link", "pipe", "inner"))
+        os.symlink(his, link)
+        os.mkfifo(pipe)
+        os.mkdir(inner)
+        reads = tb.tail._reads
+        self.assertEqual([self.refused(lambda: reads(path)) for path in (his, link, pipe, inner, os.path.join(folder, "none"))],
+                         [False, True, True, True, True])
+        with os.fdopen(reads(his)) as f:
+            self.assertEqual(f.read(), "his words\n")
+
+    def test_a_pipe_with_a_reader_is_not_taken_for_the_slots_own_file(self):
+        """(With nobody at its other end the opening itself is refused: see above.)"""
+        folder, his = self.folder()
+        pipe = os.path.join(folder, "seen")
+        os.mkfifo(pipe)
+        reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, reader)
+        own = tb.tail._own
+        self.assertEqual(self.refused(lambda: own(pipe, os.O_WRONLY)), True)
+        mine = os.path.join(folder, "cursor-abc")
+        self.assertEqual((self.refused(lambda: own(mine, os.O_WRONLY)), os.path.getsize(mine)), (False, 0))
+
+    def test_the_look_gives_no_size_for_a_link_or_for_what_is_no_file(self):
+        folder, his = self.folder()
+        link, inner = os.path.join(folder, "link"), os.path.join(folder, "inner")
+        os.symlink(his, link)
+        os.mkdir(inner)
+        look = tb.tail.look
+        self.assertEqual((look(his)[0], look(link), look(inner), look(os.path.join(folder, "none"))),
+                         (len("his words\n"), (0, 0.0), (0, 0.0), (0, 0.0)))
+        self.assertGreater(os.stat(inner).st_size, 0, "a folder has a size of its own")
+
+    def test_the_mark_is_given_its_time_where_emptying_an_empty_file_sets_none(self):
+        """(Here emptying sets it. Elsewhere it does not: stood in for by an emptying
+        that does nothing, the mark being empty already.)"""
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        for patch in (mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        d = bridge.Daemon("d25-mark", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        tb.MADE.append(d)
+        d.note("error", text="a line")
+        seen = os.path.join(state, "slots", "d25-mark", "seen")
+
+        def read():
+            out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with mock.patch.object(sys, "stdout", out):
+                tb.tail.fast_tail(["d25-mark", "0", "--client", "abc"])
+
+        read()
+        self.assertEqual(os.path.getsize(seen), 0)
+        os.utime(seen, (1, 1))
+        with mock.patch.object(tb.tail.os, "ftruncate", lambda fd, length: None):
+            read()
+        self.assertGreater(os.path.getmtime(seen), 1)
+
+
 def at(sec, e, **more):
     """A row of a session's file, written `sec` seconds into the conversation."""
     return dict(e, timestamp="2026-11-21T10:%02d:%02d.000Z" % divmod(sec, 60), **more)
@@ -445,6 +525,89 @@ class AMessageStoredAnewAsClaudeCodesLoaderGivesItBack(unittest.TestCase):
         path = self.file("nl", self.HEAD + self.tail(on="a1"))
         self.assertEqual(list(bridge.picked(path)), ["a3", "u3", "a2", "sent-2", "a1", "u1"])
         self.assertEqual(self.read(path), (["u1", "a1", "sent-2", "a2", "u3", "a3"], None))
+
+    # 15T3 (d33, d34): 14Q1's rule asked of `find` itself. The tests above come to a row
+    # before the compaction through the number a message stored anew was sent under,
+    # which `settle` reads the file for: with `near` not asking `all_there`, or with
+    # `there` true whatever an earlier compaction kept, all of them held.
+
+    def plain(self, name, first=None, long=False):
+        """A file with nothing stored anew: two messages, (`first`: a compaction that
+        kept rows, and a turn,) a compaction that kept nothing, and a turn."""
+        rows = self.HEAD + [at(10, tb.said_by("user", "u2", "a1", "and now this")), at(12, tb.said_by("assistant", "x1", "u2", "on it"))]
+        if first:
+            rows += [first if isinstance(first, dict) else self.boundary(True), self.SUMMARY, at(30, tb.said_by("user", "u3", "sum", "third")), at(31, tb.said_by("assistant", "a3", "u3", "ok"))]
+        last = dict(self.boundary(False), uuid="B2", logicalParentUuid="a3" if first else "x1", timestamp="2026-11-21T10:00:40.000Z")
+        rows += [last, at(41, tb.said_by("user", "sum2", "B2", "summary of that"), isCompactSummary=True),
+                 at(50, tb.said_by("user", "u4", "sum2", "fourth")), at(51, tb.said_by("assistant", "a4", "u4", "fine"))]
+        if long:
+            self.long()
+        return self.file(name, rows)
+
+    def found(self, path, *uuids):
+        """What `find` says of each row, asked of a file nobody has read yet."""
+        out = []
+        for uuid in uuids:
+            view = bridge.PickedUp(path)
+            try:
+                out.append(view.find(uuid) is not None)
+            finally:
+                view.close()
+        return out
+
+    def test_15T3_a_row_before_a_compaction_that_kept_nothing_is_found_in_a_file_read_whole(self):
+        """(d34.) Claude Code has every row of such a file: the row is found, asked
+        for first, with nothing read before."""
+        path = self.plain("t3a")
+        self.assertEqual(self.found(path, "u1", "a1", "u2", "x1", "u4", "a4"), [True] * 6)
+        self.assertEqual(self.found(path, "no-such-row"), [False])
+
+    def test_15T3_not_where_an_earlier_compaction_kept_rows(self):
+        """(d33.) The loader takes the rows before the LAST compaction out again where
+        any compaction of the file kept rows: a message between the two is not
+        Claude Code's, nor one before the first; what the last one left is."""
+        path = self.plain("t3b", first=True)
+        self.assertEqual(self.found(path, "u3", "a3", "sum", "x1", "u2", "u1"), [False] * 6)
+        self.assertEqual(self.found(path, "u4", "a4", "sum2"), [True] * 3)
+
+    def test_15T3_nor_where_the_earlier_one_says_what_it_kept_by_a_segment_alone(self):
+        """(d26: the older shape of a boundary, `preservedSegment` with no list.)"""
+        older = self.boundary(True)
+        del older["compactMetadata"]["preservedMessages"]
+        path = self.plain("t3d", first=older)
+        self.assertEqual(self.found(path, "u3", "a3", "u4"), [False, False, True])
+
+    def test_15T3_nor_in_a_file_the_loader_does_not_read_whole(self):
+        path = self.plain("t3c", long=True)
+        self.assertGreater(os.path.getsize(path), bridge.SKIP_OVER)
+        self.assertEqual(self.found(path, "u1", "x1", "u4"), [False, False, True])
+
+    def test_15T9_the_words_that_are_a_yes_to_the_loader(self):
+        """(d21: as the program reads the word. Unreachable today, 15Q3: the word is
+        there for when Claude Code's environment is asked.)"""
+        said = lambda word: bridge.whole_said({"CLAUDE_CODE_DISABLE_PRECOMPACT_SKIP": word})  # noqa: E731
+        self.assertEqual([said(word) for word in ("1", "true", "yes", "on", " ON ", "True", "YES")], [True] * 7)
+        self.assertEqual([said(word) for word in ("0", "false", "no", "off", "", None, "2", "y")], [False] * 8)
+        self.assertEqual(bridge.whole_said({}), False)
+
+    def test_15T9_stored_anew_as_the_files_last_row_behind_a_compaction_that_kept_nothing(self):
+        """(d31: the row is found by its fresh number, as the file's last. No row
+        stands under the sent number: Claude Code has it under that one, and the
+        conversation ends there by that name.)"""
+        fresh = at(30, tb.said_by("user", "fresh-2", "sum", "and now this"), sentAsUuid="sent-2")
+        path = self.file("t9l", self.HEAD + [dict(self.boundary(False), logicalParentUuid="a1"), self.SUMMARY, fresh])
+        self.assertEqual((list(bridge.picked(path)), bridge.ends_at(path)), (["sent-2", "sum", "B"], "sent-2"))
+
+    def test_15T9_stored_anew_keeps_its_fresh_number_where_a_later_row_has_the_sent_one(self):
+        """(d23: the sent number is the later row's. Given to the message stored anew
+        as well, two rows had one number, and the conversation was followed back no
+        further than the row between them.)"""
+        rows = [at(1, tb.said_by("user", "fresh-1", None, "hello"), sentAsUuid="sent-1"),
+                at(4, {"type": "system", "subtype": "informational", "uuid": "n2", "parentUuid": "fresh-1", "content": "a note", "level": "info"}),
+                at(5, tb.said_by("user", "sent-1", "n2", "hello again")), at(35, tb.said_by("user", "u4", "sent-1", "and then"))]
+        path = self.file("t9a", rows)
+        self.assertEqual(list(bridge.picked(path)), ["u4", "sent-1", "n2", "fresh-1"])
+        self.assertEqual((bridge.picked_up(path, "fresh-1"), bridge.picked_up(path, "sent-1")), (True, True))
 
     def test_the_message_is_the_files_last_row(self):
         path = self.file("l", self.HEAD + self.tail(on="a1")[:1])

@@ -19,7 +19,7 @@ test("a click on a row of the session's facts copies its value, and the row says
   farSide();
   const { v, cx } = await realPane();
   t.after(() => v.session.close());
-  v.session.state.session.id = '628877ef-3165-43fc-8527-e065abfad166';
+  v.session.state.session.id = 'f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7';
   SCRIPTED.sheet(v, 'status', cx);
   await cx.settle();
   assert.equal(v.sheet?.what, 'status');
@@ -28,8 +28,11 @@ test("a click on a row of the session's facts copies its value, and the row says
     get: (o, k) => (k === 'write_to_clipboard' ? text => copied.push(text) : o[k]),
   });
   given(v.render(cx), `${v.key}-facts-fact-0`, 'on_click')[0]({}, click);
-  assert.deepEqual(copied, ['628877ef-3165-43fc-8527-e065abfad166']);
+  assert.deepEqual(copied, ['f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7']);
   assert.ok(texts(v.render(cx)).includes('Copied'));
+  // (15T9, e39: the row that was clicked says so, and no other of the sheet's rows.)
+  assert.ok(given(v.render(cx), `${v.key}-facts-fact-1`, 'on_click').length > 0, 'a second row');
+  assert.equal(texts(v.render(cx)).filter(text => text === 'Copied').length, 1);
   cx.elapse(1500);
   assert.equal(texts(v.render(cx)).includes('Copied'), false);
 });

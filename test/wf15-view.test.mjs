@@ -293,10 +293,30 @@ test('the four words of the wire are the seven states the terminal tells apart',
     [SKIPPED, 'skipped'],
     [BLOCKED, 'blocked'],
     [{ state: 'error', error: 'x', endedWithRun: 'stopped' }, 'stopped'],
+    // (15T10, w11: each of the three sentences Claude Code writes as the error of an
+    // agent that ended with its run, with no `endedWithRun` beside it.)
     [
       { state: 'error', error: 'Stopped because the workflow failed' },
       'stopped',
     ],
+    [
+      { state: 'error', error: 'Stopped because the workflow was stopped' },
+      'stopped',
+    ],
+    [
+      {
+        state: 'error',
+        error: 'Stopped because the workflow finished without waiting for it',
+      },
+      'stopped',
+    ],
+    // (Any other sentence is why it failed.)
+    [{ state: 'error', error: 'Stopped because of something else' }, 'failed'],
+    // (w02: an earlier Claude Code's word for an error, with all that rides on it.)
+    [{ state: 'failed', error: 'x' }, 'failed'],
+    [{ state: 'failed', skipped: true }, 'skipped'],
+    [{ state: 'failed', blocked: true }, 'blocked'],
+    [{ state: 'failed', endedWithRun: 'failed' }, 'stopped'],
   ];
   for (const [row, state] of live)
     assert.equal(agentState(row, true), state, JSON.stringify(row));
@@ -317,6 +337,184 @@ test('the four words of the wire are the seven states the terminal tells apart',
   ]);
   for (const { word } of Object.values(AGENT_STATES))
     assert.equal(['start', 'progress', 'error'].includes(word), false);
+});
+
+// -- 15T9: an agent's words, the row's, the store's second telling ------------------------------
+
+const callWith = input => ({
+  ...CALL,
+  message: {
+    ...CALL.message,
+    content: [{ type: 'tool_use', id: 't1', name: 'Workflow', input }],
+  },
+});
+// A run under way that lists these rows.
+const listing = rows =>
+  shown(fed([...RUNNING.slice(0, 4), ['c', progress(rows, {})]]));
+// The line of an agent that such a run lists alone.
+const lineOf = row =>
+  part(listing([...PHASES, row]).parts, 'workflow').groups[0].agents[0];
+
+test("15T9: an agent's facts say its model once where it fell back to the same, and its isolation; why it failed is cut at 200", () => {
+  // (w17)
+  const same = lineOf({ ...AT_WORK, fallbackModel: AT_WORK.model });
+  assert.equal(same.facts, lineOf({ ...AT_WORK, fallbackModel: undefined }).facts);
+  assert.equal(same.facts.includes('→'), false);
+  const both = lineOf(AT_WORK).facts;
+  assert.ok(both.includes(' → ') && both.includes(' · attempt 2 (stalled)'), both);
+  // (w23: after the model, before the try.)
+  assert.equal(
+    lineOf({ ...AT_WORK, isolation: 'worktree' }).facts,
+    both.replace(' · attempt 2', ' · worktree · attempt 2')
+  );
+  // (w38)
+  const long = lineOf({ ...FAILED, error: `no ${'x'.repeat(400)}` });
+  assert.deepEqual(
+    [long.bad, long.what.length <= 200, long.what.startsWith('no xxx')],
+    [true, true, true]
+  );
+});
+
+test('15T9: "phase N of M" counts a phase an agent is in though no line of the list said it, and the phases in their order however they were said', () => {
+  // (w78)
+  assert.equal(
+    listing([...PHASES, { ...AT_WORK, phaseIndex: 3 }]).d.under,
+    'phase 3 of 3'
+  );
+  // (w79)
+  assert.equal(listing([PHASES[1], PHASES[0], AT_WORK]).d.under, 'phase 1 of 2');
+});
+
+test("15T9: a run by a file has its name and what it is for on its row from the task's start, before the call's answer; args of null are none, and args with no script show under the row", () => {
+  // (x03, x04: the task's own words. x21: `args: null`.)
+  const byFile = shown(
+    fed([
+      ['c', callWith({ scriptPath: '/w/flows/review.js', args: null })],
+      ['c', STARTED, NOW - 62000],
+    ])
+  );
+  assert.equal(byFile.d.detail, 'review · Review the diff');
+  assert.deepEqual(
+    [part(byFile.parts, 'script').code, part(byFile.parts, 'script').args],
+    [SCRIPT, '']
+  );
+  // (h09: a run by name that was not told its script: what the call handed it.)
+  const byName = shown(
+    fed([
+      ['c', callWith({ name: 'review', args: { pr: 12 } })],
+      ['c', answered('tool_use_result')],
+      ['c', { ...STARTED, prompt: undefined }, NOW - 62000],
+    ])
+  );
+  assert.deepEqual(
+    [
+      byName.d.body,
+      part(byName.parts, 'script')?.code,
+      part(byName.parts, 'script')?.size,
+      part(byName.parts, 'script')?.args,
+    ],
+    ['workflow', '', '', '{\n  "pr": 12\n}']
+  );
+});
+
+test('15T9: the end told a second time leaves what stands: what the run returned, its totals, the sentence of its end, how it ended', () => {
+  const again = (more, with_ = x => x) => ({
+    ...told(more),
+    uuid: 'n-2',
+    message: {
+      role: 'user',
+      content: with_(told(more).message.content),
+    },
+  });
+  // (z03, z05, z06: after ENDED, where the news of the end and the report were both said.)
+  const state = fed([
+    ...ENDED,
+    [
+      'c',
+      again(
+        {
+          result: '{"other":1}',
+          summary: 'Dynamic workflow "Review the diff" completed, said anew',
+        },
+        text => text.replace('<subagent_tokens>52000', '<subagent_tokens>99000')
+      ),
+    ],
+  ]);
+  const { d, parts } = shown(state);
+  assert.equal(
+    part(parts, 'pre', 'result').text,
+    '{\n  "bugs": 3,\n  "note": "a < b & c"\n}'
+  );
+  assert.equal(d.under, '52k tokens · 25 tool uses · 1m 30s');
+  assert.equal(
+    tasksShown(state).list[0].summary,
+    'Dynamic workflow "Review the diff" completed'
+  );
+  // (z08: a run that was stopped, of which the session's file says "completed" later.)
+  const stopped = fed([
+    ...RUNNING,
+    [
+      'c',
+      of('task_updated', { patch: { status: 'killed', end_time: NOW + 5000 } }),
+      NOW + 5000,
+    ],
+    [
+      'c',
+      of('task_notification', {
+        status: 'stopped',
+        summary: 'Dynamic workflow "Review the diff" was stopped',
+        usage: TOTALS,
+      }),
+      NOW + 5000,
+    ],
+    ['c', told({ status: 'completed' })],
+  ]);
+  assert.equal(shown(stopped).d.meta.split(' · ').pop(), 'stopped');
+  assert.equal(tasksShown(stopped).list[0].status, 'stopped');
+  // (z09: read back, the report is all there is of the end: its sentence without entities.)
+  const back = fed([
+    ['c', CALL],
+    ['c', answered('toolUseResult')],
+    ['c', told({ summary: 'Dynamic workflow "a &amp; b &lt; c" completed' })],
+  ]);
+  assert.equal(
+    back.tasks.get('w1').summary,
+    'Dynamic workflow "a & b < c" completed'
+  );
+});
+
+// (w29, w63, w71: held by the older rowparts tests alone until now.)
+test('15T: an agent with no label goes by what it was told, else by its number; the phases stand in their order however the list says them, one with no line of its own under its agents\' title', () => {
+  const bare = more => ({ ...AT_WORK, label: undefined, ...more });
+  assert.equal(lineOf(bare()).label, 'Read src/ui');
+  assert.equal(lineOf(bare({ promptPreview: undefined })).label, 'agent 2');
+  // Said out of order, and a third phase that only an agent names.
+  const groups = part(
+    listing([
+      PHASES[1],
+      { ...AT_WORK, index: 9, phaseIndex: 3, phaseTitle: 'Check' },
+      PHASES[0],
+      { ...QUEUED, phaseIndex: 2 },
+      DONE,
+    ]).parts,
+    'workflow'
+  ).groups;
+  assert.deepEqual(
+    groups.map(g => [g.title, g.agents.map(a => a.label)]),
+    [
+      ['Read', ['read api']],
+      ['Fix', ['read db']],
+      ['Check', ['read ui']],
+    ]
+  );
+  // (No title anywhere: "Agents".)
+  assert.deepEqual(
+    part(
+      listing([{ ...AT_WORK, phaseIndex: 5, phaseTitle: undefined }]).parts,
+      'workflow'
+    ).groups.map(g => g.title),
+    ['Agents']
+  );
 });
 
 // -- a run under way ----------------------------------------------------------------------------
@@ -458,6 +656,29 @@ test("the dots have each state's tone, and every line of an agent is cut at the 
     assert.ok(el, `not drawn: ${said}`);
     return el.calls.some(([n]) => n === 'truncate');
   };
+  // 15T9 (v12, v13): why an agent failed and the word of its state are red, for one
+  // that failed and one that is blocked; no other line or word is.
+  const colour = begins => {
+    const el = all.find(el =>
+      called(el, 'child').some(
+        text => typeof text === 'string' && text.startsWith(begins)
+      )
+    );
+    assert.ok(el, `not drawn: ${begins}`);
+    return called(el, 'text_color').pop();
+  };
+  assert.deepEqual(
+    [
+      'stalled — no progress for 600000ms',
+      'needs read cli',
+      'now: Grep(useEffect)',
+      'failed · ',
+      'blocked',
+      'skipped',
+      'queued',
+    ].map(colour),
+    [theme.bad, theme.bad, theme.muted, theme.bad, theme.bad, theme.dim, theme.dim]
+  );
   for (const said of [
     'read ui',
     'opus-4-8 → sonnet-5 · attempt 2 (stalled) · 9.0k tokens · 3 tool uses',
@@ -541,6 +762,23 @@ test('a run of very many agents lists the ones that are not done first, and says
   assert.deepEqual(
     [group.says, group.more],
     ['90/100 done', '40 more agents not listed']
+  );
+  // (15T10, v09: the part has the line; this is the row as it is drawn, sixty agents
+  // and then that line, once.)
+  const { row } = shown(
+    fed([...RUNNING, ['c', progress([...PHASES, ...many], TOTALS)]])
+  );
+  const drawn = texts(toolRow(fakePane({ t: theme }), row, 0));
+  assert.deepEqual(
+    [
+      drawn.filter(text => text === '40 more agents not listed').length,
+      drawn.filter(text => /^agent \d+$/.test(text)).length,
+    ],
+    [1, 60]
+  );
+  assert.ok(
+    drawn.indexOf('40 more agents not listed') > drawn.indexOf('agent 100'),
+    'under the agents'
   );
 });
 

@@ -141,6 +141,26 @@ test("in a field of a server's form Shift+Tab is the field before, once, and the
   assert.deepEqual(answers(), []);
 });
 
+// 15T6 (m11): the pane's own bound keys beside a field in use (15H1's class). The test
+// above presses the card's keys; Ctrl+O is the pane's, and what it is "instead" was
+// asked under a sheet only.
+test("15T6: in a field of a server's form Ctrl+O by the binding unfolds nothing behind the card, and the pane's other bound keys do nothing there", async () => {
+  const { v, cx, side, fields, answers } = await inForm();
+  fields[1].focus();
+  const before = left(v, side);
+  assert.equal(before.details, false);
+  assert.deepEqual(
+    windowAsked(() => paneKeys(v, cx).get('my_claude_details')({}, cx)),
+    []
+  );
+  assert.equal(v.allOpen, false);
+  assert.deepEqual(pressAll(paneKeys(v, cx), cx, ['my_claude_mode', 'my_claude_paste']), []);
+  await cx.settle();
+  assert.deepEqual(left(v, side), before);
+  assert.equal(keyboardAt(), fields[1], 'the keyboard is where it was');
+  assert.deepEqual(answers(), []);
+});
+
 test("in /rename's field the pane's bound keys do nothing behind the sheet: no mode, no earlier prompts, no find; Shift+Tab leaves the keyboard in it", async t => {
   const { far, v, cx, field } = await renaming(t);
   const before = left(v, far);

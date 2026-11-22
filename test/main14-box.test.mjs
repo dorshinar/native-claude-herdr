@@ -763,3 +763,120 @@ test('14W8: the line about the empty line goes when his first line is plain word
   types(v, cx, '\nrun ls for me');
   assert.equal(v.error, null);
 });
+
+// -- 15T9 ---------------------------------------------------------------------------------------
+
+// (c39.)
+test('15T9: the line about the empty line above goes when the box no longer begins with one, though what stands there would still run', async t => {
+  farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  const words = 'no, use the other file';
+  types(v, cx, `${words}\n!ls is what I would run`);
+  v.asks.back = { toolId: 'T-1', words, said: words, line: null };
+  v.session.state.tools.set('T-1', { result: { content: `The user said: ${words}` } });
+  v.asks.settleWords(cx);
+  cx.elapse(0);
+  await cx.settle();
+  assert.equal(c.text(), '\n!ls is what I would run');
+  assert.match(v.error, /^An empty line stands above what you typed/);
+  // He makes a blank of the line break: words, with no empty line above them.
+  types(v, cx, ' !ls is what I would run');
+  v.changed(cx);
+  assert.equal(c.mode, null);
+  assert.equal(v.error ?? null, null);
+});
+
+// (e15: a "!" line a pane before this one left for ↑ is known as a line on the ledger.)
+test('15T9: what a closed pane left for ↑ is put on the ledger as what it was: a "!" line as a line, a message as none', async t => {
+  farSide();
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const found = [];
+  const real = v.session.found.bind(v.session);
+  v.session.found = entry => (found.push(entry), real(entry));
+  v.composer.keepUp([
+    { uuid: 'up-1', text: '!make test', line: true, shown: true, files: [] },
+    { uuid: 'up-2', text: 'and then this', files: [{ path: '/w/a.txt' }] },
+  ]);
+  assert.deepEqual(
+    found.map(m => [m.uuid, m.text, m.line, m.shown, m.up, m.attached]),
+    [
+      ['up-1', '!make test', true, true, true, []],
+      ['up-2', 'and then this', false, false, true, [{ path: '/w/a.txt' }]],
+    ]
+  );
+  assert.deepEqual(
+    ['up-1', 'up-2'].map(uuid => v.session.sent.get(uuid)?.line),
+    [true, false]
+  );
+});
+
+// (e40: main.js `errorOf`.)
+test('15T9: a line of several parts says those that hold, and goes when none does', async t => {
+  farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const holds = { one: true, two: true };
+  v.errorOf([
+    ['One.', () => holds.one],
+    ['Two.', () => holds.two],
+  ]);
+  const said = () => (typeof v.error === 'function' ? v.error() : v.error);
+  assert.equal(said(), 'One. Two.');
+  holds.one = false;
+  v.errorPassed(cx);
+  assert.equal(said(), 'Two.');
+  // The last part lets go: the line is gone, and a frame is asked for (read alone, the
+  // line is empty either way: without the frame the words stay on screen until
+  // something else draws the pane).
+  let frames = 0;
+  const counted = new Proxy(cx, {
+    get: (o, k) => (k === 'notify' ? () => (frames += 1) : o[k]),
+  });
+  holds.two = false;
+  v.errorPassed(counted);
+  assert.deepEqual([v.error ?? null, frames], [null, 1]);
+  v.errorPassed(counted);
+  assert.equal(frames, 1, 'once');
+});
+
+// (e28, e30: held until now by box23-line and by older files alone. The ledger asked by itself.)
+test('15T: one kept for ↑ is written to the kept file at once; of those in no box whose send got no answer only the ones kept for ↑ are kept on', async t => {
+  farSide();
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const s = v.session;
+  const entry = (uuid, more) =>
+    s.enter({
+      uuid,
+      text: `words of ${uuid}`,
+      images: [],
+      files: [],
+      attached: [],
+      line: false,
+      answer: 'none',
+      box: false,
+      up: false,
+      log: null,
+      ...more,
+    });
+  entry('gone');
+  entry('up', { up: true });
+  entry('waits', { answer: 'waiting' });
+  const kept = () => s.unsettled().map(m => m.uuid).sort();
+  assert.deepEqual(kept(), ['up', 'waits']);
+  // Kept for ↑ from now on: said to whoever writes the file, once, and it is kept on.
+  let told = 0;
+  const keeper = s.keeper;
+  s.keeper = () => {
+    told += 1;
+    keeper?.();
+  };
+  s.keptUp('gone');
+  assert.deepEqual([s.sent.get('gone').up, told, kept()], [true, 1, ['gone', 'up', 'waits']]);
+  s.keptUp('gone');
+  s.keptUp('nowhere');
+  assert.equal(told, 1, 'said once, and of nothing the ledger does not have');
+});

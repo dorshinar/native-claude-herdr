@@ -39,7 +39,7 @@ const LINES = fs
 const RUN = 'wf_e2b287e4-384';
 const TASK = 'w8x2krw8j';
 const TOOL = 'toolu_vrtx_01TRghkGeFySeuTA8LWkt8eE';
-const SID = '628877ef-3165-43fc-8527-e065abfad166';
+const SID = 'f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7';
 // The agents of the real run: the one that used a tool, the one that only answered, the
 // one of the second phase.
 const READ_B = 'abaf7ee5755396bdc';
@@ -399,6 +399,17 @@ test("the entry stands under its run, once, and the list of the run's own tasks 
     /-task-\d+$/.test(id)
   );
   assert.equal(heads.length, before.list.length + 1);
+  // (15T10: under its run, by its place: the run's head is the first, the agent's the
+  // second, the one with "Steps". Among other work: the 15T8 test below.)
+  assert.deepEqual(
+    [w.can(`${w.v.key}-task-steps-0`), w.can(`${w.v.key}-task-steps-1`)],
+    [false, true]
+  );
+  assert.ok(
+    w.said().indexOf('read-a') >
+      w.said().indexOf('Tiny test workflow with read and sum phases'),
+    'the run first'
+  );
   assert.equal(tasksShown(w.v.session.state), before);
   assert.deepEqual(
     before.list.map(x => x.id),
@@ -567,4 +578,165 @@ test('an agent whose file is gone says so, and a recorded conversation asks noth
   assert.deepEqual(fixture.asked(), []);
   assert.equal(fixture.said().includes('read-b'), true);
   fixture.v.session.close();
+});
+
+// -- 15T8, 15T10 --------------------------------------------------------------------------------
+
+// (15T10: the test above is named "the entry stands under its run" and counts the
+// entries. This one asks where it stands, among other work before and after the run.)
+test('15T8: the entry of an agent stands right under its run, between the run and what the list has after it, and says how it ended', async () => {
+  const w = await watching(AT.over);
+  const s = w.v.session.state;
+  const say = (d, t) =>
+    apply(s, { s: s.seq + 1, t, k: 'c', d: { type: 'system', ...d } });
+  // A command that still runs (listed first) and another run, which ended after this one.
+  const bash = { task_id: 'bg1', task_type: 'local_bash', description: 'sleep 100' };
+  const other = { task_id: 'w2', task_type: 'local_workflow', description: 'Another run' };
+  say({ subtype: 'task_started', ...bash }, Date.now());
+  say({ subtype: 'task_started', ...other, workflow_name: 'other' }, Date.now());
+  say({ subtype: 'background_tasks_changed', tasks: [bash, other] }, Date.now());
+  say(
+    { subtype: 'task_notification', task_id: 'w2', status: 'completed', summary: 'Another run ended' },
+    Date.now() + 1000
+  );
+  say({ subtype: 'background_tasks_changed', tasks: [bash] }, Date.now() + 1000);
+  assert.deepEqual(
+    tasksShown(s).list.map(x => x.id),
+    ['bg1', TASK, 'w2']
+  );
+  await w.open(1);
+  const said = w.said();
+  const at = text => said.indexOf(text);
+  const run = at('Tiny test workflow with read and sum phases');
+  assert.ok(run > at('sleep 100') && at('sleep 100') >= 0, said.join(' | '));
+  // The run's own lines, then the agent's: its name, what it is, how it ended (v16).
+  assert.deepEqual(said.slice(run, run + 4), [
+    'Tiny test workflow with read and sum phases',
+    'workflow · 1 tool use · 39k tokens',
+    'finished',
+    'Summary',
+  ]);
+  assert.deepEqual(said.slice(run + 4, run + 7), [
+    'read-a',
+    'Read · workflow agent · 13k tokens',
+    'finished',
+  ]);
+  assert.ok(at('Another run') > at('read-a'), said.join(' | '));
+  // By the heads' own order too: the second of four.
+  const heads = idsOf(sheetView(w.v, theme)).filter(id => /-task-\d+$/.test(id));
+  assert.equal(heads.length, 4);
+  assert.equal(w.can(`${w.v.key}-task-steps-2`), true);
+  w.v.session.close();
+});
+
+test("15T8: a second agent opened has its own prompt at once, not the first one's, and keeps it where its file cannot be read", async () => {
+  const whole = page([
+    '--agent',
+    READ_B,
+    '--run',
+    RUN,
+    '--tool',
+    `flow:${TASK}:agent:${READ_B}`,
+    '--limit',
+    '60',
+  ]);
+  const framed =
+    "[Workflow harness — computed task] … The computed task text follows:\n  The first agent's own task.";
+  let reads = true;
+  const w = await watching(AT.over, {
+    steps: args =>
+      args.includes(READ_B)
+        ? { ...whole, told: [whole.told[0], framed] }
+        : reads
+          ? new Promise(() => {})
+          : new Error('ssh: no route'),
+  });
+  const prompt = () => w.v.kept.tasks.flowHeld.call.row.input.prompt;
+  await w.open(2);
+  w.said();
+  assert.equal(prompt(), "The first agent's own task.");
+  // The second one, its file still being read: what the wire said it was told.
+  w.v.sheet = null;
+  click(w.drawn(), w.line(3), w.cx);
+  w.said();
+  assert.equal(prompt(), 'Reply with the single word done and use no tools.');
+  w.v.session.close();
+  // …and one whose reading fails.
+  reads = false;
+  const f = await watching(AT.over, {
+    steps: args =>
+      args.includes(READ_B)
+        ? { ...whole, told: [whole.told[0], framed] }
+        : new Error('ssh: no route'),
+  });
+  await f.open(2);
+  f.said();
+  assert.equal(f.v.kept.tasks.flowHeld.call.row.input.prompt, "The first agent's own task.");
+  f.v.sheet = null;
+  await f.open(3);
+  f.said();
+  assert.equal(
+    f.v.kept.tasks.flowHeld.call.row.input.prompt,
+    'Reply with the single word done and use no tools.'
+  );
+  f.v.session.close();
+});
+
+test('15T8: the call an agent is shown under is made anew when the agent ends: no longer one that waits for its answer', async () => {
+  // (flowCall alone: the same agent, first at work, then done, with nothing else changed.)
+  const task = fed(AT.over).tasks.get(TASK);
+  const done = flowAgent(task, RUN, READ_B);
+  const kept = {};
+  const atWork = flowCall(kept, { ...done, state: 'running', running: true }, null);
+  assert.equal(atWork.state, 'pending');
+  const ended = flowCall(kept, done, null);
+  assert.notEqual(ended, atWork);
+  assert.deepEqual([ended.state, ended.id, ended.rev === atWork.rev], ['done', atWork.id, false]);
+  // In the sheet: the real agent, opened while it worked, as the list says its end.
+  const whole = page([
+    '--agent',
+    READ_B,
+    '--run',
+    RUN,
+    '--tool',
+    `flow:${TASK}:agent:${READ_B}`,
+    '--limit',
+    '60',
+  ]);
+  const w = await watching(AT.first, { steps: () => whole });
+  w.goesOn(465);
+  await w.open(2);
+  w.said();
+  assert.equal(w.v.kept.tasks.flowHeld.call.row.state, 'pending');
+  w.goesOn(471);
+  sheetTick(w.v, w.cx);
+  await w.cx.settle();
+  w.said();
+  assert.equal(w.v.kept.tasks.flowHeld.call.row.state, 'done');
+  w.v.session.close();
+});
+
+// 15T9 (w42, w43, w50): how an agent's entry stands by the word of its run's task.
+test("15T9: flowAgent: an agent of a run that is pending or has no status yet still runs; a stopped agent's sentence is no error of its entry", () => {
+  const task = fed(AT.second).tasks.get(TASK);
+  for (const status of ['pending', undefined, null, 'running']) {
+    const sum = flowAgent({ ...task, status }, RUN, SUM);
+    assert.deepEqual([sum.state, sum.running, sum.status], ['running', true, 'running'], String(status));
+  }
+  for (const status of ['completed', 'failed', 'stopped']) {
+    const sum = flowAgent({ ...task, status }, RUN, SUM);
+    assert.deepEqual([sum.state, sum.running, sum.status], ['stopped', false, 'stopped'], status);
+  }
+  const cut = {
+    ...task,
+    workflow: task.workflow.map(r =>
+      r.agentId === SUM
+        ? { ...r, state: 'error', error: 'Stopped because the workflow was stopped' }
+        : r
+    ),
+  };
+  assert.deepEqual(
+    [flowAgent(cut, RUN, SUM).state, flowAgent(cut, RUN, SUM).status, flowAgent(cut, RUN, SUM).error],
+    ['stopped', 'stopped', '']
+  );
 });

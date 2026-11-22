@@ -158,7 +158,10 @@ function daemon() {
 
 // -- the fixture is the run ---------------------------------------------------------------------
 
-test('the real run: two ids, and no message to Claude behind the news of its end', () => {
+// (15T10: a check of the fixture alone. No code of the pane or of the daemon is asked:
+// it says what the recorded run is, which the tests below build on. A change of the
+// code cannot turn it red; a fixture recorded anew can.)
+test('the fixture itself: the recorded run has two ids, and no message to Claude behind the news of its end', () => {
   const of = subtype =>
     LINES.filter(l => l.d.subtype === subtype && l.d.task_id === TASK);
   const answer = LINES.find(l => l.d.tool_use_result).d.tool_use_result;
@@ -400,6 +403,29 @@ test('workflowAsk: each way a call gives its script, and what is no script at al
   assert.deepEqual(unseen('Workflow', { resumeFromRunId: 'wf_1' }), []);
 });
 
+// 15T5 (y03): the file is what runs. With the title made by the name first, the card
+// asked "Run the workflow review?" and the file stood nowhere on it (`drawn` counts
+// `scriptPath` as shown, so nothing said it under the box either).
+test('15T5: a call with a name and a file: the question names the file that runs, and the name is said under the box', async () => {
+  const input = { scriptPath: '/w/flows/other.js', name: 'review', args: { pr: 12 } };
+  assert.deepEqual(workflowAsk({ input }, '/w', '/home/me'), {
+    title: 'Run the workflow in flows/other.js?',
+    line: '',
+    code: '{\n  "pr": 12\n}',
+    path: 'args.json',
+    drawn: ['scriptPath', 'args'],
+  });
+  const pane = await card({ description: undefined, input });
+  assert.deepEqual(
+    [
+      pane.said().includes('Run the workflow in flows/other.js?'),
+      pane.said().includes('name: review'),
+      pane.said().some(text => text.startsWith('Run the workflow review')),
+      has(pane, '"pr": 12'),
+    ],
+    [true, true, false, true]
+  );
+});
 test('a call that names no script keeps the card every other tool has: its input, whole', async () => {
   const pane = await card({ input: { resumeFromRunId: 'wf_1' } });
   assert.equal(pane.said().includes('Allow Workflow?'), true);
@@ -513,6 +539,68 @@ test('the real run in its second phase: two answered, the third at work, the tot
     'running',
   ])
     assert.equal(read.includes(text), true, text);
+});
+
+// 15T7 (w33): the real tests above never looked at `what`. The wire keeps an agent's
+// last call after it ended (read-b: `lastToolName`), and "now:" is said of one at work.
+test('15T7: the real run: "now: <its call>" stands under an agent while it works and under none that is done, though the wire still names the call', () => {
+  const agents = state =>
+    part(shown(state).parts, 'workflow').groups.flatMap(g => g.agents);
+  const readB = state => agents(state).find(a => a.label === 'read-b');
+  // While it worked. (The real log has no list of that moment: the call took under the
+  // ten seconds between two lists. The real list that names the call, with read-b set
+  // back to at work, is what such a list would be.)
+  const named = upTo(AT.second)
+    .filter(l => l.d?.workflow_progress?.some(r => r.lastToolName))
+    .pop();
+  const during = {
+    ...named,
+    s: AT.second + 0.5,
+    d: {
+      ...named.d,
+      workflow_progress: named.d.workflow_progress.map(r =>
+        r.label === 'read-b'
+          ? { ...r, state: 'progress', durationMs: undefined, resultPreview: undefined }
+          : r
+      ),
+    },
+  };
+  const atWork = readB(fed([...upTo(AT.second), during]));
+  assert.deepEqual(
+    [atWork.state, atWork.what],
+    ['running', 'now: ToolSearch(select:Workflow)']
+  );
+  for (const s of [AT.second, AT.over]) {
+    const state = fed(upTo(s));
+    const wire = state.tasks.get(TASK).workflow.find(r => r.label === 'read-b');
+    assert.deepEqual(
+      [wire.state, typeof wire.lastToolName, wire.lastToolName.length > 0],
+      ['done', 'string', true]
+    );
+    assert.deepEqual(
+      agents(state)
+        .filter(a => a.state === 'done')
+        .map(a => [a.label, a.what]),
+      s === AT.second
+        ? [
+            ['read-a', ''],
+            ['read-b', ''],
+          ]
+        : [
+            ['read-a', ''],
+            ['read-b', ''],
+            ['sum', ''],
+          ]
+    );
+    // Nor does a find or Copy read such a line of them.
+    const read = rowTexts(state.tools.get(TOOL), { key: 'k', cwd: '/w' }).texts.flatMap(t =>
+      t.text.split('\n')
+    );
+    assert.deepEqual(
+      read.filter(text => text.includes('now: ')),
+      []
+    );
+  }
 });
 
 test('the real run at its end, as the old daemon logged it: no Result', () => {

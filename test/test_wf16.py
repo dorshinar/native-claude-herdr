@@ -30,7 +30,7 @@ RUN_FILES = os.path.join(FIXTURES, "workflow-run")
 RUN = "wf_e2b287e4-384"  # the run's id: the tool's answer and the files have it
 TASK = "w8x2krw8j"  # the task's id: every event of the run has it
 TOOL = "toolu_vrtx_01TRghkGeFySeuTA8LWkt8eE"
-SID = "628877ef-3165-43fc-8527-e065abfad166"  # the conversation's: the run's lines name it
+SID = "f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7"  # the conversation's: the run's lines name it (made up: 15T1)
 
 
 def lines_of(path):
@@ -61,7 +61,12 @@ def a_session(slot, entries=None, run=True, resume=False):
     if run:
         shutil.copy(os.path.join(RUN_FILES, "workflows", RUN + ".json"), os.path.join(folder, "workflows"))
     d = tb.a_daemon(slot, cwd=cwd, **({"resume": SID} if resume else {}))
-    d.spawn(d.session_id)
+    # A start that resumes asks the machine who else has the conversation open
+    # (`holder_of`: every process of this user). Nobody, here: what runs on the machine
+    # the tests run on is no part of them (15T1: a real Claude Code on the fixture's
+    # conversation, as it then was named, and the daemon started nothing beside it).
+    with mock.patch.object(bridge, "holder_of", lambda session: None):
+        d.spawn(d.session_id)
     d.session_id = SID
     return d, folder
 
@@ -142,6 +147,29 @@ class TheEndOfALiveRun(unittest.TestCase):
         (end,) = told(d, "task_notification")
         self.assertNotIn("workflow_result", end)
         self.assertTrue(bridge.RUN_WAIT <= took < bridge.RUN_WAIT + 2, took)
+
+    def test_15T9_the_tasks_start_said_after_the_calls_answer_keeps_the_run(self):
+        # (p45.) The answer names the run, the start names none: said in the other
+        # order, the start left the run unnamed and the end came with no result.
+        started = next(line for line in LIVE if line.get("subtype") == "task_started")
+        answer = next(i for i, line in enumerate(LIVE) if line.get("type") == "user")
+        self.assertLess(LIVE.index(started), answer, "the real run said the start first")
+        turned = [line for line in LIVE[:answer + 1] if line is not started] + [started] + LIVE[answer + 1:]
+        d, _ = a_session("wf16p45", ANSWERED)
+        run_live(d, turned)
+        self.assertEqual(d.flows, {TASK: RUN})
+        self.assertEqual(told(d, "task_notification")[0].get("workflow_result"), RETURNED)
+
+    def test_15T9_letters_beyond_ascii_in_what_a_run_returned_stand_as_they_are(self):
+        # (p15.) As the run read back is told, and as Claude Code writes them to Claude.
+        d, folder = a_session("wf16p15", ANSWERED, run=False)
+        returned = {"readA": "naïve — ok", "sum": "完了 ✓"}
+        with open(os.path.join(folder, "workflows", RUN + ".json"), "w", encoding="utf-8") as f:
+            json.dump(dict(RUN_FILE, result=returned), f, ensure_ascii=False)
+        run_live(d)
+        result = told(d, "task_notification")[0]["workflow_result"]
+        self.assertEqual(result, '{"readA":"naïve — ok","sum":"完了 ✓"}')
+        self.assertNotIn("\\u", result)
 
     def test_only_a_workflow_that_completed_is_read(self):
         # A run that failed or was stopped returned nothing, and no other task has a run.
@@ -335,7 +363,9 @@ class TheEndAsClaudeWasToldIt(unittest.TestCase):
     def from_file(self, d):
         return [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
 
-    def test_the_real_log_has_no_such_message(self):
+    def test_the_fixture_itself_the_recorded_log_has_no_such_message(self):
+        # (15T10: a check of the fixture alone, no code of the daemon is asked: the
+        # recorded stream never carried the message the next tests take from the file.)
         self.assertEqual([line for line in LIVE if line.get("type") == "user" and "task-notification" in json.dumps(line)], [])
         self.assertEqual([line["subtype"] for line in LIVE if line.get("task_id") == TASK][-2:], ["task_updated", "task_notification"])
 
@@ -362,6 +392,21 @@ class TheEndAsClaudeWasToldIt(unittest.TestCase):
         # Said on the stream too (a turn that runs takes such news in), it is written once.
         d.on_message({"type": "user", "uuid": NEWS["uuid"], "origin": NEWS["origin"], "message": NEWS["message"]})
         self.assertEqual(len([e for e in tb.log_of(d) if e["d"].get("uuid") == NEWS["uuid"]]), 1)
+
+    def test_of_a_conversation_picked_up_only_what_is_written_from_then_on_is_taken(self):
+        # (p61, held by test_gaps alone until now.) The file has the whole run, the
+        # message of its end too, when the daemon picks the conversation up: that is the
+        # past, which the history tells. Read from the file's start, it stood twice.
+        d, folder = a_session("wf16p61", None, resume=True)
+        d.flow_known(TASK, RUN)
+        looks = self.watching(d)
+        self.assertTrue(until(lambda: looks() >= 3))
+        self.assertEqual(self.from_file(d), [])
+        # What is written from then on is taken as ever.
+        with open(folder + ".jsonl", "a") as f:
+            f.write(json.dumps(dict(NEWS, uuid="n-later")) + "\n")
+        self.assertTrue(until(lambda: self.from_file(d), 3))
+        self.assertEqual([line["uuid"] for line in self.from_file(d)], ["n-later"])
 
     def test_the_end_of_any_other_task_is_left_to_the_stream(self):
         # An agent's end is on the stream: taken from the file too, it stood twice. Only

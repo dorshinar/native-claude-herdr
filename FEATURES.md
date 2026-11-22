@@ -7,7 +7,7 @@ What "checked" means for each area is in MORNING.md: some things were tried only
 Sources: the host protocol schemas (`ref/protocol`), the init and commands of a real session,
 the TUI's own behaviour, and my-composer.
 
-Counts on 2026-11-22: 110 done, 6 part, 3 n/a. The rows say what the repo's code does;
+Counts on 2026-11-22: 110 done, 7 part, 3 n/a. The rows say what the repo's code does;
 what is installed on the Mac is older (MORNING.md, "What is installed where").
 Words: the pane is the native Claude view; the daemon is the pane's helper on Claude's
 machine; a slot is the name a pane's conversation is kept under; a card is the box in
@@ -169,6 +169,7 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 | H6 | Works local (Claude on the Mac) and remote (any hc machine) | P0 | done |
 | H7 | Does not touch my-composer or the layout files (an open pane adds one zero-size block to its tab: H8) | P0 | done |
 | H8 | The pane is one of Herdr's agents (lists, agent keys, Herdr's toasts and sounds) through a stand-in terminal; `agent: false` opts a pane out, `/agent off` every pane (`/status` says since when) | P1 | part |
+| H9 | A split key (`pane.split` with `"new": true`: MORNING.md) opens a new conversation beside the pane you are in, in the same tab, starting in that pane's folder; several native panes in a tab, each a conversation of its own (tested on the stand-ins, not seen in the app yet) | P1 | part |
 
 ## I. Keyboard
 

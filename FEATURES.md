@@ -8,7 +8,8 @@ Sources: the host protocol schemas (`ref/protocol`), the init and commands of a 
 the TUI's own behaviour, and my-composer.
 
 Counts on 2026-11-22: 110 done, 7 part, 3 n/a. The rows say what the repo's code does;
-what is installed on the Mac is older (MORNING.md, "What is installed where").
+what is installed on the Mac is older (MORNING.md, "What is installed where" and "What
+changed since the installed build").
 Words: the pane is the native Claude view; the daemon is the pane's helper on Claude's
 machine; a slot is the name a pane's conversation is kept under; a card is the box in
 which Claude asks something; a sheet covers the conversation for a while.
@@ -109,7 +110,7 @@ which Claude asks something; a sheet covers the conversation for a while.
 | D13 | MCP tools (`mcp__server__tool`): server, tool, input, text/image results | P1 | done |
 | D14 | NotebookEdit | P2 | done |
 | D15 | ToolSearch, Monitor, TaskStop, ListAgents, SendMessage, TaskCreate / Update / List / Get, worktree tools, wake-ups, findings: all with real calls | P2 | done |
-| D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`): each agent's state as the terminal tells it (queued, running, done, failed, skipped, blocked, stopped), its kind, model, try, tokens, calls, what it does now or why it failed, a clock while it runs; each phase's done/total; under the row the run's phase and totals; at the end what it returned, what failed and Claude Code's count; the script behind a fold; an ended run stays in Background work; the same after a reload, from the run's file. What it returned shows as the run ends (the daemon reads the run's file with the news of its end, and takes the message to Claude from the session's file: the stream has neither). The call's permission card shows the script as code, the words for the run over it, what the call hands the script under it; a call by name or by file says which. A click on an agent's line opens that agent in Background work: what it was told, its steps and what it said last, read from its own file (also while it works: "Read again"). Seen with a live run of 2.1.330 (fixtures/workflow.jsonl, fixtures/workflow-run/); the result at the live end, the card and an agent's steps seen live with a second run (2026-11-22) | P2 | done |
+| D16 | Workflow: phases and agents (`workflow_phase`, `workflow_agent`): each agent's state as the terminal tells it (queued, running, done, failed, skipped, blocked, stopped), its kind, model, try, tokens, calls, what it does now or why it failed, a clock while it runs; each phase's done/total; under the row the run's phase and totals; at the end what it returned, what failed and Claude Code's count; the script behind a fold; an ended run stays in Background work; the same after a reload, from the run's file. What it returned shows as the run ends (the daemon reads the run's file with the news of its end, and takes the message to Claude from the session's file: the stream has neither). The call's permission card shows the script as code, the words for the run over it, and under the script everything the call hands it (the args), whole, in the same scrolling box (PgDn reads on; they were cut at 200 characters); a call by name or by file says which, in a title of one line. A click on an agent's line opens that agent in Background work: what it was told, its steps and what it said last, read from its own file (also while it works: "Read again"; a reading again that failed says so beside the button, and the steps say they are as of the last read that worked; an agent that has written nothing yet reads "Nothing written yet: the agent has only begun."). A run Claude Code holds says "paused" on its row, with a clock for its mark, and in Background work, where it stays with what runs and keeps its Stop; its agents stand as they stood and no clock counts. A run started again (resumed) shows its own result, and the first run's row its own answer. A blocked agent's word and reason are amber, as its dot. The run's clocks go on while Claude rests or a card waits. Seen with a live run of 2.1.330 (fixtures/workflow.jsonl, fixtures/workflow-run/); the result at the live end, the card and an agent's steps seen live with a second run, the card with long args and the clocks with later ones (2026-11-22); by tests only: "paused", a resumed run, an amber "blocked", a failed "Read again" | P2 | done |
 | D17 | Cron / ScheduleWakeup / scheduled task fire; a loop that lost its wake-up (its Claude Code stopped) says so, with the /loop line to send again | P3 | done |
 | D18 | Tool progress (`tool_progress`: elapsed time on long calls), tool use summaries | P1 | done |
 | D19 | Parallel tool calls grouped; collapsed "N tool calls" work log per turn | P1 | done |
@@ -118,10 +119,10 @@ which Claude asks something; a sheet covers the conversation for a while.
 
 | # | Feature | P | Status |
 |---|---|---|---|
-| E1 | Permission request: what, why (`decision_reason`), allow once, always allow (suggestions, said in words), deny, deny with feedback; requests that ask for care start on No | P0 | done |
-| E2 | AskUserQuestion: single / multi select, "other" free text, several questions (option previews are not drawn) | P0 | part |
+| E1 | Permission request: what, why (`decision_reason`), allow once, always allow (suggestions, said in words), deny, deny with feedback (the words in the box go with the "no"); requests that ask for care start on No; Esc on a card under an open sheet closes the sheet first; an Enter pressed while a paste was still being read answers no card that arrived in that wait: the words stay, with a line | P0 | done |
+| E2 | AskUserQuestion: single / multi select, "other" free text, several questions (option previews are not drawn); answers typed in the box for a card of several questions come back to the box when the card is then skipped ("Skipped: what you typed as an answer did not go. Your words are back in the box."), and so do words a later Enter replaced | P0 | part |
 | E3 | Plan approval (ExitPlanMode): plan as markdown; approve (auto-accept / manual), keep planning with feedback | P0 | done |
-| E4 | MCP elicitation: a form (text, number, choice, yes/no, checks) and URL mode | P2 | done |
+| E4 | MCP elicitation: a form (text, number, choice, yes/no, checks) and URL mode; a "no" does not take the box's words where the answer carries none: Esc, Decline and Enter leave the words in the box under a form, a link to open or a request with no fields, and Enter there says why nothing went (under a form "Fill in the form above first (Esc cancels it)", else "Not sent: the request above takes no words. Accept or decline it first (Esc declines it).") | P2 | done |
 | E5 | `request_user_dialog`: sent only to a host that declares dialog kinds; none are documented, the pane declares none | P3 | n/a |
 | E6 | Withdrawn prompts (`control_cancel_request`) disappear | P0 | done |
 | E7 | Auto-denied tools shown (`permission_denied`) | P1 | done |
@@ -136,7 +137,7 @@ which Claude asks something; a sheet covers the conversation for a while.
 | F3 | Cost and token usage of the session (`get_session_cost`, `result`); the header's cost goes on over a Claude Code that lost its own count (one that was killed leaves no cost in the session's file) | P1 | done |
 | F4 | Session usage per model (`/usage`); plan rate limits (drawn from a recorded reply: none on Vertex) | P2 | done |
 | F5 | MCP servers (`/mcp`): state, tools, reconnect, turn off and on | P2 | done |
-| F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code") | P1 | done |
+| F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code"); a paused task stays with what runs and says "paused" where its clock stood; the line of a task's end shows `&`, `<`, `>` as they were written | P1 | done |
 | F7 | Connection state in the header: connecting, offline (with the last error, and a note in the transcript), asleep, stopped, "cut off", "process stopped", "in a terminal", "not started"; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
 | F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
@@ -163,13 +164,13 @@ built-ins `/clear /compact /config /context /effort /fast /model /mcp /rename /u
 |---|---|---|---|
 | H1 | Mod pane: split, zoom, close, focus like any pane; state saved with the tab | P0 | done |
 | H2 | Commands for keys (`my-claude.<name>`): open in a new tab, `focus`, `send`, `stop`, `mode` and `mode:<name>` (never bypass), `new`, `resume`, `scroll:…`, `details`, `find`, `history`, `sheet:<command>`, `paste`, `attach:<path>`, `file:<path>`, `sendnow`, `quote`, `fill:<text>`; none answers a card | P1 | done |
-| H3 | Needs-you and finished: notification + sound when not looked at | P1 | done |
+| H3 | Needs-you and finished: notification + sound when not looked at; "finished" only where a turn ended, not where a card went away by itself | P1 | done |
 | H4 | Agent status visible to the sidebar: the pane publishes it, `my-spaces` reads it (space row and folded group) | P2 | done |
 | H5 | Theme-following colours, the user's fonts, zoom | P0 | done |
 | H6 | Works local (Claude on the Mac) and remote (any hc machine) | P0 | done |
 | H7 | Does not touch my-composer or the layout files (an open pane adds one zero-size block to its tab: H8) | P0 | done |
-| H8 | The pane is one of Herdr's agents (lists, agent keys, Herdr's toasts and sounds) through a stand-in terminal; `agent: false` opts a pane out, `/agent off` every pane (`/status` says since when) | P1 | part |
-| H9 | A split key (`pane.split` with `"new": true`: MORNING.md) opens a new conversation beside the pane you are in, in the same tab, starting in that pane's folder; several native panes in a tab, each a conversation of its own (tested on the stand-ins, not seen in the app yet) | P1 | part |
+| H8 | The pane is one of Herdr's agents (lists, agent keys, Herdr's toasts and sounds) through a stand-in terminal; `agent: false` opts a pane out, `/agent off` every pane (`/status` says since when); a zoomed pane tells Herdr nothing while its window is in front and its tab is shown, at rest and under a card too (no ring over the pane he looks at: by tests, not seen on the Mac); a run that goes on while Claude rests reads "Idle" (Herdr's status has no word for background work) | P1 | part |
+| H9 | A split key (`pane.split` with `"new": true`: MORNING.md has the two keys) opens a new conversation beside the pane you are in, in the same tab, starting in that pane's folder and on its machine; it takes half the room of that pane; several native panes in a tab, each a conversation of its own, kept across a reload (seen in the test window, opened by command beside a terminal and beside a native pane; not yet by a pressed key, not on the Mac: the keys are Dor's to add, and it is not installed) | P1 | part |
 
 ## I. Keyboard
 

@@ -42,6 +42,10 @@ For a reader who never saw the code.
   `claude --resume <id>` in a terminal continues it.
 - **In Herdr's agent list** the pane appears through a small stand-in terminal, because
   Herdr lists only terminals as agents (`mod/agent.js`).
+- **A pane opened by a split key** (`pane.split` with `"new": true` in its props) is a
+  conversation of its own. A pane cannot change its own props, so such a pane starts
+  nothing: it finds which pane it is, makes up a slot, and replaces itself by a pane
+  with that slot spelled out (`mod/newpane.js`).
 
 ## Architecture
 
@@ -84,6 +88,8 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
 | `mod/tools.js` | what each tool call says on its row (pure) |
 | `mod/rowparts.js` | what each row shows, part by part, and what unfolds it (pure): the transcript draws from it, find reads it |
+| `mod/workflow.js` | a workflow's pure rules: how each agent of a run stands and what its line says, the groups by phase, the counts, the outcome, what the run returned (reads only `format.js` and `tasks.js`) |
+| `mod/tasks.js` | whether a task has ended, asked in one place (`taskRuns`); a paused task has not ended (`taskPaused`) |
 | `mod/rowviews.js` | each row as a view of its own, drawn again only when its row changed; made and released by a timer after a frame, never inside one |
 | `mod/scroll.js` | where the view stands: the window of rows, following the end, the scroll keys (pure; the kit has no scroll position) |
 | `mod/boxmarks.js` | the places that ride the box's text: which lines are which message's copy, where returned messages end, where a paste lands (pure; one mover for every change) |
@@ -102,6 +108,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
 | `mod/agent.js`, `mod/standin.js` | the pane as one of Herdr's agents: the stand-in terminal and its block in the layout document; the script and the document's shapes (pure) |
 | `mod/agentkeys.js`, `mod/agentswitch.js`, `mod/agentlists.js`, `mod/agentabsent.js` | the agent's parts: the keyboard handed over at an agent jump, the on/off switch (`/agent`), the app's lists as the agent reads them, panes that do not run |
+| `mod/newpane.js` | a pane born of a split key replaces itself: it finds its own pane among the app's, makes up a slot, takes the folder and machine of the pane the person was in, and puts a pane with those props in its place |
 | `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
 | `test/store.test.mjs`, `rows.test.mjs`, `screens.test.mjs`, `format.test.mjs`, `input.test.mjs`, `mermaid.test.mjs`, `standin.test.mjs` | the pure modules alone, on `fixtures/` |
 | `test/pure.test.mjs`, `find.test.mjs`, `rowparts.test.mjs`, `asks.test.mjs`, `sheet.test.mjs`, `transport.test.mjs`, `ui.test.mjs` | UI modules loaded against stand-ins for the kit |
@@ -109,10 +116,10 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane |
 | `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
 | `test/views.test.mjs`, `viewpane.test.mjs`, `viewtell.test.mjs`, `frames.test.mjs`, `pages.test.mjs`, `cardview.test.mjs` | rows as views, what a frame costs, paging in rows and cards |
-| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's |
+| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, `wf17-`, `r16-`, `t16-`, `a16-`, `d16-`, `split16-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's |
 | `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
-| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
-| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (about 220 s alone; the suite ends itself at 480 s) |
+| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, `test_q16.py`, `test_d16.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
+| `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (two to four minutes alone; the suite ends itself at 480 s) |
 | `tools/reviews/` | the review loop: the reviewers' brief (`brief.md`), the lenses (`lenses.md`), the fixers' brief (`fixer.md`), what each pass's reviewers are told (`pass<N>.md`), the ledger of findings (`findings.md`), the tests lens's breaks (`mutations-pass<N>.tsv`) |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
 | `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
@@ -140,14 +147,16 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 - [x] **P6 Rich renderers.** Bash, Read, Edit/Write diffs, search tools, web tools, subagents,
       todo and task lists, skills, MCP tools, code blocks, tables, images, mermaid. (Every
       row of FEATURES.md's sections C and D is done but C12, selection. The Workflow row
-      was widened on 2026-11-22: FB3 in the ledger.)
+      was widened on 2026-11-22, and its card, its agents' sheet and a paused or
+      resumed run after it: FB3 in the ledger.)
 - [x] **P7 Sessions.** New, clear, resume picker, fork, rename, compact, context and cost,
       MCP status, model list, rewind. (All done in FEATURES.md; of the model picker's row
       only fast mode's state is not shown.)
 - [~] **P8 Herdr integration.** Open commands, hand-off terminal ↔ native, notifications and
       sounds, keys, install next to my-composer. (Installed since 2026-11-19. Open: the
-      pane as one of Herdr's agents is "part" in FEATURES.md, and what only Dor can try
-      on the Mac's keyboard.)
+      pane as one of Herdr's agents is "part" in FEATURES.md, a pane by a split key
+      (FB5, 2026-11-22) is built and not installed, and what only Dor can try on the
+      Mac's keyboard.)
 - [~] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md. (The
       review loop below is this phase now; the slow opening on Dor's window is open.)
 
@@ -196,24 +205,30 @@ lost, something sent or run that the person did not ask for, a crash or a stuck 
 | 12 | 2026-11-21 | 2 narrow high (12H1, 12T7), 8 medium, about 30 low; 46 entries | link23, daemon23, box23, tests23, the main session |
 | 13 | 2026-11-22 | 4 narrow high, all of one class: something sent or run that the person did not ask for (13H1, 13H2 in the box; 13C1, 13C2 a held Enter); 44 entries | daemon24, agents24, tests24, the main session. Two rules made one place each: composer.js `withAbove` (words the pane puts in the box are never a shell line or a command with what stands under them), asks.js `goesDown` (a key that is still down is nobody's new press) |
 | 14 | 2026-11-22 | 5 high by the definition, all narrow: the same class by new doors (14C1, 14H1, 14H2, 14R1) and a cache file opened through a planted link (14S1); 44 entries. Ten lenses; the ledger has no tests lens for it | daemon25, the main session. Closed |
-| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 31 entries so far. Robustness came back clean | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. wf16 (the workflow view's next parts: merged at 6378b38 and seen live). Ten lenses in, the tests lens to come. Queued: 15P2; 15Q2 is for Dor |
+| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 41 entries. Robustness came back clean. The tests lens came last (15T: 522 single breaks of the pass's fixes, 65 that no test noticed, no test that pins a defect) | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. wf16 (the workflow view's next parts: merged at 6378b38 and seen live). tests15 (63 of the 65 breaks have a test, two judged equivalent). The last pass that is in the installed build, but for its tests lens. Open on purpose: 15P2 (low); 15Q2 is for Dor |
+| 16 | 2026-11-22 | not clean. 1 high by the definition, narrow and older than pass 15 (16R1: typed words lost when a server's request that takes no words was declined); medium: 16H1 (a Workflow card cut the args at 200 characters), 16Q1 (a run started again was told from the other run's file), and two narrow ones in the rows (16B1, 16B2); low-medium: 16A1 (Herdr rang over a zoomed pane in view), 16R2, 16H2; the rest low; 32 entries. Nine lenses ran: rows, pane, daemon, security, protocol, thermo, performance, robustness, agent. The words lens and the tests lens did not run: folded into pass 17 | wf17 (the card, the agent's sheet), q16 (a resumed run), t16 (`mod/workflow.js`, `mod/tasks.js`, "paused"), r16 (words at cards), d16 (a workflow's list logged as changed rows), a16 (the agent), the main session. All fixed. Beside it: split16 (FB5, a pane by a split key: `mod/newpane.js`). Declined: 16B5 (low). None of it is installed |
+| 17 | 2026-11-22 | in progress (`tools/reviews/pass17.md`): over pass 16's fixes, which no reviewer has seen, and FB5; all eleven lenses | |
 
 Highs per pass from the fifth on: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4,
-5, 0. Open items of a pass: `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
-pass 9; the same for the others). Open on purpose and low, as pass 15's reviewers were
-told: 14P3, 14A2, 14H5's bound and chord, 13C4, 13H6, 12H1b, 11P6, 10H3, 10P3, 11H9's
-`shellLine`, 11R3 / 11C4's shared draft, 11C8's write order.
+5, 0, 1. Open items of a pass: `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
+pass 9; the same for the others). Open on purpose and low, as pass 17's reviewers are
+told: 15P2, 15Q2 (Dor's decision), 16B5, 14P3, 14A2, 14H5's bound and chord, 13C4, 13H6,
+12H1b, 11P6, 10H3, 10P3, 11H9's `shellLine`, 11R3 / 11C4's shared draft, 11C8's write
+order, and what each "Left by" section of pass 16 lists as seen and not fixed.
 
-The tests on main, 2026-11-22, after wf16's merge: lint clean, node 3281, python 1142
-(about 220 s alone; beside other agents' work a run reached the suite's old limit of
-300 s, which is 480 s now).
+The tests on main, 2026-11-22, after split16's merge: lint clean, node 3,487,
+python 1,195, all green (python two to four minutes alone; beside other agents'
+work a run reached the suite's old limit of 300 s, which is 480 s now).
 
 ### Rules of the loop
 
-- Since 2026-11-21 every Bash command of the session runs in an OS sandbox (the
-  machine's managed settings). The repo, the worktrees and `~/.local/state/my-claude`
-  were added to what may be written; the last is to be taken out again (8S1, 9S1:
-  Dor's to do, MORNING.md has the command). The whole suite is green in the sandbox.
+- From 2026-11-21 every Bash command of the session ran in an OS sandbox (the
+  machine's managed settings), until Dor switched it off on the afternoon of
+  2026-11-22: since then only these rules keep a command in its place. The repo, the
+  worktrees and `~/.local/state/my-claude` were added to what may be written; the last
+  is to be taken out again before the sandbox is on again (8S1, 9S1: Dor's to do,
+  MORNING.md has the command). The whole suite was green in the sandbox and is green
+  without it.
 - Fixers work in worktrees of their own, by tests alone (brief in
   `tools/reviews/fixer.md`, its first section). Live looks are the main session's, in
   the one sandbox app, in a pane opened fresh, after every merge.
@@ -222,26 +237,37 @@ The tests on main, 2026-11-22, after wf16's merge: lint clean, node 3281, python
   comes and goes by itself", "The balloon again, seen whole"). Every agent bounds every
   command, reports after forty minutes, and looks at the available memory before a
   whole test run.
-- Fixers are merged into `main` one by one. The backup is pushed by Dor
-  (`tools/backup.sh`: ssh is denied in the sandbox).
+- Fixers are merged into `main` one by one, each merge a command of its own or chained
+  with `&&`: a `git merge … ; next` went on after a conflict and committed the
+  conflict marks (LOG.md, 2026-11-22, second half). The backup is pushed by Dor
+  (`tools/backup.sh`), or by the session at his word.
 - The Mac's live app has the build of 14:45 on 2026-11-22 (commit 123717d, the twelfth
   install, made at Dor's word before a pass came back clean). What is fixed after it
   waits for the next install: again a clean tree and his conversations at rest.
 
 ### The list
 
-1. The tests lens of pass 15 (`tools/reviews/pass15.md` is what its reviewers are told
-   besides the brief): record it in the ledger, fix what it shows.
-2. The queued low of pass 15 (15P2), then pass 16 (`pass16.md`), and again until a
-   pass is clean. The workflow view's further parts (a `/workflows` sheet, Stop from
-   the row) wait for Dor's word.
-3. With the Mac reachable (it was not on 2026-11-22): the Mac's keys nobody could press
+Done since this list was last written: the tests lens of pass 15 (15T, held by tests15),
+pass 16 and its fixes, FB5 (a pane by a split key). They are in the table of passes.
+
+1. Pass 17 (`tools/reviews/pass17.md` is what its reviewers are told besides the
+   brief): record it in the ledger, fix what it shows, look at each merge live. Again
+   until a pass is clean. 15P2 stays queued (low, behind a server flag). The workflow
+   view's further parts (a `/workflows` sheet, Stop from the row) wait for Dor's word.
+2. To look at live after pass 16's fixers, where the test window can make it: a failed
+   "Read again", Esc in a form's field under a sheet, the three new lines above the
+   box ("Left by r16"), a pane opened by two fast presses of a split key. Not makeable
+   at will: "paused", an amber "blocked". The Mac's own: a zoomed pane's silence toward
+   Herdr.
+3. With the Mac reachable (it was not for most of 2026-11-22): the Mac's keys nobody could press
    in the sandbox (Cmd+V in a field of a form or of a sheet, and in the find bar);
    7A3's and 8A1's layout documents in the second Herdr (`tools/mac.sh`; it was left
    open on 2026-11-21 with a tab "real" of Dor's in it: `tools/mac.sh down` only when
    that tab is no longer needed); of the remote helper's trial what was not tried on
    2026-11-21: a paste, a picture, a "!" line, a dropped link.
-4. The thirteenth install (the twelfth was made on 2026-11-22 at Dor's word): `tools/install.sh`, once a pass came back clean, the tree is
+4. The thirteenth install (the twelfth was made on 2026-11-22 at Dor's word; this one
+   brings pass 15's tests lens, pass 16's fixes and FB5): `tools/install.sh`, once a
+   pass came back clean, or sooner at Dor's word, the tree is
    clean (never while a fixer's branch is half merged: the install takes whatever
    `mod/` holds) and Dor's running conversations rest by Claude Code's own word. After
    his next restart of the app: read `shared.json` (`my-claude.tabs`: four records,
@@ -263,8 +289,8 @@ branches). The copy has one identity on every commit (Dor Shinar <dors718@gmail.
 this repository's own commits up to that day carry the machine's default one) and leaves
 out the screenshots early commits carried under shots/. This repository has no remote on
 purpose: a plain `git push` would send the history as it is. It was run after every merge
-until 2026-11-21; since then the session cannot push (ssh is denied in its sandbox) and
-Dor runs it.
+until 2026-11-21; from then the session could not push (ssh was denied in its sandbox).
+The sandbox is off since 2026-11-22; the session still does not push without Dor's word.
 New commits here are made under the personal identity (the repository's own git config).
 Names (the repository's, `my-claude`) are to be changed later, his word.
 
@@ -272,4 +298,10 @@ Also from Dor's hands on it (2026-11-18): the key `cmd-shift-j` opens a native t
 starts in the folder of the terminal he was in, in auto mode, on his settings' model;
 `my-spaces` shows the pane's status (applied on the Mac on his word). Things only he can
 try: Cmd+V of a picture, typing on the Mac itself, the agent keys from his keyboard.
+
+From Dor on 2026-11-22 (the ledger's "From Dor" entries): FB1 the "!" as a mark beside
+the box, FB2 a sheet's text that took no selection, FB3 the workflow view, FB4
+selecting by double click and drag, FB5 "open it like any other pane in herdr, for
+example like cmd+d or cmd+shift+d": a pane by a split key. The two keys for FB5 go into
+his keys.json by his hand or at his word (MORNING.md has the block).
 

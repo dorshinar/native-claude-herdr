@@ -1075,3 +1075,111 @@ The tests:
   reruns: `test_link11.py`'s "a log that starts over" failed seven runs of eight and
   passed whenever the call under test was wrapped (another thread's line landed inside
   it). Find the other thread, do not count.
+
+## 2026-11-22, second half: a pane born of a split, a workflow's wire, a merge that went on (pass 16, FB5)
+
+The app (0.1.16) and a pane's birth, seen live in the test window with a probe mod and
+then with the pane itself (the ledger: "From Dor: FB5", "Left by split16"):
+
+- **`props()` of a mod pane opened without props is null.** There is no pane id in it,
+  and nothing lets a pane set its own props later.
+- **A pane born by `pane.split` is not in `panes()` while its `init` runs.** The pane
+  focused then is still the one the person was in. Some milliseconds later the new
+  pane is listed, and focused.
+- **At a hot reload (a file of the mod saved) every copy starts anew and finds itself
+  listed already at its `init`.** At the app's start the same is likely and was not
+  seen. So "was I listed at my `init`" tells a birth from a leftover.
+- **Copies share the module's state.** Two births close together can be counted there.
+- **A copy can replace itself**: `run("pane.split", {pane: itself, direction, mod,
+  props})` and then `run("pane.close", {pane: itself})`. The new pane has the keyboard;
+  no error.
+- **The room of a pane that closes goes to the pane before it**, not to the pane that
+  was split off it: after split and close the replacement stood a quarter of the tab
+  wide. Hence the swap: the two trade places first (`pane.swap {pane, target}`, once),
+  then the old one closes, and the new one has its whole room (half and half with the
+  pane the person was in).
+- So a pane a split key made (`props: {"new": true}`) begins no conversation. It finds
+  the one pane of the mod that appeared after its `init`, in the tab the person was in,
+  makes up a slot, takes the folder and machine of the pane he was in, and replaces
+  itself by a pane with those props spelled out (`mod/newpane.js`). It guesses nothing:
+  where more panes appeared than were born it waits and gives up, since a wrong guess
+  would close another conversation's pane. One that never finds itself goes by its tab,
+  as a pane without props does.
+- Seen beside it, older: with two native panes in one tab, both boxes look focused
+  after a reload.
+
+A workflow on the wire, Claude Code 2.1.328's text against the real run of 2.1.330 (the
+protocol lens of pass 16 found these sound: "16Q" in the ledger):
+
+- **A run started again by `resumeFromRunId` keeps its run id and gets a new task id.**
+  Its end overwrites the run's file (`<session>/workflows/<runId>.json`) and uses the
+  same transcript folder. The file names its writer (`taskId`): a reader that finds
+  the file by run id alone tells one run's result on the other's row (16Q1).
+- The run's file is written once, at the settle, for completed, failed and killed. The
+  engine's throw path writes none; a process that died leaves the journal and the
+  agents' transcripts only.
+- The `<task-notification>` message is not on the stream. Its parts, their order and
+  its eight `<usage>` counts are as the pane reads them; its text is cut at 8,000
+  letters after escaping, so a cut may end inside an entity.
+- The cadence of the lists (the lens names 10 s and 30 s) and `usage` on every line
+  hold, as the earlier entry on a workflow's events has them.
+- `withholdScriptFromSdkEvents` gives `prompt: ""`; the run's file still holds the
+  script.
+- The permission request carries the RESOLVED script for a call by `name` or by
+  `scriptPath`, and that script is what runs. `args` and `resumeFromRunId` pass
+  unchanged; `title` and `description` are ignored by the schema. So a script with
+  args is the ordinary shape of every Workflow card (16H1, 16S).
+- Stop: `stop_task` reaches the workflow's kill. Started agents go to `error` with
+  `endedWithRun: "stopped"`, never-started ones stay `start`; then `task_notification
+  {status: "stopped"}` and a passive `<status>killed</status>` notice. No control
+  request reaches one agent.
+- `task_updated` has a status `paused` (given to an adopted `local_workflow`; Claude
+  Code's own list says "· paused"). Whether a headless Claude Code ever adopts a run is
+  not known. A paused task has not ended (`mod/tasks.js`). `usage_limit_wait` with no
+  `resets_at` is still a wait (16Q2).
+- A run started by a scheduled trigger puts "[Workflow harness — automated trigger] …"
+  before the task's frame in the agent's prompt (16Q3).
+- Unread and worth it: the run file's `logs` (the script's `log()` lines, never on the
+  wire).
+
+The daemon and the pane:
+
+- **The daemon logs a workflow's list as changed rows.** Every `task_progress` carried
+  the whole list, about one per agent's start and one per end: the log grew with the
+  square of the agents (60 agents 2.8 MB, 300: 65 MB, 1,000: 688 MB), and the log's
+  30 MB bound waits while background work holds. Now the first list of a task goes
+  whole and then only the rows that changed, under another key
+  (`workflow_progress_delta`); the store lays them over the last whole list. Whole
+  again where rows alone would not rebuild it (a row gone, reordered, unnamed). The
+  same runs: 0.13 MB, 0.67 MB, 2.23 MB. Seen live: a real run's row moved by five such
+  lines, and a reload in the middle showed the row whole. (16P1)
+- python's `\w` is Unicode, JavaScript's is ASCII: an id the daemon took, the pane
+  refused. One alphabet for both now (`[A-Za-z0-9_.-]` for a run, `[A-Za-z0-9_-]` for
+  the others). (16C2)
+- A bound on a file's bytes is no bound on the work: 30 MB of small JSON values held
+  the daemon's reader thread for 5 s and took 875 MB. The run's file is read up to
+  4 MB. (16D2)
+- **"Watched" is not "a frame was drawn".** A pane at rest, or under a card, draws no
+  frame; a rule that took a recent frame for "the person looks" let Herdr ring over a
+  zoomed pane in view. Since a run's clock tells its row alone (no frame of the pane),
+  a run made that the ordinary case. The zoom rule asks the app now: the window is
+  active and the pane's tab is shown. (16A1)
+- **A line above the box goes when its card is answered.** It used to go at the log's
+  next word. On a recorded conversation no word follows: the form went at Esc and
+  "Fill in the form above first (Esc cancels it)" stayed. Seen only in the app, on a
+  recorded form; the tests did not show it.
+- **A "no" carries the box's words only where its answer has a place for them.** A
+  server's request that is no form (a link to open, a schema with no fields) is
+  declined by `{action: 'decline'}`, which has none: the words were taken and lost.
+  The table to walk is card kind × door (Esc, the button, Enter in the box). (16R1)
+
+Working:
+
+- **A chained `git merge … ; next` goes on after a conflict.** The next command (a
+  commit of the ledger) committed `bridge.py` with the conflict marks in it; the commit
+  after it resolved them. Chain with `&&`, or give a merge a command of its own, and
+  look at `git status` before the next commit.
+- A fixer's own check can be the thing that reports: r16's walk counted "a shell line
+  went as a card's words" 17 times before and after its fix. A message that had come
+  back stood above the line, so the box was words with no mark. Read what a count
+  counts before taking it for a finding.

@@ -1,10 +1,11 @@
 # Where it stands
 
-Last written 2026-11-22, late in the fifteenth review pass. The first section is the
-state in one screen. Everything under it is reference.
+Last written 2026-11-22, in the evening: the sixteenth review pass is done and fixed,
+the seventeenth runs. The first section is the state in one screen. Everything under it
+is reference.
 
 The other files: PLAN.md (how it works, the files, the passes, what is next), FEATURES.md
-(every feature with its status: 110 done, 6 partly, 3 n/a), LOG.md (what was learned
+(every feature with its status: 110 done, 7 partly, 3 n/a), LOG.md (what was learned
 about the app's UI kit and about Claude Code), `tools/reviews/findings.md` (the ledger:
 every review finding and what was done about it).
 
@@ -17,7 +18,8 @@ covers the conversation for a while (`/resume`, `/help`, "Background work"). A *
 is the name a pane's conversation is kept under; **props** are the settings a pane is
 opened with. A **review pass** is one round of reviewers, each looking for one kind of
 defect (its "lens"). A **fixer** is an agent that fixes a set of their findings in a
-copy of the repo.
+copy of the repo. A **run** is one go of Claude Code's Workflow tool: a script that
+starts several agents, shown in the pane as one row.
 
 ## Today in one screen
 
@@ -27,19 +29,81 @@ copy of the repo.
 |---|---|
 | The Mac's live Herdr: the pane you use | The twelfth install: commit 123717d, installed 2026-11-22 at 14:45 by the Mac's clock, at your word ("update the mac to have the latest build"), before a review pass came back clean |
 | The helpers behind your panes on the cloudtop | The new build from a pane's next start on (a pane brings its helper to Claude's machine); one helper was alive at the install, idle, with nothing pending |
-| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | The source of the twelfth install; a few commits newer by now |
+| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | About 70 commits past the twelfth install's build. None of them is in your panes: "What changed since the installed build" says what they hold |
 | The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build. Only I look at it |
 | The second test window on the Mac (`tools/mac.sh`) | A build of 2026-11-21 (757472b) |
 | The backup on GitHub | Only what you pushed yourself: the session has not pushed since 2026-11-21 |
 
-The Mac was unreachable until the afternoon of 2026-11-22 and answers again since: nothing
-of that day has been looked at there yet.
-The tests pass on the cloudtop: 3281 node tests, 1142 python tests, lint clean.
+The Mac was unreachable until the afternoon of 2026-11-22 and answers again since. Beyond
+the twelfth install itself, nothing of that day has been looked at there yet.
+The tests pass on the cloudtop: node 3,487, python 1,195, all green, lint clean.
+
+Review pass 16 was not clean. It found one high finding by the definition, a narrow one
+(typed words lost), and four medium ones, two of them narrow; all are fixed. Pass 17
+follows over those fixes.
 
 ### What changed since the installed build
 
+All of this is in the repo (`main`) and NOT in your panes. It waits for the thirteenth
+install.
+
+What you asked for:
+
+- **The workflow view, its later rounds (FB3).**
+  - The permission card of a Workflow call shows the script and, under it, everything
+    the call hands the script (its args), whole. PgDn reads on through both.
+  - An agent's sheet in "Background work": when "Read again" fails, a line beside the
+    button says so, and the steps say that they are as of the last read that worked. A
+    running agent that has written nothing yet reads "Nothing written yet: the agent
+    has only begun."
+  - A run that Claude Code holds says "paused", on its row and in "Background work". Its
+    agents stand as they stood and no clock counts. (By tests: no real run was paused.)
+  - A run that was started again (resumed) shows its own result. The first run's row
+    keeps its own answer.
+  - Also: a run's clocks go on while Claude rests or a card waits; the line of the
+    run's end stands before Claude's answer; a blocked agent's word is amber, as its dot.
+- **A native pane by a split key (FB5, new today).** A key opens a new conversation
+  beside the pane you are in, in the same tab, as `cmd-d` and `cmd-shift-d` open a
+  terminal. It starts in that pane's folder, on its machine: a terminal's folder, or
+  the folder of a native pane's conversation. Each such pane is a conversation of its
+  own and keeps it across a reload. Seen in the test window, opened by command; no key
+  was pressed for it. The two keys to add are under "How to try it" (the chords are a
+  suggestion), and item 3 of "Waiting for you".
+
+What the reviews found and fixed, which you could have met:
+
+- **Typed words lost at a "no".** A server's request that takes no words (a link to
+  open, a request with no fields) was declined by Esc, by its Decline button or by
+  Enter, and the words in the box were gone: not sent, not kept. Now such a "no"
+  leaves the box alone, and Enter there says why nothing went. (The high finding: 16R1.)
+- **Answers dropped at Skip.** On a card with two questions, an answer typed in the
+  box and held on the card was dropped when the card was then skipped. Now the typed
+  answers come back to the box, with a line that says so. (16R2)
+- **A Workflow card cut the args at 200 characters**, with nothing to open the rest:
+  you approved a run whose inputs you could not read. They show whole now. (16H1)
+- **A run started again showed the other run's result**: the first run's row took the
+  resumed run's result when read back, and the resumed run's end could show the first
+  run's. Each row is now told only from what its own run left. (16Q1)
+- **Herdr rang "done" over a zoomed pane you were looking at**, with a toast and a Done
+  mark, where the pane was at rest or a card waited. Now a zoomed pane tells Herdr
+  nothing while its window is in front and its tab is shown. (16A1; by tests.)
+- **A run's log grew with the square of its agents** (16 MB at 150 agents, 65 MB at
+  300), and a pane opened during the run was sent all of it. Now the helper logs only
+  the rows that changed: 0.67 MB at 300 agents. (16P1)
+
+The rest, one line each:
+
+- The line of a task's end and a long text a run returned show `&`, `<`, `>` and line breaks as they were written.
+- Esc on a card under an open sheet closes the sheet first; it used to say "no" to the card and leave the sheet.
+- On the Mac, an Enter pressed while a paste was still being read no longer answers a card that arrived in that wait.
+- "Finished" rings only where a turn ended, not where a card went away by itself. A stand-in terminal that could not be ended (its machine was away) is ended later.
+- A run of thousands of agents draws its row fast; a run's file over 4 MB is not read.
+- Nothing to see: the workflow's rules got files of their own (`mod/workflow.js`, `mod/tasks.js`); the tests lens of pass 15 found 65 breaks that no test noticed, and 63 of them have a test now.
+
+### What the twelfth install brought
+
 All of it is in your panes since the twelfth install (2026-11-22). One line each; the longer
-list is under "More that waits for the twelfth install".
+list is under "More that came with the twelfth install".
 
 The text box and the "!" shell line:
 
@@ -87,15 +151,29 @@ The helper and its files:
 
 ### Waiting for you
 
-1. **The twelfth install is done (2026-11-22, 14:45): look at it.** You asked for it
-   before a review pass came back clean: pass 15 found no high finding, its mediums
-   and lows are fixed, its tests lens was still at work, pass 16 has not run. `herdr-app
-   check` passed and the live app's `errors` stayed empty. What you may meet first is
-   under "What changed since the installed build" below, which now reads "what is new
-   in your panes". If something is off, the build before it is commit e282bf2.
-2. **Run the backup, or say that the session may.** For most of 2026-11-22 the session
-   could not (ssh was denied in its sandbox). The sandbox was switched off that afternoon;
-   the session has not pushed without your word.
+Each item says what happens if you say nothing ("By default").
+
+1. **The twelfth install is in your panes (2026-11-22, 14:45): look at it.** You asked
+   for it before a review pass came back clean. `herdr-app check` passed and the live
+   app's `errors` stayed empty. What you may meet first is under "What the twelfth
+   install brought" above. By default it stays. If something is off, the build before
+   it is commit e282bf2.
+2. **The thirteenth install.** It brings everything under "What changed since the
+   installed build". By default it is made after a review pass came back clean, with
+   the repo's tree clean and your conversations at rest (the install reloads open
+   panes). Pass 16 was not clean, so it waits for pass 17 at least. At your word it is
+   made sooner, as the twelfth was.
+3. **Two keys for a native pane by a split key (FB5).** keys.json is your file: the
+   session does not edit it without your word. The suggestion is `cmd-alt-j` (beside,
+   to the right) and `cmd-alt-shift-j` (below): the block is under "How to try it".
+   Not `cmd-alt-d`: macOS hides the Dock with it. Any free chord will do. The keys
+   work only after the thirteenth install. By default no key is added, and such a pane
+   opens only by command.
+4. **Run the backup, or say that the session may.** The session has NOT run it since
+   2026-11-21. For most of 2026-11-22 it could not push (ssh was denied in its
+   sandbox). The sandbox was switched off that afternoon; the session has not pushed
+   without your word. By default nothing is pushed, and GitHub has only what you
+   pushed yourself.
 
    ```bash
    ~/Code/herdr-my-claude/tools/backup.sh
@@ -104,37 +182,57 @@ The helper and its files:
    It pushes a filtered copy of the history to your private GitHub repo
    `dorshinar/native-claude-herdr`. The scratch repo has no remote on purpose: a plain
    `git push` from it would send the history as it is.
-3. **Take `~/.local/state/my-claude` off the Claude Code sandbox's write list.** It was
+5. **Take `~/.local/state/my-claude` off the Claude Code sandbox's write list.** It was
    added for this work. While it is there, a sandboxed command of a Claude Code session
-   may write into the folder your panes' helpers run from.
+   may write into the folder your panes' helpers run from. You switched the command
+   sandbox off on 2026-11-22, so this matters only when it is on again: run it before
+   then. By default the entry stays.
 
    ```bash
    t=$(mktemp) && jq '.sandbox.filesystem.allowWrite -= ["~/.local/state/my-claude"]' ~/.claude/settings.json > "$t" && cp "$t" ~/.claude/settings.json && rm "$t"
    ```
-4. **Four decisions.**
+6. **Five decisions.**
    - Should a "!" line make Claude answer afterwards? The terminal's does by default
-     (Claude Code's setting `respondToBashCommands`). The pane's starts no turn today.
-     (15Q2 in the ledger.)
+     (Claude Code's setting `respondToBashCommands`). By default the pane's goes on
+     starting no turn. (15Q2 in the ledger.)
    - The workflow view's further parts: a `/workflows` sheet of the conversation's past
-     runs, and Stop from the row. (FB3.)
+     runs, and Stop from the row. By default neither is built. (FB3.)
    - What exactly was "weird" in selecting by double click and drag, and where: Claude's
-     text, your own message, a code block, the box? Found so far: the app's text view
-     does not carry a double click's selection on with the drag (a plain drag selects
-     rightly), and the pane's misplaced Quote button is fixed. (FB4.)
+     text, your own message, a code block, the box? And is `/quote auto` on there?
+     Found so far: the app's text view does not carry a double click's selection on
+     with the drag (a plain drag selects rightly), and the pane's misplaced Quote
+     button is fixed. By default nothing more changes. (FB4.)
    - Backspace at the start of a shell line that has a command does not leave the shell
-     line, as Claude Code's own box does. The UI kit gives no way: it does not say where
-     the cursor is. Today: empty the line, then Backspace or Esc. Is that enough? (FB1.)
-5. **Things only you can look at.**
+     line, as Claude Code's own box does. It cannot be done in the UI kit: the kit does
+     not say where the cursor is. Today: empty the line, then Backspace or Esc. By
+     default it stays so. (FB1.)
+   - A run of an hour reads "Idle" in Herdr's sidebar while Claude itself rests. No
+     defect: Herdr's status has four words and none for background work. Whether to
+     ask Herdr's author for one is your call. By default nobody is asked and it stays
+     "Idle".
+7. **Things only you can look at.** By default each stays unseen, and stays on this list.
    - The Mac's keys that nobody could press for you: Cmd+V in a field of a form or of a
      sheet, and Cmd+V in the find bar.
-   - The second test window on the Mac is still open, as far as known (the Mac was last
+   - After the thirteenth install: a zoomed pane stays silent toward Herdr while you
+     look at it. A card that comes, or a run that ends, should bring no ring, no toast
+     and no Done mark; a change of tab tells Herdr.
+   - After the thirteenth install: three new lines above the box, seen by tests only.
+     "Not sent: the request above takes no words. Accept or decline it first (Esc
+     declines it)." (Enter on words under a server's request that takes none.)
+     "Skipped: what you typed as an answer did not go. Your words are back in the
+     box." (Skip on a two-question card after a typed answer.) "Not sent: what Claude
+     asks above arrived after you pressed Enter, while the paste was being read. Your
+     words are still in the box." (Mac: Enter during a slow paste.)
+   - After the thirteenth install, if a run ever shows them: "paused" on a workflow's
+     row, and an amber "blocked" beside an agent. No real run has shown either here.
+   - The second test window on the Mac is still open, as far as known (it was last
      looked at on 2026-11-21). It has a tab "real" with a Claude Code of yours in a
      terminal; it was left alone. `tools/mac.sh down` closes the window.
    - A pane whose props name no `machine` runs its helper on the computer the app is
      on, even inside another machine's tab (a pane opened without props takes the
      space's machine). Whether that should change is yours to say: it would move where
-     existing panes of that shape look for their conversation.
-6. **Older items, still open.**
+     existing panes of that shape look for their conversation. By default it stays.
+8. **Older items, still open.**
    - `tools/my-composer-standin.patch`, not applied. Right after an agent jump to the
      pane, the first one or two characters can go into a box of my-composer that nobody
      sees (under the unseen terminal that stands in for the pane in Herdr's agent
@@ -146,23 +244,24 @@ The helper and its files:
      agents, so it can go. Revert it there with `git apply -R` of that patch, never
      with `git checkout`, which would drop your own changes in the file.
    - Leftovers that may be deleted when the work is done: `/tmp/mc-*` and `/tmp/p9-*`
-     to `/tmp/p15-*` on the cloudtop, and the test slots (`sbx-*`, and the fixers' own,
-     which the ledger lists) under `~/.local/state/my-claude/slots/`.
+     to `/tmp/p16-*` on the cloudtop (and what pass 17's reviewers leave under `/tmp`),
+     and the test slots (`sbx-*`, and the fixers' own, which the ledger lists) under
+     `~/.local/state/my-claude/slots/`.
    - The machine's memory guard, which cut one of your turns on 2026-11-19: see "The
      turn that was cut" below. What to do about it is the machine's, and yours to decide.
    - Renaming the project (the repository, `my-claude`): later, your word.
 
 ### What is next
 
-1. The tests lens of pass 15. It breaks each of the pass's fixes on purpose, one at a
-   time, and looks whether a test notices.
-2. Pass 16. Pass 15 was not clean: ten of its eleven lenses are in, robustness came
-   back clean, the others found no high finding, three medium ones and lows. All are
-   fixed but one low that is queued (PLAN.md has the table of passes).
-3. The twelfth install, on three conditions: a pass that came back clean; a clean tree
-   in the repo (the install copies whatever `mod/` holds, so never with a fixer's
+1. Pass 17, which runs now. It looks at what pass 16's fixers changed, which no
+   reviewer has seen since, and at the pane by a split key. All eleven lenses run: the
+   words lens and the tests lens did not run in pass 16 and are folded into this one.
+   (PLAN.md has the table of passes.)
+2. The thirteenth install, on three conditions: a pass that came back clean; a clean
+   tree in the repo (the install copies whatever `mod/` holds, so never with a fixer's
    branch half merged); none of your conversations running (the install reloads open
-   panes).
+   panes). Or sooner, at your word.
+3. Your answers to "Waiting for you", all at once, as you asked.
 
 ## How to try it
 
@@ -184,8 +283,10 @@ The key for it is bound (keys.json, `global`): Cmd+Shift+J.
 "cmd-shift-j": { "command": "tab.new", "args": { "mod": "my-claude", "name": "claude" } }
 ```
 
-A native pane in the same tab, as `cmd-d` and `cmd-shift-d` make a terminal: two more keys
-to add there (these chords are a suggestion: any free chord).
+A native pane in the same tab, as `cmd-d` and `cmd-shift-d` make a terminal (FB5): two
+more keys to add there. The chords are a suggestion: take any chord that is free in your
+keys.json. Not `cmd-alt-d`: macOS hides the Dock with it. keys.json is yours: the session
+does not add them without your word.
 
 ```json
 "cmd-alt-j": { "command": "pane.split", "args": { "direction": "right", "mod": "my-claude", "props": { "new": true } } },
@@ -193,7 +294,10 @@ to add there (these chords are a suggestion: any free chord).
 ```
 
 Each opens a new conversation beside the pane you are in, starting in its folder (a
-terminal's folder, or the folder of the conversation in a native pane).
+terminal's folder, or the folder of the conversation in a native pane). They need the
+thirteenth install. The installed build does not know `"new": true`: there such a pane
+goes by its tab, as a pane without props does, and beside a native pane it shows that
+pane's conversation a second time.
 
 With explicit props (scripts, a second native pane in the same tab, continuing a session):
 
@@ -204,7 +308,8 @@ herdr-app do tab.new --name claude --mod my-claude \
 
 - `slot`: a name of your choice (a-z 0-9 - _, up to 28), one per pane. A pane opened without
   props is known by its tab, so only one prop-less native pane per tab; more panes in a
-  tab come by the two split keys above (`"new": true` makes the pane a slot of its own).
+  tab come by the two split keys above (`"new": true` makes the pane a slot of its own;
+  from the thirteenth install on).
 - Other props: `opts` (`{"model": "...", "mode": "plan", "effort": "high"}`), `font` (a font
   family for Claude's prose), `agent` (`false` keeps the pane out of Herdr's agents). What
   you choose in the pane later (mode, model) outlives them. `opts.env` is added to Claude
@@ -243,9 +348,10 @@ herdr-app do tab.new --name claude --mod my-claude \
 | Ctrl+Q | quote into the box what you selected in a message: select text there (the pane copies it; after /quote auto off, copy it yourself: Cmd+C, on Linux Ctrl+C), then type (the quote goes in first, while the Quote button shows), or use this key, /quote, or the Quote button by the selection |
 | Herdr's agent keys (next, the one before, whoever needs you) | as keys.json binds them, count from this pane |
 
-This is the repo's table, which `/help` draws. The installed build differs in one row:
-there the "!" of a shell line is still a character in the box, and the "/ @ !" row
-says nothing of Backspace or Esc.
+This is the repo's table, which `/help` draws. The installed build has the same rows.
+One key does something else there: Esc with the keyboard on a card, under an open
+sheet, says "no" to the card and leaves the sheet; in the repo it closes the sheet
+first.
 
 The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan /context
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
@@ -270,8 +376,10 @@ moving it to the background).
 
 The mod was installed eleven times on 2026-11-19 (`tools/install.sh`), each time at a
 moment all your conversations rested; each time `herdr-app check` passed and the live
-app's `errors` stayed empty. The last build (22:59, commit e282bf2) has the first five
-review passes' fixes and what you asked for that day. What you notice in it:
+app's `errors` stayed empty. The last build of that day (22:59, commit e282bf2) has the
+first five review passes' fixes and what you asked for that day. The twelfth install
+(2026-11-22, commit 123717d) added what "What the twelfth install brought" and "More
+that came with the twelfth install" list. What you notice in it since 2026-11-19:
 
 - **The pane is in Herdr's Agents list** (working, needs you, done, idle, with the
   conversation's title).
@@ -311,9 +419,10 @@ by hand. One line was changed in the Mac's build that day without waiting for yo
 digit typed in the box answered a waiting permission card); the file as it was is
 `~/.cache/my-claude-backups/main.js.before-digit-hotfix` on the Mac.
 
-## More that waits for the twelfth install
+## More that came with the twelfth install
 
-Beyond the short list at the top, in the words of what you would see. The ledger has
+Beyond the short list at the top ("What the twelfth install brought"), in the words of
+what you see. All of it is in your panes. The ledger has
 every item, pass by pass (passes 5 to 15).
 
 - **Sending, and what comes back.** Messages a Stop gives back stand in the box in the
@@ -353,8 +462,9 @@ every item, pass by pass (passes 5 to 15).
 The new way the helper reaches a remote machine (pass 6) was tried over a real ssh hop
 on 2026-11-21, in the Mac's second Herdr: the helper was placed on the cloudtop, a turn
 ran and streamed back, no red line. Not tried there: a paste, a picture, a "!" line, a
-dropped link. Since 2026-11-21 every command of this session runs in an OS sandbox
-(the machine's managed settings): the tests are green in it.
+dropped link. From 2026-11-21 until the afternoon of 2026-11-22 every command of this
+session ran in an OS sandbox (the machine's managed settings): the tests were green in
+it. You switched it off that afternoon.
 
 ## The turn that was cut on 2026-11-19, and the machine's memory
 
@@ -380,8 +490,8 @@ without props on your window, which I may not start in a sandbox. So each pane w
 how its own opening went (`~/.config/herdr-app/data/my-claude/opening-<slot>.json` on
 the Mac). The first record (2026-11-21, 08:41, the installed build): a log of 1.74 MB
 stood at its end in 2.2 s, nothing slow, no call dropped. The likeliest cause is fixed
-in the repo (the first calls asked again: at the top); the next records will be of the
-twelfth install.
+since the twelfth install (the first calls asked again: at the top). The records your
+panes wrote since then have not been read yet.
 
 ## New in the third round
 
@@ -407,7 +517,8 @@ twelfth install.
   card of the call shows the script as code; a click on an agent's line opens that agent
   in Background work, with what it was told, its steps and its last words read from its
   own file ("Read again" while it works: by tests, not seen live). Not from this pane:
-  skip or restart one agent, pause a run.)
+  skip or restart one agent, pause a run. In the repo since, not installed: the card
+  shows the args whole, a failed "Read again" says so, a paused run says "paused".)
 - **Watches.** A `Monitor`'s events wake Claude with nothing in the stream to say why; the
   pane reads them from the session's file and shows each ("Watch for …: tick 2") before
   the turn it starts. The Watch row counts them.
@@ -477,8 +588,8 @@ twelfth install.
   only what you typed, Tab does not insert it). While the "/" list is open the rest of the
   picked name shows the same way: that is what Tab completes.
 - **Quote.** Select text in Claude's message (drag, or double-click a word): the pane
-  copies it and a Quote button comes by the pointer for half a minute (in the repo's
-  build, after a double click: at the word). Typing then puts the quote into the box
+  copies it and a Quote button comes by the pointer for half a minute (since the
+  twelfth install, after a double click: at the word). Typing then puts the quote into the box
   first, as `> …` at the cursor, then what you type; the button, Ctrl+Q and `/quote` do
   the same without typing; nothing is sent. A code block: its Copy button, then Ctrl+Q.
   A whole message: the quote icon under yours, or at the end of the line under Claude's
@@ -584,14 +695,14 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 ## Known gaps
 
-- The shell line (in the repo's build): Backspace at the start of a shell line that has
+- The shell line: Backspace at the start of a shell line that has
   a command does not leave it (empty the line, then Backspace or Esc); the placeholder
   "Ask Claude…" stands beside the mark in an empty shell line; ↑ does not walk the
   earlier prompts from an empty one; a "!" line with a file attached goes to Claude as
   words; a "!" line makes Claude answer nothing (your decision, at the top).
 - Selection: Claude's text takes a selection. Your own messages, code blocks, tool
   output and sheets are the pane's own drawing and take none (a code block has its Copy
-  button; a sheet's fact copies by a click, in the repo's build). A double click held
+  button; a sheet's fact copies by a click). A double click held
   and dragged on selects no more than the word: that is the app's text view.
 - With a sheet open and the keyboard in the box (the help sheet, the side question) the
   box's own keys stay the box's (Shift+Tab, Ctrl+R): on purpose.
@@ -599,7 +710,17 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
   not (`"agent": false`, or `/agent off`) publishes `shared("my-claude.status")[slot] =
   { status, space, tab, … }` in Herdr's own words (working, blocked, done until looked at,
   idle) and takes it back when it closes. Your `my-spaces` reads it since 2026-11-18
-  (`statusOf(w)`, 13 lines: the patch of "Waiting for you").
+  (`statusOf(w)`, 13 lines: the patch of "Waiting for you"). A run that goes on in the
+  background while Claude rests reads "Idle": Herdr's status has no word for
+  background work.
+- Workflow runs: a run read back without its file (the file removed, over 4 MB, a
+  copied conversation) is missing from "Background work", and a failed one shows no
+  error line; the row itself still reads right. After a reload the first of two runs
+  (one started again) has no list of its agents. Not from this pane: skip or restart
+  one agent, pause a run.
+- Several native panes in one tab (the split keys, in the repo's build): after a reload
+  both boxes look focused. Not tried: two fast presses, a held key, the app's start
+  with such a pane half made.
 - Vim mode: not wanted. No list of MCP resources in `@` (the protocol gives a host none;
   `@server:uri` typed by hand works, Claude reads it with its tool). Plan rate limits could
   not be tried (they show in `/usage` when the account has them).
@@ -618,7 +739,8 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
 
 - Source and tests: `~/Code/herdr-my-claude` on the cloudtop. `tools/test.sh` runs lint,
   the node tests with a timeout and the python tests; all pass there (2026-11-22: node
-  3281, python 1142; the python ones take about 220 s). The python tests also passed
+  3,487, python 1,195; the python ones take two to four minutes). The
+  python tests also passed
   on the Mac's Python 3.9 on 2026-11-19; today's were not run there.
   `tools/install.sh` copies `mod/` to the Mac and touches the link so open panes reload.
 - The test app on the cloudtop: `tools/sandbox.sh up|shot|sync|down`, keys with `tools/x`.

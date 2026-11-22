@@ -9,7 +9,8 @@
   `[x]` fixed, `[-]` declined with the reason, `[ ]` open and known, `[~]` done in part.
   Pass 16 (everything from `# Pass 16` to the end) found one high by the definition
   (16R1: typed words lost at a server's request that takes none: an older hole) and
-  three mediums (16H1, 16Q1, and 16A1 as low-medium); everything it found was fixed the
+  four mediums (16H1, 16Q1, and 16B1, 16B2 narrow; 16A1, 16R2, 16H2 low-medium);
+  everything it found was fixed the
   same day by eight fixers and the main session, and those fixes were seen by NO
   reviewer afterwards. That is this pass's work: check that the fixes of pass 16 in
   your lens hold and did not break something else, then look for what is still wrong.

@@ -841,3 +841,42 @@ test('15T9: a line of several parts says those that hold, and goes when none doe
   v.errorPassed(counted);
   assert.equal(frames, 1, 'once');
 });
+
+// (e28, e30: held until now by box23-line and by older files alone. The ledger asked by itself.)
+test('15T: one kept for ↑ is written to the kept file at once; of those in no box whose send got no answer only the ones kept for ↑ are kept on', async t => {
+  farSide();
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const s = v.session;
+  const entry = (uuid, more) =>
+    s.enter({
+      uuid,
+      text: `words of ${uuid}`,
+      images: [],
+      files: [],
+      attached: [],
+      line: false,
+      answer: 'none',
+      box: false,
+      up: false,
+      log: null,
+      ...more,
+    });
+  entry('gone');
+  entry('up', { up: true });
+  entry('waits', { answer: 'waiting' });
+  const kept = () => s.unsettled().map(m => m.uuid).sort();
+  assert.deepEqual(kept(), ['up', 'waits']);
+  // Kept for ↑ from now on: said to whoever writes the file, once, and it is kept on.
+  let told = 0;
+  const keeper = s.keeper;
+  s.keeper = () => {
+    told += 1;
+    keeper?.();
+  };
+  s.keptUp('gone');
+  assert.deepEqual([s.sent.get('gone').up, told, kept()], [true, 1, ['gone', 'up', 'waits']]);
+  s.keptUp('gone');
+  s.keptUp('nowhere');
+  assert.equal(told, 1, 'said once, and of nothing the ledger does not have');
+});

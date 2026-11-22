@@ -412,3 +412,61 @@ test("15H5: a Mac's paste into the find bar's field is looked for at once, and t
   assert.equal(v.find.scan, scan, 'the same search');
   assert.equal(v.composer.text(), '');
 });
+
+// -- 15T: held until now by older files alone (j01, j02, j05, k13) ------------------------------
+
+const typedOnRoot = (v, cx, ch) =>
+  given(v.render(cx), `${v.key}-root`, 'on_key_down')[0](
+    { key: ch, key_char: ch, modifiers: {} },
+    cx
+  );
+
+test("15T: a letter going down on the pane's root is typed into the box only with no sheet open and no field in use", async t => {
+  // (j01: beside /rename's field. j02: under a sheet with no field.)
+  for (const sheet of ['rename', 'help']) {
+    const { v, cx } = await plain(t, sheet);
+    if (sheet === 'help') given(v.render(cx), `${v.key}-root`, 'track_focus')[0].focus();
+    assert.equal(v.keyboard.where(), sheet === 'rename' ? 'field' : 'pane');
+    typedOnRoot(v, cx, 'x');
+    assert.equal(v.composer.text(), '', sheet);
+  }
+  // A field in use with no sheet over the pane: a form of a server.
+  const form = await inForm();
+  typedOnRoot(form.v, form.cx, 'x');
+  assert.equal(form.v.composer.text(), '');
+  // With neither, on the pane itself: into the box.
+  const { v, cx } = await plain(t);
+  given(v.render(cx), `${v.key}-root`, 'track_focus')[0].focus();
+  typedOnRoot(v, cx, 'x');
+  assert.equal(v.composer.text(), 'x');
+});
+
+test("15T: a key of the table going down on a card is the table's alone: the card's own reading of keys does not get it too", async () => {
+  // (j05)
+  const pane = await askingPane();
+  const { v, cx } = pane;
+  v.changed(cx);
+  pane.draw();
+  cx.elapse(3000);
+  const heard = [];
+  const own = v.asks.key.bind(v.asks);
+  v.asks.key = (e, kcx) => (heard.push(e.key), own(e, kcx));
+  const named = keysOn('card', 'linux').filter(k => k.action);
+  assert.ok(named.length > 3);
+  for (const k of named) cardDown(v, cx, k.keystroke);
+  assert.deepEqual(heard, []);
+  // Any other key is the card's to read.
+  cardDown(v, cx, 'f9');
+  assert.deepEqual(heard, ['f9']);
+});
+
+test('15T: before the pane is ready no place takes its keys: a key of the table is what it is instead, or nothing', async t => {
+  // (k13)
+  const { v } = await plain(t);
+  const details = keysOn('pane', 'linux').find(k => k.action === 'my_claude_details');
+  assert.deepEqual([v.keyboard.takes('pane'), v.keyboard.does('pane', details)], [true, details.run]);
+  v.ready = false;
+  assert.deepEqual([v.keyboard.takes('pane'), v.keyboard.does('pane', details)], [false, details.instead]);
+  const find = keysOn('pane', 'linux').find(k => !k.instead);
+  assert.equal(v.keyboard.does('pane', find), null);
+});

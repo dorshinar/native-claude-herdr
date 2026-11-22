@@ -393,6 +393,21 @@ class TheEndAsClaudeWasToldIt(unittest.TestCase):
         d.on_message({"type": "user", "uuid": NEWS["uuid"], "origin": NEWS["origin"], "message": NEWS["message"]})
         self.assertEqual(len([e for e in tb.log_of(d) if e["d"].get("uuid") == NEWS["uuid"]]), 1)
 
+    def test_of_a_conversation_picked_up_only_what_is_written_from_then_on_is_taken(self):
+        # (p61, held by test_gaps alone until now.) The file has the whole run, the
+        # message of its end too, when the daemon picks the conversation up: that is the
+        # past, which the history tells. Read from the file's start, it stood twice.
+        d, folder = a_session("wf16p61", None, resume=True)
+        d.flow_known(TASK, RUN)
+        looks = self.watching(d)
+        self.assertTrue(until(lambda: looks() >= 3))
+        self.assertEqual(self.from_file(d), [])
+        # What is written from then on is taken as ever.
+        with open(folder + ".jsonl", "a") as f:
+            f.write(json.dumps(dict(NEWS, uuid="n-later")) + "\n")
+        self.assertTrue(until(lambda: self.from_file(d), 3))
+        self.assertEqual([line["uuid"] for line in self.from_file(d)], ["n-later"])
+
     def test_the_end_of_any_other_task_is_left_to_the_stream(self):
         # An agent's end is on the stream: taken from the file too, it stood twice. Only
         # the tasks this Claude Code started as workflows are taken.

@@ -483,6 +483,40 @@ test('15T9: the end told a second time leaves what stands: what the run returned
   );
 });
 
+// (w29, w63, w71: held by the older rowparts tests alone until now.)
+test('15T: an agent with no label goes by what it was told, else by its number; the phases stand in their order however the list says them, one with no line of its own under its agents\' title', () => {
+  const bare = more => ({ ...AT_WORK, label: undefined, ...more });
+  assert.equal(lineOf(bare()).label, 'Read src/ui');
+  assert.equal(lineOf(bare({ promptPreview: undefined })).label, 'agent 2');
+  // Said out of order, and a third phase that only an agent names.
+  const groups = part(
+    listing([
+      PHASES[1],
+      { ...AT_WORK, index: 9, phaseIndex: 3, phaseTitle: 'Check' },
+      PHASES[0],
+      { ...QUEUED, phaseIndex: 2 },
+      DONE,
+    ]).parts,
+    'workflow'
+  ).groups;
+  assert.deepEqual(
+    groups.map(g => [g.title, g.agents.map(a => a.label)]),
+    [
+      ['Read', ['read api']],
+      ['Fix', ['read db']],
+      ['Check', ['read ui']],
+    ]
+  );
+  // (No title anywhere: "Agents".)
+  assert.deepEqual(
+    part(
+      listing([{ ...AT_WORK, phaseIndex: 5, phaseTitle: undefined }]).parts,
+      'workflow'
+    ).groups.map(g => g.title),
+    ['Agents']
+  );
+});
+
 // -- a run under way ----------------------------------------------------------------------------
 
 test('a run under way: its line, the line under it, each phase and each agent', () => {

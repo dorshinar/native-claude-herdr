@@ -350,3 +350,19 @@ test("15T9: Enter in /rename's field is said down: held, its repeat is stopped",
   sheetKey(v, { key: 'enter', modifiers: {} }, kcx);
   assert.equal(stopped(), before + 1, 'the repeat is stopped');
 });
+
+// (e32: held by pane15-box alone until now.)
+test('15T: words typed while an Enter counts as down are noted on it, and its beat forgotten; with no Enter down nothing is noted', async t => {
+  farSide();
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  v.asks.typed();
+  assert.equal(v.asks.down ?? null, null);
+  v.asks.pressed('enter', true);
+  assert.equal(v.asks.down.typed, undefined);
+  v.asks.typed();
+  assert.deepEqual([v.asks.down.key, v.asks.down.typed, v.asks.down.gap], ['enter', true, null]);
+  v.asks.pressed('1', true);
+  v.asks.typed();
+  assert.equal(v.asks.down.typed, undefined, 'of an Enter alone');
+});

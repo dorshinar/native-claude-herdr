@@ -37,6 +37,7 @@ import json
 import re
 import select
 import signal
+import stat
 import threading
 
 
@@ -133,7 +134,33 @@ def opened_new(path):
 
 
 class Linked(OSError):
-    """A file of a slot's own could not be opened: a link stands under its name."""
+    """A file of a slot's own could not be opened: a link stands under its name, or what
+    stands there is a second name of another file."""
+
+
+def own_fd(path, how):
+    """opened_own's file, as a descriptor: nothing of it is emptied, written or changed
+    before the file that was opened is known to be one of its own."""
+    flags = (os.O_RDWR if "+" in how else os.O_WRONLY) | os.O_CREAT | (os.O_APPEND if "a" in how else 0)
+    try:
+        # (Not waiting: a pipe under the name is opened only once somebody reads it.)
+        fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+    except OSError:
+        if os.path.islink(path):
+            raise Linked(NO_LINK % path) from None
+        raise
+    try:
+        found = os.fstat(fd)
+        if not stat.S_ISREG(found.st_mode):
+            raise OSError(errno.EINVAL, "not a file", path)
+        if found.st_nlink > 1:
+            raise Linked(NO_LINK % path)
+        if "a" not in how:
+            os.ftruncate(fd, 0)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def opened_own(path, how, buffering=-1):
@@ -143,14 +170,18 @@ def opened_own(path, how, buffering=-1):
     followed: the file `events.jsonl` named was emptied at every daemon's start,
     written with the log and taken to 0600 (linked to a shell's rc file: Claude's
     words in a file that is sourced); `pid` likewise; the lock and the helper's log
-    were written through. Linked says so, in the words of the one rule (see no_link);
+    were written through. Nor a file that has another name besides (a hard link:
+    `O_NOFOLLOW` opens it like any file, and the same happened to it): nothing here
+    gives a file of a slot's a second name (each is made under its name, or put in
+    its place by a rename), so one that has two is somebody else's file. It is
+    emptied only once it is known to be the slot's own, and whether it is to be
+    emptied or added to. Linked says so, in the words of the one rule (see no_link);
     tail.py opens its two files the same way."""
-    flags = (os.O_RDWR if "+" in how else os.O_WRONLY) | os.O_CREAT | (os.O_APPEND if "a" in how else os.O_TRUNC)
+    fd = own_fd(path, how)
     try:
-        return os.fdopen(os.open(path, flags | getattr(os, "O_NOFOLLOW", 0), 0o600), how, buffering)
-    except OSError:
-        if os.path.islink(path):
-            raise Linked(NO_LINK % path) from None
+        return os.fdopen(fd, how, buffering)
+    except BaseException:
+        os.close(fd)
         raise
 
 
@@ -2501,7 +2532,8 @@ def linked(*parts):
 
 
 # What is said of a slot whose folder is a link, or stands under a `slots` that is one,
-# and of a link under one of the names in a slot's folder.
+# and of a link under one of the names in a slot's folder (a second name of another
+# file too: a hard link).
 NO_LINK = "%s is a link, and nothing is served through one"
 # The names in a slot's folder that are opened to be written (the rest is put in its
 # place whole, a link there with it: see opened_new, write_json). `seen` is a reader's.
@@ -2511,8 +2543,8 @@ OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "bl
 def no_link(slot):
     """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
     link (see linked), and the folder it names is the person's, whatever stands in it;
-    or a link stands under one of the names a daemon opens in it (OPENED). None for
-    any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
+    or a link stands under one of the names a daemon opens in it (OPENED), or a file
+    there has another name besides. None for any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
     its socket there; then the daemon alone refused, in a line on a terminal's
     stderr, while `ensure` answered a start at every try, and the lock, a tail's
     mark, `ensure --spawn`'s log and `handed` were still written through the link.
@@ -2520,8 +2552,19 @@ def no_link(slot):
     anything; slot_locked, cmd_handed and tail.py ask after the folder alone, by
     `linked` (tail.py by the same two looks: it imports nothing of this file). And
     what is opened in a slot keeps to its name whoever looked (see opened_own)."""
-    link = linked("slots", slot) or next((link for link in (linked("slots", slot, name) for name in OPENED) if link), None)
+    link = linked("slots", slot) or next((link for link in (linked("slots", slot, name) or named_twice("slots", slot, name) for name in OPENED) if link), None)
     return NO_LINK % link if link else None
+
+
+def named_twice(*parts):
+    """The file named by its parts under the state folder, when it has another name
+    besides (a hard link: see opened_own); None for any other, and where none is."""
+    path = os.path.join(STATE, *parts)
+    try:
+        found = os.lstat(path)
+    except OSError:
+        return None
+    return path if stat.S_ISREG(found.st_mode) and found.st_nlink > 1 else None
 
 
 def tidied(*parts):
@@ -3694,6 +3737,8 @@ class Log:
         try:
             self.next_gen()
             self.f = opened_own(path, "wb", 0)
+        except Linked:
+            raise
         except OSError:
             self.f = opened_own(path, "ab", 0)
             self.f.write(b"\n")
@@ -7817,7 +7862,7 @@ def cmd_ensure(slot, args):
         os.setsid()
         if os.fork() != 0:
             os._exit(0)
-        log = os.open(os.path.join(d, "bridge.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        log = own_fd(os.path.join(d, "bridge.log"), "a")
         null = os.open(os.devnull, os.O_RDONLY)
         os.dup2(null, 0)
         os.dup2(log, 1)

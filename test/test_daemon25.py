@@ -2,9 +2,15 @@
 question, a second name of a file of the person's under a name in a slot, and a message
 stored anew as Claude Code's own loader gives it back."""
 
+import io
+import json
 import os
+import stat
 import sys
+import tempfile
+import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_bridge as tb  # noqa: E402
@@ -87,6 +93,183 @@ class AFolderAddedToAClaudeCodeThatEndsUnderTheQuestion(unittest.TestCase):
         adding.join(5)
         self.assertEqual(added, [{"ok": True, "dirs": [extra], "path": extra}])
         self.assertEqual((t24.layers(new), d.opts["add_dirs"]), ([[extra]], [extra]))
+
+
+class ASecondNameOfAFileOfHisUnderANameInASlot(unittest.TestCase):
+    """14D2: the rule of 13S1 held for a symlink only. A hard link under a name in a
+    slot's folder (`ln ~/.zshrc slots/<slot>/events.jsonl`: a second name of the same
+    file, which `O_NOFOLLOW` opens like any file) was still emptied at every daemon's
+    start, written with the log and taken to 0600; `pid`, a tail's `seen` and its
+    cursor likewise; the lock and the helper's log were written."""
+
+    # The files a daemon opens to write, and a reader's two. (`blobs` is a folder: no
+    # second name can be made of one.)
+    DAEMONS = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log")
+    READERS = ("seen", "cursor-abc")
+
+    def slot_with(self, name, look=True):
+        """A slot of its own folder, with a file of his outside the state folder under
+        one name in it too: his folder, how it stands, and the second name. `look`:
+        the daemon's look before it starts sees it."""
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        his = tempfile.mkdtemp(prefix="mc-d25-his-")
+        os.chmod(his, 0o755)
+        folder = os.path.join(state, "slots", "d25-own")
+        os.makedirs(folder)
+        target = os.path.join(his, "his")
+        with open(target, "w") as f:
+            f.write("export PATH=…  # his words\n")
+        os.chmod(target, 0o644)
+        link = os.path.join(folder, name)
+        os.link(target, link)
+        self.assertEqual(os.stat(target).st_nlink, 2)
+        patches = [mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state),
+                   mock.patch.object(bridge.os, "fork", side_effect=AssertionError("a daemon was to be started"))]
+        if not look:
+            patches.append(mock.patch.object(bridge, "no_link", lambda slot: None))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return his, t24.as_it_is(his), link
+
+    def daemon(self):
+        d = bridge.Daemon("d25-own", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        tb.MADE.append(d)
+        return d
+
+    def tail(self, *argv):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch.object(sys, "stdout", out):
+            tb.tail.fast_tail(list(argv))
+            out.flush()
+        return json.loads(out.buffer.getvalue().split(b"\n")[0])
+
+    def test_ensure_says_why_and_no_daemon_starts(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        for name in self.DAEMONS + self.READERS[:1]:
+            with self.subTest(name=name):
+                his, was, link = self.slot_with(name)
+                for args in ({"cwd": cwd}, {"cwd": cwd, "spawn": True}):
+                    self.assertEqual(tb.said(bridge.cmd_ensure, "d25-own", args), {"error": bridge.NO_LINK % link})
+                with self.assertRaises(SystemExit) as refused:
+                    self.daemon()
+                self.assertEqual(str(refused.exception), bridge.NO_LINK % link)
+                self.assertFalse(bridge.slot_locked("d25-own"))
+                self.assertEqual(t24.as_it_is(his), was)
+
+    def test_one_put_there_after_the_look_is_not_written_either(self):
+        """(The look is for the reason, said before anything is made. What keeps to
+        the file that is the slot's own is the opening itself.)"""
+        for name in ("lock", "events.jsonl"):
+            with self.subTest(name=name):
+                his, was, link = self.slot_with(name, look=False)
+                with self.assertRaises(SystemExit) as refused:
+                    self.daemon()
+                self.assertEqual(str(refused.exception), bridge.NO_LINK % link)
+                self.assertEqual(t24.as_it_is(his), was)
+        his, was, link = self.slot_with("pid", look=False)
+        d = self.daemon()
+        d.stopping = True  # (a daemon that does run here starts nothing, and is over at once)
+        with self.assertRaises(SystemExit) as refused:
+            d.run()
+        self.assertEqual((str(refused.exception), t24.as_it_is(his)), (bridge.NO_LINK % link, was))
+
+    def test_however_it_is_opened(self):
+        """(To be emptied and to be added to alike: the log's second way, when its
+        number cannot be written, adds a line.)"""
+        for how in ("w", "wb", "w+", "a", "ab", "a+"):
+            with self.subTest(how=how):
+                his, was, link = self.slot_with("events.jsonl", look=False)
+                with self.assertRaises(bridge.Linked) as refused:
+                    bridge.opened_own(link, how)
+                self.assertEqual((str(refused.exception), t24.as_it_is(his)), (bridge.NO_LINK % link, was))
+                with self.assertRaises(bridge.Linked):
+                    os.close(bridge.own_fd(link, how))
+                self.assertEqual(t24.as_it_is(his), was)
+
+    def test_the_log_is_not_begun_in_it(self):
+        his, was, link = self.slot_with("events.jsonl", look=False)
+        for fails in (False, True):
+            # (`fails`: the log's number cannot be written, and the log is added to.)
+            with mock.patch.object(bridge.Log, "next_gen", side_effect=OSError("no room") if fails else None):
+                with self.assertRaises(bridge.Linked):
+                    bridge.Log(link, os.path.join(os.path.dirname(link), "blobs"))
+            self.assertEqual(t24.as_it_is(his), was)
+
+    def test_a_log_that_starts_over(self):
+        his, was, link = self.slot_with("events.jsonl.again", look=False)
+        d = self.daemon()
+        self.assertFalse(d.log.again([], d.log.seq))
+        self.assertEqual((t24.as_it_is(his), os.path.lexists(link)), (was, False), "the name goes, and the file stays his")
+        self.assertTrue(d.log.again([], d.log.seq))
+
+    def test_a_reader_marks_nothing_in_it(self):
+        for name in self.READERS:
+            with self.subTest(name=name):
+                his, was, _ = self.slot_with(name)
+                before = os.stat(os.path.join(his, "his")).st_mtime_ns
+                self.assertEqual(self.tail("d25-own", "0", "--client", "abc")["alive"], False)
+                self.assertEqual((t24.as_it_is(his), os.stat(os.path.join(his, "his")).st_mtime_ns), (was, before))
+
+    def test_what_is_no_file_is_not_opened_for_good(self):
+        """(A pipe under the name: opened to be written, it waits for whoever reads;
+        and with a reader there it is opened like a file.)"""
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        path = os.path.join(state, "events.jsonl")
+        os.mkfifo(path)
+        raised = []
+
+        def opens():
+            try:
+                bridge.opened_own(path, "wb").close()
+            except OSError as e:
+                raised.append(e)
+        opening = threading.Thread(target=opens, daemon=True)
+        opening.start()
+        opening.join(3)
+        waits = opening.is_alive()
+        reader = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # (an opening that waits goes on)
+        self.addCleanup(os.close, reader)
+        opening.join(3)
+        self.assertEqual((waits, len(raised)), (False, 1), "it waits for a reader")
+        with self.assertRaises(OSError) as refused:
+            bridge.opened_own(path, "ab").close()
+        self.assertNotIsInstance(refused.exception, bridge.Linked)
+
+    def test_a_file_of_the_slots_own_is_opened_as_ever(self):
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        for patch in (mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        path = os.path.join(state, "own")
+        with bridge.opened_own(path, "w") as f:
+            f.write("one\n")
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        with bridge.opened_own(path, "a") as f:
+            f.write("two\n")
+        with open(path) as f:
+            self.assertEqual(f.read(), "one\ntwo\n")
+        with bridge.opened_own(path, "wb", 0) as f:
+            self.assertEqual((os.path.getsize(path), f.tell()), (0, 0), "emptied where it is opened")
+            f.write(b"three\n")
+        with bridge.opened_own(path, "a+") as f:
+            f.seek(0)
+            self.assertEqual(f.read(), "three\n")
+        self.assertIsNone(bridge.no_link("d25-plain"))
+        d = bridge.Daemon("d25-plain", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")})
+        tb.MADE.append(d)
+        d.note("error", text="a line")
+        folder = os.path.join(state, "slots", "d25-plain")
+        seen = os.path.join(folder, "seen")
+        self.tail("d25-plain", "0", "--client", "abc")
+        os.utime(seen, (1, 1))
+        self.tail("d25-plain", "0", "--client", "abc")
+        self.assertGreater(os.path.getmtime(seen), 1, "the mark is made at every read")
+        self.assertIsNone(bridge.no_link("d25-plain"))
+        with open(os.path.join(folder, "cursor-abc")) as f:
+            self.assertEqual(int(f.read()), os.path.getsize(os.path.join(folder, "events.jsonl")))
+        modes = {name: stat.S_IMODE(os.stat(os.path.join(folder, name)).st_mode) for name in ("lock", "events.jsonl", "seen", "cursor-abc")}
+        self.assertEqual(set(modes.values()), {0o600}, modes)
 
 
 if __name__ == "__main__":

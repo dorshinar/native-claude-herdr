@@ -13,6 +13,22 @@ import time
 STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "my-claude")
 
 
+def _own(path, flags):
+    """A file of a slot's own that a reader writes (its mark, its cursor), opened under
+    its name: the descriptor, or OSError where a link stands there, or what stands
+    there is no file or has another name besides (a hard link: a file of somebody
+    else's). Nothing of it is written before that is known. bridge.py's `own_fd`."""
+    fd = os.open(path, flags | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o600)
+    try:
+        found = os.fstat(fd)
+        if (found.st_mode & 0o170000) != 0o100000 or found.st_nlink > 1:
+            raise OSError("not the slot's own file: %s" % path)
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
 def _alive(d):
     """Whether a daemon holds the slot: it keeps a lock on it for its whole life. (A pid
     file may be left by a crash or a reboot, and its number may by then be anything's.)
@@ -307,10 +323,14 @@ def fast_tail(argv):
     # (Its mark and its cursor, each under its own name and through no link there:
     # opened as bridge.py opens a slot's files, `opened_own`. A link under `seen` had
     # the file it names emptied at every read.)
-    own = os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     try:
-        os.close(os.open(os.path.join(d, "seen"), os.O_WRONLY | os.O_TRUNC | own, 0o600))
-    except OSError:
+        mark = _own(os.path.join(d, "seen"), os.O_WRONLY)
+        try:
+            os.ftruncate(mark, 0)
+            os.utime(mark)  # (the mark is when: an empty file emptied again does not say so everywhere)
+        finally:
+            os.close(mark)
+    except (OSError, TypeError, NotImplementedError):
         pass
     flags = []
     body = b""
@@ -332,7 +352,7 @@ def fast_tail(argv):
         safe = "".join(c for c in str(client) if c.isalnum())[:40] or "x"
         cursor_path = os.path.join(d, "cursor-" + safe)
         try:
-            lock = os.fdopen(os.open(cursor_path, os.O_RDWR | os.O_APPEND | own, 0o600), "a+")
+            lock = os.fdopen(_own(cursor_path, os.O_RDWR | os.O_APPEND), "a+")
         except OSError:
             lock = None
         got = False

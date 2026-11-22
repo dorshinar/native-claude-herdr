@@ -31,7 +31,7 @@ otherwise, this section wins:
   not worked around: note it and go on.
 - No loop that waits on a process, and no `pgrep` in a waiting loop (it matches its own
   command line and never ends: seen 2026-11-21).
-- The whole suite is green in the sandbox (python takes about 205 s of its 300 s
+- The whole suite is green in the sandbox (python takes about 220 s alone and more beside another run: bound it with `timeout 420`, not 330; its old 300 s
   limit): yours ends green too.
 
 ## Your sandbox (already running, yours alone)

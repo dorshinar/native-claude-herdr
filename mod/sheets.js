@@ -50,7 +50,7 @@ import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
-import { AGENT_STATES, flowAgent, taskWaits } from './workflow.js';
+import { AGENT_STATES, flowAgent, flowAgentId, flowEarlier, taskWaits } from './workflow.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -290,6 +290,11 @@ const standing = task => (waitingFor(task) ? 'waiting' : (task.word ?? 'running'
 // the call it is shown under (steps.js `flowCall`: no call of the conversation started
 // it); `shows`: the run's row, where "Show in conversation" goes. Null while no such
 // agent was opened, or the run is not this conversation's.
+// The run's list may name the opened id no more: Claude Code starts an agent again
+// under a new id, and puts a row with no id in its place while the run waits for the
+// usage limit (workflow.js `flowEarlier`). The entry stays then, by what the list last
+// said of that id (`was`), as an earlier try (`earlier`): the sheet showed only the run,
+// and the try's steps, still in its file, could not be opened.
 function flowEntry(v) {
   const kept = tasksKept(v);
   const s = v.session.state;
@@ -300,7 +305,10 @@ function flowEntry(v) {
   const held = (kept.flowHeld ??= {});
   if (held.of !== call || held.rev !== call.rev)
     Object.assign(held, { of: call, rev: call.rev, run: describe(call, v.cwd, v.home).runId });
-  const agent = flowAgent(task, held.run, kept.flow.agent);
+  const found = flowAgent(task, held.run, kept.flow.agent);
+  if (found) held.was = found;
+  const mine = held.was?.id === flowAgentId(task.id, kept.flow.agent) && held.was.run === held.run;
+  const agent = found ?? (mine ? flowEarlier(task, held.was) : null);
   if (!agent) return null;
   if (held.id !== agent.id) Object.assign(held, { id: agent.id, told: null });
   let row = flowCall(held, agent, held.told);
@@ -323,6 +331,7 @@ function flowEntry(v) {
     // (How it ended as its line on the run's row says it, in that line's colour: of the
     // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)
     ...AGENT_STATES[agent.state],
+    earlier: agent.earlier ?? null,
     startedAt: agent.startedAt,
     usage: agent.usage,
     flow: agent,
@@ -648,14 +657,21 @@ function taskHead(v, t, task, index, open) {
   const [glyph, kind] = TASK_KINDS[task.kind] ?? ['layers', task.kind];
   const going = task.live || task.running;
   const steps = task.kind === 'local_agent' && Boolean(task.row);
-  // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`.)
-  const state = task.status === 'completed' ? 'finished' : (task.word ?? task.status ?? 'ended');
+  // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`. `earlier`:
+  // a try of one that was started again since: what it is, before how it ended.)
+  const state = task.earlier
+    ? 'earlier try'
+    : task.status === 'completed'
+      ? 'finished'
+      : (task.word ?? task.status ?? 'ended');
   // (A pause is the person's own doing, in the terminal: its word is no alarm.)
   const tone = going
     ? t.accent
-    : task.status === 'completed'
-      ? t.ok
-      : ((task.tone && t[task.tone]) ?? (taskPaused(task.status) ? t.dim : t.bad));
+    : task.earlier
+      ? t.dim
+      : task.status === 'completed'
+        ? t.ok
+        : ((task.tone && t[task.tone]) ?? (taskPaused(task.status) ? t.dim : t.bad));
 
   const detail = [
     task.agent ?? kind,
@@ -720,6 +736,35 @@ function taskHead(v, t, task, index, open) {
           (_e, cx) => cx.spawn(async cx => stopTask(v, task.id, cx)),
           { tone: t.bad }
         )
+      )
+    );
+}
+
+// Over the steps of an earlier try of a workflow's agent (`flowEntry`): that it is one
+// and what became of the agent, and where the run's list names a later try, the way to
+// it: the entry a click on the agent's line in the run's row opens.
+function openTry(v, entry, cx) {
+  const kept = tasksKept(v);
+  kept.flow = { task: entry.flow.task, agent: entry.earlier.next };
+  kept.open = flowAgentId(entry.flow.task, entry.earlier.next);
+  kept.bring = kept.open;
+  kept.follow = true;
+  readSteps(v, cx);
+  cx.notify();
+}
+function earlierTry(v, t, task, index) {
+  return h_flex()
+    .id(`${v.key}-task-try-${index}`)
+    .w_full()
+    .flex_none()
+    .px(12)
+    .pb(6)
+    .gap(10)
+    .items_center()
+    .child(div().flex_1().min_w(0).text_size(SIZE.tiny).text_color(t.muted).child(task.earlier.says))
+    .when(Boolean(task.earlier.next), el =>
+      el.child(
+        textButton(`${v.key}-task-try-open-${index}`, 'Open the new try', t, (_e, cx) => openTry(v, task, cx))
       )
     );
 }
@@ -905,7 +950,9 @@ function tasksSheet(v, t) {
     kids.push([`head:${task.id}`, taskHead(v, t, task, index, open)]);
     if (!open) return;
     if (stepsOf(task)) {
+      if (task.earlier) kids.push([`try:${task.id}`, earlierTry(v, t, task, index)]);
       kids.push([`steps:${task.id}`, agentSteps(v, t, task, index)]);
+
       if (task.live || task.running) {
         end = kids.length;
         kids.push(['end', div().id(`${v.key}-task-end`).w_full().h(1).flex_none()]);

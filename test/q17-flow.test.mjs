@@ -13,26 +13,38 @@
 // "running"), and takes it off that agent's time. The store kept it and nothing read it:
 // the clocks counted the waits. A task's clocks count from its start plus that time
 // (tasks.js `taskSince`), and the time an ended one took is less by it (`taskTook`).
+// 17Q1: an agent of a workflow that is open in "Background work" was found by its id in
+// the run's list, and Claude Code changes that id under the reader: every try of an
+// agent gets a new one (@45697182; the same `index`, the label "… (retry 1)", "…
+// (throttle-retry)" or "… (after usage limit)"), and while the run waits for the usage
+// limit the agent's row is one with no id at all (@45708186), for up to a day. The open
+// entry vanished with its steps and "Read again", and the earlier try's file, still on
+// Claude's machine, could not be opened. The entry stays now, as what it is: an earlier
+// try (workflow.js `flowEarlier`, sheets.js `flowEntry`), not running, its steps read by
+// its own id, with a line for what became of the agent and a way to the new try.
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { holdClock, logged, realPane } from './stubs/pane.mjs';
-import { elements, ids as idsOf, texts, theme } from './stubs/tree.mjs';
+import { click, elements, ids as idsOf, texts, theme } from './stubs/tree.mjs';
 
 // (A moment after the recorded run's 465th line: its clocks count from their own starts.)
 const clock = holdClock(1_795_346_560_000);
 
 await import('../mod/main.js');
-const { sheetTick, sheetView } = await import('../mod/sheet.js');
+const { closeSheet, sheetTick, sheetView } = await import('../mod/sheet.js');
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { taskPaused, taskRuns, taskSince, taskTook } = await import('../mod/tasks.js');
 const { describe } = await import('../mod/tools.js');
 const { bodyParts, ids } = await import('../mod/rowparts.js');
-const { flowAgent, taskWaits } = await import('../mod/workflow.js');
+const { flowAgent, flowAgentId, flowEarlier, taskWaits } = await import('../mod/workflow.js');
 const { toolRow } = await import('../mod/transcript.js');
 
 const NOW = clock.now;
@@ -542,5 +554,359 @@ test('17B3 drawn: "Background work" counts a teammate\'s time without the time i
   cx.elapse(5000);
   await tick();
   assert.deepEqual(clocks(), ['running 1m 5s', 'running 11m 5s']);
+  v.session.close();
+});
+
+// -- 17Q1 -----------------------------------------------------------------------------------------
+
+// The rows Claude Code 2.1.328 puts in an agent's place (`was`: the row it replaces).
+// While the run waits for the usage limit (@45708186): whole, with no `agentId`, no
+// `startedAt`, no `attempt`.
+const waitRow = was => ({
+  type: 'workflow_agent',
+  index: was.index,
+  label: was.label,
+  phaseIndex: was.phaseIndex,
+  phaseTitle: was.phaseTitle,
+  model: was.model,
+  queuedAt: Date.now(),
+  tokens: 13617,
+  toolCalls: 1,
+  promptPreview: was.promptPreview,
+  promptFramed: true,
+  lastProgressAt: Date.now(),
+  state: 'start',
+});
+// A try after that one (@45697182): a new id, the same index, the label with what the
+// try is, which try it is and why.
+const retryRow = (was, agentId, suffix, attempt, reason, more = {}) => ({
+  ...was,
+  label: `${was.label} (${suffix})`,
+  agentId,
+  attempt,
+  lastAttemptReason: reason,
+  startedAt: Date.now(),
+  state: 'start',
+  ...more,
+});
+const LIMIT = 'Paused · continues after the usage limit resets at 3:30pm';
+
+test('17Q1: flowEarlier: what became of an agent whose id the list names no more, by its index', () => {
+  const w = running();
+  const was = flowAgent(w.task(), 'wf_1', 'a2');
+  assert.deepEqual([was.index, was.state, was.running], [2, 'running', true]);
+  const now = row =>
+    w.progress({
+      workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Read' }, ...AGENTS.map(a => (a.index === 2 ? row : a))],
+    });
+  // While the list names it: nothing to say (`flowAgent` answers).
+  assert.equal(flowEarlier(w.task(), was), null);
+
+  // The run waits for the usage limit: the row has no id.
+  now(waitRow(AGENTS[1]));
+  assert.equal(flowAgent(w.task(), 'wf_1', 'a2'), null);
+  w.task().limitWait = SECONDS + 3600;
+  let e = flowEarlier(w.task(), was);
+  assert.deepEqual(
+    [e.id, e.agent, e.run, e.label, e.state, e.running, e.status],
+    [was.id, 'a2', 'wf_1', 'ag2', 'stopped', false, 'stopped']
+  );
+  assert.deepEqual(e.earlier, {
+    says: 'An earlier try of "ag2". The agent waits for the usage limit, and is started again when the limit resets.',
+    next: '',
+  });
+  // … held for a login: no reset brings it back.
+  w.task().summary = 'Paused · login changed · continue it from the terminal';
+  assert.equal(
+    flowEarlier(w.task(), was).earlier.says,
+    'An earlier try of "ag2". The run is held because the login changed: continue it from the terminal.'
+  );
+  // … it waits for a place only.
+  w.task().summary = 'working';
+  w.task().limitWait = 0;
+  assert.equal(flowEarlier(w.task(), was).earlier.says, 'An earlier try of "ag2". The agent waits to be started again.');
+
+  // Started again: a new id at the same index.
+  now(retryRow(AGENTS[1], 'a2b', 'after usage limit', 2, 'throttled'));
+  e = flowEarlier(w.task(), was);
+  assert.deepEqual(e.earlier, {
+    says: 'An earlier try of "ag2". The agent was started again as "ag2 (after usage limit)": attempt 2 (throttled).',
+    next: 'a2b',
+  });
+  assert.deepEqual([e.state, e.running], ['stopped', false]);
+  now(retryRow(AGENTS[1], 'a2c', 'retry 2', 3, 'user-retry'));
+  assert.equal(
+    flowEarlier(w.task(), was).earlier.says,
+    'An earlier try of "ag2". The agent was started again as "ag2 (retry 2)": attempt 3 (you retried).'
+  );
+  // (An id that names no file is none.)
+  now(retryRow(AGENTS[1], '../x', 'retry 3', 4, 'stalled'));
+  assert.equal(flowEarlier(w.task(), was).earlier.next, '');
+
+  // The run is over and the agent never began again.
+  now(waitRow(AGENTS[1]));
+  w.updated('w1', { status: 'killed' });
+  assert.deepEqual(flowEarlier(w.task(), was).earlier, {
+    says: 'An earlier try of "ag2". The agent was not started again.',
+    next: '',
+  });
+  // One that had ended keeps how it ended.
+  const done = { ...was, state: 'done', running: false, status: 'completed' };
+  assert.deepEqual(
+    [flowEarlier(w.task(), done).state, flowEarlier(w.task(), done).status],
+    ['done', 'completed']
+  );
+  // No row of its index at all (a list that was cut): nothing is known of it.
+  w.task().workflow = w.task().workflow.filter(row => row.index !== 2 || row.type !== 'workflow_agent');
+  assert.equal(flowEarlier(w.task(), was), null);
+});
+
+// The real run's files (fixtures/workflow-run/), read by the daemon's own reader, as
+// test/wf17-agent.test.mjs does.
+const FIXTURES = new URL('../fixtures/', import.meta.url);
+const DRIVER = [
+  'import importlib.util, json, sys',
+  'spec = importlib.util.spec_from_file_location("bridge", sys.argv[1])',
+  'bridge = importlib.util.module_from_spec(spec)',
+  'spec.loader.exec_module(bridge)',
+  'folder, agent, before, limit, tool, run = sys.argv[2:8]',
+  'json.dump(bridge.steps_page(folder, agent, before or None, limit or None, tool or None, run=run or None), sys.stdout)',
+].join('\n');
+const pages = new Map();
+const STATE = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-q17-'));
+process.on('exit', () => fs.rmSync(STATE, { recursive: true, force: true }));
+// A page of an agent's file as the helper answers it, for what `steps …` was asked with.
+function page(args) {
+  const option = name => (args.includes(name) ? args[args.indexOf(name) + 1] : '');
+  const asked = ['--agent', '--before', '--limit', '--tool', '--run'].map(option);
+  const key = JSON.stringify(asked);
+  if (!pages.has(key))
+    pages.set(
+      key,
+      JSON.parse(
+        execFileSync(
+          'python3',
+          ['-I', '-S', '-c', DRIVER, new URL('../mod/bridge.py', import.meta.url).pathname, new URL('workflow-run', FIXTURES).pathname, ...asked],
+          { env: { ...process.env, XDG_STATE_HOME: STATE }, timeout: 20000 }
+        ).toString()
+      )
+    );
+  return pages.get(key);
+}
+
+// read-b of the real run at work, opened from the run's row: the first `upTo()` steps
+// of its file are there to read (an agent the fixture does not have: no file).
+async function opened(upTo, fails = () => false) {
+  const w = await pane({
+    bridge: {
+      steps: args => {
+        if (fails()) return new Error('ssh: no route');
+        const whole = page(args);
+        return { ...whole, steps: (whole.steps ?? []).slice(0, upTo()) };
+      },
+    },
+  });
+  click(toolRow(w.v, w.row(), 0), `${w.name}-wf-2`, w.cx);
+  await w.cx.settle();
+  await w.tick();
+  const b = () => w.task().workflow.find(row => row.type === 'workflow_agent' && row.index === 2);
+  return {
+    ...w,
+    b,
+    was: b().agentId,
+    // The run's list as it stands, with another row for read-b; `more`: what the word
+    // says beside it.
+    says: (row, more = {}) =>
+      w.progress({
+        workflow_progress: w.task().workflow.map(old => (old === b() ? row : old)),
+        ...more,
+      }),
+    has: text => w.sheet().some(said => said.includes(text)),
+    asked: () => w.side.ran().filter(what => what.startsWith('steps ')),
+    ticks: async n => {
+      for (let i = 0; i < n; i += 1) {
+        w.cx.elapse(1000);
+        await w.tick();
+      }
+    },
+    kept: () => w.v.kept.tasks,
+  };
+}
+const TRY = 'An earlier try of "read-b".';
+const STEP = 'select:Workflow'; // its third step's call
+const LATER = 'because the Workflow tool is not accessible in this session.'; // its last words
+
+test('17Q1 drawn: the run waits for the usage limit while an agent is open: its entry stays, an earlier try, its steps read by the id it had', async () => {
+  let upTo = 3;
+  const w = await opened(() => upTo);
+  const { v } = w;
+  const mine = flowAgentId(TASK, w.was);
+  assert.equal(w.kept().open, mine);
+  assert.equal(w.has(STEP), true);
+  // At work: the run's clock, the agent's in its line and in the sheet's head.
+  assert.equal(w.clocks().length, 3);
+  assert.equal(w.has('earlier try'), false);
+  const first = w.asked().length;
+
+  // The row as 2.1.328 writes it at a usage-limit wait, with the word of the wait.
+  upTo = 5;
+  w.says(waitRow(w.b()), {
+    summary: LIMIT,
+    usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 },
+  });
+  assert.equal(w.b().agentId, undefined, 'the list names the id no more');
+  await w.tick();
+  // The entry is there, open, under its run, and says what it is.
+  assert.equal(w.kept().open, mine);
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1, JSON.stringify(w.sheet().slice(0, 14)));
+  assert.equal(
+    w.has(`${TRY} The agent waits for the usage limit, and is started again when the limit resets.`),
+    true,
+    JSON.stringify(w.sheet().slice(0, 14))
+  );
+  // Its steps are in sight, and were read once more by the id it had: its last ones.
+  const again = w.asked().slice(first);
+  assert.equal(again.length, 1, JSON.stringify(again));
+  assert.match(again[0], new RegExp(` --agent ${w.was} `));
+  assert.match(again[0], / --run \S+/);
+  assert.equal(w.has(STEP), true);
+  assert.equal(w.has(LATER), true);
+  // Nothing counts: the run waits, the try does not run. Nor later.
+  assert.deepEqual(w.clocks(), []);
+  assert.deepEqual([...w.kept().clocks.keys()], []);
+  assert.equal(w.can(`${v.key}-task-stop-open`), false);
+  await w.ticks(3);
+  assert.deepEqual(w.clocks(), []);
+  assert.equal(w.asked().length, first + 1, 'read once at its end, as any agent that ended');
+  // No new try yet: nothing to open.
+  assert.equal(
+    idsOf(sheetView(v, theme)).some(id => id.includes('-task-try-open-')),
+    false
+  );
+  // The run's row: the agent waits, and its line opens nothing (it has no id).
+  assert.ok(w.inRow().includes('queued'), JSON.stringify(w.inRow()));
+
+  // The limit reset: the agent is started again, a new id at the same index.
+  w.says(retryRow({ ...w.b(), model: 'claude-haiku-4-5@20251001' }, 'a0000000000000002', 'after usage limit', 2, 'throttled'), {
+    summary: 'working',
+  });
+  await w.tick();
+  assert.equal(w.kept().open, mine);
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1);
+  assert.equal(
+    w.has(`${TRY} The agent was started again as "read-b (after usage limit)": attempt 2 (throttled).`),
+    true,
+    JSON.stringify(w.sheet().slice(0, 14))
+  );
+  assert.equal(w.has(LATER), true, 'the earlier try is still to read');
+  // (The run counts again; the earlier try does not.)
+  assert.equal(w.clocks().length, 1);
+  assert.deepEqual([...w.kept().clocks.keys()], [`list:${TASK}`]);
+  // The row's line says which try runs now, and why.
+  assert.ok(
+    w.inRow().some(text => / · attempt 2 \(throttled\)/.test(text) || /^attempt 2 \(throttled\)/.test(text)),
+    JSON.stringify(w.inRow())
+  );
+
+  // The run ends: the entry is what it was.
+  w.log({
+    type: 'system',
+    subtype: 'task_notification',
+    task_id: TASK,
+    tool_use_id: TOOL,
+    status: 'completed',
+    summary: 'done',
+    workflow_progress: w.task().workflow.map(row => (row === w.b() ? { ...row, state: 'done', durationMs: 900 } : row)),
+  });
+  w.log({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+  await w.ticks(2);
+  assert.equal(w.kept().open, mine);
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1);
+  assert.equal(w.has(`${TRY} The agent was started again as "read-b (after usage limit)": attempt 2 (throttled).`), true);
+  assert.equal(w.has(LATER), true);
+  assert.deepEqual(w.clocks(), []);
+  v.session.close();
+});
+
+test('17Q1 drawn: an agent that stalled is tried again under a new id: the open entry is the earlier try, and a click opens the new one', async () => {
+  const w = await opened(() => 3);
+  const { v, cx } = w;
+  const mine = flowAgentId(TASK, w.was);
+  const next = 'a0000000000000002';
+  w.says(retryRow(w.b(), next, 'retry 1', 2, 'stalled'));
+  await w.tick();
+  assert.equal(w.kept().open, mine);
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1, JSON.stringify(w.sheet().slice(0, 14)));
+  assert.equal(w.has(`${TRY} The agent was started again as "read-b (retry 1)": attempt 2 (stalled).`), true);
+  assert.equal(w.has(STEP), true);
+  // The run counts; the earlier try does not, in its line or in the head.
+  assert.deepEqual([...w.kept().clocks.keys()], [`list:${TASK}`]);
+  // The way to the new try: the same entry a click on the row's line opens.
+  const button = idsOf(sheetView(v, theme)).find(id => id.includes('-task-try-open-'));
+  assert.ok(button, 'a way to the new try');
+  assert.ok(texts(sheetView(v, theme)).includes('Open the new try'));
+  const before = w.asked().length;
+  click(sheetView(v, theme), button, cx);
+  await cx.settle();
+  await w.tick();
+  assert.equal(w.kept().open, flowAgentId(TASK, next));
+  assert.deepEqual(w.kept().flow, { task: TASK, agent: next });
+  assert.equal(w.has('earlier try'), false);
+  assert.ok(w.sheet().includes('read-b (retry 1)'));
+  // The new try runs: its clock in its line and in the head, and its own file is asked for.
+  assert.deepEqual(
+    [...w.kept().clocks.keys()].sort(),
+    [`head:${flowAgentId(TASK, next)}`, `list:${TASK}`, `list:${flowAgentId(TASK, next)}`]
+  );
+  assert.match(w.asked().slice(before).join('\n'), new RegExp(` --agent ${next} `));
+  // … and the row's line for the agent opens that same try.
+  v.kept.tasks.open = null;
+  click(toolRow(v, w.row(), 0), `${w.name}-wf-2`, cx);
+  await cx.settle();
+  assert.equal(w.kept().open, flowAgentId(TASK, next));
+  v.session.close();
+});
+
+test('17Q1 drawn: "Read again" of an earlier try reads its own file; a run that ends while the agent waits leaves the entry an earlier try', async () => {
+  let fails = false;
+  let upTo = 3;
+  const w = await opened(
+    () => upTo,
+    () => fails
+  );
+  const { v, cx } = w;
+  const mine = flowAgentId(TASK, w.was);
+  // The far side does not answer while the run begins to wait: the tries at the try's
+  // end fail, and the button stays for its last steps.
+  fails = true;
+  w.says(waitRow(w.b()), { summary: LIMIT, usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 } });
+  await w.ticks(5);
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1);
+  assert.equal(w.has(STEP), true, 'what was read stays');
+  assert.equal(w.can(`${v.key}-task-again`), true);
+  fails = false;
+  upTo = 5;
+  const before = w.asked().length;
+  click(sheetView(v, theme), `${v.key}-task-again`, cx);
+  await cx.settle();
+  assert.match(w.asked().slice(before).join('\n'), new RegExp(` --agent ${w.was} `));
+  assert.equal(w.has(LATER), true);
+
+  // The person stops the run while it waits: the agent never began again.
+  w.log({ type: 'system', subtype: 'task_updated', task_id: TASK, patch: { status: 'killed' } });
+  w.log({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+  await w.ticks(2);
+  assert.equal(w.kept().open, mine);
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1);
+  assert.equal(w.has(`${TRY} The agent was not started again.`), true, JSON.stringify(w.sheet().slice(0, 14)));
+  assert.equal(w.has(LATER), true);
+  assert.deepEqual(w.clocks(), []);
+  // The sheet closed and opened again from the menu: the earlier try is still listed.
+  closeSheet(v, cx);
+  await cx.settle();
+  await v.runLocal('tasks', '', cx);
+  await cx.settle();
+  assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1);
+  assert.equal(w.has(LATER), true);
   v.session.close();
 });

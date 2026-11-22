@@ -80,6 +80,36 @@ def run_live(d, lines=LIVE):
         d.on_message(json.loads(json.dumps(line)))
 
 
+class NapClock:
+    """The clock and the nap of the daemon's wait for a run's file (flow_returned), as
+    the thread of the test has them through bridge's `time`: the time stands still but
+    for the naps the wait takes, and `at_nap(n)` runs in the nth one (the test's own
+    step there: the next part of a write). Every other thread has the real ones. The
+    wait is counted in its naps: no load of the machine makes it longer or shorter, and
+    nothing is written by a clock of its own beside it (16R4: a writer on a thread,
+    0.1 s for the whole file, against a wait of RUN_WAIT 0.3 s)."""
+
+    def __init__(self, at_nap=None):
+        self.thread = threading.current_thread()
+        self.now = time.time()
+        self.naps = []
+        self.at_nap = at_nap
+
+    def time(self):
+        return self.now if threading.current_thread() is self.thread else time.time()
+
+    def sleep(self, seconds):
+        if threading.current_thread() is not self.thread:
+            return time.sleep(seconds)
+        self.naps.append(seconds)
+        self.now += seconds
+        if self.at_nap:
+            self.at_nap(len(self.naps))
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 class TheEndOfALiveRun(unittest.TestCase):
     """The lines of the real run through a daemon: what the news of its end goes into the
     log with."""
@@ -121,32 +151,40 @@ class TheEndOfALiveRun(unittest.TestCase):
     def test_a_file_that_comes_a_moment_after_the_news_is_waited_for_and_one_that_never_comes_is_not(self):
         # Claude Code writes the file as the run ends and says the end without waiting
         # for the writing: first half a file (no JSON yet), then all of it.
+        # (By the wait's own naps, not by a clock: NapClock. Not there at the news, half
+        # there after the first nap, whole after the second.)
         d, folder = a_session("wf16c", ANSWERED, run=False)
         file = os.path.join(folder, "workflows", RUN + ".json")
         whole = json.dumps(RUN_FILE)
 
-        def write_late():
-            time.sleep(0.05)
-            with open(file, "w") as f:
-                f.write(whole[:900])
-                f.flush()
-                time.sleep(0.05)
-                f.write(whole[900:])
+        def write_on(nap):
+            if nap <= 2:
+                with open(file, "w") as f:
+                    f.write(whole[:900] if nap == 1 else whole)
 
-        writer = threading.Thread(target=write_late)
-        writer.start()
-        run_live(d)
-        writer.join()
+        before = [line for line in LIVE if line.get("subtype") != "task_notification"]
+        news = [line for line in LIVE if line.get("subtype") == "task_notification"]
+        run_live(d, before)
+        self.assertFalse(os.path.exists(file))
+        clock = NapClock(write_on)
+        with mock.patch.object(bridge, "time", clock):
+            run_live(d, news)
         self.assertEqual(told(d, "task_notification")[0]["workflow_result"], RETURNED)
-        # Never written: the news goes into the log without it, after RUN_WAIT and no later.
+        # Looked at three times: nothing, no JSON yet, the run.
+        self.assertEqual(len(clock.naps), 2)
+        self.assertLess(sum(clock.naps), bridge.RUN_WAIT)
+        # Never written: the news goes into the log without it, after RUN_WAIT and no later
+        # (one nap past it at most).
         d, _ = a_session("wf16d", ANSWERED, run=False)
-        run_live(d, [line for line in LIVE if line.get("subtype") != "task_notification"])
-        began = time.time()
-        run_live(d, [line for line in LIVE if line.get("subtype") == "task_notification"])
-        took = time.time() - began
+        run_live(d, before)
+        clock = NapClock()
+        with mock.patch.object(bridge, "time", clock):
+            run_live(d, news)
         (end,) = told(d, "task_notification")
         self.assertNotIn("workflow_result", end)
-        self.assertTrue(bridge.RUN_WAIT <= took < bridge.RUN_WAIT + 2, took)
+        took = sum(clock.naps)
+        self.assertTrue(bridge.RUN_WAIT <= took + 1e-9 and took < bridge.RUN_WAIT + max(clock.naps) + 1e-9, clock.naps)
+        self.assertGreaterEqual(min(clock.naps), 0.01, "no loop that spins")
 
     def test_15T9_the_tasks_start_said_after_the_calls_answer_keeps_the_run(self):
         # (p45.) The answer names the run, the start names none: said in the other

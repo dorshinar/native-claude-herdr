@@ -847,6 +847,9 @@ RUN_FILE = 4 * 1024 * 1024  # a workflow run's file longer than this is not read
 RUN_ROWS = 2000  # of its phases and agents, so many are told
 RUN_RESULT = 8000  # letters of what it returned: where Claude Code cuts what it tells Claude (2.1.328)
 RUN_WAIT = 0.3  # seconds the news of a run's end waits for the run's file (see Daemon.flow_returned)
+FILE_NAP = 1.0  # seconds between two looks at the session's file (see Daemon.watch_file)
+NEWS_NAP = 0.1  # and for NEWS_SOON seconds after the news of a workflow's end (see Daemon.file_nap)
+NEWS_SOON = 2.0
 RUNS_KNOWN = 200  # of this Claude Code's workflows, the last so many are known by their task
 
 
@@ -4890,6 +4893,7 @@ class Daemon:
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
         self.news_lock = threading.Lock()
         self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
+        self.news_until = 0.0  # until then the session's file is looked at often: a workflow just ended (see file_nap)
         self.session_id = opts.get("resume") or None
         self.model = None
         self.mode = None
@@ -6522,12 +6526,25 @@ class Daemon:
         later, see watch_file). The run's file has it (see flow_returned), and the
         line goes into the log with it, as a run read back is told (`workflow_result`:
         see replay_workflows)."""
-        run_id = self.flows.get(msg.get("task_id")) if isinstance(msg.get("task_id"), str) else None
+        known = isinstance(msg.get("task_id"), str) and msg["task_id"] in self.flows
+        run_id = self.flows.get(msg["task_id"]) if known else None
         if run_id and msg.get("status") == "completed" and "workflow_result" not in msg:
             result = self.flow_returned(run_id)
             if result:
                 msg = dict(msg, workflow_result=result)
+        if known:
+            self.news_until = time.time() + NEWS_SOON
         return msg, False
+
+    def file_nap(self, now=None):
+        """How long watch_file sleeps before it looks at the session's file again. A
+        second; a tenth for the two seconds after the news of a workflow's end: the
+        message that tells Claude the end is in the file a moment after the news (77 ms,
+        seen live) and Claude's answer to it follows on the stream, so with a second's
+        nap the line of the end could land inside that answer, where a conversation read
+        back has it before. Bounded: twenty looks, each the file's size, then a second
+        again."""
+        return NEWS_NAP if (time.time() if now is None else now) < self.news_until else FILE_NAP
 
     def flow_returned(self, run_id):
         """What a run of this conversation returned, from the file the run leaves in the
@@ -7034,10 +7051,10 @@ class Daemon:
         path = None
         sid = None
         offset = 0
-        nap = 1.0
+        nap = FILE_NAP
         while not self.stopping:
             time.sleep(nap)
-            nap = 1.0
+            nap = self.file_nap()
             try:
                 if not self.session_id or not (self.proc and self.proc.poll() is None):
                     continue

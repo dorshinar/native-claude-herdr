@@ -149,6 +149,7 @@ function shelf(v) {
 //   run      the agent is one of this run of a workflow: its file is in the run's folder
 //   told     what the first page said such an agent was told (rowparts.js `flowPrompt`)
 //   live     its steps were read while it ran: read again when it ended (`readAgain`)
+//   stale    why the last such reading brought nothing (`againSays`); null when it worked
 // Null where there is nothing to read from: a recorded conversation, one with no id yet,
 // an agent whose id nothing said.
 export function earlierFor(v, row, agent, run = null) {
@@ -169,6 +170,7 @@ export function earlierFor(v, row, agent, run = null) {
       last: false,
       reading: false,
       failed: null,
+      stale: null,
       unread: false,
       said: null,
       shown: null,
@@ -229,6 +231,9 @@ export function withEarlier(rec, row) {
 // Whether the agent has a step to show, its own or one that was read.
 const any = rec => rec.rows.length > 0 || Boolean(rec.row.children?.length);
 
+const GONE = "The agent's own file is gone from Claude's machine";
+const NOT_YET = 'Nothing written yet: the agent has only begun.';
+
 // An answer of the far side (bridge.py `steps_page`), taken into what is kept. True when
 // the same is to be asked again from where this answer got to. (A member this does not
 // know is not read.)
@@ -236,9 +241,13 @@ export function tookPage(rec, data) {
   rec.unread = Boolean(data?.unread);
   if (data?.missing || data?.unknown) {
     rec.before = null;
-    rec.said = data.missing
-      ? `The agent's own file is gone from Claude's machine: its ${any(rec) ? 'earlier ' : ''}steps cannot be shown.`
-      : "The agent's own file does not have the step these begin at: earlier steps cannot be found.";
+    rec.said = !data.missing
+      ? "The agent's own file does not have the step these begin at: earlier steps cannot be found."
+      : rec.run && rec.live
+        ? // (A workflow's agent at work: its file is made with its first step, and it is
+          // asked for again, by the person or when the agent ends.)
+          NOT_YET
+        : `${GONE}: its ${any(rec) ? 'earlier ' : ''}steps cannot be shown.`;
     return false;
   }
   const steps = Array.isArray(data?.steps) ? data.steps : [];
@@ -307,30 +316,52 @@ export async function readEarlier(v, rec, cx) {
 }
 
 // The steps of a workflow's agent from its file's end, anew: what it did since they were
-// last read (`running`: it still works). What was read stays in sight until the answer
-// is there, and stays if none comes; the pages before it are let go of (they are asked
-// for again from where the new page begins).
+// last read (`running`: it still works). What was read stays in sight until an answer
+// brought steps, and stays if none does (it was emptied before the page came, and a page
+// of no steps that named a place to ask again from left an empty sheet); the pages
+// before it are let go of then (they are asked for again from where the new page begins).
+// The answer is taken into a record of its own first, asked again as `readEarlier` asks
+// where it says so. A reading that brought nothing says why (`stale`, `againSays`).
 export async function readAgain(v, rec, cx, running) {
   if (rec.reading) return;
   const session = v.session.state.session.id;
   rec.reading = true;
   cx.notify();
+  const fresh = { ...rec, raw: [], rows: [], size: 0, last: true, live: running, said: null };
+  fresh.before = undefined;
   let got = null;
   try {
-    got = await askPage(v, rec, session, null);
-    if (v.session.state.session.id !== session) return;
-    if (got.ok && !got.data?.missing) {
-      Object.assign(rec, { raw: [], rows: [], size: 0, last: true, live: running, said: null });
-      tookPage(rec, got.data);
+    for (let again = true, n = 0; again && n < EMPTY_PAGES; n += 1) {
+      got = await askPage(v, rec, session, fresh.before ?? null);
+      if (v.session.state.session.id !== session) return;
+      again = got.ok ? tookPage(fresh, got.data) : false;
     }
   } catch (e) {
     got = { error: String(e?.message ?? e) };
   } finally {
     rec.reading = false;
   }
-  rec.failed = got?.error ? oneLine(String(got.error), 200) : null;
+  const { raw, rows, size, last, live, said, before, unread, told } = fresh;
+  if (!got?.ok) rec.stale = oneLine(String(got?.error ?? 'no answer'), 200);
+  else if (raw.length)
+    Object.assign(rec, { raw, rows, size, last, live, said, before, unread, told, stale: null });
+  // (Nothing was read before either: what the answer says of the file as it is now.)
+  else if (!rec.raw.length) Object.assign(rec, { live, said, before: before ?? null, unread, stale: null });
+  else rec.stale = said === NOT_YET || said?.startsWith(GONE) ? 'its file is not there' : 'no step came';
   keepEarlier(v, rec);
   cx.notify();
+}
+
+// What is said of an agent whose steps could not be read again, for as long as that is so
+// (a "Read again" that failed, the tries at its end): `why` beside the button, `says` with
+// the steps, which are older than they look. Null where the last reading worked.
+export function againSays(rec) {
+  if (!rec?.stale || rec.reading) return null;
+  const why = `could not be read again: ${oneLine(rec.stale, 80)}`;
+  return {
+    why,
+    says: any(rec) ? `These steps are as of the last read that worked: they ${why}.` : null,
+  };
 }
 
 // What the line over an agent's first step says, and what a click on it does (`ask`:

@@ -573,11 +573,15 @@ export default class MyClaude extends View {
   // left overnight redrew the pane 3,600 times an hour). A workflow that runs counts
   // them on its row, for itself and for each agent at work (transcript.js `clock`), while
   // Claude rests too: the rows are asked whether one of them is behind, and the pane is
-  // drawn only when one is (the row with the clock, when its words are due).
+  // drawn only when one is (the row with the clock, when its words are due). Under a
+  // card that waits not the pane either: the row's own view alone (rowviews.js `tick`;
+  // by `refresh` a run under a card left overnight was a frame of the pane each second).
   countSeconds(cx) {
-    if (isBusy(this.session.state) && !this.session.state.asks.length) cx.notify();
-    else if (tasksShown(this.session.state).running.some(task => task.kind === 'local_workflow'))
-      this.rows.refresh();
+    const { asks } = this.session.state;
+    if (isBusy(this.session.state) && !asks.length) return void cx.notify();
+    if (!tasksShown(this.session.state).running.some(task => task.kind === 'local_workflow')) return;
+    if (asks.length) this.rows.tick(cx);
+    else this.rows.refresh();
   }
 
   // The tab a pane without props would take for its own at this moment. The pane that

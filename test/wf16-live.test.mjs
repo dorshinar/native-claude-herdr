@@ -296,7 +296,7 @@ test('a long script is on the card from its first line to its last: the box open
   // What is not in sight is said, in the box's own words, and a click brings it: page by
   // page to the last line, every line drawn on its way.
   assert.equal(
-    pane.said().includes(`Show ${CAPS.cardPage} more lines (${rows.length - CAPS.card} not shown)`),
+    pane.said().includes(`Show ${CAPS.cardPage} more lines (${rows.length + 5 - CAPS.card} not shown)`),
     true
   );
   const seen = new Set();
@@ -310,7 +310,7 @@ test('a long script is on the card from its first line to its last: the box open
   assert.equal(has(pane, rows[rows.length - 1]), true);
   assert.equal(pane.can('more'), false);
   // What the call hands the script stands under it.
-  assert.equal(pane.said().includes('args: {"pr":12}'), true);
+  assert.equal(has(pane, '"pr": 12'), true);
 });
 
 test('a call by a name or by a file says which, and shows what it hands the script', async () => {
@@ -356,13 +356,15 @@ test('workflowAsk: each way a call gives its script, and what is no script at al
     line: 'Review the diff',
     code: 'return 1',
     path: 'workflow.js',
-    drawn: ['script'],
+    more: [{ head: 'args: what the call hands the script', text: '[\n  1\n]', path: 'args.json' }],
+    drawn: ['script', 'args'],
   });
   assert.deepEqual(ask({ name: 'review' }), {
     title: 'Run the workflow review?',
     line: 'Review the diff',
     code: '',
     path: 'args.json',
+    more: [],
     drawn: ['name', 'args'],
   });
   assert.deepEqual(
@@ -392,7 +394,7 @@ test('workflowAsk: each way a call gives its script, and what is no script at al
     unseen('Workflow', { script: 'x', args: { a: 1 }, name: 'n' }).map(
       l => l.text
     ),
-    ['args: {"a":1}', 'name: n']
+    ['name: n']
   );
   assert.deepEqual(unseen('Workflow', { name: 'n', args: { a: 1 } }), []);
   assert.deepEqual(

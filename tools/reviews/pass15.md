@@ -1,4 +1,4 @@
-# Pass 15 (2026-11-23): what a reviewer of this pass is told besides the brief
+# Pass 15 (2026-11-22): what a reviewer of this pass is told besides the brief
 
 - You are read-only (the rules in `tools/reviews/brief.md`). The repo is
   `/usr/local/google/home/dorshinar/Code/herdr-my-claude`, branch `main`, at HEAD.

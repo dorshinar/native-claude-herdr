@@ -2615,11 +2615,11 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - Open: send.py untouched; `status` reads `meta.json` through a symlink under that name; over 5 MB with a kept-rows compaction and the stored-anew message as the file's LAST row: taken as not renamed, the loader renames there. Live only: whether `tengu_wobbly_journal` is on and what a real 2.1.328 resumes with in each stored-anew state; how the pane draws the new "Not connected" lines; tail.py's mark (`os.utime` on a descriptor) on the Mac's Python 3.9.
 - Seen live (the test window, main at 95ee0bc): the slot's helper started anew, a message sent and answered, no red line.
 
-## From Dor, 2026-11-23 (reports while pass 14 was open)
+## From Dor, 2026-11-22 (reports while pass 14 was open)
 [x] FB1 "there's a bug in bash mode, the ! is a part of the command": asked what he meant: the "!" stays in the box (`! !echo hi`: the mode's mark and the typed character); it runs right. Wanted: as in Claude Code's own box, the "!" typed first leaves the text and is the mark alone; Backspace at the start leaves the mode. The core is written (composer.js `bang`, `text` / `range` / `setRange` / `setValue` / `swallow` / `unbang`, a key context `MyClaudeBang` for Backspace in an empty shell line); fixer bang25 finishes it (the holes around the cursor, tests, documents). Not merged, not seen live yet.
 [x] FB2 "no text in the conversation window is selectable": asked: he clicked the conversation's sheet and tried to copy the session id. What the pane draws itself takes no selection (the kit gives that to its own text view alone: quote.js's head). Fixed for the facts: sheet.js `factRows`: a click on a row copies its value, the row answers the pointer and says "Copied" (`test/copy25-facts.test.mjs`; seen live in the test window: the Conversation ID row). Open, larger: selection in the person's own messages, fenced blocks and tool output (the kit's read-only `Editor` allows selection and copy: a state per block, to be tried live): for a pass of its own.
 
-# Pass 15 (2026-11-23; base a36ce8f plus bang25 when it is merged; `tools/reviews/pass15.md`; the goal: a clean pass)
+# Pass 15 (2026-11-22; base a36ce8f plus bang25 when it is merged; `tools/reviews/pass15.md`; the goal: a clean pass)
 
 ## Left by bang25 (fixer; merged at e0a8c72; `test/bang25-box.test.mjs`; FB1) and the main session after it (5b95800)
 - The "!" typed first is the mark beside the field, not a character in it (composer.js `bang`, `text`, `range`, `setRange`, `setValue`, `swallow`, `unmark`, `unbang`): the box's text, its marks and the kept draft read as before, through `text()`.

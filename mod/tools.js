@@ -281,12 +281,13 @@ export function diffLines(row) {
     // The cut's own line is no line that was written: a gap that says so in its words,
     // behind which more was added than is counted (`uncounted`).
     const cut = cutLine(content);
+    const type = unknown(s) ? 'ctx' : 'add';
     return content
       .split('\n')
       .map((text, i) =>
         i === cut
           ? { type: 'gap', text, uncounted: true, old: null, new: null }
-          : { type: unknown(s) ? 'ctx' : 'add', text, old: null, new: number(i) }
+          : { type, text, old: null, new: number(i) }
       );
   }
   const edits =

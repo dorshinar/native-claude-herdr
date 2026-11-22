@@ -143,8 +143,17 @@ const commandSaid = m => !attached(m) && saidHere(m.text);
 // Whether a message that comes back is a command and no words to put other words
 // under: the pane's (`commandSaid`), or one the person typed for Claude Code to carry
 // out ("/deploy", "/compact"): above a draft, Enter sent both as one message, and
-// Claude Code took the draft for the command's arguments.
-const commandBack = m => commandSaid(m) || reads(m.text, { files: attached(m) }).kind === 'claude';
+// Claude Code took the draft for the command's arguments. By its name: one Claude Code
+// lists (`commands`), or one shaped as a command's name is. A message that begins with
+// a path ("/tmp/out.png looks wrong") is words, and so is whatever went with a file
+// (it comes back with the file, into the box: `withAbove`).
+const NAMED = /^[\w:-]+$/;
+function commandBack(m, commands) {
+  if (commandSaid(m)) return true;
+  if (attached(m)) return false;
+  const read = reads(m.text, { commands });
+  return read.kind === 'claude' && (read.known || NAMED.test(read.name));
+}
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
@@ -204,6 +213,7 @@ export class Composer {
     this.tall = null; // how tall the box was drawn: a card over it is drawn again when that changes
     this.error = null; // the line under the box: why the last message did not go
     this.files = []; // attached: { id, path, name, picture, show, there: Promise, error }
+    this.saidOf = null; // the box's words written out, of the text it was asked for last (`said`)
     this.pastes = new Map(); // texts folded out of the box when they were pasted, by the number in their token: those whose token the box holds (`pastesNow`)
     this.pasteSeq = 0; // the last such number, and no smaller than any "[Pasted text #N …]" the box has shown
     this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the text without Enter's line break (`submitText`)
@@ -463,7 +473,11 @@ export class Composer {
   // counted, and the line stood over another message's).
   shown(m) {
     if (!m.text) return this.has(m);
-    return Boolean(this.copyOf(m.uuid)) || this.said().includes(m.text);
+    if (this.copyOf(m.uuid)) return true;
+    const said = this.said();
+    const { holds } = this.saidOf;
+    if (!holds.has(m.text)) holds.set(m.text, said.includes(m.text));
+    return holds.get(m.text);
   }
 
   // The box's words that are no named message's copy, as they go out (what was pasted
@@ -743,8 +757,18 @@ export class Composer {
   }
 
   // The words in the box as they go out: what was folded away when it was pasted, in full.
+  // (Remembered against the box's text and what is folded out of it: the lines over the
+  // box ask at every key and at every read of the log, of each message they speak of.)
   said() {
-    return expandPastes(this.text(), this.pastes);
+    const text = this.text();
+    const was = this.saidOf;
+    const same =
+      was?.text === text &&
+      was.pastes.length === this.pastes.size &&
+      was.pastes.every(([n, whole]) => this.pastes.get(n) === whole);
+    if (!same)
+      this.saidOf = { text, pastes: [...this.pastes], said: expandPastes(text, this.pastes), holds: new Map() };
+    return this.saidOf.said;
   }
 
   // Words that went to Claude as a message, on their way back into the box by the pane's
@@ -2100,10 +2124,16 @@ export class Composer {
       // under a red "Not sent", and Enter sent them a second time with the draft.
       this.session.settle();
       const log = entry?.log ?? null;
+      let up = '';
       if (!log) {
         this.files = [...files, ...this.files];
-        // (A message again, above what was typed since: `above`.)
-        this.above([{ uuid: entry?.uuid, text, was: typed, files }], cx);
+        // A command, where the box was typed in since: where ↑ brings it back
+        // (`commandsBack`). Else a message again, above what was typed since: `above`.
+        const item = { uuid: entry?.uuid, text, files };
+        if (commandBack({ text, files }, this.session.state.commands ?? [])) {
+          if (this.commandsBack([item], cx).length)
+            up = ` "${oneLine(text, 80)}" is kept: ↑ in an empty box brings it back.`;
+        } else this.above([{ ...item, was: typed }], cx);
       }
       if (log === 'shown') {
         sent = entry.uuid;
@@ -2120,7 +2150,7 @@ export class Composer {
         // (Not of one the log gave back: what is said of that is said where it lands,
         // `takeReturned`. The red line stood or went by which of the two came first.)
         const note = this.tokenNote();
-        this.error = `Not sent: ${e?.message ?? e}${note ? ` ${note.text}` : ''}`;
+        this.error = `Not sent: ${e?.message ?? e}${up ? `.${up}` : note ? ` ${note.text}` : ''}`;
         this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
       }
     }
@@ -2162,6 +2192,23 @@ export class Composer {
     this.above([{ text, pastes }], cx);
   }
 
+  // Commands come back (a Stop gave them back; a send got no answer): the one place
+  // that says where they go. Into the box where that is empty, one, as it was typed.
+  // Any other is where ↑ brings it back: it is not put over the box's words, and not
+  // made a token above them (Enter said it to Claude as words: 13H3 did that for a
+  // send that failed, while a Stop's give-back went to ↑: two answers for one thing).
+  // Answers those kept for ↑: whoever asked says so in its line.
+  commandsBack(commands, cx) {
+    const left = [...commands];
+    // (As it stood, no message's token: `pastes`. Its row goes as a message's does.)
+    if (left.length && this.empty()) {
+      const first = left.shift();
+      this.above([{ uuid: first.uuid, text: first.text, pastes: new Map() }], cx);
+    }
+    for (const m of left) this.wentAs(m.text, false);
+    return left;
+  }
+
   // A queued message that was cancelled comes back to the box. Asked when the log
   // brought something (main.js `changed`), and by every frame (`drawing`: the box's text
   // is not set within a frame, but a moment after it).
@@ -2178,7 +2225,8 @@ export class Composer {
     // words for Claude: made a message again like the others it stood in the box as a
     // paste's token, and Enter said " /rename new name" to Claude. It comes back as it
     // was typed, and alone: joined to other words, Enter would take those for its own.
-    const commands = back.filter(commandBack);
+    const known = this.session.state.commands ?? [];
+    const commands = back.filter(r => commandBack(r, known));
     const words = back.filter(r => r.text && !commands.includes(r));
     const texts = words.map(r => r.text);
     // Given back because the daemon died without a word: Claude Code may have carried
@@ -2191,18 +2239,20 @@ export class Composer {
     const land = cx => {
       // (Whether a box has one, as the box stands now.)
       this.leftBox();
-      // With what was attached to them: it is on Claude's machine already.
-      for (const r of back.filter(r => !here(r))) {
-        for (const img of r.images ?? [])
-          this.reattach({ there: img.path, picture: true, show: img.local ?? null });
-        for (const there of r.files ?? []) this.reattach({ there, picture: false });
-      }
       // (Above what the box holds now, not at the frame that asked: `drawing`. The log
       // gives them back once: `above` keeps the draft at once.)
       // Below those that came back before them and still stand at the box's top, and
       // their "Not sent" rows go with them (`above`): a message of files alone too,
       // which has no words to put in and is attached again.
       const landed = back.filter(r => (words.includes(r) || !r.text) && !here(r));
+      // With what was attached to them, which is on Claude's machine already. (To what
+      // lands, and nothing else: a file of a message that went elsewhere stood with the
+      // draft, and went with it.)
+      for (const r of landed) {
+        for (const img of r.images ?? [])
+          this.reattach({ there: img.path, picture: true, show: img.local ?? null });
+        for (const there of r.files ?? []) this.reattach({ there, picture: false });
+      }
       // (…and the row the log left of it goes all the same: the box says it. Its copy
       // is a message the log gave back from here on: the next ones land below it.)
       for (const r of back.filter(here)) {
@@ -2216,11 +2266,7 @@ export class Composer {
       // A command: into the box where that is empty, as it was typed. Any other is where
       // ↑ brings it back, and a line says so while the box holds something else (as of a
       // "!" line that came back over words typed since: `submitText`).
-      const left = commands.map(r => r.text);
-      // (As it stood, no message's token: `pastes`. Its row goes as a message's does.)
-      if (left.length && this.empty())
-        this.above([{ uuid: commands[0].uuid, text: left.shift(), pastes: new Map() }], cx);
-      for (const text of left) this.wentAs(text, false);
+      const left = this.commandsBack(commands, cx).map(r => r.text);
       if (left.length) {
         const one = left.length === 1;
         const named = left.map(text => `"${oneLine(text, 80)}"`);

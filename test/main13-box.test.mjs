@@ -119,7 +119,7 @@ test('13H1: a pasted log with a file, given back by a Stop above a draft, or lef
   assert.deepEqual(ops(far, 'bash'), []);
 });
 
-test("13H3: a Claude Code command whose send got no answer, above what was typed since: a token, and Enter says it as words, not as the command with his draft for its arguments", async t => {
+test('13H3, 13C3: a Claude Code command whose send got no answer, with words typed since: the draft is as it was, the command is where ↑ brings it back, and the line says so', async t => {
   let fail = true;
   const far = farSide({ ops: { user: () => (fail ? NO_ANSWER : { ok: true }) } });
   const { v, cx } = await realPane();
@@ -131,16 +131,12 @@ test("13H3: a Claude Code command whose send got no answer, above what was typed
   types(v, cx, 'and then tell me what changed');
   await going;
   await cx.settle();
-  noCommand(c, 'above what he typed');
-  assert.equal(
-    c.error,
-    'Not sent: no answer (sending) "/deploy" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as the command.'
-  );
+  assert.equal(c.text(), 'and then tell me what changed');
+  assert.equal(c.error, 'Not sent: no answer (sending). "/deploy" is kept: ↑ in an empty box brings it back.');
+  assert.equal(c.sent[0], '/deploy');
   fail = false;
   await enter(v, cx);
-  const said = ops(far, 'user').at(-1).text;
-  assert.equal(said.startsWith('/'), false, JSON.stringify(said));
-  assert.match(said, /\/deploy\nand then tell me what changed$/);
+  assert.equal(ops(far, 'user').at(-1).text, 'and then tell me what changed');
   // Alone, it is as he typed it: Enter tries the command again.
   const two = await realPane();
   t.after(() => two.v.session.close());
@@ -149,7 +145,32 @@ test("13H3: a Claude Code command whose send got no answer, above what was typed
   two.v.composer.picks.closed = 'slash|/deploy';
   await enter(two.v, two.cx);
   assert.equal(two.v.composer.text(), '/deploy');
+  assert.equal(two.v.composer.error, 'Not sent: no answer (sending)');
 });
+
+// 13C3: what is a command that comes back, and whose files the box gets.
+for (const [what, images] of [
+  ['with a picture', [{ path: '/far/up/shot.png', local: null }]],
+  ['with nothing attached', []],
+])
+  test(`13C3: a waiting message that begins with a path, ${what}, given back over a draft: words above the draft, no command "not carried out"`, async t => {
+    farSide({ ops: { user: { ok: true } } });
+    // (One message waits behind the turn: the fixture's.)
+    const { v, cx } = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+    t.after(() => v.session.close());
+    const c = v.composer;
+    const went = v.session.state.queue[0];
+    went.text = '/tmp/out.png looks wrong';
+    went.images = images;
+    types(v, cx, 'a draft of his');
+    reads(v, cx, ['c', lifecycle(went.uuid, 'cancelled')]);
+    cx.elapse(0);
+    await cx.settle();
+    assert.match(c.said(), /^\/tmp\/out\.png looks wrong\na draft of his$/);
+    assert.equal(c.files.length, images.length, 'its picture came with its words');
+    assert.doesNotMatch(String(v.error ?? ''), /carried out/);
+    assert.equal(c.sent.includes('/tmp/out.png looks wrong'), false, 'not kept for ↑ as a command');
+  });
 
 test('13R1: a message of files alone ahead of a kept "!" draft that waited aside, above what the next pane holds: the draft is a token, and with the file off Enter sends words', async t => {
   const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
@@ -292,3 +313,23 @@ test('13W1: a lone "!" given back by a Stop above a draft: a token, and a line s
   assert.equal(v.error ?? null, null);
 });
 
+
+test("13P1: what the box says is remembered against its text and its pastes: a paste changed under the same token is read anew", async t => {
+  farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  const { tokenOf } = await import('../mod/input.js');
+  c.pastes.set(1, 'a\nb\nc');
+  types(v, cx, `look ${tokenOf(1, 'a\nb\nc')} here`);
+  c.pastes.set(1, 'a\nb\nc');
+  assert.equal(c.said(), 'look a\nb\nc here');
+  assert.equal(c.shown({ uuid: 'x', text: 'b\nc' }), true);
+  assert.equal(c.said(), c.said());
+  c.pastes.set(1, 'x\ny\nz');
+  assert.equal(c.said(), 'look x\ny\nz here');
+  assert.equal(c.shown({ uuid: 'x', text: 'b\nc' }), false);
+  types(v, cx, 'other words');
+  assert.equal(c.said(), 'other words');
+  assert.equal(c.shown({ uuid: 'x', text: 'other' }), true);
+});

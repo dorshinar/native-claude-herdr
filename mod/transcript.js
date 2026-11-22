@@ -1175,6 +1175,8 @@ function statusGlyph(v, row, d) {
   if (row.state === 'done' && !d.running) return icon(d.icon, 14, t.muted);
   // (Not started yet: a call before it in the message still asks or runs.)
   if (waiting(row)) return icon('clock', 14, t.muted);
+  // (A run that is held: nothing of it works, and a spinner would turn over it.)
+  if (d.paused) return icon('clock', 14, t.muted);
   return icon('spinner', 14, t.working ?? t.accent).spin(900);
 }
 

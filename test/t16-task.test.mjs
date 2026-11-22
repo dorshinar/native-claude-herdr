@@ -17,7 +17,7 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { holdClock, logged, realPane } from './stubs/pane.mjs';
-import { ids as idsOf, texts, theme } from './stubs/tree.mjs';
+import { elements, ids as idsOf, texts, theme } from './stubs/tree.mjs';
 
 holdClock();
 
@@ -378,6 +378,11 @@ test('drawn: "Background work" says "paused" where the clock counted, and keeps 
   assert.equal(sheet().includes('paused'), false);
   assert.ok(idsOf(sheetView(v, theme)).includes(`${v.key}-task-stop-0`));
   assert.deepEqual([...v.kept.tasks.clocks.keys()], [`list:${TASK}`]);
+  const glyphs = () =>
+    elements(toolRow(v, row(), 0))
+      .filter(el => el.kind === 'svg')
+      .map(el => String(el.args[0]).split('/').pop());
+  assert.equal(glyphs().includes('spinner.svg'), true, glyphs().join(' '));
   const counted = inRow().filter(text => /\b\d+s$/.test(text));
   assert.ok(
     counted.length >= 3,
@@ -393,6 +398,8 @@ test('drawn: "Background work" says "paused" where the clock counted, and keeps 
   await tick();
   assert.deepEqual(clocks(), []);
   assert.equal(sheet().filter(text => text === 'paused').length, 1);
+  // The row's mark: held, not at work (a spinner would turn over a run that stands).
+  assert.deepEqual(glyphs().filter(name => name === 'spinner.svg' || name === 'clock.svg'), ['clock.svg']);
   assert.ok(
     idsOf(sheetView(v, theme)).includes(`${v.key}-task-stop-0`),
     'Stop stays'

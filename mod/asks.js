@@ -703,25 +703,80 @@ function cardRuns(rows, colored) {
 // A row as it is given to be coloured: one of a broken line as an empty line.
 const toColour = row => (row.long ? { ...row, text: '' } : row);
 
-function codeBox(v, text, lang, id) {
+// The rows of a card's box: those of `text` and, under them, each further part of what
+// is asked about ({ head, text }: a Workflow call's `args` under its script), after an
+// empty row and a row that names it. One list of rows: the box closes, opens page by page
+// and scrolls over all of it, and what is under the first part is reached as its own end
+// is. [{ text, more, long, part, head }]: `part` counts from 0, `head` is on a naming row.
+export function boxRows(text, more = []) {
+  const rows =
+    text || !more.length ? cardRows(seen(text).split('\n')).map(row => ({ ...row, part: 0 })) : [];
+  more.forEach((part, n) => {
+    if (rows.length) rows.push({ text: '', more: false, long: false, part: n });
+    rows.push({ text: '', more: false, long: false, part: n + 1, head: seen(part.head) });
+    for (const row of cardRows(seen(part.text).split('\n'))) rows.push({ ...row, part: n + 1 });
+  });
+  return rows;
+}
+
+// Rows that follow each other in one part, together: [{ head }] for a naming row,
+// [{ part, rows }] for the lines between.
+function inParts(rows) {
+  const out = [];
+  for (const row of rows) {
+    const last = out[out.length - 1];
+    if (row.head !== undefined) out.push({ head: row.head });
+    else if (last?.rows && last.part === row.part) last.rows.push(row);
+    else out.push({ part: row.part, rows: [row] });
+  }
+  return out;
+}
+
+// The row that names a part of a box: as tall as a line of it (the box counts its height
+// in lines), and in the card's own letters, which no line of the code is written in.
+function partHead(v, head) {
+  return h_flex()
+    .w_full()
+    .h(19)
+    .flex_none()
+    .items_center()
+    .text_size(SIZE.tiny)
+    .text_color(v.t.muted)
+    .child(div().truncate().child(head));
+}
+
+// `more`: [{ head, text, path }], each coloured as a file of its own name is.
+function codeBox(v, text, lang, id, more = []) {
   // (`text` may be what gives the text: asked once, when the lines are made. A call's
   // input written out as JSON at every frame cost 7 ms a frame at 300 KB.)
   const all = kept(v, `${id}|lines`, () =>
-    cardRows(seen(typeof text === 'function' ? text() : text).split('\n'))
+    boxRows(typeof text === 'function' ? text() : text, more)
   );
+  const langs = [lang, ...more.map(part => languageOf(part.path))];
   // Rows that go on with the line before are marked, in a column the others leave empty.
   const marked = kept(v, `${id}|marked`, () => all.some(row => row.more));
   const memo = kept(v, `${id}|code`, () => ({}));
   return cardBox(v, id, all.length, CAPS.card, page => {
-    const drawn = sliceOf(memo, page, (from, to) => {
-      const shown = all.slice(from, to);
-      return {
-        // Coloured as far as it is shown, not the whole of a long file.
-        runs: cardRuns(shown, highlight(shown.map(row => toColour(row).text).join('\n'), lang)),
-        marks: marked ? shown.map(row => (row.more ? GOES_ON : ' ')) : null,
-      };
-    });
-    return div().w_full().px(10).child(codeLines(v, drawn.runs, { marks: drawn.marks }));
+    const drawn = sliceOf(memo, page, (from, to) =>
+      inParts(all.slice(from, to)).map(({ head, part, rows: shown }) =>
+        head !== undefined
+          ? { head }
+          : {
+              // Coloured as far as it is shown, not the whole of a long file.
+              runs: cardRuns(
+                shown,
+                highlight(shown.map(row => toColour(row).text).join('\n'), langs[part])
+              ),
+              marks: marked ? shown.map(row => (row.more ? GOES_ON : ' ')) : null,
+            }
+      )
+    );
+    const els = drawn.map(piece =>
+      piece.runs ? codeLines(v, piece.runs, { marks: piece.marks }) : partHead(v, piece.head)
+    );
+    return els.length === 1
+      ? div().w_full().px(10).child(els[0])
+      : v_flex().w_full().px(10).children(els);
   });
 }
 
@@ -779,9 +834,18 @@ const SAID = {
 
 const VALUE = 200; // characters of a value that is said as it is
 
+// A value as the line that says it has it,
+const lineOf = value => (typeof value === 'string' ? value : JSON.stringify(value)) ?? '';
+// and whether that line says all of it: no longer than the line holds, and written with no
+// line break, tab or run of spaces (the line makes one space of each).
+const wholeLine = value => {
+  const text = lineOf(value);
+  return seen(text).length <= VALUE && text.replace(/\s+/g, ' ').trim() === text;
+};
+
 function asItIs(name, value) {
   const key = seen(name);
-  const text = seen((typeof value === 'string' ? value : JSON.stringify(value)) ?? '')
+  const text = seen(lineOf(value))
     .replace(/\s+/g, ' ')
     .trim();
   return text.length > VALUE
@@ -798,31 +862,74 @@ function asItIs(name, value) {
 //          request's `description`: the script's own, seen live with 2.1.330)
 //   code   what the box holds, as code: the script (`path`: what it is coloured as); for a
 //          call without one, what the call hands the script (`args`), as JSON
+//   more   what the box holds under that, each part under a row that names it
+//          ([{ head, text, path }], asks.js `boxRows`): beside a script its `args`, as
+//          JSON; and any other word of the call that a line does not say whole
+//          (`wholeLine`), as it is written: a name of several lines, a long path
 //   drawn  the keys of the input that the title and the box hold: any other is said under
-//          the box, as for every card (`unseen`): with a script in the box `args`, and a
-//          name beside a script or a file
+//          the box, as for every card (`unseen`), and is whole there
 // The script is shown from its first line, and the box opens to the rest of it as the box
 // of a command or of a file does: a person reads what the run would do before it runs.
+// The same of everything the run is given: the person says yes to what the card shows,
+// so nothing of the call is cut with no way to the rest (`args` beside a script was one
+// line of 200 characters). The title is one line: a name with line breaks in it read as
+// lines of the card's own ("review?", then "Allow everything"); where the title does not
+// say the name or the file whole, it is in the box as well.
 const word = value => (typeof value === 'string' && value.trim() ? value : '');
+const NAMED = 80; // characters of a name or a path in the title that does not say it whole
 export function workflowAsk(req, cwd = '', home = null) {
   const input = req?.input && typeof req.input === 'object' ? req.input : {};
   const [script, name, file] = [word(input.script), word(input.name), word(input.scriptPath)];
   if (!script && !name && !file) return null;
-  const args =
-    script || input.args === undefined || input.args === null
-      ? ''
-      : JSON.stringify(input.args, null, 2);
+  const titled = script ? 'script' : file ? 'scriptPath' : 'name';
+  const given = input.args !== undefined && input.args !== null;
+  const drawn = script && !given ? [titled] : [titled, 'args'];
+  const more = [];
+  if (script && given)
+    more.push({
+      head: 'args: what the call hands the script',
+      text: JSON.stringify(input.args, null, 2),
+      path: 'args.json',
+    });
+  // (The script and the args that are in the box already; a script of blanks is no script
+  // and is said as any other word.)
+  const held = key => (key === 'args' ? drawn.includes(key) : key === 'script' && titled === key);
+  for (const [key, value] of Object.entries(input)) {
+    if (held(key) || wholeLine(value)) continue;
+    const text = typeof value === 'string';
+    more.push({
+      head: key === titled ? `${key}: all of it` : key,
+      text: text ? value : (JSON.stringify(value, null, 2) ?? ''),
+      path: text ? '' : 'value.json',
+    });
+    if (key !== titled) drawn.push(key);
+  }
+  const short = value => (wholeLine(value) ? value : oneLine(value, NAMED));
   return {
     title: script
       ? 'Run this workflow?'
       : file
-        ? `Run the workflow in ${shortPath(file, cwd, home)}?`
-        : `Run the workflow ${name}?`,
+        ? `Run the workflow in ${wholeLine(file) ? shortPath(file, cwd, home) : short(file)}?`
+        : `Run the workflow ${short(name)}?`,
     line: word(req.description),
-    code: script || args,
+    code: script || (given ? JSON.stringify(input.args, null, 2) : ''),
     path: script ? 'workflow.js' : 'args.json',
-    drawn: script ? ['script'] : [file ? 'scriptPath' : 'name', 'args'],
+    more,
+    drawn,
   };
+}
+
+// A line under the box of a Workflow call that does not show all its rows at first: what
+// it holds under its first part is said, since the rows that name it are not in sight.
+export function belowSays(flow, rows) {
+  if (!flow?.more.length || rows.length <= CAPS.card) return [];
+  const keys = flow.more.map(part => seen(part.head).split(':')[0]);
+  return [
+    {
+      text: `In the box${flow.code ? ` under the ${flow.path === 'workflow.js' ? 'script' : 'args'}` : ''}, further down: ${keys.join(', ')}.`,
+      warn: false,
+    },
+  ];
 }
 
 // What a call holds beside what its card draws, a line for each such key of its input:
@@ -894,7 +1001,10 @@ function permissionBody(v, ask) {
   const flow = name === 'Workflow' ? workflowAsk(req, v.cwd, home) : null;
   if (flow) {
     title = flow.title;
-    body = flow.code ? codeBox(v, flow.code, languageOf(flow.path), boxId) : null;
+    body =
+      flow.code || flow.more.length
+        ? codeBox(v, flow.code, languageOf(flow.path), boxId, flow.more)
+        : null;
   } else if (name === 'Bash') {
     title = 'Run this command?';
     body = codeBox(v, input.command ?? '', 'sh', boxId);
@@ -941,7 +1051,10 @@ function permissionBody(v, ask) {
         ? 'Outside the folders Claude works in'
         : 'Outside the working folder';
   const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(input), cutItems(input)));
-  const fields = kept(v, `${boxId}|unseen`, () => unseen(name, input));
+  const fields = kept(v, `${boxId}|unseen`, () => [
+    ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
+    ...unseen(name, input),
+  ]);
   return {
     title: headed(seen(title)),
     wrap: true,
@@ -1660,7 +1773,14 @@ export class Asks {
   // Whether the body holds more than shows of it: it scrolls, and the card says so.
   scrolls(id) {
     const body = this.body;
-    return body?.id === id && body.inner !== null && body.height !== null && body.inner > body.height + 1;
+    // (No body yet, asked of no id: `undefined === undefined` is no body that scrolls.)
+    return (
+      Boolean(body) &&
+      body.id === id &&
+      body.inner !== null &&
+      body.height !== null &&
+      body.inner > body.height + 1
+    );
   }
 
   // Whether the body holds more than was shown of it yet: the card says so until its end

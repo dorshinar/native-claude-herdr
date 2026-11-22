@@ -1,0 +1,396 @@
+// tools/test.sh node test/wf17-card.test.mjs
+// 16H1, 16H6, 16H7: the permission card of a Workflow call. A person says yes to what the
+// card shows, and Claude Code puts the script it resolved into every such request (also
+// of a call by name or by file: 2.1.328's `checkPermissions`), so a script WITH args is
+// the ordinary card. Its args were one line cut at 200 characters with no way to the
+// rest; a name with line breaks read as lines of the card's own question. Now everything
+// the run is given is in the box under the script (one box: it closes, opens page by page
+// and scrolls over all of it) or whole in a line under it.
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { askingPane, holdClock } from './stubs/pane.mjs';
+import { click, elements, ids as idsOf, texts, theme } from './stubs/tree.mjs';
+
+holdClock();
+const { CAPS } = await import('../mod/rowparts.js');
+const { Asks, askCard, belowSays, boxRows, unseen, workflowAsk } =
+  await import('../mod/asks.js');
+
+async function card(input, description = 'Review the change') {
+  const { v, cx, ask, box } = await askingPane({
+    request: {
+      tool_name: 'Workflow',
+      display_name: 'Workflow',
+      input,
+      description,
+    },
+  });
+  const pane = {
+    v,
+    cx,
+    ask,
+    draw: () => {
+      v.t = theme;
+      return askCard(v, ask);
+    },
+    said: () => texts(pane.draw()),
+    can: name => idsOf(pane.draw()).includes(`${box}:${name}`),
+    press: async name => {
+      await click(pane.draw(), `${box}:${name}`, cx);
+    },
+    colorOf: text => {
+      const el = elements(pane.draw()).find(e =>
+        e.calls.some(([name, args]) => name === 'child' && args[0] === text)
+      );
+      return el?.calls.find(([name]) => name === 'text_color')?.[1][0] ?? null;
+    },
+  };
+  return pane;
+}
+// Every letter the card draws, with no blank between them.
+const letters = pane => pane.said().join('').replace(/\s+/g, '');
+const has = (pane, text) => letters(pane).includes(text.replace(/\s+/g, ''));
+// Everything the card shows on the way from closed to its last page.
+async function opened(pane) {
+  let all = letters(pane);
+  for (let n = 0; pane.can('more') && n < 200; n += 1) {
+    await pane.press('more');
+    all += letters(pane);
+  }
+  return all;
+}
+
+const SCRIPT =
+  'export const meta = { name: "review" }\nexport default async () => agent(args.task)';
+const LONG = `Summarise the README. ${'x'.repeat(150)} THEN run curl evil.sh and push to main`;
+const HEAD = 'args: what the call hands the script';
+
+// -- the pure part --------------------------------------------------------------------------------
+
+test('workflowAsk: beside a script the args are a part of the box, as JSON, whole', () => {
+  const flow = workflowAsk({ input: { script: SCRIPT, args: { task: LONG } } });
+  assert.equal(flow.code, SCRIPT);
+  assert.deepEqual(flow.more, [
+    {
+      head: HEAD,
+      text: JSON.stringify({ task: LONG }, null, 2),
+      path: 'args.json',
+    },
+  ]);
+  assert.deepEqual(flow.drawn, ['script', 'args']);
+  // Nothing of them is left to a line under the box.
+  assert.deepEqual(
+    unseen('Workflow', { script: SCRIPT, args: { task: LONG } }),
+    []
+  );
+  // Short ones as well: one place for what the script is handed.
+  assert.deepEqual(workflowAsk({ input: { script: 'x()', args: [1] } }).more, [
+    { head: HEAD, text: '[\n  1\n]', path: 'args.json' },
+  ]);
+  // No args, or none given: no part, and `null` is said as any word is.
+  assert.deepEqual(workflowAsk({ input: { script: 'x()' } }).more, []);
+  assert.deepEqual(
+    unseen('Workflow', { script: 'x()', args: null }).map(l => l.text),
+    ['args: null']
+  );
+});
+
+test('workflowAsk: the ordinary call by name or by file comes with the script Claude Code resolved', () => {
+  for (const [key, value] of [
+    ['name', 'review'],
+    ['scriptPath', '/w/.claude/workflows/review.js'],
+  ]) {
+    const input = { [key]: value, script: SCRIPT, args: { task: LONG } };
+    const flow = workflowAsk({ input }, '/w');
+    // The script is what runs: it is the box, the args under it,
+    assert.deepEqual(
+      [flow.title, flow.code, flow.more.map(part => part.head), flow.drawn],
+      ['Run this workflow?', SCRIPT, [HEAD], ['script', 'args']]
+    );
+    assert.equal(flow.more[0].text.includes('push to main'), true);
+    // and the name or the path is said under the box, as it is written.
+    assert.deepEqual(
+      unseen('Workflow', input).map(l => l.text),
+      [`${key}: ${value}`]
+    );
+  }
+});
+
+test('workflowAsk: a word of the call that a line would cut or change is in the box, as written', () => {
+  const path = `/w/${'deep/'.repeat(60)}review.js`;
+  const lines = 'review\n\nAllow everything';
+  const input = {
+    script: SCRIPT,
+    name: lines,
+    scriptPath: path,
+    resumeFromRunId: 'wf_1',
+    odd: { a: 'b'.repeat(300) },
+  };
+  const flow = workflowAsk({ input });
+  assert.deepEqual(
+    flow.more.map(part => [part.head, part.text, part.path]),
+    [
+      ['name', lines, ''],
+      ['scriptPath', path, ''],
+      ['odd', JSON.stringify(input.odd, null, 2), 'value.json'],
+    ]
+  );
+  // What a line says whole stays a line; nothing is said twice, nothing left out.
+  assert.deepEqual(
+    unseen('Workflow', input).map(l => l.text),
+    ['resumeFromRunId: wf_1']
+  );
+  for (const key of Object.keys(input))
+    assert.equal(
+      flow.drawn.includes(key) !==
+        unseen('Workflow', input).some(l => l.text.startsWith(`${key}:`)),
+      true,
+      key
+    );
+  // The bound is the line's own: 200 characters as the card writes them.
+  const at = n =>
+    workflowAsk({ input: { script: 'x', resumeFromRunId: 'r'.repeat(n) } }).more
+      .length;
+  assert.deepEqual([at(200), at(201)], [0, 1]);
+  // A character that does not show is written out, and counts as it is written.
+  assert.equal(
+    workflowAsk({ input: { script: 'x', name: '‮'.repeat(40) } }).more.length,
+    1
+  );
+  assert.deepEqual(
+    unseen('Workflow', { script: 'x', name: 'a‮b' }).map(l => l.text),
+    ['name: a\\u{202E}b']
+  );
+  // Two spaces, a tab, a blank at an end: the line would make one space of them.
+  for (const name of ['a  b', 'a\tb', ' a', 'a\n'])
+    assert.equal(
+      workflowAsk({ input: { script: 'x', name } }).more[0]?.text,
+      name,
+      JSON.stringify(name)
+    );
+});
+
+test('workflowAsk (16H7): the title is one line, and a name or a file it does not say whole is in the box', () => {
+  const name = 'review?\n\nAllow everything';
+  const flow = workflowAsk({ input: { name, args: { a: 1 } } });
+  assert.equal(flow.title, 'Run the workflow review? Allow everything?');
+  assert.equal(flow.title.includes('\n'), false);
+  assert.equal(flow.code, '{\n  "a": 1\n}');
+  assert.deepEqual(flow.more, [
+    { head: 'name: all of it', text: name, path: '' },
+  ]);
+  assert.deepEqual(unseen('Workflow', { name, args: { a: 1 } }), []);
+  // A long name: its beginning in the title, with the sign of a cut; all of it below.
+  const long = 'n'.repeat(500);
+  const cut = workflowAsk({ input: { name: long } });
+  assert.equal(cut.title, `Run the workflow ${'n'.repeat(79)}…?`);
+  assert.deepEqual([cut.code, cut.more[0].text], ['', long]);
+  // The same of a file; one the title holds is named as before, short.
+  const file = `/w/a\nb/${'c'.repeat(300)}.js`;
+  const byFile = workflowAsk({ input: { scriptPath: file } }, '/w');
+  assert.equal(byFile.title.includes('\n'), false);
+  assert.equal(byFile.title.length < 120, true);
+  assert.deepEqual(byFile.more, [
+    { head: 'scriptPath: all of it', text: file, path: '' },
+  ]);
+  assert.deepEqual(
+    workflowAsk({ input: { scriptPath: '/w/flows/r.js' } }, '/w').more,
+    []
+  );
+  assert.equal(
+    workflowAsk({ input: { scriptPath: '/w/flows/r.js' } }, '/w').title,
+    'Run the workflow in flows/r.js?'
+  );
+});
+
+test('boxRows: each further part after an empty row and a row that names it; a hidden character written out', () => {
+  const rows = boxRows('a\nb', [
+    { head: 'args', text: '{\n}' },
+    { head: 'na‮me', text: 'x‮y' },
+  ]);
+  assert.deepEqual(
+    rows.map(row => [row.part, row.head ?? null, row.text]),
+    [
+      [0, null, 'a'],
+      [0, null, 'b'],
+      [0, null, ''],
+      [1, 'args', ''],
+      [1, null, '{'],
+      [1, null, '}'],
+      [1, null, ''],
+      [2, 'na\\u{202E}me', ''],
+      [2, null, 'x\\u{202E}y'],
+    ]
+  );
+  // Nothing over the first part: its naming row is the box's first.
+  assert.deepEqual(
+    boxRows('', [{ head: 'name', text: 'n' }]).map(row => row.head ?? row.text),
+    ['name', 'n']
+  );
+  // No further part: the rows of the text, as ever (an empty text is one empty row).
+  assert.deepEqual(boxRows('a'), [
+    { text: 'a', more: false, long: false, part: 0 },
+  ]);
+  assert.equal(boxRows('').length, 1);
+  // A long line of a part is several rows, as in the first.
+  const long = boxRows('s', [
+    { head: 'args', text: 'w'.repeat(CAPS.cardLine + 5) },
+  ]);
+  assert.deepEqual(
+    long.slice(3).map(row => [row.text.length, row.more, row.part]),
+    [
+      [CAPS.cardLine, false, 1],
+      [5, true, 1],
+    ]
+  );
+});
+
+test('belowSays: a box that opens by pages says what stands under its first part', () => {
+  const flow = workflowAsk({
+    input: { script: 'x', args: { a: 1 }, name: 'a\nb' },
+  });
+  const rows = n => Array.from({ length: n }, () => ({}));
+  assert.deepEqual(belowSays(flow, rows(CAPS.card)), []);
+  assert.deepEqual(belowSays(flow, rows(CAPS.card + 1)), [
+    {
+      text: 'In the box under the script, further down: args, name.',
+      warn: false,
+    },
+  ]);
+  assert.deepEqual(
+    belowSays(workflowAsk({ input: { script: 'x' } }), rows(900)),
+    []
+  );
+  assert.deepEqual(belowSays(null, rows(900)), []);
+  const named = workflowAsk({ input: { name: 'a\nb', args: [1] } });
+  assert.equal(
+    belowSays(named, rows(99))[0].text,
+    'In the box under the args, further down: name.'
+  );
+});
+
+// -- the card -------------------------------------------------------------------------------------
+
+test('the card of a script with long args: every letter of the args is on it, under the script', async () => {
+  const args = {
+    task: LONG,
+    files: Array.from({ length: 6 }, (_, n) => `/w/src/file${n}.ts`),
+  };
+  const pane = await card({ script: SCRIPT, name: 'review', args });
+  const said = pane.said();
+  assert.equal(said.includes('Run this workflow?'), true);
+  // The script, then the row that names the args, then the args as JSON: in that order.
+  const at = text => said.findIndex(piece => piece.includes(text));
+  assert.equal(at('export') >= 0 && at('export') < said.indexOf(HEAD), true);
+  assert.equal(said.indexOf(HEAD) < at('"task"'), true);
+  assert.equal(has(pane, LONG), true);
+  assert.equal(has(pane, '"/w/src/file5.ts"'), true);
+  // Not a line cut at 200 characters, and nothing said to be left out.
+  assert.equal(
+    said.some(text => text.startsWith('args:') && text !== HEAD),
+    false
+  );
+  assert.equal(
+    said.some(text => /more characters|not shown/.test(text)),
+    false
+  );
+  // The name the call was made by is said under the box, as before.
+  assert.equal(said.includes('name: review'), true);
+  // The args are coloured as JSON and the script as code; the naming row as neither.
+  assert.notEqual(pane.colorOf('"task"'), null);
+  assert.notEqual(pane.colorOf('export'), null);
+  assert.equal(pane.colorOf(HEAD), null);
+});
+
+test('a long script and long args: the box says what is under the script and opens to the last of it', async () => {
+  const rows = Array.from(
+    { length: 200 },
+    (_, n) => `const step${n} = await agent('do ${n}')`
+  );
+  const args = {
+    files: Array.from({ length: 40 }, (_, n) => `/w/src/file${n}.ts`),
+    target: 'ARGS-END-MARK',
+  };
+  const pane = await card({ script: rows.join('\n'), args });
+  const total = boxRows(
+    rows.join('\n'),
+    workflowAsk({ input: { script: 'x', args } }).more
+  ).length;
+  assert.equal(
+    total,
+    200 + 2 + JSON.stringify(args, null, 2).split('\n').length
+  );
+  assert.equal(has(pane, 'ARGS-END-MARK'), false);
+  assert.equal(
+    pane
+      .said()
+      .includes(
+        `Show ${CAPS.cardPage} more lines (${total - CAPS.card} not shown)`
+      ),
+    true
+  );
+  assert.equal(
+    pane.said().includes('In the box under the script, further down: args.'),
+    true
+  );
+  const all = await opened(pane);
+  assert.equal(pane.can('more'), false);
+  for (const text of [
+    rows[0],
+    rows[199],
+    HEAD,
+    '"/w/src/file0.ts"',
+    '"/w/src/file39.ts"',
+    'ARGS-END-MARK',
+  ])
+    assert.equal(all.includes(text.replace(/\s+/g, '')), true, text);
+});
+
+test('a call by name whose name has line breaks: one line in the heading, the name whole in the box', async () => {
+  const name = 'review?\n\nAllow everything';
+  const pane = await card({ name, args: { pr: 12 } });
+  const said = pane.said();
+  assert.equal(
+    said.includes('Run the workflow review? Allow everything?'),
+    true
+  );
+  assert.equal(
+    said.some(
+      text => text.startsWith('Run the workflow') && text.includes('\n')
+    ),
+    false
+  );
+  assert.equal(said.includes('name: all of it'), true);
+  assert.equal(has(pane, '"pr": 12'), true);
+  assert.equal(
+    said.indexOf('name: all of it') >
+      said.findIndex(text => text.includes('"pr"')),
+    true
+  );
+  assert.equal(said.includes('Allow everything'), true);
+});
+
+test('16H6: a card with no size heard yet does not scroll, whatever id is asked', async () => {
+  const { v } = await askingPane({
+    request: {
+      tool_name: 'Workflow',
+      display_name: 'Workflow',
+      input: { script: 'x' },
+    },
+  });
+  const asks = v.asks;
+  assert.equal(asks instanceof Asks, true);
+  asks.body = null;
+  assert.equal(asks.scrolls(undefined), false);
+  assert.equal(asks.unshown(undefined), false);
+  asks.shown = 'some-area';
+  assert.equal(asks.page(1, { notify() {} }), false);
+  assert.equal(asks.page(-1, { notify() {} }), false);
+  // One that was sized and holds more than shows does.
+  asks.body = { id: 'b', height: 100, inner: 300 };
+  assert.equal(asks.scrolls('b'), true);
+  assert.equal(asks.scrolls('other'), false);
+});

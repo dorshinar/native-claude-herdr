@@ -399,6 +399,17 @@ test("the entry stands under its run, once, and the list of the run's own tasks 
     /-task-\d+$/.test(id)
   );
   assert.equal(heads.length, before.list.length + 1);
+  // (15T10: under its run, by its place: the run's head is the first, the agent's the
+  // second, the one with "Steps". Among other work: the 15T8 test below.)
+  assert.deepEqual(
+    [w.can(`${w.v.key}-task-steps-0`), w.can(`${w.v.key}-task-steps-1`)],
+    [false, true]
+  );
+  assert.ok(
+    w.said().indexOf('read-a') >
+      w.said().indexOf('Tiny test workflow with read and sum phases'),
+    'the run first'
+  );
   assert.equal(tasksShown(w.v.session.state), before);
   assert.deepEqual(
     before.list.map(x => x.id),

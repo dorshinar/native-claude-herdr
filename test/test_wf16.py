@@ -363,7 +363,9 @@ class TheEndAsClaudeWasToldIt(unittest.TestCase):
     def from_file(self, d):
         return [e["d"] for e in tb.log_of(d) if e["d"].get("from_file")]
 
-    def test_the_real_log_has_no_such_message(self):
+    def test_the_fixture_itself_the_recorded_log_has_no_such_message(self):
+        # (15T10: a check of the fixture alone, no code of the daemon is asked: the
+        # recorded stream never carried the message the next tests take from the file.)
         self.assertEqual([line for line in LIVE if line.get("type") == "user" and "task-notification" in json.dumps(line)], [])
         self.assertEqual([line["subtype"] for line in LIVE if line.get("task_id") == TASK][-2:], ["task_updated", "task_notification"])
 

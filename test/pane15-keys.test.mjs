@@ -265,6 +265,84 @@ test("15C3: the keys with no name keep their own door: Esc on the pane closes a 
   assert.deepEqual([moved, stopped()], [['top'], 1]);
 });
 
+// 15T10: the test under this one reads the source for `key.run` and `key.instead`, and
+// another spelling of the same (`k.run`, `const { run } = key`, a key looked up under
+// another name) is not seen by it. This one holds what that reading is for, by what
+// runs: through every door, whatever the table says a key does (`run`, `instead`) is
+// called by the keyboard's one decision (keyboard.js `act`, `down`) and by nobody else.
+// (What a key would do is not the question here: each stands in as a note of who called.)
+test("15C3, by what runs: through every door of the pane, of a card and of a sheet, a key of the table is run by the keyboard's one decision alone", async t => {
+  let within = 0;
+  let decided = 0;
+  let sheets = 0;
+  const outside = [];
+  const table = [...keysOn('pane', 'linux'), ...keysOn('card', 'linux')];
+  const real = table.map(k => [k, k.run, k.instead]);
+  t.after(() => {
+    for (const [k, run, instead] of real) Object.assign(k, { run, instead });
+  });
+  for (const [k, run, instead] of real) {
+    const noted = what => () => {
+      if (within) decided += 1;
+      else outside.push(`${k.keystroke} ${what}`);
+    };
+    k.run = run && noted('run');
+    k.instead = instead && noted('instead');
+  }
+  const watched = v => {
+    for (const name of ['act', 'down']) {
+      const decide = v.keyboard[name].bind(v.keyboard);
+      v.keyboard[name] = (...args) => {
+        within += 1;
+        try {
+          return decide(...args);
+        } finally {
+          within -= 1;
+        }
+      };
+    }
+    return v;
+  };
+  const strokes = place => keysOn(place, 'linux').map(k => k.keystroke);
+  const all = (v, cx, { card = false, sheet = false } = {}) => {
+    for (const handler of paneKeys(v, cx).values()) handler({}, cx);
+    for (const stroke of strokes('pane')) rootDown(v, cx, stroke);
+    if (card) {
+      for (const handler of cardKeys(v, cx).values()) handler({}, cx);
+      for (const stroke of strokes('card')) cardDown(v, cx, stroke);
+    }
+    // (A sheet's own door, where the sheet has one.)
+    if (sheet)
+      for (const stroke of [...strokes('pane'), ...strokes('card')]) {
+        const heard = given(v.render(cx), `${v.key}-sheet`, 'on_key_down');
+        if (heard) sheets += 1;
+        heard?.[0](chord(stroke), cx);
+      }
+  };
+  // The pane alone; under a sheet with no field; beside /rename's field.
+  for (const sheet of [null, 'help', 'rename']) {
+    const { v, cx } = await plain(t, sheet);
+    watched(v);
+    all(v, cx, { sheet: Boolean(sheet) });
+    await cx.settle();
+  }
+  // A card with the keyboard on it; a form of a server with the keyboard in a field.
+  const asking = await askingPane();
+  watched(asking.v);
+  asking.v.changed(asking.cx);
+  asking.draw();
+  asking.cx.elapse(3000);
+  all(asking.v, asking.cx, { card: true });
+  await asking.cx.settle();
+  const form = await inForm();
+  watched(form.v);
+  all(form.v, form.cx, { card: true });
+  await form.cx.settle();
+  assert.deepEqual(outside, []);
+  assert.ok(decided > 20, `the doors were gone through: ${decided}`);
+  assert.ok(sheets > 0, "a sheet's door among them");
+});
+
 test('15C3: no door runs a key of the table by itself: the pane, a card and a sheet ask the keyboard', () => {
   const read = name =>
     fs

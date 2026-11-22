@@ -247,6 +247,52 @@ test('15C2: `insert` is the one door for a text at a place: at the start of a sh
   );
 });
 
+// 15T10: the test under this one reads the source for `this.input.replace(` and for
+// `this.insert(` in `put` and `land`: another spelling (the field under another name)
+// is not seen by it. This one holds the same by what runs: whatever `put` and `land`
+// write into the field, they write inside `insert`.
+test('15C2, by what runs: every text `put` and `land` write into the field goes through `insert`, at the start of a shell line too', async t => {
+  farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  c.prompts = [];
+  c.input.focus();
+  keys(c, '!ls');
+  let within = 0;
+  const written = [];
+  const insert = c.insert.bind(c);
+  c.insert = (...args) => {
+    within += 1;
+    try {
+      return insert(...args);
+    } finally {
+      within -= 1;
+    }
+  };
+  const replace = c.input.replace.bind(c.input);
+  c.input.replace = text => {
+    written.push([text, within > 0]);
+    return replace(text);
+  };
+  c.put({ start: 0, end: 0 }, 'see ', cx);
+  assert.deepEqual([c.text(), c.bang], ['see !ls', false]);
+  c.put({ start: 7, end: 7 }, ' -l', cx);
+  assert.equal(c.text(), 'see !ls -l');
+  c.setText('!ls', cx);
+  assert.equal(c.bang, true);
+  c.land('look: ', { start: 0, end: 0 }, cx);
+  assert.deepEqual([c.text(), c.bang], ['look: !ls', false]);
+  c.land(' -a', { start: 9, end: 9 }, cx);
+  assert.equal(c.text(), 'look: !ls -a');
+  assert.deepEqual(written, [
+    ['see ', true],
+    [' -l', true],
+    ['look: ', true],
+    [' -a', true],
+  ]);
+});
+
 test('15C2: nothing else in the box writes a text into its field at a place: `put` and `land` go through `insert`', () => {
   const code = fs.readFileSync(
     new URL('../mod/composer.js', import.meta.url),
@@ -258,7 +304,12 @@ test('15C2: nothing else in the box writes a text into its field at a place: `pu
   for (const line of code.split('\n')) {
     const named = /^ {2}(?:async )?(\w+)\(.*\) \{$/.exec(line);
     if (named) method = named[1];
-    if (/this\.input\.replace\(/.test(line)) writers.add(method);
+    // (15T10: the field under any spelling of its name here: `this.input.replace(`,
+    // `this.input?.replace(`, `input.replace(` of a local name, `input['replace'](`.
+    // Under a name of another kind it is not seen: the test above holds that by what
+    // runs.)
+    if (/\binput\s*(?:\?\.|\.)\s*replace\s*\(|\binput\s*\[\s*['"`]replace['"`]\s*\]/.test(line))
+      writers.add(method);
   }
   // (At the cursor: `newline`, `pasted`, the Backspace of a shell line; `type` writes
   // into whichever field is in use, the box's or the prompt search's.)

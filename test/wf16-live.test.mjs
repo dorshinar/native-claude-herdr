@@ -158,7 +158,10 @@ function daemon() {
 
 // -- the fixture is the run ---------------------------------------------------------------------
 
-test('the real run: two ids, and no message to Claude behind the news of its end', () => {
+// (15T10: a check of the fixture alone. No code of the pane or of the daemon is asked:
+// it says what the recorded run is, which the tests below build on. A change of the
+// code cannot turn it red; a fixture recorded anew can.)
+test('the fixture itself: the recorded run has two ids, and no message to Claude behind the news of its end', () => {
   const of = subtype =>
     LINES.filter(l => l.d.subtype === subtype && l.d.task_id === TASK);
   const answer = LINES.find(l => l.d.tool_use_result).d.tool_use_result;

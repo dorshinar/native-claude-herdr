@@ -394,6 +394,11 @@ test('17Q2 drawn: a paused run in "Background work": "paused", no clock, no Stop
     1,
     JSON.stringify(w.sheet().slice(0, 12))
   );
+  // (Its word is no alarm: the person paused it. Dim, where "stopped" and "failed" are red.)
+  const word = elements(sheetView(v, theme)).find(el =>
+    el.calls.some(([name, args]) => name === 'child' && args[0] === 'paused')
+  );
+  assert.equal(word.calls.find(([name]) => name === 'text_color')[1][0], 'dim');
   assert.equal(
     w.can(`${v.key}-task-stop-0`),
     false,
@@ -556,6 +561,12 @@ test('17B3 drawn: "Background work" counts a teammate\'s time without the time i
   assert.deepEqual(clocks(), ['running 1m 0s', 'running 11m 0s']);
   cx.elapse(5000);
   await tick();
+  assert.deepEqual(clocks(), ['running 1m 5s', 'running 11m 5s']);
+  // Where the kit takes no view for a clock the pane draws the words itself: the same.
+  v.kept.tasks.plain = true;
+  v.kept.tasks.clocks.clear();
+  await tick();
+  assert.deepEqual([...v.kept.tasks.clocks.keys()], []);
   assert.deepEqual(clocks(), ['running 1m 5s', 'running 11m 5s']);
   v.session.close();
 });

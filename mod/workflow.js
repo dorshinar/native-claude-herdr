@@ -230,7 +230,8 @@ export function flowEarlier(task, was) {
     ? `The agent was started again${label && label !== was.label ? ` as "${label}"` : ''}${
         tries > 1 ? `: attempt ${tries}${why ? ` (${why})` : ''}` : ''
       }.`
-    : !live || agentState(now, live) !== 'queued'
+    : agentState(now, live) !== 'queued'
+
       ? 'The agent was not started again.'
       : wait?.login
         ? 'The run is held because the login changed: continue it from the terminal.'

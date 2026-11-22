@@ -9,6 +9,8 @@
 //   body(v, t)      what it shows
 //   actions(v, t)   buttons in its head
 //   key(v, e, cx)   its keys, besides Esc
+//   unfolds         true where Ctrl+O unfolds in it as in the conversation: the pane's
+//                   bound key, which is nothing under any other sheet (commands.js KEYS)
 //   tick(v, cx)     once a second while it is open
 //   wide            true for a wider sheet (code, a diff)
 //   bare(v)         true when the body sizes and scrolls itself (the code view)
@@ -83,6 +85,9 @@ export function openSheet(v, what, state, cx) {
 // Whether the open sheet takes the keyboard: not one whose keyboard stays in the box, nor
 // one that opened by itself while the keyboard was elsewhere.
 export const sheetTakes = v => entryOf(v)?.keyboard !== false && v.sheet?.keyboard !== false;
+
+// Whether the open sheet is one Ctrl+O unfolds in (`unfolds`).
+export const sheetUnfolds = v => entryOf(v)?.unfolds === true;
 
 // The keyboard to the open sheet, later than its opening (the app handed it to the pane,
 // a message brought the folder question up again). Its first moment begins again, as a

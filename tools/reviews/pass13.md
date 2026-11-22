@@ -58,6 +58,18 @@
     (12T8), `reattach` by `mod/transport.js` `uploadName` (12T9)
     (`test/main12-box.test.mjs`, `test/pane9-late.test.mjs`, `test/box23-late.test.mjs`,
     `test/main11-box.test.mjs`).
+  - **this pass's own fixes** (the ledger's sections after `# Pass 13`; for the lenses
+    that come after them, and the tests lens): `mod/composer.js` `withAbove`'s one
+    rule for words that begin as a shell line or a command (never one with what
+    stands under them: `reads(…).begins`, `typedSo`, the redirect of what would land
+    under such words; `asMessage(text)`), `knows` also by what waits aside;
+    `mod/sheet.js` `sheetKey` saying `asks.pressed` for every sheet's picking key;
+    `mod/commands.js` `words` waiting for a paste; `mod/asks.js` `repeat`'s cadence
+    (`gap`, `REPEATS_MOST_MS`); `mod/tools.js` `unchanged(s)` (a Write that changed
+    nothing), `mod/transcript.js` `hasNumbers`; daemon24 (`mod/bridge.py`: /add-dir's
+    ask with a bound, a linked slot refused by `ensure` too)
+    (`test/main13-box.test.mjs`, `test/main13-keys.test.mjs`, `test/keys7-enter.test.mjs`,
+    `test/rows15-write.test.mjs`, `test/test_daemon24.py`).
   - tests23: tests only; `tools/reviews/mutations-pass12.tsv` (277 single breaks).
 - The text of Claude Code 2.1.328's binary is in `/tmp/p9-proto/s328.txt` when it exists
   (`/tmp/claude-strings.txt` is 2.1.326): greps over it run under `timeout`.
@@ -68,7 +80,7 @@
   helper from there (8S1). Each command has its own pid
   namespace and its own network, and a process started in one command is not there for
   the next: start, use and end a daemon of your own within ONE command. In it the
-  whole suite is green (node 3021, python 1013; python takes about 205 s of its 300 s
+  whole suite is green (node 3035, python 1013; python takes about 205 s of its 300 s
   limit): a test that fails in it is a finding. If a command fails on the
   sandbox, do not work around it: say so.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:

@@ -898,7 +898,7 @@ export class Composer {
   }
 
   // Backspace, or Esc, in a shell line with nothing typed: a box for words again.
-  // (The keys are bound only while that holds: `drawn`, CONTEXTS.bang.)
+  // (Backspace is bound only while that holds: `render`, CONTEXTS.bang.)
   unbang(cx) {
     if (!this.bang || this.input.value()) return false;
     this.bang = false;
@@ -3105,7 +3105,7 @@ export class Composer {
           .child(
             // (A shell line with nothing typed: Backspace there is the box's, `unbang`.
             // Bound in a context of its own, which the field is in only then: every
-            // other Backspace is the field's and never comes by here.)
+            // other Backspace is the field's.)
             keyedOn(
               div()
                 .id(`${v.key}-field-bang`)
@@ -3114,8 +3114,8 @@ export class Composer {
               'bang',
               platform,
               v,
-              // (A Backspace that came by here once something was typed, before the
-              // frame that takes the context off: the field's.)
+              // (One that still comes by here once something is typed, before the
+              // frame that takes the context off: it goes on to the field.)
               () => this.bang && !this.input.value()
             ).child(
             // While earlier prompts are looked through, their field stands in for the box's.

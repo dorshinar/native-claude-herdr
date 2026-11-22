@@ -416,6 +416,7 @@ test('15T5: a call with a name and a file: the question names the file that runs
     code: '{\n  "pr": 12\n}',
     path: 'args.json',
     drawn: ['scriptPath', 'args'],
+    more: [],
   });
   const pane = await card({ description: undefined, input });
   assert.deepEqual(

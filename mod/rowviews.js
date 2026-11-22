@@ -441,9 +441,9 @@ export class Rows {
   }
 
   // The pane's clock went on a second and a row counts them (a workflow that runs:
-  // transcript.js `clock`), under a card that waits: the views whose words are due are
-  // told, and each draws alone. No frame of the pane with them, which `refresh` asks
-  // for: nothing but the row's own words changed, and the card may wait all night.
+  // transcript.js `clock`) while Claude rests or a card waits: the views whose words are
+  // due are told, and each draws alone. No frame of the pane with them, which `refresh`
+  // asks for: nothing but the row's own words changed, and the run may go on for hours.
   // `cx`: the context of the pane's timer, a call the kit takes it in, as `tend` is; a
   // frame is asked for only where views were left for after one.
   tick(cx) {

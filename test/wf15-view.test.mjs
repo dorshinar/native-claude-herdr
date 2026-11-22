@@ -24,7 +24,8 @@ const { describe } = await import('../mod/tools.js');
 const { AGENT_STATES, agentState, bodyParts, ids, rowTexts } =
   await import('../mod/rowparts.js');
 const { toolRow } = await import('../mod/transcript.js');
-const { elements, texts, theme } = await import('./stubs/tree.mjs');
+const { elements, entities, texts, theme } = await import('./stubs/tree.mjs');
+const { stateOf } = await import('./stubs/views.mjs');
 
 const NOW = Date.now();
 const SCRIPT =
@@ -794,24 +795,32 @@ test('a run of very many agents lists the ones that are not done first, and says
 
 // -- the pane's clock ---------------------------------------------------------------------------
 
-// The app's part for a while: a frame whenever the pane asked for one. How many it drew,
-// and the words of the last.
+// The app's part for a while: a frame of the pane whenever the pane asked for one, and a
+// row's view that was told to draw with no such frame draws alone. How many of each, and
+// the words the rows' views show at the end.
 function framesIn(v, cx, ms) {
   let frames = 0;
+  let alone = 0;
   let seen = cx.notified;
-  let root = null;
   for (let t = 0; t < ms; t += 50) {
     cx.elapse(50);
     for (let n = 0; cx.notified !== seen && n < 20; n += 1) {
       seen = cx.notified;
-      root = cx.frame(v);
+      cx.frame(v);
       frames += 1;
     }
+    for (const entity of cx.kit.mounted) {
+      const state = stateOf(entity);
+      if (!state.dirty || state.released) continue;
+      cx.kit.describe(entity, entities);
+      alone += 1;
+    }
   }
-  return { frames, words: root ? texts(root) : null };
+  const words = cx.kit.mounted.flatMap(entity => texts(stateOf(entity).root));
+  return { frames, alone, words };
 }
 
-test('a run counts its seconds on its row while Claude rests, a frame for each, and none once it ended', async () => {
+test('a run counts its seconds on its row while Claude rests: the row draws alone each second with no frame of the pane, and nothing once it ended', async () => {
   farSide();
   const { v, cx } = await realPane();
   const began = Date.now();
@@ -828,12 +837,9 @@ test('a run counts its seconds on its row while Claude rests, a frame for each, 
     logged(v, cx, 'c', d);
   cx.frame(v);
   framesIn(v, cx, 3000); // (the first frames settle the view and make the row's own)
-  const { frames, words } = framesIn(v, cx, 10000);
-  assert.equal(
-    frames >= 9 && frames <= 12,
-    true,
-    `${frames} frames in ten seconds`
-  );
+  const { frames, alone, words } = framesIn(v, cx, 10000);
+  assert.equal(frames, 0, `${frames} frames of the pane in ten seconds`);
+  assert.equal(alone >= 9 && alone <= 12, true, `${alone} drawings of the row's view`);
   const agents = Math.floor((Date.now() - since) / 1000);
   assert.ok(
     words.includes(`running ${agents}s`),
@@ -862,7 +868,8 @@ test('a run counts its seconds on its row while Claude rests, a frame for each, 
     tasks: [],
   });
   framesIn(v, cx, 3000);
-  assert.equal(framesIn(v, cx, 60000).frames, 0);
+  const rest = framesIn(v, cx, 60000);
+  assert.deepEqual([rest.frames, rest.alone], [0, 0]);
 });
 
 test('a clock notes the moment its words change: the next second, the next minute once it counts hours', () => {

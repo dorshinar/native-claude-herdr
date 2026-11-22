@@ -269,24 +269,19 @@ function tasksKept(v) {
 
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
-// Whether an entry's clock goes: it runs, and is not held. A paused task has not ended
-// (tasks.js) and nothing of it works: its line says "paused" where the clock would count
-// (`held`: an agent of a paused run, which stands as it stood).
-// (Nor does a run that waits for the usage limit, nor an agent of it: "waiting" there.
-// workflow.js `taskWaits`; `waits`: an agent of such a run.)
+// Whether an entry's clock goes: it runs. (A paused task has ended: tasks.js.)
+// (Not for a run that waits for the usage limit, nor for an agent of it: "waiting"
+// there. workflow.js `taskWaits`; `waits`: an agent of such a run.)
 // (Nor one that has not begun: an agent of a workflow that waits for a free place has
 // no start to count from, and "running 0ms" stood in its line for as long as it waited.)
 const waitingFor = task => Boolean(task.waits || taskWaits(task));
 const ticking = task =>
   Boolean(task.live || task.running) &&
   Boolean(task.startedAt) &&
-  !task.held &&
-  !taskPaused(task.status) &&
   !waitingFor(task);
 // What stands in the clock's place for an entry that goes on and counts no time: why
 // not, or its own word (`word`: an agent of a workflow, by its state: "queued").
-const standing = task =>
-  task.held || taskPaused(task.status) ? 'paused' : waitingFor(task) ? 'waiting' : (task.word ?? 'running');
+const standing = task => (waitingFor(task) ? 'waiting' : (task.word ?? 'running'));
 
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
@@ -323,8 +318,7 @@ function flowEntry(v) {
     description: agent.label,
     live: false,
     running: agent.running,
-    held: agent.running && taskPaused(task.status),
-    waits: agent.running && !taskPaused(task.status) && Boolean(taskWaits(task)),
+    waits: agent.running && Boolean(taskWaits(task)),
     status: agent.status,
     // (How it ended as its line on the run's row says it, in that line's colour: of the
     // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)
@@ -656,11 +650,13 @@ function taskHead(v, t, task, index, open) {
   const steps = task.kind === 'local_agent' && Boolean(task.row);
   // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`.)
   const state = task.status === 'completed' ? 'finished' : (task.word ?? task.status ?? 'ended');
+  // (A pause is the person's own doing, in the terminal: its word is no alarm.)
   const tone = going
     ? t.accent
     : task.status === 'completed'
       ? t.ok
-      : ((task.tone && t[task.tone]) ?? t.bad);
+      : ((task.tone && t[task.tone]) ?? (taskPaused(task.status) ? t.dim : t.bad));
+
   const detail = [
     task.agent ?? kind,
     task.usage?.tool_uses ? plural(task.usage.tool_uses, 'tool use') : null,

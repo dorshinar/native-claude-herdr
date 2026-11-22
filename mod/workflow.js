@@ -111,8 +111,8 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   result: what it answered, cut short;
 //   agent: its own id, where it has one that names its file (it began: one that waits
 //     has none yet): what a click on the line opens its steps by.
-// `held`: the run is paused, or waits for the usage limit (`taskWaits`): an agent at
-// work stands as "running", and no clock counts.
+// `held`: the run waits for the usage limit (`taskWaits`): an agent at work stands as
+// "running", and no clock counts.
 function agentLine(a, live, held = false) {
   const state = agentState(a, live);
   const model = modelName(word(a.model));
@@ -263,7 +263,8 @@ export function workflowGroups(d) {
       const blocked = states.filter(state => state === 'blocked').length;
       const agents = all
         .filter((_, i) => (states[i] === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0))
-        .map(a => agentLine(a, live, Boolean(d.paused || d.waits)));
+        .map(a => agentLine(a, live, Boolean(d.waits)));
+
       const left = all.length - agents.length;
       return {
         title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',

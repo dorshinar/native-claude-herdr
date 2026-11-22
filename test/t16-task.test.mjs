@@ -3,12 +3,14 @@
 // `flowAgent`, store.js `stopTasks` and `runs`), and all four took "paused" for an end:
 // a paused run's row read "… · paused" with every agent at work "stopped", while
 // "Background work" listed the run as running, with a clock. One rule now (tasks.js
-// `taskRuns`), asked by the four: a paused task has not ended. It is held and may go on.
+// `taskRuns`), asked by the four.
 //   - the four agree on every word `task_updated` has, on the store's own, on none and on
 //     one nobody knows;
-//   - a paused workflow: its row says "paused" and counts no time, its agents stand as
-//     they stood (not "stopped"), "Background work" lists it with what runs and its Stop,
-//     and says "paused" where the clock was; it goes on as it was when it is resumed.
+//   - a paused workflow: pass 16 took it for held ("not ended, may go on"); by what
+//     Claude Code 2.1.328 does it is an end (17Q2: tasks.js says why), and the tests
+//     here that pinned "not ended" pin that now: its row says "paused" and counts no
+//     time, its agents ended with it, "Background work" lists it with what ended, with
+//     no Stop. (More of it: test/q17-flow.test.mjs.)
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -137,7 +139,7 @@ const WORDS = {
   empty: ['', true],
   pending: ['pending', true],
   running: ['running', true],
-  paused: ['paused', true],
+  paused: ['paused', false],
   completed: ['completed', false],
   failed: ['failed', false],
   killed: ['killed', false],
@@ -214,7 +216,7 @@ test('only "paused" is held', () => {
     assert.equal(taskPaused(word), word === 'paused');
 });
 
-test('a paused workflow: its row says so, counts no time, and its agents stand as they stood', () => {
+test('a paused workflow: its row says so, counts no time, and its agents ended with it', () => {
   const w = running();
   const before = said(w.row());
   assert.match(before.meta, / · running$/);
@@ -224,13 +226,11 @@ test('a paused workflow: its row says so, counts no time, and its agents stand a
     STOOD
   );
   assert.equal(lines(w.row())[1].since, NOW - 5000);
-  const words = lines(w.row()).map(a => a.right);
 
   w.log(updated('paused'));
   const d = said(w.row());
   assert.equal(d.meta, '1/6 agents done · 1 failed · 1 blocked · paused');
-  assert.equal(d.running, true, 'not ended');
-  assert.equal(d.paused, true);
+  assert.equal(d.running, false, 'ended');
   assert.equal(d.error, '');
   // No clock, on the row or beside an agent: nothing of the run works.
   assert.equal(d.since, null);
@@ -238,57 +238,33 @@ test('a paused workflow: its row says so, counts no time, and its agents stand a
     lines(w.row()).map(a => a.since),
     [null, null, null, null, null, null]
   );
-  // Its agents as they stood: none "stopped".
+  // Its agents as those of a run that ended: what had not ended is "stopped".
+  const ENDED = ['done', 'stopped', 'stopped', 'failed', 'skipped', 'blocked'];
   assert.deepEqual(
     lines(w.row()).map(a => a.state),
-    STOOD
-  );
-  assert.deepEqual(
-    lines(w.row()).map(a => a.right),
-    words
+    ENDED
   );
   // … and the same in what "Background work" opens of each.
   assert.deepEqual(
     AGENTS.map(a => flowAgent(w.task(), d.runId, a.agentId).state),
-    STOOD
+    ENDED
   );
-  assert.equal(flowAgent(w.task(), d.runId, 'a2').running, true);
-
-  // It goes on: as before.
-  w.log(updated('running'));
-  const after = said(w.row());
-  assert.match(after.meta, / · running$/);
-  assert.equal(after.paused, false);
-  assert.equal(after.since, w.task().startedAt);
-  assert.equal(lines(w.row())[1].since, NOW - 5000);
+  assert.equal(flowAgent(w.task(), d.runId, 'a2').running, false);
+  // (It never goes on: a resume is a new call and a new task.)
 });
 
-test('a paused workflow in "Background work": with what runs, as "paused"', () => {
+test('a paused workflow in "Background work": with what ended, as "paused"', () => {
   const w = running();
   w.log(updated('paused'));
   const shown = tasksShown(w.state);
   const entry = shown.list.find(t => t.id === 'w1');
-  assert.equal(entry.live, true);
+  assert.equal(entry.live, false);
   assert.equal(entry.status, 'paused');
-  assert.deepEqual(
-    shown.running.map(t => t.id),
-    ['w1']
-  );
-  // Ended while it was held (the person's Stop): it ends as any other.
-  w.log(updated('killed'));
-  w.log({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
-  const ended = tasksShown(w.state).list.find(t => t.id === 'w1');
-  assert.equal(ended.live, false);
-  assert.equal(ended.status, 'stopped');
-  assert.match(said(w.row()).meta, / · stopped$/);
-  assert.deepEqual(
-    lines(w.row()).map(a => a.state),
-    ['done', 'stopped', 'stopped', 'failed', 'skipped', 'blocked']
-  );
+  assert.deepEqual(shown.running, []);
 });
 
 // (No Claude Code is known to pause any of these: the word is the schema's, for any task.)
-test('a command, an agent and a watch that are paused say so, and have not ended', () => {
+test('a command, an agent and a watch that are paused say so, and have ended', () => {
   const state = createState();
   let seq = 0;
   const log = d => apply(state, { s: (seq += 1), t: NOW + seq, k: 'c', d });
@@ -333,12 +309,12 @@ test('a command, an agent and a watch that are paused say so, and have not ended
   assert.deepEqual([meta('b1'), meta('m1')], ['background', 'watching']);
   for (const task of ['tb', 'tm', 'tg']) paused(task);
   assert.equal(meta('b1'), 'background · paused');
-  assert.equal(describe(state.tools.get('b1'), '/w', null).running, true);
+  assert.equal(describe(state.tools.get('b1'), '/w', null).running, false);
   assert.equal(meta('m1'), 'paused');
   assert.match(meta('g1'), /(^| · )paused$/);
-  // The agent's entry in "Background work": it runs, and its word is "paused" (no clock).
+  // The agent's entry in "Background work": it ended, and its word is "paused".
   const entry = tasksShown(state).list.find(t => t.id === 'tg');
-  assert.deepEqual([entry.running, entry.status], [true, 'paused']);
+  assert.deepEqual([entry.running, entry.status], [false, 'paused']);
 });
 
 // -- drawn: the real run (fixtures/workflow.jsonl), paused while its two agents work -------------
@@ -352,7 +328,7 @@ const TASK = 'w8x2krw8j';
 const TOOL = 'toolu_vrtx_01TRghkGeFySeuTA8LWkt8eE';
 const AT_WORK = 465; // both agents of the first phase at work
 
-test('drawn: "Background work" says "paused" where the clock counted, and keeps Stop; the row counts no time', async () => {
+test('drawn: "Background work" says "paused" where the clock counted, with no Stop; the row counts no time', async () => {
   farSide();
   const { v, cx } = await realPane();
   const state = createState();
@@ -398,11 +374,12 @@ test('drawn: "Background work" says "paused" where the clock counted, and keeps 
   await tick();
   assert.deepEqual(clocks(), []);
   assert.equal(sheet().filter(text => text === 'paused').length, 1);
-  // The row's mark: held, not at work (a spinner would turn over a run that stands).
-  assert.deepEqual(glyphs().filter(name => name === 'spinner.svg' || name === 'clock.svg'), ['clock.svg']);
-  assert.ok(
+  // The row's mark: an ended row's (no spinner turns over it, and nothing is held).
+  assert.deepEqual(glyphs().filter(name => name === 'spinner.svg' || name === 'clock.svg'), []);
+  assert.equal(
     idsOf(sheetView(v, theme)).includes(`${v.key}-task-stop-0`),
-    'Stop stays'
+    false,
+    'no Stop: Claude Code refuses it'
   );
   assert.deepEqual(
     [...v.kept.tasks.clocks.keys()],
@@ -413,26 +390,20 @@ test('drawn: "Background work" says "paused" where the clock counted, and keeps 
     inRow().some(text => / · paused$/.test(text)),
     JSON.stringify(inRow())
   );
+  // (Its row folded itself, as an ended run's does: opened again to see its agents.)
+  v.open.set(name, true);
+  // Nothing counts: what stands under its line is the time it took.
+  const stood = inRow().filter(text => /\b\d+s$/.test(text));
+  assert.equal(stood.length, 1, JSON.stringify(stood));
+  // Its agents ended with it: "stopped", not at work.
+  assert.equal(inRow().filter(text => text === 'stopped').length, 2);
+  assert.equal(inRow().includes('running'), false);
+  cx.elapse(5000);
+  await tick();
   assert.deepEqual(
     inRow().filter(text => /\b\d+s$/.test(text)),
-    []
+    stood
   );
-  // Its agents as they stood: at work, not "stopped".
-  assert.equal(inRow().filter(text => text === 'running').length, 2);
-  assert.equal(inRow().includes('stopped'), false);
-
-  // It goes on: the clocks again.
-  logged(v, cx, 'c', {
-    type: 'system',
-    subtype: 'task_updated',
-    task_id: TASK,
-    patch: { status: 'running' },
-  });
-  await tick();
-  assert.equal(clocks().length, 1);
-  assert.equal(sheet().includes('paused'), false);
-  assert.equal(
-    inRow().filter(text => /\b\d+s$/.test(text)).length,
-    counted.length
-  );
+  assert.deepEqual(clocks(), []);
 });
+

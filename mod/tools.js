@@ -1,7 +1,7 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
 import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
-import { taskPaused, taskRuns } from './tasks.js';
+import { taskRuns, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
@@ -12,14 +12,12 @@ const asText = value =>
   value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
 
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
+// ("paused" is such a word: tasks.js.)
 function taskEnded(task) {
   const status = task?.status;
   if (taskRuns(status)) return null;
   return status === 'completed' ? 'finished' : status;
 }
-
-// The word for a task that is held (it has not ended: tasks.js); null for any other.
-const taskHeld = task => (taskPaused(task?.status) ? 'paused' : null);
 
 // Text with terminal colours as runs: [{ text, fg, bold, dim, italic, link }]. `fg` is
 // "ansi0".."ansi15" (the theme's), "#rrggbb", or null for the default. Other escapes go.
@@ -581,7 +579,7 @@ function describeCall(row, cwd, home) {
         command: input.command ?? '',
         output: out,
         meta: background
-          ? ['background', ended ?? taskHeld(task)].filter(Boolean).join(' · ')
+          ? ['background', ended].filter(Boolean).join(' · ')
           : lines > 12
             ? plural(lines, 'line')
             : '',
@@ -916,8 +914,9 @@ function describeCall(row, cwd, home) {
         (row.children ?? []).filter(c => c.kind === 'tool').length;
       const parts = [];
       if (detached && !ended) parts.push('background');
-      else if (detached && ended !== 'finished') parts.push(ended);
-      if (taskHeld(task)) parts.push(taskHeld(task));
+      // (One Claude waits for says how it ended by its row's own mark, but for a pause:
+      // that is no answer of the call.)
+      else if (ended === 'paused' || (detached && ended !== 'finished')) parts.push(ended);
       if (uses) parts.push(plural(uses, 'tool use'));
       if (s?.totalTokens ?? task?.usage?.total_tokens)
         parts.push(
@@ -1140,7 +1139,7 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Watch',
         detail: oneLine(input.description ?? input.command ?? '', 160),
-        meta: [seen ? plural(seen, 'event') : null, ended ?? taskHeld(task) ?? (task ? 'watching' : null)]
+        meta: [seen ? plural(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
           .filter(Boolean)
           .join(' · '),
         body: 'output',
@@ -1308,16 +1307,16 @@ function describeCall(row, cwd, home) {
       const phases = steps.filter(x => x.type === 'workflow_phase');
       const ended = taskEnded(task);
       const running = Boolean(task) && !ended;
-      // (Held: not over, and nothing of it works. Its word, and no clock: tasks.js.)
-      const paused = Boolean(taskHeld(task));
       const name = s?.workflowName ?? task?.workflowName ?? input.name ?? '';
       const about = s?.summary ?? task?.description ?? '';
       const n = workflowCounts(phases, agents, running);
       const usage = task?.usage && typeof task.usage === 'object' ? task.usage : {};
       const some = value => Number.isFinite(value) && value > 0;
+      const took = (ended === 'paused' ? taskTook(task) : null) ?? usage.duration_ms;
+
       // (While it waits for a usage limit to reset, no agent of it works: its word, until
       // when, and no clock either. workflow.js `taskWaits`.)
-      const wait = running && !paused ? taskWaits(task) : null;
+      const wait = running ? taskWaits(task) : null;
       const waits = Boolean(wait);
       // The script as the run was given it (one run by its name or from a file is not in
       // the call), else as the call wrote it; and what the call handed it.
@@ -1334,11 +1333,9 @@ function describeCall(row, cwd, home) {
           n.blocked ? `${n.blocked} blocked` : '',
           // ("2 failed · failed" read as one thing said twice: the second is the run's.)
           running
-            ? paused
-              ? 'paused'
-              : waits
-                ? 'waiting'
-                : 'running'
+            ? waits
+              ? 'waiting'
+              : 'running'
             : ended === 'failed'
               ? 'run failed'
               : (ended ?? ''),
@@ -1349,12 +1346,13 @@ function describeCall(row, cwd, home) {
           running && n.phase ? `phase ${n.phase} of ${n.phases}` : '',
           some(usage.total_tokens) ? `${tokens(usage.total_tokens)} tokens` : '',
           some(usage.tool_uses) ? plural(usage.tool_uses, 'tool use') : '',
-          !running && some(usage.duration_ms) ? duration(usage.duration_ms) : '',
+          // (A paused run's last count of its time is older than its end: tasks.js.)
+          !running && some(took) ? duration(took) : '',
           wait ? waitSays(wait) : '',
         ]
           .filter(Boolean)
           .join(' · '),
-        since: running && !paused && !waits && some(task.startedAt) ? task.startedAt : null,
+        since: running && !waits && some(task.startedAt) ? task.startedAt : null,
         // (When the limit it waits for resets: how long from now stands beside `under`.)
         until: wait?.until ?? null,
         // (Before the run is known and with no script written, the call is its input.)
@@ -1374,7 +1372,6 @@ function describeCall(row, cwd, home) {
         // task's events, which is the task's. A plain name or none.
         runId: runNamed(s?.runId) || runNamed(task?.runId),
         running,
-        paused,
         waits,
         text,
       };

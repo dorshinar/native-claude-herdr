@@ -74,7 +74,9 @@ export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 // BIRTHS: the copies whose pane is not told yet, in the order they were made:
 //   { kind, tab, at }. 'new': a copy made with `new`, in the tab the person was in.
 //   'flight': the pane asked for in such a copy's place. It is born when ITS copy is
-//   made, not at the ask: a key's copy may be made in between.
+//   made, not at the ask: a key's copy may be made in between. Which of those two the
+//   app made first, and lists first, is not known (it had the ask before the key, and
+//   made the key's copy before the other): both are `unsure`, and neither is told.
 // JOBS: the replacements under way: { pane: the one that goes, tab, props: what the
 //   pane in its place is opened with, asked, started: when that pane's copy was made,
 //   target: that pane once told, blind: it is there and cannot be told, closes, stays,
@@ -94,6 +96,7 @@ const BIRTHS = [];
 const JOBS = [];
 const OTHERS = [];
 const ORPHANS = [];
+let steps = 0; // the asks for a pane and the copies made with `new`, counted in their order
 let loaded = Date.now(); // when this module was: the copies made right then are the app's, not a key's
 
 // Which of a tab's fresh panes are which births', or null where that cannot be told.
@@ -110,6 +113,8 @@ let loaded = Date.now(); // when this module was: the copies made right then are
 // of one kind. Nothing else is told: what is taken for a `new` copy's pane is closed,
 // and the app's order of two panes it lists at once was not seen.
 // More panes than births: one of them is nobody's birth, and which is not said.
+// (A birth that is 'unsure' is of no kind: it takes its place among the others, and
+// what it takes is not gone by: `look`.)
 export function tell(queue, fresh) {
   if (fresh.length > queue.length) return queue.map(() => null);
   const born = queue.slice(0, fresh.length);
@@ -169,9 +174,9 @@ function look(now) {
       for (const _ of here.slice(OTHERS.splice(0, here.length).length))
         ORPHANS.push({ tab, at: now });
     tell(
-      queue.map(birth => birth.kind),
+      queue.map(birth => (birth.unsure ? 'unsure' : birth.kind)),
       here
-    ).forEach((pane, at) => settle(queue[at], pane));
+    ).forEach((pane, at) => settle(queue[at], queue[at].unsure ? null : pane));
   }
   while (OTHERS.length && now - OTHERS[0].at >= BURST_MS) OTHERS.shift();
   while (ORPHANS.length && now - ORPHANS[0].at >= BURST_MS) ORPHANS.shift();
@@ -207,7 +212,12 @@ export function arrived(given) {
     : null;
   if (job) {
     job.started = now;
-    BIRTHS.push({ kind: 'flight', tab: job.tab, at: now, job });
+    const between = BIRTHS.filter(
+      b => b.kind === 'new' && b.tab === job.tab && b.step > job.step
+    );
+    for (const birth of between) birth.unsure = true;
+    const unsure = between.length > 0;
+    BIRTHS.push({ kind: 'flight', tab: job.tab, at: now, job, unsure });
     return;
   }
   if (adopts(spaces().find(s => s.active)?.tabs.find(t => t.active)?.id)) return;
@@ -236,6 +246,7 @@ function carryOn(job, now) {
   if (job.over) return;
   if (!job.asked) {
     job.asked = now;
+    job.step = steps += 1;
     const { pane, props } = job;
     const refused = () => (job.refused = true);
     if (!ask('pane.split', { pane, direction: 'right', mod: MOD, props }, refused))
@@ -354,7 +365,8 @@ export class Newcomer {
       !this.from.tab ||
       this.at - loaded < START_MS ||
       OTHERS.some(other => other.app && this.at - other.at < BURST_MS);
-    this.birth = { kind: 'new', tab: this.from.tab, at: this.at, given, from: this.from, spoiled: stray };
+    const step = (steps += 1);
+    this.birth = { kind: 'new', tab: this.from.tab, at: this.at, step, given, from: this.from, spoiled: stray };
     if (!stray) BIRTHS.push(this.birth);
     else if (!mine) OTHERS.push({ at: this.at, app: false });
     this.pane = null; // the pane taken for its own, once it is told

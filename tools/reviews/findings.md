@@ -2409,3 +2409,7 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 
 
 # Pass 13 (2026-11-22; base b94030b: what pass 12's reviewers saw; `tools/reviews/pass13.md`)
+
+## 13B (bugs-rows; no high, no medium; two low; nothing in the lens's files changed in pass 12; 12B1 holds; the store against the changed ledger, `readBack`'s `whole` for every writer of `history_end`, and the row files read fresh with every fixture's tool rows: sound; probes in `/tmp/p13-rows/`)
+[x] 13B1 (low; ran it, and read the shape in the binary's text) tools.js `diffLines` / `describe` (Write): a Write that changed nothing (Claude Code 2.1.328: `type: "update"`, `structuredPatch: []`, `originalFile` a string) was drawn as a whole file added ("+4 −0", four green lines). Fixed by the main session: `unchanged(s)`: no lines, "no change", no body. (An empty patch with `originalFile: null`, a file over 10 MB, keeps "+N −0".) `test/rows15-write.test.mjs`.
+[x] 13B2 (low, cosmetic) transcript.js `diffView`'s `hasNumbers`: a gap line has no `old` / `new` keys and `undefined !== null`: a diff with no numbers at all got an empty number gutter on a page that holds a gap. Fixed: `!= null`.

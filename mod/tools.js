@@ -216,12 +216,23 @@ function cutHeld(hunk, all, went) {
   return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
 }
 
+// A Write over a file that held those very lines: Claude Code answers an update with
+// an empty patch and the file as it was. (An empty patch with no file is another
+// thing: over 10 MB it computes none, and the lines written are all there is to show.)
+// It was drawn as every line added to a file that did not change.
+const unchanged = s =>
+  s?.type === 'update' &&
+  Array.isArray(s.structuredPatch) &&
+  !s.structuredPatch.length &&
+  typeof s.originalFile === 'string';
+
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
 // whole hunks out says only that there is more than is counted (`uncounted`: a name of
 // its own, `more` is a card's for a row that goes on with the one before).
 export function diffLines(row) {
   const s = row.result?.structured;
+  if (unchanged(s)) return [];
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
   const lines = [];
   if (Array.isArray(patch) && patch.length) {
@@ -652,15 +663,16 @@ function describeCall(row, cwd, home) {
       const cut = cutLine(content) >= 0;
       const lines = content.split('\n').length - (cut ? 1 : 0);
       const update = s?.type === 'update';
+      const same = unchanged(s);
       const stats = update ? diffStats(diffLines(row)) : null;
       return {
         ...base,
         title: update ? 'Update' : 'Write',
         detail: short(input.file_path),
         mono: true,
-        meta: stats ? counted(stats) : `${cut ? 'over ' : ''}${plural(lines, 'line')}`,
-        body: 'diff',
-        open: true,
+        meta: same ? 'no change' : stats ? counted(stats) : `${cut ? 'over ' : ''}${plural(lines, 'line')}`,
+        body: same ? 'none' : 'diff',
+        open: !same,
         path: input.file_path,
         stats,
       };

@@ -1518,7 +1518,8 @@ export function diffView(v, shown, runs, { group = null } = {}) {
   const tones = shown.map(l =>
     l.type === 'add' ? 'add' : l.type === 'del' ? 'del' : null
   );
-  const hasNumbers = shown.some(l => l.new !== null || l.old !== null);
+  // (A gap has neither key: it is no numbered line.)
+  const hasNumbers = shown.some(l => l.new != null || l.old != null);
   return codeLines(v, runs, {
     numbers: hasNumbers ? numbers : null,
     marks,

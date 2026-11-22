@@ -141,3 +141,18 @@ test('drawn: the line says how much was cut, with no "+" beside it; a gap betwee
     [['⋯', 'comment']]
   );
 });
+
+// 13B1. Claude Code 2.1.328 answers a Write that changed nothing with an update, an
+// empty patch and the file as it was: drawn as every line added.
+test('a Write over a file that held those very lines says "no change", and shows no line as added', () => {
+  const content = 'a\nb\nc\n';
+  const row = write(content, { type: 'update', structuredPatch: [], originalFile: content });
+  assert.deepEqual(diffLines(row), []);
+  const d = describe(row, '/w', null);
+  assert.deepEqual([d.title, d.meta, d.body, d.open], ['Update', 'no change', 'none', false]);
+  assert.deepEqual(d.stats, { added: 0, removed: 0 });
+  // (With no file as it was, Claude Code computed no patch: the lines written are shown.)
+  const large = describe(write(content, { type: 'update', structuredPatch: [], originalFile: null }), '/w', null);
+  assert.deepEqual([large.meta, large.body, large.open], ['+4 −0', 'diff', true]);
+});
+

@@ -2545,6 +2545,7 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - 14H4: main.js `changeFolder` says the Enter down for the question only where no Enter key-up was heard since /cd was asked.
 - 14H5 [~]: the digits are 14C3. Declined, the bound on a `sure` key with no repeat and the chord on a card's or a sheet's Enter: where no key-up is heard under Shift (X11), one plain Enter after a Shift+Enter on a card is eaten and the next acts; a bound, or the chord, would let a key that went down with Shift and is still down answer a permission card once Shift is let go (12H1b's state, on a card). Eaten is the safe side.
 - 14C6 is 14D3: with daemon25.
+- Seen live (the test window, the build of c2cad02): "v1122" typed with 60 ms keys in the rename field arrives whole (14C3's unverified half: with the fix).
 
 ## Left by tests24 (fixer; merged after 9207836; tests only; each seen red under its break; node +24, python +7; no defect shown)
 - 13T2 (c72), 13T7 (c88, c11), 13T8 (c30, c31, c57): `test/main13-box.test.mjs`. 13T3 (a07), 13T10's a03 / a09 / a21: `test/keys7-enter.test.mjs`. 13T4 (s04, r03), 13T6 (m02, m03): `test/main13-keys.test.mjs`. 13T5 (p42, p43, p45, p50), 13T9 (p03, p31), p06, p07, p10, p15, p16: `test/test_daemon24.py`. t01, t02, t16, h01-h04: `test/rows15-write.test.mjs`. g04, g05, k11, k12: `test/agents24-leaves.test.mjs`. l05, l06, l16: `test/agents24-keys.test.mjs`.

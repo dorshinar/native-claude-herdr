@@ -1558,7 +1558,13 @@ function system(state, d, at) {
     case 'local_command_output':
     case 'local_command': {
       const content = String(d.content ?? '').trim();
-      const text = (wrapped(content, 'local-command-stdout') ?? content).trim();
+      // (A command that threw is stored under the other tag; live, Claude Code sends
+      // the words of either without it.)
+      const text = (
+        wrapped(content, 'local-command-stdout') ??
+        wrapped(content, 'local-command-stderr') ??
+        content
+      ).trim();
       if (text && !COMMAND.test(text))
         note(state, at, 'info', text, 'command_output');
       return;

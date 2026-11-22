@@ -209,3 +209,24 @@ test('13T10: a page of a gap and lines without numbers draws no number column; o
   assert.equal(cells([gap, bare, { type: 'add', text: 'b', old: null, new: 7 }]), 3, 'a new number');
   assert.equal(cells([gap, bare, { type: 'del', text: 'a', old: 7, new: null }]), 3, 'an old number');
 });
+
+// 14B1. The same answer (an update, an empty patch, the file as it was) is what Claude
+// Code gives when its differ gave up on a large rewrite: the old file is another one.
+test('14B1: a Write whose answer has an empty patch beside ANOTHER old file is no "no change": the lines written are shown, none said to be added', () => {
+  const content = 'a\nb\nc\n';
+  for (const answer of [
+    { type: 'update', structuredPatch: [], originalFile: 'x\ny\nz\nw\n' },
+    { type: 'update', structuredPatch: [], originalFile: 'x\ny\nz\nw\n', content },
+  ]) {
+    const row = write(content, answer);
+    const d = describe(row, '/w', null);
+    assert.deepEqual([d.title, d.meta, d.body, d.open, d.stats], ['Update', '4 lines written', 'diff', true, null]);
+    assert.deepEqual(
+      diffLines(row).map(l => l.type),
+      ['ctx', 'ctx', 'ctx', 'ctx']
+    );
+  }
+  // (And where the answer says what was written, that is what is compared.)
+  const same = describe(write(content, { type: 'update', structuredPatch: [], originalFile: content, content }), '/w', null);
+  assert.equal(same.meta, 'no change');
+});

@@ -46,3 +46,17 @@ test('13Q2: a command and a message read back under their sent numbers are spoke
     ['/cost', 'and now this', '/nope x']
   );
 });
+
+// 14B2. A command that threw is stored under the other tag; live, Claude Code sends its
+// words without it.
+test('14B2: the output of a command that failed, read back: its words, not its tags', () => {
+  const state = store.createState();
+  let seq = 0;
+  const back = d => store.apply(state, { s: (seq += 1), t: 1, k: 'h', d });
+  back({ type: 'system', subtype: 'local_command', uuid: 's1', content: '<local-command-stderr>Error: no such thing</local-command-stderr>' });
+  back({ type: 'system', subtype: 'local_command', uuid: 's2', content: '<local-command-stdout>Total cost: $0.10</local-command-stdout>' });
+  assert.deepEqual(
+    state.items.map(row => row.text),
+    ['Error: no such thing', 'Total cost: $0.10']
+  );
+});

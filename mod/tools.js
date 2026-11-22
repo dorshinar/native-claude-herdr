@@ -220,12 +220,18 @@ function cutHeld(hunk, all, went) {
 // an empty patch and the file as it was. (An empty patch with no file is another
 // thing: over 10 MB it computes none, and the lines written are all there is to show.)
 // It was drawn as every line added to a file that did not change.
+// (The file as it was IS what was written: an empty patch beside another old file is
+// Claude Code's differ giving up, after 5 s or 2^28 steps: 5,000 lines written over
+// 80,000 read "no change", closed, for a file that was replaced.)
 const patchless = s => s?.type === 'update' && Array.isArray(s.structuredPatch) && !s.structuredPatch.length;
-const unchanged = s => patchless(s) && typeof s.originalFile === 'string';
-// …and with no file as it was, nobody says what changed (a file over 10 MB; a row of
-// Claude Code's session file kept without the old file): the lines that were written,
-// none of them said to be added. ("+N −0", all green, over a file that held them.)
-const unknown = s => patchless(s) && typeof s.originalFile !== 'string';
+// (`input`: the call's, where the answer does not repeat what was written.)
+const unchanged = (s, input) =>
+  patchless(s) && typeof s.originalFile === 'string' && s.originalFile === String(s.content ?? input?.content ?? '');
+// …and otherwise nobody says what changed (a file over 10 MB; a row of Claude Code's
+// session file kept without the old file; a differ that gave up): the lines that were
+// written, none of them said to be added. ("+N −0", all green, over a file that held
+// them.)
+const unknown = (s, input) => patchless(s) && !unchanged(s, input);
 
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
@@ -233,7 +239,7 @@ const unknown = s => patchless(s) && typeof s.originalFile !== 'string';
 // its own, `more` is a card's for a row that goes on with the one before).
 export function diffLines(row) {
   const s = row.result?.structured;
-  if (unchanged(s)) return [];
+  if (unchanged(s, row.input)) return [];
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
   const lines = [];
   if (Array.isArray(patch) && patch.length) {
@@ -281,7 +287,7 @@ export function diffLines(row) {
     // The cut's own line is no line that was written: a gap that says so in its words,
     // behind which more was added than is counted (`uncounted`).
     const cut = cutLine(content);
-    const type = unknown(s) ? 'ctx' : 'add';
+    const type = unknown(s, input) ? 'ctx' : 'add';
     return content
       .split('\n')
       .map((text, i) =>
@@ -665,10 +671,10 @@ function describeCall(row, cwd, home) {
       const cut = cutLine(content) >= 0;
       const lines = content.split('\n').length - (cut ? 1 : 0);
       const update = s?.type === 'update';
-      const same = unchanged(s);
+      const same = unchanged(s, input);
       // (No counts for a Write that changed nothing or says nothing of what changed:
       // the row draws them in place of the words beside it.)
-      const stats = update && !same && !unknown(s) ? diffStats(diffLines(row)) : null;
+      const stats = update && !same && !unknown(s, input) ? diffStats(diffLines(row)) : null;
       return {
         ...base,
         title: update ? 'Update' : 'Write',
@@ -678,7 +684,7 @@ function describeCall(row, cwd, home) {
           ? 'no change'
           : stats
             ? counted(stats)
-            : `${cut ? 'over ' : ''}${plural(lines, 'line')}${unknown(s) ? ' written' : ''}`,
+            : `${cut ? 'over ' : ''}${plural(lines, 'line')}${unknown(s, input) ? ' written' : ''}`,
         body: same ? 'none' : 'diff',
         open: !same,
         path: input.file_path,

@@ -619,3 +619,39 @@ test('14R2: the line of a command kept for ↑ goes when the log shows the messa
   await cx.settle();
   assert.equal(keeps.get('sending:t') ?? null, null, 'and it is kept no longer');
 });
+
+test('14S3: a quote does not go under a name Claude Code gave at its start only (a skill, a slash name), nor under a "/" alone left by a cut copy', async t => {
+  farSide({ ops: { user: NO_ANSWER } });
+  const { v } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  v.session.state.commands = [{ name: 'compact' }];
+  v.session.state.session = { ...v.session.state.session, skills: ['my-skill'], slashNames: ['their-name'] };
+  for (const text of ['/my-skill ', '/their-name x', '/compact '])
+    assert.equal(c.commandIn(text), true, text);
+  assert.equal(c.commandIn('/nonsense is'), false, 'a name nobody gave is words, as before');
+  // 14S4: what a cut leaves at the box's top.
+  assert.equal(c.opens('words\n/', '/'), true, 'the "/" list would open, and Enter take its pick');
+  assert.equal(c.opens('words\n/co', '/co'), true);
+  assert.equal(c.opens('words\n/x.y is a file', '/x.y is a file'), false);
+});
+
+test('14S5: a kept entry whose files or pastes are no lists: the pane starts, and the words are in the box', async t => {
+  farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: 'one', uuid: 'M-1', files: 5 },
+      { text: 'two', uuid: 'M-2', files: {}, pastes: 5 },
+      { text: 'three', uuid: 'M-3', files: 'ab', pastes: [5] },
+      { text: 'four', uuid: 'M-4', files: [null, 7] },
+    ])
+  );
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  await cx.settle();
+  assert.equal(v.composer.text(), 'one\ntwo\nthree\nfour');
+  assert.deepEqual(v.composer.files, []);
+});

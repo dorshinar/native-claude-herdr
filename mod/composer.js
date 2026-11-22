@@ -574,7 +574,16 @@ export class Composer {
     if (checking()) return [];
     try {
       const left = JSON.parse(found ?? '[]');
-      return Array.isArray(left) ? left.filter(m => m && typeof m.text === 'string') : [];
+      if (!Array.isArray(left)) return [];
+      // (The file is data: an entry whose `files` or `pastes` is no list made every
+      // start of the pane throw, and only a pane that started writes the file again.)
+      return left
+        .filter(m => m && typeof m.text === 'string')
+        .map(m => ({
+          ...m,
+          files: Array.isArray(m.files) ? m.files.filter(f => f && typeof f === 'object') : [],
+          pastes: Array.isArray(m.pastes) ? m.pastes.filter(p => Array.isArray(p)) : undefined,
+        }));
     } catch {
       return [];
     }
@@ -666,7 +675,7 @@ export class Composer {
   // that do not (`commandsPlaced`). `free`: the box holds nothing. A command that lands
   // stands as it was typed (`typedSo`: its `pastes`).
   leftPlaced(left, free) {
-    const known = this.session.state.commands ?? [];
+    const known = this.named();
     // (One a pane before kept for ↑ is for ↑ again, a "!" line too: `up`.)
     const commands = left.filter(m => m.up || commandLeft(m, known));
     const rest = left.filter(m => !commands.includes(m));
@@ -1197,13 +1206,23 @@ export class Composer {
   // the cursor: in the words it was typed into, not in those that came back above
   // them), and what the splice kept need not be read (`pastesNow`).
   // Answers the splice: whoever asked counts the pastes for the text it made.
+  // Every command Claude Code has said it knows, as commands.js `reads` takes them: the
+  // hello's list, and the names its start gave (skills, slash names: input.js
+  // `skillNames`, which the quote's other half goes by). For whoever asks whether
+  // words are a command for it: by the hello's list alone "/my-skill " took a quote.
+  named() {
+    const s = this.session.state;
+    const more = [...(s.session?.skills ?? []), ...(s.session?.slashNames ?? [])];
+    return [...(s.commands ?? []), ...more.map(name => ({ name }))];
+  }
+
   // What words begin as, for the box's rule (`withAbove`, `opens`): a shell line, one
   // of the pane's commands, a command for Claude Code by its name, or null: words. (A
   // path is words: commands.js `namesCommand`. His sentence "/tmp/out.png looks wrong"
   // stood above his draft as a paste's token, named a command by the line over it.)
   beginsAs(text) {
     const { begins } = reads(text);
-    return begins === 'claude' && !namesCommand(text, this.session.state.commands ?? []) ? null : begins;
+    return begins === 'claude' && !namesCommand(text, this.named()) ? null : begins;
   }
 
   // The same rule where the pane takes the box's first lines away (a copy whose message
@@ -1213,8 +1232,11 @@ export class Composer {
   // above it, and a box that begins with an empty line is words. ("look at the failing
   // test" came back, he typed "!important: …" under it, the message arrived: his line
   // was the box's first, and Enter ran it in a shell.)
+  // (A "/" alone or a name still being typed is the list's, `modeOf`: Enter takes the
+  // list's pick, where a moment before it sent both lines as words.)
   opens(had, rest) {
-    return !this.beginsAs(had) && Boolean(this.beginsAs(rest));
+    const runs = text => Boolean(this.beginsAs(text)) || modeOf(text) === 'slash';
+    return !runs(had) && runs(rest);
   }
 
   // …and the line that says why the empty line is there, for as long as it is.
@@ -1332,7 +1354,7 @@ export class Composer {
   // Asked before Claude's own text goes into the box (quote.js); a name that is still
   // being typed is `modeOf`'s to say. Words that begin with "/" and name neither are words.
   commandIn(text) {
-    return reads(text).begins === 'pane' || namesCommand(text, this.session.state.commands ?? [], { listed: true });
+    return reads(text).begins === 'pane' || namesCommand(text, this.named(), { listed: true });
   }
 
   // The commands a "/" lists: Claude Code's own (as the live session reports them), then the pane's.
@@ -2247,7 +2269,7 @@ export class Composer {
         // A command, where the box was typed in since: where ↑ brings it back
         // (`commandsBack`). Else a message again, above what was typed since: `above`.
         const item = { uuid: entry?.uuid, text, files };
-        if (commandBack({ text, files }, this.session.state.commands ?? [])) {
+        if (commandBack({ text, files }, this.named())) {
           if (this.commandsBack([item], cx).length)
             up = ` "${oneLine(text, 80)}" is kept: ↑ in an empty box brings it back.`;
         } else this.above([{ ...item, was: typed }], cx);
@@ -2354,7 +2376,7 @@ export class Composer {
     // words for Claude: made a message again like the others it stood in the box as a
     // paste's token, and Enter said " /rename new name" to Claude. It comes back as it
     // was typed, and alone: joined to other words, Enter would take those for its own.
-    const known = this.session.state.commands ?? [];
+    const known = this.named();
     const commands = back.filter(r => commandBack(r, known));
     const words = back.filter(r => r.text && !commands.includes(r));
     const texts = words.map(r => r.text);

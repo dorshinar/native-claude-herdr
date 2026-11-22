@@ -2977,6 +2977,8 @@ export default class MyClaude extends View {
     this.framing = false;
     this.cutFrames = 0;
     const port = porter((kind, at, e, cx) => this.pointed(kind, at, e, cx));
+    // (Read once a frame: the line's text may be a function of the box, `errorOf`.)
+    const said = this.error;
     const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
@@ -3106,7 +3108,7 @@ export default class MyClaude extends View {
             v_flex()
               .w_full()
               .max_w(COLUMN)
-              .when(Boolean(this.error), el =>
+              .when(Boolean(said), el =>
                 el.child(
                   h_flex()
                     .id(`${this.key}-error`)
@@ -3118,7 +3120,7 @@ export default class MyClaude extends View {
                     .text_color(t.bad)
                     .child(icon('alert', 11))
                     // (Not cut: a long line wraps, its last words are often what to do.)
-                    .child(div().flex_1().min_w(0).child(String(this.error)))
+                    .child(div().flex_1().min_w(0).child(String(said)))
                     .child(
                       div()
                         .id(`${this.key}-error-x`)

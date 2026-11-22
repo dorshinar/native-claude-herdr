@@ -713,11 +713,13 @@ test('what starts in a zoomed pane in view is told once the person looks away', 
     told,
     'nothing is said while the person watches'
   );
-  p.view.drawnAt = world.now - 5000;
+  // (16A1: "looks away" is the app's word, another tab shown, not a pane without a
+  // frame: one at rest in view has none.)
+  world.shown = 'another tab';
   await world.advance(1000);
   assert.equal(terminal.heard.at(-3), 's state=working:app=claude-code');
   // Told as working, the end is told too, zoomed or not.
-  p.view.drawnAt = undefined;
+  world.shown = null;
   p.view.status = 'done';
   await world.advance(1000);
   assert.equal(terminal.heard.at(-3), 's state=idle:app=claude-code');
@@ -728,8 +730,9 @@ test('whether the person sees the pane is the pane\'s word, not a second rule of
   await world.advance(3000);
   const terminal = standIn(p);
   world.zoomed = p.pane;
-  // Drawn a moment ago, and the pane says nobody looks all the same (whatever it goes by).
-  p.view.looking = () => false;
+  // Its tab is shown, and the pane says it is not in front all the same (whatever it
+  // goes by: 16A1, the app's word and not a frame, main.js `inFront`).
+  p.view.inFront = () => false;
   p.view.status = 'working';
   await world.advance(1000);
   assert.equal(terminal.heard.at(-3), 's state=working:app=claude-code');

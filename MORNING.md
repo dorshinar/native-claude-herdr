@@ -144,7 +144,16 @@ line on its way when the pane is reloaded comes back as a line and runs once; a
 message that wakes a conversation whose Claude Code then fails to start comes back
 to the box; a "!" typed alone, or a "!" line you had drafted, that comes back above
 words you typed since stands there as a paste's token and makes no shell line of
-your words (Enter ran them).
+your words (Enter ran them). From pass 13: the same for anything the pane itself puts
+back in the box (words of yours that begin with "!" or as a command, above other
+words, stand as a paste's token, and a line over the box says so); a command of
+Claude Code's ("/deploy") that comes back while you typed something else is not put
+over your words: ↑ in an empty box brings it back, and a line says so; a key that
+answered a card, picked in a list or sent with Ctrl+Enter counts as held until you
+let it go (a held Enter after Ctrl+Enter or after naming the conversation sent what
+was in the box); a Write that changed nothing says "no change"; /add-dir no longer
+holds the pane while Claude Code is slow to answer; a conversation's folder that is
+a link is refused with a line that says so.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core

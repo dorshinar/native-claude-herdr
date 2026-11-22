@@ -174,8 +174,17 @@ failed came back above words typed since and made a shell line of them, found by
 test written for the tests lens), eight mediums, about thirty lows; fixers link23,
 daemon23, box23 and tests23 merged, the rest fixed by the main session; the tests
 lens: 277 breaks of this pass's fixes, 55 uncaught (30 without effect). Pass 13
-(`tools/reviews/pass13.md`, base `b94030b`) is under way. Highs per
-pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2. The Mac's live app has the build of
+(`tools/reviews/pass13.md`, base `b94030b`) is done: eleven lenses in, four narrow
+highs, all of one class (something sent or run that the person did not ask for: 13H1,
+13H2 in the box; 13C1, 13C2 a held Enter after Ctrl+Enter and after the rename
+field), answered by two rules made one place each (composer.js `withAbove` with
+`commandsBack`: words the pane puts in the box are never a shell line or a command
+with what stands under them; asks.js `goesDown`: a key that is still down is nobody's
+new press), a handful of mediums, about thirty lows; fixers daemon24 and agents24
+merged, tests24 out for the tests lens's gaps (268 breaks of this pass's fixes, 84
+uncaught, 12 without effect, no defect in the code). Pass 14
+(`tools/reviews/pass14.md`, base `3fc244e`) is under way. Highs per
+pass: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4. The Mac's live app has the build of
 22:59 on the 19th (commit e282bf2, the eleventh install); everything since waits for
 a review pass that comes back clean, and before that install the new way the helper reaches a remote
 machine (6P1) must be tried in the Mac's second Herdr (`tools/mac.sh up`: it has
@@ -189,9 +198,9 @@ a time at most** since the machine's memory guard ended one of Dor's conversatio
 itself"), and are merged into `main` one by one; every merge is looked at in the sandbox
 in a pane opened fresh; the backup is pushed by Dor (`tools/backup.sh`).
 
-1. The pass under way (`tools/reviews/pass13.md` is what its reviewers are told besides
+1. The pass under way (`tools/reviews/pass14.md` is what its reviewers are told besides
    the brief): all eleven lenses, the tests lens last and alone; record in the ledger
-   (`# Pass 13`), fix, and again (`pass14.md`), until a pass is clean. Highs per pass
+   (`# Pass 14`), fix, and again (`pass15.md`), until a pass is clean. Highs per pass
    are in the paragraph above.
 2. With the Mac reachable: `tools/mac.sh up`, the remote helper's trial (6P1, now with
    8S1's checked loading: `BOOT` / `LOAD` over a real ssh hop), 7A3's and 8A1's layout

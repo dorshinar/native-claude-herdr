@@ -46,6 +46,7 @@ import {
   withEarlier,
 } from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
+import { taskPaused } from './tasks.js';
 import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
@@ -268,6 +269,12 @@ function tasksKept(v) {
 
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
+// Whether an entry's clock goes: it runs, and is not held. A paused task has not ended
+// (tasks.js) and nothing of it works: its line says "paused" where the clock would count
+// (`held`: an agent of a paused run, which stands as it stood).
+const ticking = task =>
+  Boolean(task.live || task.running) && !task.held && !taskPaused(task.status);
+
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
 // agent of the conversation does: what it was told, what it did, how it ended, read from
@@ -303,6 +310,7 @@ function flowEntry(v) {
     description: agent.label,
     live: false,
     running: agent.running,
+    held: agent.running && taskPaused(task.status),
     status: agent.status,
     startedAt: agent.startedAt,
     usage: agent.usage,
@@ -518,9 +526,9 @@ function tendClocks(v, cx, list) {
   const kept = tasksKept(v);
   const wanted = new Map();
   for (const task of list)
-    if (task.live || task.running) wanted.set(`list:${task.id}`, task.startedAt ?? null);
+    if (ticking(task)) wanted.set(`list:${task.id}`, task.startedAt ?? null);
   const open = openEntry(v, list);
-  if (stepsOf(open) && (open.live || open.running))
+  if (stepsOf(open) && ticking(open))
     wanted.set(`head:${open.id}`, open.startedAt ?? null);
   const clocks = (kept.clocks ??= new Map());
   let made = false;
@@ -667,9 +675,13 @@ function taskHead(v, t, task, index, open) {
         .child(div().truncate().text_size(SIZE.tiny).text_color(t.dim).child(detail))
     )
     .child(
-      going
+      ticking(task)
         ? clockAt(v, t, `list:${task.id}`, task.startedAt)
-        : div().flex_none().text_size(SIZE.tiny).text_color(tone).child(state)
+        : div()
+            .flex_none()
+            .text_size(SIZE.tiny)
+            .text_color(going ? t.dim : tone)
+            .child(going ? 'paused' : state)
     )
     .child(
       textButton(
@@ -752,7 +764,7 @@ function tasksActions(v, t) {
   const again = flowSteps(v, entry);
   const failed = againSays(again);
   return [
-    going ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
+    going && ticking(going) ? clockAt(v, t, `head:${going.id}`, going.startedAt) : null,
     failed
       ? div()
           .id(`${v.key}-task-again-failed`)

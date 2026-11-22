@@ -17,6 +17,7 @@ import { segments } from './markdown.js';
 import { diagram, diagramCost, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { errorHelp } from './states.js';
+import { taskRuns } from './tasks.js';
 import {
   deniedReason,
   describe,
@@ -348,7 +349,8 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   result: what it answered, cut short;
 //   agent: its own id, where it has one that names its file (it began: one that waits
 //     has none yet): what a click on the line opens its steps by.
-function agentLine(a, live) {
+// `held`: the run is paused: an agent at work stands as "running", and no clock counts.
+function agentLine(a, live, held = false) {
   const state = agentState(a, live);
   const model = modelName(word(a.model));
   const fallback = modelName(word(a.fallbackModel));
@@ -375,7 +377,7 @@ function agentLine(a, live) {
     tone: AGENT_STATES[state].tone,
     label: oneLine(word(a.label) || word(a.promptPreview) || `agent ${a.index}`, 120),
     right: [state === 'done' ? '' : AGENT_STATES[state].word, took].filter(Boolean).join(' · '),
-    since: state === 'running' && amount(a.startedAt) ? a.startedAt : null,
+    since: state === 'running' && !held && amount(a.startedAt) ? a.startedAt : null,
     facts,
     what: bad
       ? oneLine(word(a.error), 200)
@@ -403,7 +405,7 @@ export function flowAgent(task, run, agent) {
     row => row && typeof row === 'object' && row.type === 'workflow_agent' && row.agentId === agent
   );
   if (!a || !named(agent, AGENT_ID) || !runNamed(run) || !task?.id) return null;
-  const live = !task.status || task.status === 'running' || task.status === 'pending';
+  const live = taskRuns(task.status);
   const line = agentLine(a, live);
   const running = line.state === 'running' || line.state === 'queued';
   return {
@@ -493,7 +495,7 @@ function workflowGroups(d) {
       const blocked = states.filter(state => state === 'blocked').length;
       const agents = all
         .filter((_, i) => (states[i] === 'done' ? (done -= 1) >= 0 : (others -= 1) >= 0))
-        .map(a => agentLine(a, live));
+        .map(a => agentLine(a, live, Boolean(d.paused)));
       const left = all.length - agents.length;
       return {
         title: titles.get(key) || word(groups.get(key)[0]?.phaseTitle) || 'Agents',

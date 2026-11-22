@@ -3,6 +3,7 @@
 import { duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 // (rowparts.js reads this file too: neither uses the other's names before both are read.)
 import { runNamed, workflowCounts } from './rowparts.js';
+import { taskPaused, taskRuns } from './tasks.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
@@ -14,9 +15,12 @@ const asText = value =>
 // How a task ended, in a word; null while it runs (or when nothing is known of it).
 function taskEnded(task) {
   const status = task?.status;
-  if (!status || status === 'running' || status === 'pending') return null;
+  if (taskRuns(status)) return null;
   return status === 'completed' ? 'finished' : status;
 }
+
+// The word for a task that is held (it has not ended: tasks.js); null for any other.
+const taskHeld = task => (taskPaused(task?.status) ? 'paused' : null);
 
 // Text with terminal colours as runs: [{ text, fg, bold, dim, italic, link }]. `fg` is
 // "ansi0".."ansi15" (the theme's), "#rrggbb", or null for the default. Other escapes go.
@@ -578,9 +582,7 @@ function describeCall(row, cwd, home) {
         command: input.command ?? '',
         output: out,
         meta: background
-          ? ended
-            ? `background · ${ended}`
-            : 'background'
+          ? ['background', ended ?? taskHeld(task)].filter(Boolean).join(' · ')
           : lines > 12
             ? plural(lines, 'line')
             : '',
@@ -916,6 +918,7 @@ function describeCall(row, cwd, home) {
       const parts = [];
       if (detached && !ended) parts.push('background');
       else if (detached && ended !== 'finished') parts.push(ended);
+      if (taskHeld(task)) parts.push(taskHeld(task));
       if (uses) parts.push(plural(uses, 'tool use'));
       if (s?.totalTokens ?? task?.usage?.total_tokens)
         parts.push(
@@ -1138,7 +1141,7 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Watch',
         detail: oneLine(input.description ?? input.command ?? '', 160),
-        meta: [seen ? plural(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
+        meta: [seen ? plural(seen, 'event') : null, ended ?? taskHeld(task) ?? (task ? 'watching' : null)]
           .filter(Boolean)
           .join(' · '),
         body: 'output',
@@ -1306,6 +1309,8 @@ function describeCall(row, cwd, home) {
       const phases = steps.filter(x => x.type === 'workflow_phase');
       const ended = taskEnded(task);
       const running = Boolean(task) && !ended;
+      // (Held: not over, and nothing of it works. Its word, and no clock: tasks.js.)
+      const paused = Boolean(taskHeld(task));
       const name = s?.workflowName ?? task?.workflowName ?? input.name ?? '';
       const about = s?.summary ?? task?.description ?? '';
       const n = workflowCounts(phases, agents, running);
@@ -1327,7 +1332,15 @@ function describeCall(row, cwd, home) {
           n.failed ? `${n.failed} failed` : '',
           n.blocked ? `${n.blocked} blocked` : '',
           // ("2 failed · failed" read as one thing said twice: the second is the run's.)
-          running ? (waits ? 'waiting' : 'running') : ended === 'failed' ? 'run failed' : (ended ?? ''),
+          running
+            ? paused
+              ? 'paused'
+              : waits
+                ? 'waiting'
+                : 'running'
+            : ended === 'failed'
+              ? 'run failed'
+              : (ended ?? ''),
         ]
           .filter(Boolean)
           .join(' · '),
@@ -1340,7 +1353,7 @@ function describeCall(row, cwd, home) {
         ]
           .filter(Boolean)
           .join(' · '),
-        since: running && some(task.startedAt) ? task.startedAt : null,
+        since: running && !paused && some(task.startedAt) ? task.startedAt : null,
         // (Before the run is known and with no script written, the call is its input.)
         body: task || script ? 'workflow' : 'json',
         open: Boolean(agents.length) && !ended,
@@ -1358,6 +1371,7 @@ function describeCall(row, cwd, home) {
         // task's events, which is the task's. A plain name or none.
         runId: runNamed(s?.runId) || runNamed(task?.runId),
         running,
+        paused,
         text,
       };
     }

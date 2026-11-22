@@ -580,15 +580,18 @@ def written_rule(name, held):
 
 def named_by(pattern):
     """The one name a pattern stands for, or None where it holds a character a pattern
-    reads as more than itself with no backslash before it, or a backslash before any other."""
+    reads as more than itself with no backslash before it, or a backslash before any other.
+    (A question mark is taken for itself: it is any one character, the name's own with
+    the others, and a backslash before it is no way to say it. What the matcher makes
+    of a pattern: test_daemon24.py `gi`.)"""
     out, n = "", 0
     while n < len(pattern):
         if pattern[n] == "\\":
-            if n + 1 == len(pattern) or pattern[n + 1] not in "\\[]!#()|+^$*? \t":
+            if n + 1 == len(pattern) or pattern[n + 1] not in "\\[]!#()|+^$* \t":
                 return None
             out += pattern[n + 1]
             n += 2
-        elif pattern[n] in "[]()|+^$*?":
+        elif pattern[n] in "[]()|+^$*":
             return None
         else:
             out += pattern[n]

@@ -2218,8 +2218,12 @@ def denied(place):
     the rule). Written for the pattern alone, a folder with a backslash in its name
     was not the one denied, though Claude Code listed the rule back in the daemon's
     words; and one with a bracket or a star was denied and listed in other words,
-    its backslashes twice: "not held", in red, at every start. See rules_read.)"""
-    pattern = "/%s/**" % re.sub(r"([\\\[\]()|+^$*?])", r"\\\1", place)
+    its backslashes twice: "not held", in red, at every start. See rules_read. A
+    question mark stays as it is, as in Claude Code's own writer: its matcher takes
+    a backslash before one for a "[" and an anchor, which no path matches, and the
+    rule, listed back in the daemon's words, denied nothing. Bare it is any one
+    character: the folder, and one that differs from it there alone.)"""
+    pattern = "/%s/**" % re.sub(r"([\\\[\]()|+^$*])", r"\\\1", place)
     return "Edit(%s)" % pattern.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 

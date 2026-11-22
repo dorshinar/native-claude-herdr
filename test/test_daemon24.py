@@ -9,6 +9,7 @@ import errno
 import io
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_bridge as tb  # noqa: E402
 import test_daemon4 as t4  # noqa: E402
+import test_daemon23 as t23  # noqa: E402
 import test_main10 as m10  # noqa: E402
 
 bridge = tb.bridge  # (the tests' own: its state folder is the run's, never the person's)
@@ -530,6 +532,114 @@ class ALinkPutInTheSlotsPlaceAfterTheLook(unittest.TestCase):
             finally:
                 tb.MADE.extend(made)
         self.assertEqual((str(refused.exception), as_it_is(his)), (bridge.NO_LINK % link, was))
+
+
+# Claude Code's matcher of a path against a pattern of a permission rule, from the
+# program's text (2.1.328: `gi` and its table `Ud`, the bundled gitignore matcher; the
+# class `wi` around it, for one pattern).
+UD = re.compile(r"(\*+(?=.))|(\\*)(/\*\*(?![^/])|\w+|[\s\S]?)", re.ASCII)
+
+
+def gi(e):
+    """The regular expression a pattern is matched with, as Claude Code compiles it."""
+    r = e[1:] if e[:1] == "\ufeff" else e
+    o = r.rstrip()
+    if not o:
+        return ""
+    rooted, deep = re.match(r"/?(\*\*/)?", o).group(0, 1)
+    y = "^(?:.*\\/)?" if deep else "^" if rooted or re.search(r"/[\s\S]", r) else "(?:^|\\/)"
+    o = o[len(rooted):] + (" " if o != r and o.endswith("\\") else "")
+    k = R = ""
+    P = None
+    for found in UD.finditer(o):
+        O, N, D, L, W = found.group(0), found.group(1), found.group(2) or "", found.group(3) or "", found.start()
+        z = W + len(O) == len(o)
+        H = D[len(D) % 2:]
+        if k and (L == "]" or not O[len(D):]):
+            if R:
+                y = k + "[" + y + H + L
+            elif L and H == D:
+                y = k + "[" + re.sub(r"[0-z]-[0-z]", lambda ee: "" if ee.group(0)[0] > ee.group(0)[2] else ee.group(0), y) + D + "]"
+            else:
+                y = k + "[]"
+            k = ""
+        elif not k and L == "[":
+            k, R, y = y + D, D, ""
+        elif N or L == "?" or L[:1] == "/":
+            if L == "/**" and not z:
+                more = (D[1:] or D) + "(?:\\/[^\\/]+)*"
+            else:
+                more = D + ("[^\\/]*" if N else "[^\\/]" if L == "?" else "\\/" if L == "/" else "\\/.+")
+            y = (k + "[" if k else "") + y + more
+            k = ""
+        elif L == "*" and z:
+            y += D[1:] + "[^/]" + ("+" if P == "/" and len(D) < 2 else "*")
+        elif D and re.search(r"\s", L):
+            y += D if z and H == D else H + " "
+        else:
+            y += (D or ("\\" if L and L in ".$()+^{|*" else "")) + L
+        P = L
+    return y + ("$" if o.endswith("/") else "(?=$|\\/$)")
+
+
+def matched(pattern, path):
+    """Whether a path (from the root, with no slash before it) is under a pattern: the
+    path itself, or a folder above it (`wi`: each folder on the way is asked, with a
+    slash behind it)."""
+    reads = re.compile(gi(re.sub(r"^!?(\\(?=[!#]))?", "", pattern)), re.I)
+    parts = path.split("/")
+    return any(reads.search("/".join(parts[:n]) + ("/" if n < len(parts) else "")) for n in range(1, len(parts) + 1))
+
+
+class TheRuleAsClaudeCodeMatchesWithIt(unittest.TestCase):
+    """13Q1: the rule that denies the state folder escaped "?", which Claude Code's own
+    writer of a rule never does: its matcher reads a backslash before "?" as a "[" and
+    an anchor, which no path matches. For a state folder with "?" on its way the rule
+    was listed back in the daemon's words, counted as held, and denied nothing.
+    (test_daemon23's port went by what Claude Code takes the backslash from to show a
+    pattern, not by what it matches with.)"""
+
+    PLACES = ("/h/.local/state/my-claude", "/h/my state/my-claude", "/h/a (1)/my-claude", "/h/br[1]ck/a*b/my-claude",
+              "/h/back\\slash/my-claude", "/h/what?/my-claude", "/h/a|b+c^d$e/my-claude", "/h/x{1}/my-claude",
+              "/h/!bang/#hash/my-claude", "/h/trail /my-claude", "/h/tab\there/my-claude")
+
+    def test_the_port_compiles_what_claude_code_compiles(self):
+        """(What the port is held against: `gi` itself, run on these.)"""
+        for pattern, compiled in (
+                ("/h/x", "^h\\/x(?=$|\\/$)"), ("/h/what?/my-claude", "^h\\/what[^\\/]\\/my-claude(?=$|\\/$)"),
+                ("/h/what\\?/my-claude", "^h\\/what\\[^\\/]\\/my-claude(?=$|\\/$)"),
+                ("/h/br\\[1\\]ck/a\\*b/my-claude", "^h\\/br\\[1]ck\\/a\\*b\\/my-claude(?=$|\\/$)"),
+                ("/h/back\\\\slash/my-claude", "^h\\/back\\\\slash\\/my-claude(?=$|\\/$)"), ("/h/a \\(1\\)/s", "^h\\/a \\(1\\)\\/s(?=$|\\/$)"),
+                ("/h/a\\|b\\+c\\^d\\$e/s", "^h\\/a\\|b\\+c\\^d\\$e\\/s(?=$|\\/$)"), ("/h/x{1}/s", "^h\\/x\\{1}\\/s(?=$|\\/$)"),
+                ("/h/!bang/#hash/s", "^h\\/!bang\\/#hash\\/s(?=$|\\/$)"), ("/h/trail\\ /s", "^h\\/trail \\/s(?=$|\\/$)"),
+                ("/h/tab\\\there/s", "^h\\/tab here\\/s(?=$|\\/$)"), ("/h/tab\there/s", "^h\\/tab\there\\/s(?=$|\\/$)"),
+                ("/h/trail /s", "^h\\/trail \\/s(?=$|\\/$)"), ("/h/ends\\ ", "^h\\/ends (?=$|\\/$)"), ("/h/a.b/s", "^h\\/a\\.b\\/s(?=$|\\/$)"),
+                ("*.py", "(?:^|\\/)[^\\/]*\\.py(?=$|\\/$)"), ("a/**/b", "^a(?:\\/[^\\/]+)*\\/b(?=$|\\/$)"), ("/a[0-9]b", "^a[0-9]b(?=$|\\/$)"),
+                ("/h/x/", "^h\\/x\\/$")):
+            self.assertEqual(gi(pattern), compiled, pattern)
+        self.assertEqual((matched("/h/x", "h/x/slots/a/meta.json"), matched("/h/x", "h/x"), matched("/h/x", "h/xy/f"), matched("/h/x", "g/h/x")),
+                         (True, True, False, False))
+        self.assertFalse(matched("/h/what\\?/s", "h/what?/s/f"), "a backslash before it is no way to say a question mark")
+
+    def test_the_rule_denies_the_folder_and_none_beside_it(self):
+        for place in self.PLACES:
+            rule = bridge.denied(place)
+            name, held = t23.read_rule(rule)
+            self.assertEqual((name, held[:2], held[-3:]), ("Edit", "//", "/**"), place)
+            pattern = held[1:-3]  # (from the root; and what is under a folder is asked of the folder)
+            for inside in (place, place + "/trusted.json", place + "/slots/x/meta.json"):
+                self.assertTrue(matched(pattern, inside[1:]), "not denied: %r by %r" % (inside, pattern))
+            for beside in (place.replace("my-claude", "other") + "/f", place + "x/f", "/g" + place + "/f", os.path.dirname(place) + "/f"):
+                self.assertFalse(matched(pattern, beside[1:]), "denied as well: %r by %r" % (beside, pattern))
+            self.assertEqual(t23.written_rule(name, held), rule, "listed in other words than written: %r" % place)
+
+    def test_a_question_mark_stands_for_itself_among_others(self):
+        """(Bare, it is any one character but a slash: the folder is denied, and one
+        that differs from it there alone. Claude Code's own writer leaves it so.)"""
+        pattern = t23.read_rule(bridge.denied("/h/what?/my-claude"))[1][1:-3]
+        self.assertEqual(pattern, "/h/what?/my-claude")
+        self.assertEqual([matched(pattern, path) for path in ("h/what?/my-claude/f", "h/whatX/my-claude/f", "h/what/my-claude/f", "h/what/x/my-claude/f")],
+                         [True, True, False, False])
 
 
 if __name__ == "__main__":

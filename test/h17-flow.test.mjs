@@ -325,8 +325,9 @@ test('17W1 drawn: the row says "resets in 1h 30m" and counts down; "Background w
   );
   assert.deepEqual(w.glyphs(), ['clock.svg'], 'and no spinner turns over it');
   // "Background work": no clock, "waiting" in its place, and Stop stays.
+  // (With until when, as the row says it: test/q17-flow.test.mjs.)
   assert.deepEqual(w.clocks(), []);
-  assert.equal(w.sheet().filter(text => text === 'waiting').length, 1);
+  assert.equal(w.sheet().filter(text => text === 'waiting · resets in 1h 30m').length, 1);
   assert.deepEqual(
     [...v.kept.tasks.clocks.keys()],
     [],
@@ -361,7 +362,11 @@ test('17W1 drawn: the row says "resets in 1h 30m" and counts down; "Background w
   await w.tick();
   assert.equal(w.clocks().length, 1);
   assert.deepEqual(w.glyphs(), ['spinner.svg']);
-  assert.equal(w.sheet().includes('waiting'), false);
+  assert.equal(
+    w.sheet().some(text => text.startsWith('waiting')),
+    false
+  );
+
   v.session.close();
 });
 

@@ -22,6 +22,9 @@
 // Claude's machine, could not be opened. The entry stays now, as what it is: an earlier
 // try (workflow.js `flowEarlier`, sheets.js `flowEntry`), not running, its steps read by
 // its own id, with a line for what became of the agent and a way to the new try.
+// Left by h17: "Background work" said "waiting" of a run that waits for the usage limit,
+// and not until when, which the run's row says ("resets in 1h 30m"). The entry says the
+// same, by the row's own helper (workflow.js `resetsIn`), and counts down by itself.
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -909,4 +912,83 @@ test('17Q1 drawn: "Read again" of an earlier try reads its own file; a run that 
   assert.equal(w.sheet().filter(text => text === 'earlier try').length, 1);
   assert.equal(w.has(LATER), true);
   v.session.close();
+});
+
+// -- left by h17 ----------------------------------------------------------------------------------
+
+test('h17 drawn: "Background work" says until when a run waits, as its row does, and counts down by itself', async () => {
+  const w = await watching();
+  const { v } = w;
+  const waiting = () => w.sheet().filter(text => /^waiting/.test(text));
+  assert.deepEqual(waiting(), []);
+  w.progress({ summary: LIMIT, usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 } });
+  await w.tick();
+  assert.deepEqual(waiting(), ['waiting · resets in 1h 30m']);
+  assert.ok(
+    w.inRow().some(text => /(^| · )waits for the usage limit · resets in 1h 30m$/.test(text)),
+    'the same words as the row has'
+  );
+  // Time passes with no word of Claude Code's: the sheet's own tick says the rest.
+  w.cx.elapse(30 * 60000);
+  await w.tick();
+  assert.deepEqual(waiting(), ['waiting · resets in 1h']);
+  w.cx.elapse(59 * 60000 + 30000);
+  await w.tick();
+  assert.deepEqual(waiting(), ['waiting · resets in 30s']);
+  // Past the moment: just that it waits (Claude Code's next word says what is so).
+  w.cx.elapse(60000);
+  await w.tick();
+  assert.deepEqual(waiting(), ['waiting']);
+  // Held for a login: no time is said, in the row or here.
+  w.progress({
+    summary: 'Paused · login changed · continue it from the terminal',
+    usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 },
+  });
+  await w.tick();
+  assert.deepEqual(waiting(), ['waiting']);
+  // It goes on: its clock again.
+  w.progress({ summary: 'working' });
+  await w.tick();
+  assert.deepEqual(waiting(), []);
+  assert.equal(w.clocks().length, 1);
+  v.session.close();
+});
+
+test('h17 drawn: the sheet asks for a frame when the words of a wait are others, and for none while they stand', async () => {
+  const w = await watching();
+  const { v, cx } = w;
+  w.progress({ summary: LIMIT, usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 } });
+  await w.tick();
+  // (The clock moved by hand, with none of the pane's own timers: the sheet's tick alone.)
+  const ticked = async ms => {
+    clock.now += ms;
+    const before = cx.notified;
+    await w.tick();
+    return cx.notified - before;
+  };
+  // Within the same minute the words stand: no frame.
+  assert.equal(await ticked(5000), 0);
+  assert.equal(await ticked(1000), 0);
+  // A minute on they are others ("1h 29m"): one frame, and none after it.
+  assert.equal(await ticked(60000), 1);
+  assert.deepEqual(
+    w.sheet().filter(text => /^waiting/.test(text)),
+    ['waiting · resets in 1h 29m']
+  );
+  assert.equal(await ticked(1000), 0);
+  v.session.close();
+});
+
+test('h17 drawn: an opened agent of a run that waits says until when too', async () => {
+  const w = await opened(() => 3);
+  w.progress({ summary: LIMIT, usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 } });
+  await w.tick();
+  // (The agent kept its row: it works for another model's limit, say. The run's entry
+  // and the agent's both wait.)
+  assert.deepEqual(
+    w.sheet().filter(text => /^waiting/.test(text)),
+    ['waiting · resets in 1h 30m', 'waiting · resets in 1h 30m']
+  );
+  assert.deepEqual(w.clocks(), []);
+  w.v.session.close();
 });

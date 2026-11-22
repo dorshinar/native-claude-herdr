@@ -50,7 +50,7 @@ import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
-import { AGENT_STATES, flowAgent, flowAgentId, flowEarlier, taskWaits } from './workflow.js';
+import { AGENT_STATES, flowAgent, flowAgentId, flowEarlier, resetsIn, taskWaits } from './workflow.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -271,17 +271,30 @@ const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id =
 
 // Whether an entry's clock goes: it runs. (A paused task has ended: tasks.js.)
 // (Not for a run that waits for the usage limit, nor for an agent of it: "waiting"
-// there. workflow.js `taskWaits`; `waits`: an agent of such a run.)
+// there. workflow.js `taskWaits`; `waits`: an agent of such a run, the run's wait.)
 // (Nor one that has not begun: an agent of a workflow that waits for a free place has
 // no start to count from, and "running 0ms" stood in its line for as long as it waited.)
 // The clock counts from `taskSince`: the start, later by the time the task was held.
-const waitingFor = task => Boolean(task.waits || taskWaits(task));
+const waitingFor = task => task.waits || taskWaits(task) || null;
 const ticking = task =>
   Boolean(task.live || task.running) && taskSince(task) !== null && !waitingFor(task);
 
 // What stands in the clock's place for an entry that goes on and counts no time: why
-// not, or its own word (`word`: an agent of a workflow, by its state: "queued").
-const standing = task => (waitingFor(task) ? 'waiting' : (task.word ?? 'running'));
+// not, or its own word (`word`: an agent of a workflow, by its state: "queued"). One
+// that waits for the usage limit says until when, as the run's row does ("resets in 1h
+// 30m": workflow.js `resetsIn`; it said "waiting" alone). The words change by themselves:
+// the sheet's tick asks for a frame when they are others (`waitsSaid`).
+function standing(task) {
+  const wait = waitingFor(task);
+  if (!wait) return task.word ?? 'running';
+  const until = wait.until ? resetsIn(wait.until) : '';
+  return until ? `waiting · ${until}` : 'waiting';
+}
+const waitsSaid = list =>
+  list
+    .filter(task => (task.live || task.running) && waitingFor(task))
+    .map(standing)
+    .join('\n');
 
 // One agent of a workflow, as an entry: the one that was opened from the run's row
 // (`kept.flow`: { task, agent }, said as the sheet opens). It opens to its steps as an
@@ -326,7 +339,7 @@ function flowEntry(v) {
     description: agent.label,
     live: false,
     running: agent.running,
-    waits: agent.running && Boolean(taskWaits(task)),
+    waits: agent.running ? taskWaits(task) : null,
     status: agent.status,
     // (How it ended as its line on the run's row says it, in that line's colour: of the
     // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)
@@ -608,7 +621,12 @@ function tasksTick(v, cx) {
   // (A workflow's agent that ended since its steps were read: its last ones, once.)
   const ended = open && !open.running ? flowSteps(v, open) : null;
   if (ended && (ended.tries ?? 0) < AGAIN) readFlow(v, open, cx);
-  if (!tendClocks(v, cx, list)) cx.notify();
+  // (Until when an entry waits: drawn again when those words are no longer so.)
+  const waits = waitsSaid(list);
+  const stale = waits !== (kept.waits ?? '');
+  kept.waits = waits;
+  if (!tendClocks(v, cx, list) || stale) cx.notify();
+
 }
 
 // From an agent's entry to its call in the conversation: the sheet closes, the row comes

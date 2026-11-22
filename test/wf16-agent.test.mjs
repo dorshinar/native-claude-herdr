@@ -39,7 +39,7 @@ const LINES = fs
 const RUN = 'wf_e2b287e4-384';
 const TASK = 'w8x2krw8j';
 const TOOL = 'toolu_vrtx_01TRghkGeFySeuTA8LWkt8eE';
-const SID = '628877ef-3165-43fc-8527-e065abfad166';
+const SID = 'f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7';
 // The agents of the real run: the one that used a tool, the one that only answered, the
 // one of the second phase.
 const READ_B = 'abaf7ee5755396bdc';

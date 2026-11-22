@@ -30,7 +30,7 @@ RUN_FILES = os.path.join(FIXTURES, "workflow-run")
 RUN = "wf_e2b287e4-384"  # the run's id: the tool's answer and the files have it
 TASK = "w8x2krw8j"  # the task's id: every event of the run has it
 TOOL = "toolu_vrtx_01TRghkGeFySeuTA8LWkt8eE"
-SID = "628877ef-3165-43fc-8527-e065abfad166"  # the conversation's: the run's lines name it
+SID = "f1c7f1c7-f1c7-4f1c-8f1c-f1c7f1c7f1c7"  # the conversation's: the run's lines name it (made up: 15T1)
 
 
 def lines_of(path):
@@ -61,7 +61,12 @@ def a_session(slot, entries=None, run=True, resume=False):
     if run:
         shutil.copy(os.path.join(RUN_FILES, "workflows", RUN + ".json"), os.path.join(folder, "workflows"))
     d = tb.a_daemon(slot, cwd=cwd, **({"resume": SID} if resume else {}))
-    d.spawn(d.session_id)
+    # A start that resumes asks the machine who else has the conversation open
+    # (`holder_of`: every process of this user). Nobody, here: what runs on the machine
+    # the tests run on is no part of them (15T1: a real Claude Code on the fixture's
+    # conversation, as it then was named, and the daemon started nothing beside it).
+    with mock.patch.object(bridge, "holder_of", lambda session: None):
+        d.spawn(d.session_id)
     d.session_id = SID
     return d, folder
 

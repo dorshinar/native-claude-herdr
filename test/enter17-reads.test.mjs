@@ -314,6 +314,27 @@ test('the box shows a shell line exactly where the words begin as one (input.js 
   }
 });
 
+// The pane's commands that go to Claude Code as typed, read from where they are sent
+// (`v.say`, `this.say`): `saidHere` knows a row for one of the pane's by this list.
+const SAID = await (async () => {
+  const { readFile } = await import('node:fs/promises');
+  const names = new Set();
+  for (const file of ['commands.js', 'main.js', 'sheets.js', 'composer.js'])
+    for (const [, name] of (await readFile(new URL(`../mod/${file}`, import.meta.url), 'utf8')).matchAll(/\.say\(`\/([a-z-]+)/g))
+      names.add(name);
+  return [...names].sort();
+})();
+
+test('the commands the pane says to Claude Code are the ones `saidHere` knows, and no other of its commands', () => {
+  assert.deepEqual(SAID, ['color', 'config', 'effort', 'mcp', 'output-style', 'rename']);
+  // ("/effort" is Claude Code's own command, said by the pane's control: no command of the pane's.)
+  for (const name of SAID) assert.equal(saidHere(`/${name} x`), Boolean(commandNamed(name)), name);
+  assert.equal(commandNamed('effort'), undefined);
+  // 13S4: a row that begins as another of the pane's commands was sent by nobody here.
+  for (const text of ['/mode bypass', '/add-dir /', '/terminal', '/clear', '/rename x\n\nplease go on'])
+    assert.equal(saidHere(text), false, text);
+});
+
 test('the predicates are that one answer, asked', () => {
   for (const [what, typed, given] of TABLE) {
     const { begins } = reads(typed, given);
@@ -322,7 +343,13 @@ test('the predicates are that one answer, asked', () => {
       begins === 'shell' || begins === 'pane',
       what
     );
-    assert.equal(saidHere(typed), begins === 'pane', what);
+    // (Of the pane's commands only those it sends to Claude Code as typed, on one line.)
+    const read = reads(typed);
+    assert.equal(
+      saidHere(typed),
+      read.begins === 'pane' && SAID.includes(read.command?.name ?? read.name) && !typed.includes('\n'),
+      what
+    );
   }
   // (What the model suggests is held to the stricter reading: a blank before it or not.)
   for (const text of [' /rename x', '\n!ls', '!ls', '/clear', '!'])

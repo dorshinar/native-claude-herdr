@@ -11,7 +11,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { AND_MORE, describe, diffLines, diffStats } =
+const { describe, diffLines, diffStats } =
   await import('../mod/tools.js');
 const { diffRuns, diffView } = await import('../mod/transcript.js');
 const { fakePane } = await import('./stubs/pane.mjs');
@@ -55,23 +55,24 @@ test('a new file of 1,001 lines read back cut: the head says "over" the lines th
   assert.equal(describe(write('one'), '/w', null).meta, '1 line');
 });
 
-test('the same over a file that was there, where the answer has no patch: "+N −0 and more"', () => {
+// (13Q3: it said "+N −0", every line green. With no patch and no file as it was, nobody
+// says what changed: a file over 10 MB, or a row of the session file kept without the
+// old file, which may be a Write that changed nothing.)
+test('the same over a file that was there, where the answer has no patch and no file as it was: its lines, none said to be added', () => {
   const copy = cutAt(fileOf(1001, 41), 16000);
-  const d = describe(
-    write(copy, { type: 'update', structuredPatch: [] }),
-    '/w',
-    null
-  );
+  const row = write(copy, { type: 'update', structuredPatch: [] });
+  const d = describe(row, '/w', null);
   assert.equal(d.title, 'Update');
-  assert.deepEqual(d.stats, { added: 392, removed: 0, more: true });
-  assert.equal(d.meta, `+392 −0 ${AND_MORE}`);
-  // A whole one: no "and more".
+  assert.equal(d.stats, null);
+  assert.equal(d.meta, 'over 392 lines');
+  assert.deepEqual([...new Set(diffLines(row).map(l => l.type))].sort(), ['ctx', 'gap']);
+  // A whole one.
   const whole = describe(
     write(fileOf(30, 40), { type: 'update', structuredPatch: [] }),
     '/w',
     null
   );
-  assert.deepEqual(whole.stats, { added: 30, removed: 0 });
+  assert.deepEqual([whole.meta, whole.stats], ['30 lines', null]);
 });
 
 test("the cut's own line is no line that was added: a gap with its words, and every other line as before", () => {
@@ -153,6 +154,6 @@ test('a Write over a file that held those very lines says "no change", and shows
   assert.deepEqual(d.stats, { added: 0, removed: 0 });
   // (With no file as it was, Claude Code computed no patch: the lines written are shown.)
   const large = describe(write(content, { type: 'update', structuredPatch: [], originalFile: null }), '/w', null);
-  assert.deepEqual([large.meta, large.body, large.open], ['+4 −0', 'diff', true]);
+  assert.deepEqual([large.meta, large.body, large.open], ['4 lines', 'diff', true]);
 });
 

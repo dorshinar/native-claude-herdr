@@ -233,3 +233,27 @@ test('13R2: a named message that waits aside in one pane is not handed to a seco
   assert.equal(one.v.composer.text(), 'deploy it', 'it comes to the box of the pane it waited in');
 });
 
+
+// 13S4. What comes back as a command of the pane's, as typed, is one the pane does send
+// to Claude Code as typed ("/rename x"). A row that begins as another of its commands
+// was sent by no pane: it stood in an empty box as the command, and Enter ran it.
+test('13S4: a given-back message that begins as a pane command the pane never sends is words: a token, and Enter runs no command', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true }, mode: { ok: true }, control: { ok: true } } });
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  const text = '/mode bypass\n\n\n\nplease go on';
+  logged(v, cx, 'u', { type: 'user', uuid: 'elsewhere-9', text, images: [], files: [] });
+  logged(v, cx, 'c', lifecycle('elsewhere-9', 'cancelled'));
+  await cx.settle();
+  cx.elapse(10);
+  await cx.settle();
+  noCommand(v.composer, 'given back');
+  assert.equal(v.composer.said(), text);
+  const before = far.asked.length;
+  await enter(v, cx);
+  assert.deepEqual(
+    far.asked.slice(before).map(a => a.op).filter(Boolean),
+    ['user'],
+    'words for Claude, and nothing else asked of the daemon'
+  );
+});

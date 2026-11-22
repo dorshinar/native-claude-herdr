@@ -643,8 +643,14 @@ export function runsHere(text) {
 // pane as that command (main.js `say`: "/rename new name"): it begins with the "/". The
 // box sends no such message as words: words for Claude that begin so go with a blank
 // before them (`reads`), unless a file went with them.
+// (Only those the pane does send so, `v.say`, on one line as it sends them: a row
+// that begins as another of the pane's commands ("/mode bypass", with whatever under
+// it) was sent by nobody here, and is words wherever it comes back: put in the box as
+// typed, Enter ran it.)
+const SAID = new Set(['color', 'config', 'mcp', 'output-style', 'rename']);
 export function saidHere(text) {
-  return reads(text).begins === 'pane';
+  const read = reads(text);
+  return read.begins === 'pane' && SAID.has(read.command?.name ?? read.name) && !String(text).includes('\n');
 }
 
 // Commands of Claude Code that are screens of its terminal UI, which a session without a

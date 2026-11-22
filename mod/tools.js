@@ -220,11 +220,12 @@ function cutHeld(hunk, all, went) {
 // an empty patch and the file as it was. (An empty patch with no file is another
 // thing: over 10 MB it computes none, and the lines written are all there is to show.)
 // It was drawn as every line added to a file that did not change.
-const unchanged = s =>
-  s?.type === 'update' &&
-  Array.isArray(s.structuredPatch) &&
-  !s.structuredPatch.length &&
-  typeof s.originalFile === 'string';
+const patchless = s => s?.type === 'update' && Array.isArray(s.structuredPatch) && !s.structuredPatch.length;
+const unchanged = s => patchless(s) && typeof s.originalFile === 'string';
+// …and with no file as it was, nobody says what changed (a file over 10 MB; a row of
+// Claude Code's session file kept without the old file): the lines that were written,
+// none of them said to be added. ("+N −0", all green, over a file that held them.)
+const unknown = s => patchless(s) && typeof s.originalFile !== 'string';
 
 // Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
@@ -285,7 +286,7 @@ export function diffLines(row) {
       .map((text, i) =>
         i === cut
           ? { type: 'gap', text, uncounted: true, old: null, new: null }
-          : { type: 'add', text, old: null, new: number(i) }
+          : { type: unknown(s) ? 'ctx' : 'add', text, old: null, new: number(i) }
       );
   }
   const edits =
@@ -664,7 +665,7 @@ function describeCall(row, cwd, home) {
       const lines = content.split('\n').length - (cut ? 1 : 0);
       const update = s?.type === 'update';
       const same = unchanged(s);
-      const stats = update ? diffStats(diffLines(row)) : null;
+      const stats = update && !unknown(s) ? diffStats(diffLines(row)) : null;
       return {
         ...base,
         title: update ? 'Update' : 'Write',

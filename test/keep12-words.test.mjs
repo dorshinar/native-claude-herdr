@@ -180,7 +180,8 @@ test('words typed for one question of two stay on the card and are kept until th
   await pane.answer({ ok: true });
   assert.equal(await going, true);
   assert.deepEqual(pane.beside(), []);
-  assert.equal(c.text(), '');
+  // (16R2: the words that were replaced went with no answer, and are the box's again.)
+  assert.equal(c.text(), 'neither: use the third way');
 });
 
 test('a question card that Claude Code takes back with typed words on it: the words are in the box again, with a line', async t => {

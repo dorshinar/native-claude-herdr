@@ -1757,8 +1757,14 @@ function system(state, d, at) {
         // A workflow says where each of its phases and agents stands, whole. Not every
         // time: while its agents only work on (`state: "progress"`), the list comes
         // every ten seconds, and the totals (`usage`) with every word. The last list
-        // stands until the next.
-        workflow: Array.isArray(d.workflow_progress) ? d.workflow_progress : null,
+        // stands until the next. The daemon writes a task's first list whole and of each
+        // one after it the rows that changed, under a key of their own (bridge.py
+        // `on_task_progress`): those are laid over the list that stands.
+        workflow: Array.isArray(d.workflow_progress)
+          ? d.workflow_progress
+          : Array.isArray(d.workflow_progress_delta)
+            ? laidOver(state.tasks.get(d.task_id)?.workflow, d.workflow_progress_delta)
+            : null,
         // While a workflow waits for a usage limit to reset, each word says so, and
         // until when where Claude Code knows (it may not: a hold for a login has no
         // time); the first without it says the run goes on.
@@ -2212,6 +2218,21 @@ function startedOver(state, d, at) {
   state.session.id = d.new_conversation_id ?? state.session.id;
   state.session.title = null;
   note(state, at, 'info', STARTED_OVER[d.trigger] ?? 'Claude Code started the conversation over', 'reset');
+}
+
+// A workflow's list with the rows that changed since (`changed`) laid over it: each takes
+// the place of the row of its name (its `type` and `index`), whole (a row tried again no
+// longer says why it failed), and one the list does not have stands behind the others.
+// The daemon gives the rows alone only where that makes the list Claude Code said
+// (bridge.py `on_task_progress`, which names a row the same way: `row_named`).
+function laidOver(had, changed) {
+  const name = row => `${row?.type}:${row?.index}`;
+  const now = new Map(changed.map(row => [name(row), row]));
+  const rows = (Array.isArray(had) ? had : []).map(row => {
+    const said = now.get(name(row));
+    return now.delete(name(row)) ? said : row;
+  });
+  return [...rows, ...now.values()];
 }
 
 // The rows of a workflow at its end, from the last list it gave (`had`) and the one that

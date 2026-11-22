@@ -171,6 +171,51 @@ def begins(f):
     return 0
 
 
+# What a line of a workflow's progress holds its phases and agents under: the whole list,
+# or the rows that changed since the list before it (bridge.py Daemon.on_task_progress).
+LISTS = ("workflow_progress", "workflow_progress_delta")
+
+
+def lists_once(lines, at):
+    """A workflow says where each of its phases and agents stands with every start and
+    end of an agent, the whole list each time, and the last one is the one that counts:
+    a run of 300 agents was 65 MB of them in the log (it cannot start over while the
+    run goes), all sent to a pane that opened. Of the lines `at` (those that may be
+    such: looked at whole here), each that has a later whole list of the same task
+    among them is given without its list: {its place: the line as it goes out}.
+    The daemon of today writes a task's first list whole and after it the rows that
+    changed: those lines are given without their rows the same way, up to the last
+    whole list, and each that follows it stands, to be laid over it.
+
+    The line itself stays, with its number and all else it says (what the run does
+    now, what it used, that it waits for a usage limit): the pane keeps of each of
+    those the last word, line by line, and a list until the next one, so what it holds
+    after the last list is what the whole log would have left it with. Only a line
+    that reads as the daemon wrote it is touched: any other goes out as it stands."""
+    import json
+    lean = {}
+    whole = set()  # the tasks whose last list was passed, on the way back from the end
+    for i in reversed(at):
+        try:
+            entry = json.loads(lines[i])
+            said = entry["d"]
+            task = said["task_id"]
+            if entry.get("k") != "c" or said.get("type") != "system" or said.get("subtype") != "task_progress" or not isinstance(task, str):
+                continue
+            if task not in whole:
+                if isinstance(said.get(LISTS[0]), list):
+                    whole.add(task)
+                continue
+            if not any(isinstance(said.get(name), list) for name in LISTS):
+                continue
+            for name in LISTS:
+                said.pop(name, None)
+            lean[i] = json.dumps(entry, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            continue
+    return lean
+
+
 def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     """The whole log without what is only needed live: output for a pane that opens, up to
     `most` bytes of it (the line that takes it over that size is the last one).
@@ -196,7 +241,10 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     last one stays whatever it says. The pane keeps of each what it says, the last word
     winning, and looks at it in between (the model a turn ran under): so the first stays,
     and each that says something new. What differs at every turn without saying anything
-    (the line's own name, the names of the turn's messages) is not held against it."""
+    (the line's own name, the names of the turn's messages) is not held against it.
+
+    Of a workflow's lists of its phases and agents, one of each task goes out, the last
+    this reading has: see lists_once."""
     import re
     with open(_reads(path), "rb") as f:
         # From the log's start, what is read begins where the conversation does: a reset
@@ -240,6 +288,7 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     said = None  # what the last `init` said
     last_init = None  # its line
     same = set()  # the `init` lines that say what the one before said
+    lists = []  # the lines that may hold a workflow's list
     for i, line in enumerate(lines):
         if b'"type":"stream_event"' not in line:
             if b'"k":"c","d":{"type":"system","subtype":"init"' in line[:96]:
@@ -247,6 +296,8 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
                 if says == said:
                     same.add(i)
                 said, last_init = says, i
+            elif b'"workflow_progress' in line and b'"subtype":"task_progress"' in line:
+                lists.append(i)
             continue
         m = parent.search(line)
         who = m.group(1) if m else b"null"
@@ -266,10 +317,13 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
                 ended.add(of)
             else:
                 block[i] = of
+    lean = lists_once(lines, lists) if len(lists) > 1 else {}
     out = []
     size = 0
     for i, line in enumerate(lines):
-        if b'"type":"stream_event"' in line:
+        if i in lean:
+            line = lean[i]
+        elif b'"type":"stream_event"' in line:
             m = parent.search(line)
             began = b'"type":"message_start"' in line or b'"type":"content_block_start"' in line
             if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began and i not in says_so and (

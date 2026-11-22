@@ -473,6 +473,15 @@ for (const [how, goes] of [
     },
   ],
   [
+    // (Seen in the test window on a recorded conversation, where no word follows.)
+    'he cancels it and the log has not said so yet: the card is drawn no more at once',
+    async pane => {
+      pane.v.escape(pane.cx);
+      await pane.cx.settle();
+      assert.deepEqual(pane.answers(), [{ action: 'cancel' }]);
+    },
+  ],
+  [
     'Claude Code takes it back',
     async pane =>
       logged(pane.v, pane.cx, 'c', {

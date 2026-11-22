@@ -2262,6 +2262,8 @@ export class Asks {
     const s = this.session.state;
     // Shown as answered at once; the log confirms it.
     dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
+    // (A line above the box that spoke of this card goes with it, not at the log's word.)
+    this.v.errorPassed(cx);
     const tool = ask.toolId ? s.tools.get(ask.toolId) : null;
     const saidBefore = tool?.feedback;
     if (tool && response.feedback) tool.feedback = response.feedback;

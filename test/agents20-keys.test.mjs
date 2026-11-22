@@ -153,23 +153,33 @@ test('11A4: a copy that knows its name and holds that pane answers by its addres
   assert.deepEqual(focuses(), [['pane.focus', { pane: at.pane }]]);
 });
 
-test('12A1: a copy that knows its name and holds that pane asks no list of terminals for a terminal that is not its own (every frame, while a shell has the focus)', async () => {
+// (13A2: the list is read for such a terminal after all, once when the focus comes to
+// it and not at each frame: test/agents24-keys.test.mjs has the counts over time. It
+// was "no list at all" here, counted at `leftovers`, which nothing asks any more.)
+test('12A1: a copy that knows its name and holds that pane asks no list of terminals at each frame for a terminal that is not its own (while a shell has the focus)', async () => {
   const at = world.open(null, 1, { blocks: [native(1, { slot: SLOT })] });
   const only = copyOf(at.tab);
   await world.advance(30000);
   only.view.keyboard = { paneId: at.pane };
   assert.equal(only.agent.paneId, at.pane);
+  const mine = standIn(at).address;
   let asked = 0;
-  const leftovers = only.agent.leftovers.bind(only.agent);
-  only.agent.leftovers = () => {
-    asked += 1;
-    return leftovers();
+  const live = world.live.bind(world);
+  // (The mod's `terminals()`: the fake core's own reads name a machine.)
+  world.live = (...of) => {
+    if (!of.length) asked += 1;
+    return live(...of);
   };
-  world.focus = { pane: 'a-shell', terminal: 'local/t99' };
-  for (let i = 0; i < 5; i += 1) only.agent.keys.frame(only.cx);
-  assert.equal(only.agent.keys.standsFor('local/t99'), null);
-  assert.equal(only.agent.keys.standsFor(standIn(at).address), at.pane);
-  assert.equal(asked, 0);
+  try {
+    assert.equal(only.agent.keys.standsFor(mine), at.pane);
+    assert.equal(asked, 0, 'its own, by the address');
+    world.focus = { pane: 'a-shell', terminal: 'local/t99' };
+    for (let i = 0; i < 5; i += 1) only.agent.keys.frame(only.cx);
+    assert.equal(only.agent.keys.standsFor('local/t99'), null);
+    assert.equal(asked, 1);
+  } finally {
+    delete world.live;
+  }
 });
 
 test('11A4: a copy that knows no name and has learned by its tab that the pane it took is another’s still hands no keyboard on from what it holds, in the second before it lets go', async () => {

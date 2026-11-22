@@ -34,7 +34,7 @@ import {
   speakForAbsent,
   standForAbsent,
 } from './agentabsent.js';
-import { Handover } from './agentkeys.js';
+import { Handover, forgetListed } from './agentkeys.js';
 import {
   DOC,
   MOD,
@@ -113,6 +113,7 @@ export function forgetAll() {
   remaking = null;
   othersAt = 0;
   others.clear();
+  forgetListed();
   copies.clear();
   absentAnew();
   forgetSwitch();

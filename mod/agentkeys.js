@@ -2,9 +2,14 @@
 // says why there is one). Herdr gives the keyboard to the stand-in whenever the person
 // goes to the agent; from there it is handed to the pane. And the keys that go by the
 // agent in front are run from the stand-in.
-import { checking, focused, keys, panes, run } from 'herdr';
+import { checking, focused, keys, panes, run, terminals } from 'herdr';
+
+import { standIns } from './agentlists.js';
+import { isPaneId, named } from './standin.js';
 
 const MOMENT = 300; // after the pane ran a command from its stand-in: the command's own time to act
+const ASK_EVERY = 1000; // how often the app's list is read for a terminal it does not have (see labelled)
+const KEPT = 5000; // how long what the list said of a terminal is kept after it was last asked about
 
 // Commands that go by the agent in front. Herdr takes that agent from the focused pane,
 // and a native pane is no terminal: from one, agent.next and agent.prev count from the
@@ -42,9 +47,47 @@ function bindKeys(cx) {
   }
 }
 
-// `agent`: the pane's Agent. Read here: where its stand-in is (address, paneId,
-// leftovers()), whether it has one at all (wanted, closed), and its pane (view: boxLength,
-// typeAt, takeKeyboard).
+// What the app's list says a terminal stands for, by its labels: { pane, slot }, the
+// pane as the app names it and its conversation, each null where the terminal is no
+// stand-in. The list is every machine's terminals, and this is asked at every frame of
+// every pane while a terminal has the focus. So it is read once for all the panes
+// there are: again a second later while it does not have the terminal (one just
+// started), and not again once it has. A terminal's labels are its own for its life.
+// What was said is kept for as long as the terminal is asked about, and a few seconds
+// more: the focus went elsewhere, and should that address be another terminal's when
+// it is next asked about (see agent.js `anothers`), the list is read for it.
+const listed = new Map(); // terminal → { pane, slot, there: the list had it, read: when the list was read, asked: when it was last asked about }
+function labelled(terminal) {
+  const now = Date.now();
+  let known = listed.get(terminal);
+  if (
+    !known ||
+    now - known.asked >= KEPT ||
+    (!known.there && now - known.read >= ASK_EVERY)
+  ) {
+    for (const [address, other] of listed)
+      if (now - other.asked >= KEPT) listed.delete(address);
+    const found = terminals().find(t => t.address === terminal);
+    const [standIn] = found ? standIns({}, [found]) : [];
+    const pane = standIn && isPaneId(standIn.pane) ? standIn.pane : null;
+    known = {
+      pane: pane && named(standIn.machine, pane),
+      slot: standIn?.slot ?? null,
+      there: Boolean(found),
+      read: now,
+    };
+    listed.set(terminal, known);
+  }
+  known.asked = now;
+  return known;
+}
+
+// For tests: a new app.
+export const forgetListed = () => listed.clear();
+
+// `agent`: the pane's Agent. Read here: where its stand-in is (address, paneId), its
+// conversation (view.slot), whether it has a stand-in at all (wanted, closed), and its
+// pane (view: boxLength, typeAt, takeKeyboard).
 export class Handover {
   constructor(agent, cx) {
     bindKeys(cx);
@@ -93,24 +136,29 @@ export class Handover {
   // tick, or once the copy that holds its own is no longer at work for it: agent.js
   // `giveBack`), and all that time nobody answered for the named pane's stand-in: its
   // own copy went by the address it held, the other leaves it alone as above.
+  // A copy that holds its pane's stand-in answers for that by its address, and by the
+  // labels for another that stands for the same pane: the one it holds has ended and
+  // another was made (another screen's app on the same core) while this copy may not
+  // look (its log is read anew, a failure put its next look off by minutes), or a
+  // second, younger one lives until the next sweep ends it. (By the address alone,
+  // nobody handed the keyboard on from those. The labels are not the app's list at
+  // every frame: see labelled.)
   standsFor(terminal) {
     const agent = this.agent;
     if (!terminal) return null;
     const own = agent.own;
     const held = agent.address;
-    if (held && !own)
-      return terminal === held && !agent.anothersOwn(agent.paneId)
-        ? agent.paneId
-        : null;
-    // (A named copy that holds its own pane goes by its address alone: asked of every
-    // frame while another terminal has the focus, the labels were the whole list of
-    // every machine's terminals each time.)
-    if (held && agent.paneId === own) return terminal === held ? own : null;
-    if (!agent.wanted) return null;
-    const pane =
-      agent.leftovers().find(s => s.address === terminal)?.pane ?? null;
-    if (!pane) return null;
-    return (own ? pane === own : !agent.anothersOwn(pane)) ? pane : null;
+    if (terminal === held) {
+      if (!own) return agent.anothersOwn(agent.paneId) ? null : agent.paneId;
+      if (agent.paneId === own) return own;
+    }
+    const { pane, slot } = labelled(terminal);
+    if (!pane || !slot || slot !== agent.view.slot || !agent.wanted) return null;
+    if (own) return pane === own ? pane : null;
+    // (One that knows no name and holds a pane: that pane's alone. The other pane's
+    // stand-in is its own copy's to answer for.)
+    if (held && pane !== agent.paneId) return null;
+    return agent.anothersOwn(pane) ? null : pane;
   }
 
   // One more frame of the pane in `ms`, asked for once: a pane at rest is not drawn

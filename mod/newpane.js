@@ -14,8 +14,9 @@
 // pane. While its `init` runs the pane is not in `panes()` yet and the pane the person was
 // in is still the focused one; some milliseconds later the new pane is listed, and has
 // the keyboard. When the mod's files are saved, or the app starts, every copy is made
-// anew and finds its pane listed already. Copies share what a module holds. What a copy
-// asked its clock for stops when its pane is gone.
+// anew and finds its pane listed already (seen at a save; at the app's start it is not
+// sure). Copies share what a module holds. What a copy asked its clock for stops when
+// its pane is gone.
 // So a copy with `new` that was listed at its `init` (the app brought back one whose
 // replacement failed) never finds itself, and goes on as any pane without props does, by
 // its tab: nothing stays blank, and no conversation is made up at each start.

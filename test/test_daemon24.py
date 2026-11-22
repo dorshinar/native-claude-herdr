@@ -333,7 +333,7 @@ class NothingGoesThroughASlotThatIsALink(unittest.TestCase):
         for his, was, why in self.each():
             for args in ({"cwd": cwd}, {"cwd": cwd, "wake": True}, {"cwd": cwd, "spawn": True}):
                 self.assertEqual(tb.said(bridge.cmd_ensure, "d24-linked", args), {"error": why}, args)
-            self.assertIn(" is a link", why)
+            self.assertIn(" is a symlink, and my-claude serves nothing through one: remove it", why)  # (14W4)
             self.assertEqual(as_it_is(his), was)
 
     def test_no_daemon_serves_it(self):

@@ -182,14 +182,14 @@ def own_fd(path, how):
         if os.path.islink(path):
             raise Linked(NO_LINK % path) from None
         if isinstance(e, IsADirectoryError) or e.errno == errno.ENXIO:
-            raise NoFile(NO_FILE % path) from None  # (a folder; a pipe nobody reads)
+            raise NoFile(no_file(path)) from None  # (a folder; a pipe nobody reads)
         raise
     try:
         found = os.fstat(fd)
         if not stat.S_ISREG(found.st_mode):
-            raise NoFile(NO_FILE % path)
+            raise NoFile(no_file(path, found.st_mode))
         if found.st_nlink > 1:
-            raise Linked(NO_LINK % path)
+            raise Linked(NO_SECOND % path)
         if "a" not in how:
             os.ftruncate(fd, 0)
     except BaseException:
@@ -2736,11 +2736,28 @@ def linked(*parts):
 
 
 # What is said of a slot whose folder is a link, or stands under a `slots` that is one,
-# and of a link under one of the names in a slot's folder (a second name of another
-# file too: a hard link).
-NO_LINK = "%s is a link, and nothing is served through one"
-# …and of what is no file under one of those names (a folder, a pipe).
-NO_FILE = "%s is not a file, and nothing is served while it is there"
+# and of a link under one of the names in a slot's folder; of a second name of another
+# file there (a hard link); and of what is no file there (a pipe, a folder). The pane
+# shows it behind "Not connected: ", and tries again: so each says what the thing is,
+# in a word that means one thing ("link" is also what the pane has to the machine),
+# and what to do.
+NOT_SERVED = "%s is %s, and my-claude serves nothing through one: remove it"
+NO_LINK = NOT_SERVED % ("%s", "a symlink")
+NO_SECOND = NOT_SERVED % ("%s", "a second name of another file")
+NO_PIPE = NOT_SERVED % ("%s", "a pipe")
+NO_FOLDER = NOT_SERVED % ("%s", "a folder")
+NO_FILE = "%s is not a file, and my-claude serves nothing through it: remove it"
+
+
+def no_file(path, mode=None):
+    """What is said of what is no file under a slot's name, by what it is (`mode`: as
+    it was found; looked up where not given)."""
+    if mode is None:
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError:
+            mode = 0
+    return (NO_FOLDER if stat.S_ISDIR(mode) else NO_PIPE if stat.S_ISFIFO(mode) else NO_FILE) % path
 # The names in a slot's folder that are opened to be written (the rest is put in its
 # place whole, a link there with it: see opened_new, write_json). `seen` is a reader's.
 OPENED = ("lock", "pid", "events.jsonl", "events.jsonl.again", "bridge.log", "blobs", "seen")
@@ -2750,8 +2767,8 @@ def no_link(slot):
     """Why nothing is served or written for a slot: its folder, or `slots` itself, is a
     link (see linked), and the folder it names is the person's, whatever stands in it;
     or a link stands under one of the names a daemon opens in it (OPENED), or a file
-    there has another name besides, or what stands there is no file (NO_FILE: see
-    not_own). None for any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
+    there has another name besides, or what stands there is no file (see not_own).
+    None for any other slot. A daemon took that folder to 0700 and wrote its lock, its log and
     its socket there; then the daemon alone refused, in a line on a terminal's
     stderr, while `ensure` answered a start at every try, and the lock, a tail's
     mark, `ensure --spawn`'s log and `handed` were still written through the link.
@@ -2774,9 +2791,11 @@ def not_own(*parts):
         found = os.lstat(path)
     except OSError:
         return None
-    if stat.S_ISLNK(found.st_mode) or (stat.S_ISREG(found.st_mode) and found.st_nlink > 1):
+    if stat.S_ISLNK(found.st_mode):
         return NO_LINK % path
-    return None if stat.S_ISREG(found.st_mode) or (parts[-1] == "blobs" and stat.S_ISDIR(found.st_mode)) else NO_FILE % path
+    if stat.S_ISREG(found.st_mode):
+        return NO_SECOND % path if found.st_nlink > 1 else None
+    return None if parts[-1] == "blobs" and stat.S_ISDIR(found.st_mode) else no_file(path, found.st_mode)
 
 
 def tidied(*parts):
@@ -5092,7 +5111,8 @@ class Daemon:
 
     def unkept(self, read=True):
         """Claude Code did not keep the person's yes (it could not write its record, or
-        takes the folder for another than the one named): said in the pane, once.
+        takes the folder for another than the one named): said in the pane, once, and
+        again after a /restart of the person's (op_restart), which the line names.
         `read` False: it did not read it at all, and its record may be whole: asking in
         a terminal cures nothing then, telling it again may."""
         if not self.said_unkept:
@@ -7091,6 +7111,10 @@ class Daemon:
                 # Let be said again from here on, the one that is still to be ended
                 # said it, ahead of `reset`, and the new one's answer was silent.)
                 self.unruled_next = True
+                # (And a trust that the next one does not keep or read either is said
+                # again: "/restart tells it again", and then nothing came. Only a start
+                # says that line, so it is let be said from here.)
+                self.said_unkept = False
             for key in ("model", "mode", "effort", "name", "continue", "args", "add_dirs"):
                 if key in cmd:
                     self.opts[key] = cmd[key]

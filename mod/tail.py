@@ -325,7 +325,7 @@ def fast_tail(argv):
     link = next((p for p in (os.path.dirname(d), d) if os.path.islink(p)), None)
     if link:
         import json
-        sys.stdout.write(json.dumps({"error": "%s is a link, and nothing is served through one" % link}) + "\n")
+        sys.stdout.write(json.dumps({"error": "%s is a symlink, and my-claude serves nothing through one: remove it" % link}) + "\n")
         return
     path = os.path.join(d, "events.jsonl")
     wait = float(opts.get("wait") or 0)

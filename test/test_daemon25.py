@@ -150,10 +150,10 @@ class ASecondNameOfAFileOfHisUnderANameInASlot(unittest.TestCase):
             with self.subTest(name=name):
                 his, was, link = self.slot_with(name)
                 for args in ({"cwd": cwd}, {"cwd": cwd, "spawn": True}):
-                    self.assertEqual(tb.said(bridge.cmd_ensure, "d25-own", args), {"error": bridge.NO_LINK % link})
+                    self.assertEqual(tb.said(bridge.cmd_ensure, "d25-own", args), {"error": bridge.NO_SECOND % link})
                 with self.assertRaises(SystemExit) as refused:
                     self.daemon()
-                self.assertEqual(str(refused.exception), bridge.NO_LINK % link)
+                self.assertEqual(str(refused.exception), bridge.NO_SECOND % link)
                 self.assertFalse(bridge.slot_locked("d25-own"))
                 self.assertEqual(t24.as_it_is(his), was)
 
@@ -165,14 +165,14 @@ class ASecondNameOfAFileOfHisUnderANameInASlot(unittest.TestCase):
                 his, was, link = self.slot_with(name, look=False)
                 with self.assertRaises(SystemExit) as refused:
                     self.daemon()
-                self.assertEqual(str(refused.exception), bridge.NO_LINK % link)
+                self.assertEqual(str(refused.exception), bridge.NO_SECOND % link)
                 self.assertEqual(t24.as_it_is(his), was)
         his, was, link = self.slot_with("pid", look=False)
         d = self.daemon()
         d.stopping = True  # (a daemon that does run here starts nothing, and is over at once)
         with self.assertRaises(SystemExit) as refused:
             d.run()
-        self.assertEqual((str(refused.exception), t24.as_it_is(his)), (bridge.NO_LINK % link, was))
+        self.assertEqual((str(refused.exception), t24.as_it_is(his)), (bridge.NO_SECOND % link, was))
 
     def test_however_it_is_opened(self):
         """(To be emptied and to be added to alike: the log's second way, when its
@@ -182,7 +182,7 @@ class ASecondNameOfAFileOfHisUnderANameInASlot(unittest.TestCase):
                 his, was, link = self.slot_with("events.jsonl", look=False)
                 with self.assertRaises(bridge.Linked) as refused:
                     bridge.opened_own(link, how)
-                self.assertEqual((str(refused.exception), t24.as_it_is(his)), (bridge.NO_LINK % link, was))
+                self.assertEqual((str(refused.exception), t24.as_it_is(his)), (bridge.NO_SECOND % link, was))
                 with self.assertRaises(bridge.Linked):
                     os.close(bridge.own_fd(link, how))
                 self.assertEqual(t24.as_it_is(his), was)
@@ -578,13 +578,13 @@ class APipeOrAFolderUnderANameInASlot(unittest.TestCase):
             for what in ("pipe", "folder"):
                 with self.subTest(name=name, what=what):
                     path = self.slot_with(name, what)
-                    why = bridge.NO_FILE % path
+                    why = (bridge.NO_PIPE if what == "pipe" else bridge.NO_FOLDER) % path
                     self.assertEqual(came_back(lambda: bridge.no_link("d25-pipe"), path), (True, why))
                     for args in ({"cwd": cwd}, {"cwd": cwd, "spawn": True}):
                         self.assertEqual(came_back(lambda: tb.said(bridge.cmd_ensure, "d25-pipe", args), path), (True, {"error": why}))
                     back, refused = came_back(lambda: tb.MADE.append(bridge.Daemon("d25-pipe", {"cwd": cwd})), path)
                     self.assertEqual((back, type(refused), str(refused)), (True, SystemExit, why))
-        self.assertIn(" is not a file", why)
+        self.assertEqual(why[len(path):], " is a folder, and my-claude serves nothing through one: remove it")
 
     def test_one_put_there_after_the_look(self):
         """(No traceback: the daemon ends, and says why, as it does of a link.)"""
@@ -594,7 +594,7 @@ class APipeOrAFolderUnderANameInASlot(unittest.TestCase):
                 with self.subTest(name=name, what=what):
                     path = self.slot_with(name, what, look=False)
                     back, refused = came_back(lambda: tb.MADE.append(bridge.Daemon("d25-pipe", {"cwd": cwd})), path)
-                    self.assertEqual((back, type(refused), str(refused)), (True, SystemExit, bridge.NO_FILE % path))
+                    self.assertEqual((back, type(refused), str(refused)), (True, SystemExit, (bridge.NO_PIPE if what == "pipe" else bridge.NO_FOLDER) % path))
 
     def test_a_reader_does_not_wait_either(self):
         for name in ("lock", "gen", "events.jsonl", "seen", "cursor-abc"):
@@ -620,6 +620,86 @@ class APipeOrAFolderUnderANameInASlot(unittest.TestCase):
             self.assertEqual(f.read(), '{"a": 1}')
         with self.assertRaises(OSError):
             bridge.opened_read(os.path.join(folder, "settings.json"))
+
+
+class WhatIsSaidOfWhatIsNotServed(unittest.TestCase):
+    """14W4: the pane shows the daemon's reason behind "Not connected: " and before
+    "Trying again; … the link is back": "is a link, and nothing is served through one"
+    used "link" for a second thing in that line, and said nothing of what to do."""
+
+    def test_each_says_what_the_thing_is_and_what_to_do(self):
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        folder = os.path.join(state, "slots", "d25-said")
+        os.makedirs(folder)
+        his = os.path.join(tempfile.mkdtemp(prefix="mc-d25-his-"), "his")
+        with open(his, "w") as f:
+            f.write("his words\n")
+        path = os.path.join(folder, "events.jsonl")
+        made = {"a symlink": lambda: os.symlink(his, path), "a second name of another file": lambda: os.link(his, path),
+                "a pipe": lambda: os.mkfifo(path), "a folder": lambda: os.mkdir(path)}
+        with mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state):
+            for what, make in made.items():
+                with self.subTest(what=what):
+                    make()
+                    said = "%s is %s, and my-claude serves nothing through one: remove it" % (path, what)
+                    self.assertEqual(bridge.no_link("d25-said"), said)
+                    self.assertEqual(tb.said(bridge.cmd_ensure, "d25-said", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}), {"error": said})
+                    with self.assertRaises(bridge.NotOwn) as refused:
+                        bridge.opened_own(path, "ab").close()
+                    self.assertEqual(str(refused.exception), said)
+                    os.rmdir(path) if what == "a folder" else os.unlink(path)
+            self.assertIsNone(bridge.no_link("d25-said"))
+            # A socket there, or whatever else is no file: said as that.
+            import socket
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.addCleanup(server.close)
+            short = os.path.join(tempfile.mkdtemp(prefix="d25-", dir="/tmp"), "s")
+            server.bind(short)
+            self.assertEqual(bridge.no_file(short), "%s is not a file, and my-claude serves nothing through it: remove it" % short)
+        self.assertNotIn("link", (bridge.NO_SECOND + bridge.NO_PIPE + bridge.NO_FOLDER + bridge.NO_FILE + bridge.NO_LINK).replace("symlink", ""))
+
+    def test_a_reader_says_it_of_a_slot_that_is_a_symlink_in_the_same_words(self):
+        state = tempfile.mkdtemp(prefix="mc-d25-state-")
+        os.makedirs(os.path.join(state, "slots"))
+        link = os.path.join(state, "slots", "d25-linked")
+        os.symlink(tempfile.mkdtemp(prefix="mc-d25-his-"), link)
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch.object(bridge, "STATE", state), mock.patch.object(tb.tail, "STATE", state), mock.patch.object(sys, "stdout", out):
+            tb.tail.fast_tail(["d25-linked", "0"])
+            out.flush()
+            self.assertEqual(json.loads(out.buffer.getvalue()), {"error": bridge.no_link("d25-linked")})
+        self.assertEqual(json.loads(out.buffer.getvalue())["error"], "%s is a symlink, and my-claude serves nothing through one: remove it" % link)
+
+
+class ATrustThatIsNotReadAgainAfterARestart(unittest.TestCase):
+    """14W10: "Claude Code did not read that this folder is trusted: … /restart tells it
+    again." was said once per daemon: after the /restart it names, a Claude Code that
+    did not read it either said nothing."""
+
+    UNREAD = ("Claude Code did not read that this folder is trusted: the project's MCP servers, plugins and agent hooks "
+              "may stay off in this conversation. /restart tells it again.")
+
+    def test_it_is_said_again(self):
+        d = tb.a_daemon("d25w")
+        d.spawn(None)
+        tb.answer_to(d, d.started[-1], "initialize", {"commands": [], "session_state": "idle"})
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], [self.UNREAD])
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
+        self.assertEqual(len(d.started), 2)
+        tb.answer_to(d, d.started[-1], "initialize", {"commands": [], "session_state": "idle"})
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], [self.UNREAD] * 2)
+
+    def test_not_at_a_start_the_person_did_not_ask_for(self):
+        """(A message's wake is a start too: once.)"""
+        d = tb.a_daemon("d25w2")
+        d.spawn(None)
+        tb.answer_to(d, d.started[-1], "initialize", {"commands": [], "session_state": "idle"})
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: not d.running() and d.state == "exited"))
+        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "wake"})["ok"])
+        self.assertEqual(len(d.started), 2)
+        tb.answer_to(d, d.started[-1], "initialize", {"commands": [], "session_state": "idle"})
+        self.assertEqual([note["text"] for note in tb.notes(d, "error")], [self.UNREAD])
 
 
 if __name__ == "__main__":

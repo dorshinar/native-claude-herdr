@@ -544,7 +544,7 @@ class ASlotThatIsALink(unittest.TestCase):
                     made.append(bridge.Daemon("d23-linked", {"cwd": tempfile.mkdtemp(prefix="mc-test-cwd-")}))
             finally:
                 tb.MADE.extend(made)
-        self.assertIn("is a link", str(refused.exception))
+        self.assertIn("is a symlink", str(refused.exception))
         self.assertEqual((stat.S_IMODE(os.stat(his).st_mode), os.listdir(his)), (0o755, ["settings.json"]))
 
 

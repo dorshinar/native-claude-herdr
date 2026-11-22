@@ -148,6 +148,28 @@ test('13H3, 13C3: a Claude Code command whose send got no answer, with words typ
   assert.equal(two.v.composer.error, 'Not sent: no answer (sending)');
 });
 
+// 13T1. The same through a start: the one test above goes through the send's catch,
+// which keeps the command for ↑ and no longer asks `withAbove`.
+test('13T1: "/deploy" left on its way by a pane that closed, above the draft kept with it: a token, a line says so, and Enter sends words', async t => {
+  const far = farSide({ ops: { user: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  keeps.set('draft:t', 'and then tell me what changed');
+  keeps.set('sending:t', JSON.stringify([{ text: '/deploy', uuid: 'd-1', files: [] }]));
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  const c = v.composer;
+  assert.equal(c.said(), '/deploy\nand then tell me what changed');
+  noCommand(c, 'the next pane');
+  assert.match(v.error ?? '', /"\/deploy" stands in the box as a paste's token: Enter here says it to Claude as words, not as the command\.$/);
+  await enter(v, cx);
+  // (Words: a blank stands before the "/", and Claude Code carries out no command.)
+  assert.deepEqual(
+    ops(far, 'user').map(a => a.text),
+    [' /deploy\nand then tell me what changed']
+  );
+});
+
 // 13C3: what is a command that comes back, and whose files the box gets.
 for (const [what, images] of [
   ['with a picture', [{ path: '/far/up/shot.png', local: null }]],
@@ -190,6 +212,30 @@ test('13R1: a message of files alone ahead of a kept "!" draft that waited aside
   noCommand(v.composer, 'the next pane');
   assert.match(v.error ?? '', /What you typed with "!" stands in the box as a paste's token: Enter here says it to Claude as words, not as a "!" line\.$/);
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.deepEqual(ops(far, 'bash'), []);
+});
+
+// 13T2. The token is made of the draft's words with its pastes written out: made of
+// the text as it stood, the paste's own token was words inside it, and its text was lost.
+test('13T2: a kept "!" draft that holds a paste, made a token above the next pane\'s words: the paste\'s text is still what Enter sends', async t => {
+  const far = farSide({ ops: { user: { ok: true }, bash: { ok: true } } });
+  const keeps = storage();
+  t.after(() => keeps.end());
+  const { tokenOf } = await import('../mod/input.js');
+  keeps.set('draft:t', 'rm these words');
+  keeps.set(
+    'sending:t',
+    JSON.stringify([
+      { text: '', uuid: 'f-1', files: [{ path: '/w/a.txt', there: '/far/up/1-a.txt' }] },
+      { text: `!ls ${tokenOf(1, 'a\nb\nc')}`, pastes: [[1, 'a\nb\nc']], draft: true, copies: [] },
+    ])
+  );
+  const { v, cx } = await realPane(BUSY);
+  t.after(() => v.session.close());
+  assert.equal(v.composer.said(), '!ls a\nb\nc\nrm these words');
+  noCommand(v.composer, 'the next pane');
+  assert.deepEqual(await sendsBare(far, v, cx), ['user']);
+  assert.equal(ops(far, 'user').at(-1).text, '!ls a\nb\nc\nrm these words');
   assert.deepEqual(ops(far, 'bash'), []);
 });
 

@@ -163,3 +163,62 @@ test("an Enter that went down in a card's first moment and is still held answers
   assert.deepEqual(pane.answers(), [], 'held for a second: its repeats are no answer');
   assert.equal(pane.open(), true);
 });
+
+// 13T4. The same of a sheet: the key is said to be down before the first moment is
+// asked about (asked the other way round, nobody knew it for held once the moment
+// was over, and its next repeat picked).
+test("13T4: an Enter that went down in the first moment of the earlier conversations' list and is still held picks no row when the moment is over", async t => {
+  const far = farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  v.composer.input.focus();
+  v.render(cx);
+  cx.elapse(1000);
+  const sessions = [{ id: 'another-conversation', title: 'x', mtime: 1 }];
+  openSheet(v, 'resume', { data: true, sessions }, cx);
+  v.sheet.sessions = sessions;
+  v.render(cx);
+  const key = async () => {
+    sheetKey(v, { key: 'enter', modifiers: {}, is_held: false }, cx);
+    await cx.settle();
+  };
+  const before = far.asked.length;
+  cx.elapse(100);
+  await key();
+  assert.equal(v.sheet?.what, 'resume', 'in the first moment');
+  cx.elapse(FIRST);
+  for (let i = 0; i < 20; i += 1) {
+    await key();
+    cx.elapse(NEXT);
+  }
+  assert.equal(v.sheet?.what, 'resume', 'held for a second: its repeats pick nothing');
+  assert.deepEqual(far.asked.slice(before), []);
+});
+
+test("13T4: an Enter that went down in the rename field's first moment and is still held sends no name when the moment is over", async t => {
+  const far = farSide();
+  const { v, cx } = await realPane();
+  t.after(() => v.session.close());
+  v.composer.input.focus();
+  v.render(cx);
+  cx.elapse(1000);
+  SCRIPTED.sheet(v, 'rename', cx);
+  await cx.settle();
+  v.render(cx);
+  cx.elapse(100);
+  const field = v.sheet.kept.input;
+  field.set_value('a name');
+  const key = async () => {
+    field.say('submit', {});
+    await cx.settle();
+  };
+  await key();
+  assert.equal(v.sheet?.what, 'rename', 'in the first moment');
+  cx.elapse(FIRST);
+  for (let i = 0; i < 20; i += 1) {
+    await key();
+    cx.elapse(NEXT);
+  }
+  assert.equal(v.sheet?.what, 'rename', 'held for a second: its repeats send nothing');
+  assert.deepEqual(went(far), []);
+});

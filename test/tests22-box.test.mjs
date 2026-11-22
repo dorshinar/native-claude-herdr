@@ -65,7 +65,7 @@ const keptIn = st => JSON.parse(st.get('sending:t') ?? '[]');
 // What asks the box in between must read his change first (composer.js `placed`).
 const keyed = (v, text, at = text.length) => {
   v.composer.setValue(text);
-  v.composer.input.set_selected_range({ start: at, end: at });
+  v.composer.setRange({ start: at, end: at });
 };
 // …and now the field says it.
 const reported = v => v.composer.input.say('change', {});

@@ -166,7 +166,9 @@ when a message's copy is taken out of the box above a line of yours that begins 
 line or a command that comes back while a paste is still being read waits for ↑
 instead of joining the paste; digits typed fast in the rename field all arrive; a
 Write over a large file whose changes Claude Code could not work out says "N lines
-written", not "no change".
+written", not "no change". In a shell line the "!" is the mark beside the box, not a
+character in it: typed first it goes there, and Backspace or Esc in an empty shell
+line leaves it.
 
 **At 20:27 your wz-141213 turn was cut, and not by the pane.** The machine's memory guard
 (`systemd-oomd`: "memory pressure … 69.30% > 50.00% for > 20s") killed the herdr-core

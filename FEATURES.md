@@ -41,7 +41,7 @@ the TUI's own behaviour, and my-composer.
 | B7 | Paste or drop images; thumbnails; sent as image blocks | P0 | done |
 | B8 | Attach files by drop / paste (copied to Claude's machine, sent as paths); a file whose name cannot be a mention is refused by its name ("Rename it first") | P1 | done |
 | B9 | Prompt history with ↑ ↓ (Claude Code's own history of the folder) | P1 | done |
-| B10 | `!` bash mode: run a shell command, output into the conversation; only a line typed with "!" is one: a folded paste that begins with "!" (or with a command's name) goes as a message | P1 | done |
+| B10 | `!` bash mode: run a shell command, output into the conversation; only a line typed with "!" is one: a folded paste that begins with "!" (or with a command's name) goes as a message; the "!" typed first is the mark beside the box, not a character in it, and Backspace or Esc in an empty shell line leaves it | P1 | done |
 | B11 | `/memory` (sheet). The `#` shortcut is gone from Claude Code itself (2.1 has none) | P3 | done |
 | B12 | Permission mode switch (Shift+Tab cycle and a picker): default, accept edits, plan, auto, bypass | P0 | done |
 | B13 | Model picker (the models Claude Code names at its start, `set_model`). Fast mode: `/fast` goes to Claude Code, its state is not shown | P1 | part |

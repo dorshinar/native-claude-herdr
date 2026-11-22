@@ -26,7 +26,7 @@ const BACK = /^Back in the box: the pane closed while this was being sent/;
 const STILL = /^Still in the box: this was sent, and nothing said that it arrived\. Look above before sending it again\.$/;
 const types = (v, cx, text, at = text.length) => {
   v.composer.setValue(text);
-  v.composer.input.set_selected_range({ start: at, end: at });
+  v.composer.setRange({ start: at, end: at });
   v.composer.changed(cx);
 };
 const users = far => far.asked.filter(a => a.op === 'user');

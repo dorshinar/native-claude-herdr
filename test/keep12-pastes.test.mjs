@@ -41,7 +41,7 @@ const OTHER = Array.from({ length: 22 }, (_, i) => `other ${i}`).join('\n');
 const types = (v, cx, text, at) => {
   v.composer.setValue(text);
   if (at !== undefined)
-    v.composer.input.set_selected_range({ start: at, end: at });
+    v.composer.setRange({ start: at, end: at });
   v.composer.changed(cx);
 };
 // Words typed, then the long text pasted behind them.

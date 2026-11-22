@@ -20,7 +20,7 @@ holdClock();
 
 const types = (v, cx, text, at) => {
   v.composer.setValue(text);
-  if (at !== undefined) v.composer.input.set_selected_range({ start: at, end: at });
+  if (at !== undefined) v.composer.setRange({ start: at, end: at });
   v.composer.changed(cx);
 };
 const sent = far => far.asked.filter(a => a.op === 'user').map(a => a.text);

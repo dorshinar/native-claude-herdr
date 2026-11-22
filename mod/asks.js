@@ -789,12 +789,53 @@ function asItIs(name, value) {
     : `${key}: ${text}`;
 }
 
+// What the card of a Workflow call shows, from its request; null for a call that names no
+// script at all (its input is drawn whole, as any other tool's). The call gives the
+// script in one of three ways, each a word: written out (`script`), by the name of a
+// saved workflow (`name`), or as a file (`scriptPath`).
+//   title  the card's question: the name or the file where the script is not written out
+//   line   what Claude Code says the run is for, in a line under the question (the
+//          request's `description`: the script's own, seen live with 2.1.330)
+//   code   what the box holds, as code: the script (`path`: what it is coloured as); for a
+//          call without one, what the call hands the script (`args`), as JSON
+//   drawn  the keys of the input that the title and the box hold: any other is said under
+//          the box, as for every card (`unseen`): with a script in the box `args`, and a
+//          name beside a script or a file
+// The script is shown from its first line, and the box opens to the rest of it as the box
+// of a command or of a file does: a person reads what the run would do before it runs.
+const word = value => (typeof value === 'string' && value.trim() ? value : '');
+export function workflowAsk(req, cwd = '', home = null) {
+  const input = req?.input && typeof req.input === 'object' ? req.input : {};
+  const [script, name, file] = [word(input.script), word(input.name), word(input.scriptPath)];
+  if (!script && !name && !file) return null;
+  const args =
+    script || input.args === undefined || input.args === null
+      ? ''
+      : JSON.stringify(input.args, null, 2);
+  return {
+    title: script
+      ? 'Run this workflow?'
+      : file
+        ? `Run the workflow in ${shortPath(file, cwd, home)}?`
+        : `Run the workflow ${name}?`,
+    line: word(req.description),
+    code: script || args,
+    path: script ? 'workflow.js' : 'args.json',
+    drawn: script ? ['script'] : [file ? 'scriptPath' : 'name', 'args'],
+  };
+}
+
 // What a call holds beside what its card draws, a line for each such key of its input:
 // [{ text, warn }]. Nothing that changes what runs is approved unseen (a command outside
 // the sandbox, an edit of every occurrence).
 export function unseen(name, input) {
   // (A tool or a key may be called what every object has: "constructor".)
-  const drawn = Object.hasOwn(DRAWN, name) ? DRAWN[name] : null;
+  const drawn =
+    name === 'Workflow'
+      ? (workflowAsk({ input })?.drawn ?? null)
+      : Object.hasOwn(DRAWN, name)
+        ? DRAWN[name]
+        : null;
   if (!drawn) return [];
   const out = [];
   const say = (key, value, lead = '') => {
@@ -850,7 +891,11 @@ function permissionBody(v, ask) {
   const boxId = `${v.key}-ask-${ask.id}`;
   let title = `Allow ${req.display_name ?? name}?`;
   let body = null;
-  if (name === 'Bash') {
+  const flow = name === 'Workflow' ? workflowAsk(req, v.cwd, home) : null;
+  if (flow) {
+    title = flow.title;
+    body = flow.code ? codeBox(v, flow.code, languageOf(flow.path), boxId) : null;
+  } else if (name === 'Bash') {
     title = 'Run this command?';
     body = codeBox(v, input.command ?? '', 'sh', boxId);
   } else if (
@@ -883,7 +928,7 @@ function permissionBody(v, ask) {
       : null;
   }
   const why = seen(stripAnsi(req.decision_reason));
-  const described = name === 'Bash' ? input.description : null;
+  const described = name === 'Bash' ? input.description : (flow?.line ?? null);
   // The path the call asks about. "Outside" only where that is known: it is not in the
   // folder Claude works in nor in one added to it (for a command, Claude Code names the
   // path it would write, which is often inside).

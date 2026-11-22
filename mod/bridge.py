@@ -3834,7 +3834,7 @@ LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long 
 LOG_LEVEL_S = 20.0  # …and the session file has the last message the log has, or this long has passed
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
-STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, when ending it
+STUCK_S = 1.0  # a write to Claude Code that another write is in the way of waits this long, where it must not wait for good (see Daemon.write)
 VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given this long to answer
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
@@ -5330,8 +5330,11 @@ class Daemon:
         self.say("the log had %d bytes: started over with %d" % (was, self.log.size))
         self.save()
         try:
-            # How full the context is, for the meter: the file does not say.
-            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False)
+            # How full the context is, for the meter: the file does not say. (From the
+            # main loop, which does not wait long for another writer: behind a write
+            # that a Claude Code which reads nothing left in the way it saw no word to
+            # end any more, and the daemon stayed.)
+            self.control({"subtype": "get_context_usage", "detail": "summary"}, then=self.context_read, shown=False, patience=STUCK_S)
         except Exception:
             pass
         return True

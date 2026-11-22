@@ -19,6 +19,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_bridge as tb  # noqa: E402
+import test_daemon4 as t4  # noqa: E402
 import test_main10 as m10  # noqa: E402
 
 bridge = tb.bridge  # (the tests' own: its state folder is the run's, never the person's)
@@ -239,6 +240,24 @@ class AWriterThatNeverComesBack(unittest.TestCase):
         self.assertEqual([m["request"]["subtype"] for m in new.got][:1], ["initialize"])
         d.write({"type": "user"})
         self.assertEqual(new.got[-1], {"type": "user"})
+
+    def test_the_main_loop_does_not_wait_for_one_when_the_log_starts_over(self):
+        """Its question after the context had no bound either: the loop that sees the
+        word to end, and ends Claude Code, stood behind the write for good."""
+        talk = t4.Talk("d24h")
+        talk.begins()
+        talk.answers()
+        talk.ends()
+        d, over = talk.d, []
+        asked = len(talk.claude.asked("get_context_usage"))
+        with t4.quiet(), mock.patch.object(bridge, "STUCK_S", 0.05), d.stdin_lock:
+            looking = threading.Thread(target=lambda: over.append(d.log_over()), daemon=True)
+            looking.start()
+            looking.join(5)
+            waits = looking.is_alive()
+        looking.join(5)
+        self.assertFalse(waits, "the main loop waits behind another write")
+        self.assertEqual((over, len(talk.claude.asked("get_context_usage")), d.sent.get("mc-1-%d" % d.rid)), ([True], asked, None))
 
 
 HIS = {"settings.json": "{}", "seen": "what he has seen\n", "cursor-abc": "his cursor\n", "events.jsonl": "{}\n",

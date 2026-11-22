@@ -851,7 +851,8 @@ FILE_NAP = 1.0  # seconds between two looks at the session's file (see Daemon.wa
 NEWS_NAP = 0.1  # and for NEWS_SOON seconds after the news of a workflow's end (see Daemon.file_nap)
 NEWS_SOON = 2.0
 RUNS_KNOWN = 200  # of this Claude Code's workflows, the last so many are known by their task
-LISTS_KNOWN = 8  # …and of so many the last list is remembered: what the next is told against (see Daemon.on_task_progress)
+LISTS_KNOWN = 8  # …and of so many the last list is remembered whatever its length: what the next is told against (see Daemon.on_task_progress)
+ROWS_KNOWN = 20000  # …and of more, while all the lists remembered have no more rows than this together
 
 
 def whole(value):
@@ -6415,6 +6416,11 @@ class Daemon:
                     self.unsaid(unsaid)
         code = proc.wait()
         self.flush_deltas()
+        # Its workflows ended with it, and say no end: the lists they said last go
+        # (see on_task_progress: a list is told against one of the same Claude Code).
+        for task, had in list(self.lists.items()):
+            if had[0][1] is proc:
+                self.lists.pop(task, None)
         if self.heard(proc):
             self.state = "exited"
             self.exit = {"code": code}
@@ -6591,7 +6597,17 @@ class Daemon:
         daemon's start, a log that started over) and under this Claude Code (a pane
         that opens reads from the last start), and while lines are missing from the
         log (one of them may have been a list). tail.py `lists_once` counts on that:
-        it gives a pane that opens a task's last whole list and what follows it."""
+        it gives a pane that opens a task's last whole list and what follows it.
+
+        And of a task whose last list the daemon no longer has. It keeps them by
+        their rows, ROWS_KNOWN in all (a list counts one more than its rows), and
+        forgets the one that spoke longest ago first; never those of the last
+        LISTS_KNOWN that spoke, however long. (It kept eight and no more: nine runs
+        that spoke in turn each found theirs forgotten, and every list of 60 agents
+        went into the log whole, 24.6 MB where eight runs wrote 1.2. By rows, what
+        is held is bounded whatever a run's length and whether its end is ever
+        said: a list goes with the news of its task's end and with its Claude
+        Code's own end, see read_stdout.)"""
         rows, task = msg.get("workflow_progress"), msg.get("task_id")
         if not isinstance(rows, list) or not isinstance(task, str):
             return msg, False
@@ -6602,8 +6618,12 @@ class Daemon:
         # (Each row as text: 1 and 1.0 and true are one value to python and three to the pane.)
         now = ((self.log.overs, self.proc), names, [repr(row) for row in rows])
         self.lists[task] = now
+        # (Each step by itself: the reader of a Claude Code that ends may take its own out meanwhile.)
+        held = sum(len(one[1]) + 1 for one in list(self.lists.values()))
         for old in list(self.lists)[:-LISTS_KNOWN]:
-            del self.lists[old]
+            if held <= ROWS_KNOWN:
+                break
+            held -= len((self.lists.pop(old, None) or now)[1]) + 1
         if not had or had[0] != now[0] or self.log.short or self.log.dropped or names[:len(had[1])] != had[1]:
             return msg, False
         changed = [row for n, row in enumerate(rows) if n >= len(had[2]) or now[2][n] != had[2][n]]

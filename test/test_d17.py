@@ -5,9 +5,17 @@ the news (seen live), and the daemon's watcher slept out the second it was in th
 of before it looked: the line reached the log after 0.13 to 0.98 s, inside Claude's
 answer. The news now wakes the watcher. Held here on the real `watch_file` with the
 daemon's clock in the test's hand (`WatchClock`): its naps are counted, not timed.
+
+17D2. The daemon remembered the last list of eight workflows: nine that spoke in turn
+each found theirs forgotten, and every list went into the log whole (9 runs of 60
+agents: 24.6 MB against 1.2 MB for 8). Remembered now by their rows: the lists of the
+last eight that spoke whatever their length, and of more while all of them together
+have no more than ROWS_KNOWN rows; the oldest forgotten first, the one that speaks never.
+A list goes with its task's end, however it ended, and with its Claude Code's.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d17.py' -v
 """
 import json
+import os
 import threading
 import time
 import unittest
@@ -16,6 +24,7 @@ from unittest import mock
 # The run's temporary state folder and Claude config, and the helpers, are test_bridge's;
 # the real run (its lines, its session's file) is test_wf16's.
 import test_bridge as tb
+import test_d16 as t16
 import test_wf16 as wf
 
 bridge = tb.bridge
@@ -222,6 +231,106 @@ class TheNewsWakesTheWatcher(unittest.TestCase):
         clock.watcher.join(5)
         self.assertFalse(clock.watcher.is_alive())
         self.assertEqual(clock.naps[-1][0] + clock.naps[-1][1], clock.now - 0.4 * bridge.FILE_NAP)
+
+
+class TheListsRemembered(unittest.TestCase):
+    """17D2: `Daemon.lists`, bounded by rows; forgotten at every end."""
+
+    ENDS = ("completed", "failed", "stopped", "killed")
+
+    def in_turn(self, slot, count, agents=60):
+        """So many runs at once through a real daemon, each saying its next word in turn:
+        (daemon, what the log grew by, {task: its last list})."""
+        d, _ = wf.a_session(slot, wf.ANSWERED)
+        before = os.path.getsize(d.log.path)
+        last = {}
+        for group in zip(*[t16.a_run(agents, task="wrun%05d" % n) for n in range(count)]):
+            for msg in group:
+                if "workflow_progress" in msg:
+                    last[msg["task_id"]] = json.loads(json.dumps(msg["workflow_progress"]))
+                d.on_message(msg)
+        return d, os.path.getsize(d.log.path) - before, last
+
+    def test_twelve_runs_in_turn_put_under_two_megabytes_into_the_log(self):
+        d, grew, last = self.in_turn("d17d", 12)
+        self.assertLess(grew, 2 * 1024 * 1024, "%.2f MB" % (grew / 1e6))
+        lines = [line for line in t16.log_lines(d) if b'"subtype":"task_progress"' in line]
+        # One whole list of each run, its first; a pane that read every line holds each one's last.
+        self.assertEqual(len([line for line in lines if t16.has_list(line)]), 12)
+        self.assertEqual(len(last), 12)
+        self.assertEqual(t16.lists_held(lines), last)
+        self.assertEqual(sorted(d.lists), sorted(last))
+        # They end, each in another way: no list is left in memory.
+        for n, task in enumerate(sorted(last)):
+            d.on_message({"type": "system", "subtype": "task_notification", "task_id": task, "status": self.ENDS[n % 4]})
+            self.assertNotIn(task, d.lists, self.ENDS[n % 4])
+        self.assertEqual(d.lists, {})
+
+    def test_the_bound_is_in_rows_and_the_last_eight_stay_whatever_their_length(self):
+        self.assertEqual((bridge.LISTS_KNOWN, bridge.ROWS_KNOWN), (8, 20000))
+        rows = lambda n: [t16.P(1)] + [t16.A(i) for i in range(1, n)]  # noqa: E731
+        told = lambda d, task, n: t16.written(d, t16.progress(rows(n), task))  # noqa: E731
+        whole = lambda out: "workflow_progress" in out  # noqa: E731
+        d = t16.a_daemon_of_ones_own()
+        # (A list counts one more than its rows: 31 each.)
+        with mock.patch.object(bridge, "ROWS_KNOWN", 100), mock.patch.object(bridge, "LISTS_KNOWN", 2):
+            for task in ("t0", "t1", "t2"):
+                self.assertTrue(whole(told(d, task, 30)))
+            self.assertEqual(list(d.lists), ["t0", "t1", "t2"])
+            # One more is more than the bound: the one that spoke longest ago goes.
+            told(d, "t3", 30)
+            self.assertEqual(list(d.lists), ["t1", "t2", "t3"])
+            # By when each last spoke, not by when it began.
+            self.assertFalse(whole(told(d, "t1", 31)))
+            told(d, "t4", 28)
+            self.assertEqual(list(d.lists), ["t3", "t1", "t4"])
+            self.assertTrue(whole(told(d, "t2", 31)))
+            self.assertEqual(list(d.lists), ["t1", "t4", "t2"])
+            # A list longer than the whole bound: it is remembered, and the one before it
+            # (the last two whatever their length), and nothing else.
+            self.assertTrue(whole(told(d, "long", 500)))
+            self.assertEqual(list(d.lists), ["t2", "long"])
+            self.assertEqual(told(d, "long", 501).get("workflow_progress_delta"), [t16.A(500)])
+            self.assertEqual(told(d, "t2", 32).get("workflow_progress_delta"), [t16.A(31)])
+            # Lists without a row are bounded too.
+            for n in range(300):
+                t16.written(d, t16.progress([], "none%d" % n))
+            self.assertLessEqual(len(d.lists), 100)
+        # As it is: nine in turn, and three hundred, each told by its rows.
+        d = t16.a_daemon_of_ones_own()
+        for count in (9, 300):
+            for task in range(count):
+                told(d, "w%d" % task, 60)
+            self.assertEqual([whole(told(d, "w%d" % task, 61)) for task in range(count)], [False] * count, count)
+        # Past the bound in rows (300 lists of 61 rows and 34 of 60 count 20,674): the
+        # eleven that spoke longest ago go, and the oldest's next is whole again.
+        for task in range(300, 334):
+            told(d, "w%d" % task, 60)
+        self.assertEqual(list(d.lists)[0], "w11")
+        self.assertEqual(len(d.lists), 323)
+        self.assertTrue(whole(told(d, "w0", 62)))
+        self.assertFalse(whole(told(d, "w333", 61)))
+
+    def test_a_claude_codes_end_forgets_the_lists_of_its_workflows(self):
+        d, _ = wf.a_session("d17e", wf.ANSWERED)
+        for msg in list(t16.a_run(12))[:8]:
+            d.on_message(msg)
+        self.assertEqual(list(d.lists), ["w8x2krw8j"])
+        # One of another Claude Code's (a daemon knows of none, in fact): not this end's.
+        other = object()
+        d.lists["elsewhere"] = ((d.log.overs, other), [], [])
+        d.started[-1].end(0)
+        self.assertTrue(tb.until(lambda: d.state == "exited"))
+        self.assertEqual(list(d.lists), ["elsewhere"])
+        # A reset is such an end: the Claude Code before is ended, and its reader with it.
+        d, _ = wf.a_session("d17f", wf.ANSWERED)
+        for msg in list(t16.a_run(12))[:8]:
+            d.on_message(msg)
+        first = d.proc
+        self.assertEqual([had[0][1] for had in d.lists.values()], [first])
+        self.assertTrue(d.start_over(None))
+        self.assertIsNot(d.proc, first)
+        self.assertEqual(d.lists, {})
 
 
 if __name__ == "__main__":

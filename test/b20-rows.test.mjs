@@ -47,7 +47,10 @@ test('20B1, 21B1, 21B3: a source is large by its statements and by what a flowch
   assert.deepEqual(sourceSize('flowchart TD\nA-->B; B-->C'), { lines: 3, large: false });
   // 3,000 statements on one line, under 6,000 characters.
   assert.equal(sourceSize(`flowchart TD\n${'A;'.repeat(2990)}`).large, true);
-  assert.equal(sourceSize(`sequenceDiagram\n${'A-->B;'.repeat(150)}`).large, true);
+  // 21C3: only a flowchart is cut at ";": sixty messages with a ";" behind each are
+  // sixty lines of a sequence diagram.
+  const messages = Array.from({ length: 60 }, (_, i) => `A->>B: step ${i};x`).join('\n');
+  assert.deepEqual(sourceSize(`sequenceDiagram\n${messages}`), { lines: 61, large: false });
   // 120 statements are not, 121 are (a ";" at its line's end ends nothing more).
   assert.deepEqual(sourceSize(`flowchart TD\n${'A;'.repeat(119)}`), { lines: 120, large: false });
   assert.deepEqual(sourceSize(`flowchart TD\n${'A;'.repeat(120)}`), { lines: 121, large: true });

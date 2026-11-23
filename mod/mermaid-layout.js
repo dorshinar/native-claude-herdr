@@ -82,13 +82,16 @@ const MOST = 5000;
 const TOO_MANY = new Error('too many nodes and edges');
 export function sourceSize(source) {
   const text = String(source);
+  // (Only a flowchart is cut at ";": a sequence diagram's sixty messages, a ";" behind
+  // each, are sixty lines.)
+  const flowchart = kindOf(text) === 'flowchart';
   let count = 1;
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
-    if (c === 10 || (c === 59 && endsStatement(text, i))) count += 1;
+    if (c === 10 || (flowchart && c === 59 && endsStatement(text, i))) count += 1;
   }
   let large = count > LARGE.lines || text.length > LARGE.chars;
-  if (!large && kindOf(text) === 'flowchart') {
+  if (!large && flowchart) {
     try {
       parseFlowchart(text, LARGE.items);
     } catch (e) {

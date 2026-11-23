@@ -1501,10 +1501,9 @@ export class Composer {
 
   // The box as it was before the Enter that just wrote its line break (a held key's
   // repeat, which is nobody's Enter): the text, the cursor, and what was selected, which
-  // the break stood in place of. (Selected again: a paste keyed over it that lands after
-  // this Enter takes its place, as it would have: `land`. With a bare cursor there it
-  // landed in front of it: "!rm -rf build", "build" selected, "dist" pasted and Enter in
-  // one motion ran "rm -rf distbuild".)
+  // the break stood in place of. (Selected again, as his eye had it: his next key goes
+  // over it, not in front of it. A paste keyed over it that lands after this Enter
+  // takes its place by what its mark remembers, `land`, not by this selection.)
   unbroken(cx) {
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
@@ -2313,8 +2312,10 @@ export class Composer {
         if (!sameBox(job.before, at) || !(job.none || job.into)) changed = true;
         if (was !== 'words' && !addedTo(job.before.text, job.after.text)) changed = true;
         // (A file makes words for Claude of a "/" line or a shell line, `reads`: another
-        // act than the one he pressed Enter on, with a file he has not seen attached.)
-        if (was !== 'words' && job.before.files !== job.after.files) filed = true;
+        // act than the one he pressed Enter on, with a file he has not seen attached.
+        // Not where a file was attached at the key: that line was words for Claude
+        // already, and one file more makes nothing else of it.)
+        if (was !== 'words' && !press.box.files && job.before.files !== job.after.files) filed = true;
         if (job.none) unread = true;
         at = job.after;
       }

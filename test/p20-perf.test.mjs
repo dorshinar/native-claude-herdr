@@ -85,6 +85,15 @@ test('20P3: a card\'s reason and Claude\'s line are written out once, not at eve
   for (let i = 0; i < 5; i += 1) assert.deepEqual(texts(askCard(v, ask)), first);
   // (The getters are read again by other parts of the card; the two lines are not made
   // again: what they cost is the writing out, kept under the card's own keys.)
-  assert.ok(v.cache.has(`${v.key}-ask-${ask.id}|why`));
-  assert.ok(v.cache.has(`${v.key}-ask-${ask.id}|says`));
+  const why = `${v.key}-ask-${ask.id}|why`;
+  const says = `${v.key}-ask-${ask.id}|says`;
+  assert.ok(v.cache.has(why));
+  assert.ok(v.cache.has(says));
+  // What is kept is what is drawn: a card that kept its lines and still wrote them out
+  // again would not show these.
+  v.cache.set(why, { value: 'KEPT WHY' });
+  v.cache.set(says, { value: 'KEPT SAYS' });
+  const drawn = texts(askCard(v, ask));
+  assert.ok(drawn.includes('KEPT WHY'), JSON.stringify(drawn));
+  assert.ok(drawn.some(text => text.includes('KEPT SAYS')), JSON.stringify(drawn));
 });

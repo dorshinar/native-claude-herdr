@@ -1384,9 +1384,10 @@ function user(state, d, at, historical) {
       // said, `told` messages read): the task ended then, and what it is now is another
       // matter. It may run AGAIN by now (`task_started` took the end off it): the
       // message of its first end, read after its second start, ended the running agent
-      // under the first run's report.
+      // under the first run's report. Or have ended again (two ends said, no message
+      // read: this one tells the first): the second end stood over the first's result.
       const known = Boolean(before.endedAt) || (before.noted ?? 0) > (before.told ?? 0);
-      const again = known && !before.endedAt;
+      const again = known && (!before.endedAt || (before.noted ?? 0) > (before.told ?? 0) + 1);
       const result = flow && said('result') !== null ? unescaped(said('result')) : said('result');
       task(state, id, {
         id,
@@ -1394,7 +1395,9 @@ function user(state, d, at, historical) {
         status: known ? before.status : (how ?? 'completed'),
         report: before.report ?? (again ? null : result),
         told: (before.told ?? 0) + 1,
-        ...(flow
+        // (Of a first end as well, where the task runs again: its counts, failures
+        // and usage are not the running task's.)
+        ...(flow && !again
           ? {
               counts: flow.counts,
               failures: said('failures') === null ? null : unescaped(said('failures')),

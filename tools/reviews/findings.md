@@ -4471,3 +4471,55 @@ No high; two mediums, six lows.
 - **20A2's remainder (with `/agent off` the second pane of a slot keeps the first's name): left, and not within a person's reach from the pane.** It needs two panes with ONE slot. The mod never makes that: a split key's slot is `madeUp()`, new every time (newpane.js), and a pane added without props has no slot (two such in a tab are told apart by nothing either, but a copy known by its tab asks only once it knows its tab, which is after the app lists it: by then its block is in the document; reasoned, not run). So: `herdr-app do tab.new` / `pane.split` twice by hand with the same `"slot"` in `--props` (or a layout document written by hand), AND `/agent off`, AND a document 40 ms or more behind the pane's making (14 ms was seen live; at 0 and 14 ms the first read is right). The mend is not one line: a second read by `whoAmI` is a timed guess or a kept list, as a20 wrote. Left open.
 - **Only live** (the test app; (1) to (3) need a second machine the app knows, with a pane of the mod in a tab of it). (1) 21A1: in a tab of this computer the tab's own pane and beside it a pane `{"slot":"a21-far","cwd":…,"opts":{haiku, its own config}}`; make the far link hang (the far machine asleep, or its link's process stopped); type three letters in the slot pane's box, `sync`, type on without a click: the letters land in that box at once, not after 20 s. (2) There, `herdr-app do my-claude.stats` right after the `sync`: `mine` is the pane's id. (3) One trace line while the link hangs: what `machines()` says of the far machine (and how long after the link went it says "unavailable"), and whether `panes()` still lists its panes: that decides how much of "away, so last" ever applies. (4) After the merge and a `sync`: `errors` stays `[]`. (5) 21A2, only if herdr-core can be made to say no for the test app for about four seconds and then answer (its socket moved away and back): P1 and a split pane in a tab, the tab's entry taken out of `shared("my-claude.tabs")`, `sync`, the socket back at the fourth second: P1 shows its OWN conversation, not a new one. (6) 21A3: nothing to see live unless the app can move a pane to another tab: then `stats` in a moved slot pane says `mine` is its own id.
 - **For the root documents (not edited).** PLAN.md's file table: agent.js `docsFor`'s order (this computer first among the machines the app names, an unavailable far machine last), main.js `OWN_APART_MS` and `ownDue`. LOG.md "The rules now": the order a copy that does not know its tab asks the machines in (this computer, the other listed, the tab in front's, Claude's, the rest; a far machine the app calls unavailable last, this computer never); the tab's own panes are asked for seven times in five seconds while herdr-core says no, a second apart at most (a20's "five times" and "up to 250 ms later" are out of date); the panes a copy can be are counted by id. FEATURES.md H9: nothing a person sees changed but the far case and a core that comes back in the fifth second. A fact for LOG.md: `machines()`'s "unavailable" covers both an offline core and a document the app cannot read, so only for a far machine does it mean "the ask will hang".
+
+## 21T: tests, the JS half (at 053db41; probes and the mutation table in /tmp/p21-tests/)
+
+77 mutants over the JS fixes of passes 19 to 21: 72 killed, 5 lived. No high, no medium.
+
+- [x] **21T1 (low; ran)**: `mod/composer.js` `unbroken`'s two reselects and `rewrote`:
+  nothing pinned them (the mutants lived through the whole suite). What a person meets
+  without them: Enter over a selected word while a paste is read, nothing sent, the word
+  no longer selected, his next key in front of it. Pinned: `test/t21-box.test.mjs` (two).
+- [x] **21T2 (low; ran)**: `land`'s `on`: two branches no test reached (a selection made
+  during the read that ends at the paste's place; a cursor inside the words the paste
+  took the place of). Pinned: `test/t21-box.test.mjs` (two).
+- [x] **21T3 (low to medium; ran; whether Claude Code starts a workflow again under one
+  task id is not known)**: `mod/store.js`: 21B2's fix left a workflow's first end message,
+  read after the second start, putting the first run's counts, failures and usage on the
+  running task. Fixed: `flow && !again`; `test/t21-rows.test.mjs`.
+- [ ] **21T4 (low; read only)**: `test/d20-held.test.mjs`: 21H1's test writes
+  `v.session.snapshotAt` itself: it pins the gate, not the defect (the log's first line
+  dropping a line said too early). The test to add goes through the pane's real read
+  loop. Waits for d21 (the held line is in its hands).
+- [x] **21T5 (low; read only)**: `test/p20-perf.test.mjs` 20P3: a `kept` that stores and
+  still writes out again passed. Now what is kept is what is drawn (two sentinels).
+- Sound: the stubs' Enter says "change" before "submit" everywhere, as live; no `try`
+  that swallows; the keymap, skill card, held line and agent mutants all killed.
+
+## 21C: thermo (at 053db41; probes in /tmp/p21-thermo/)
+
+No high, no medium.
+
+- [x] **21C1 (low to medium; ran; the order is Claude Code's and was not seen live)**:
+  `mod/store.js` `again`: start, end 1, start, end 2, then message 1: the second end's
+  status stood over the first run's result. Fixed: `again` also where two ends were said
+  and no message read; `test/t21-rows.test.mjs` (five orders).
+- [x] **21C2 (low; ran)**: `mod/composer.js` `pressedOn`: "!ls" with a picture attached
+  at the key (words for Claude already), a second picture pasted, Enter inside the read:
+  refused with `WITH_FILE`, whose advice was false there. Fixed: `filed` only where no
+  file was attached at the key; `test/t21-box.test.mjs` (three).
+- [x] **21C3 (low; ran)**: `mod/mermaid-layout.js` `sourceSize` counted ";" in every kind,
+  while only a flowchart is cut there: a sequence diagram of 60 messages with a ";" each
+  was "large" and not drawn by itself. Fixed: counted in a flowchart only; the pin in
+  `test/b20-rows.test.mjs` turned. (Left: in a flowchart `endsStatement` and `statements`
+  still disagree about a ";" inside quotes: the count leans to "large", never the other
+  way.)
+- [x] **21C4 (low; ran as mutants)**: `unbroken`'s reselects and `rewrote` no longer
+  carry the paste's place (`mark.was` does): kept for what the eye sees, pinned by 21T1,
+  the comment corrected.
+- Leftovers done: `mod/tools.js` reads `SKILL_SAYS` (the pattern said the two marks
+  again); `mod/boxmarks.js`' two comments (`behind` moves places too; a mark's `was`).
+- [-] Left: `const rewritten` + `if (rewritten)` in `changed` (a structural test refuses
+  the `else if` there); the dedupe by id written in `findOwn` and `whichPanes` (to
+  `ownPanes` after the passes: pinned by `a20-twins`, `a21-twins`); `findOwn`'s four
+  outcomes through three returns (pinned; left).

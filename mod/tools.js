@@ -993,10 +993,8 @@ function describeCall(row, cwd, home) {
       // tries each run of a text's blank lines.)
       // (A skill an MCP server serves begins with where it is served and how to read its
       // files, Claude Code's own line: `SKILL_SAYS`.)
-      const told = String(row.loaded ?? '').replace(
-        /^(?:Base directory for this skill: |This skill is served by MCP server ")[^\n]*\n+/,
-        ''
-      );
+      const said = String(row.loaded ?? '');
+      const told = SKILL_SAYS.some(mark => said.startsWith(mark)) ? said.replace(/^[^\n]*\n+/, '') : said;
       const args = told.indexOf('\nARGUMENTS: ');
       const loaded = (args < 0 ? told : told.slice(0, args)).trim();
       const all = loaded ? loaded.split('\n') : [];

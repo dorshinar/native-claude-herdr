@@ -7,7 +7,8 @@
 // marks last saw it. Whoever changes the box says so here before anyone asks: a change
 // the pane makes is one splice it knows (`above`, `cut`, `renumbered`), a change nobody
 // can say (the person's keys, a text put in the box's place) is read from the two texts
-// (`read`). Both go through `across`, the one mover: no place is moved anywhere else.
+// (`read`). Both go through `across`, the one mover; `behind` alone moves places besides
+// it (the pastes still under way at a place where one just landed).
 //
 // One rule for "did a change touch these lines", whoever made it (11H3): a mark holds
 // while its lines still stand whole. A new line typed under or above a copy, another
@@ -87,7 +88,7 @@ export class BoxMarks {
     // "this message's words stand in the box". `came`: the log gave the message back.
     // Written by `across` alone.
     this.copies = copies;
-    this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`)
+    this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`); composer.js `paste` notes on it the words selected there at the key (`was`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
     this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there: that text again has them ({ text, marks: [{ mark, start, end }] })
   }

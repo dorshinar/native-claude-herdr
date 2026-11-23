@@ -1018,6 +1018,25 @@ export class Composer {
     return runsTyped(text) ? this.fold(text) : text;
   }
 
+  // A line over the box is asked at every frame whether it still holds (main.js
+  // `lineNow`). One whose answer is read out of the box's text looks at that text anew
+  // only when it is another, or the log has gone on: between the two, the comparison.
+  byText(holds) {
+    let text = null;
+    let seq = null;
+    let held = false;
+    return () => {
+      const now = this.text();
+      const at = this.session.state.seq;
+      if (now !== text || at !== seq) {
+        text = now;
+        seq = at;
+        held = Boolean(holds(now));
+      }
+      return held;
+    };
+  }
+
   // What is said of words the person typed that stand in the box as a paste's token
   // (`withAbove`: they begin as a shell line or a command, and something stands under
   // them): he pasted nothing, and Enter does another thing with them than when he
@@ -1031,7 +1050,7 @@ export class Composer {
       text: shell
         ? 'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
         : `"${made[0].name}" stands in the box as a paste's token: Enter here says it to Claude as words, not as the command.`,
-      stays: () => made.some(m => this.text().includes(m.token)),
+      stays: this.byText(text => made.some(m => text.includes(m.token))),
     };
   }
 
@@ -1051,9 +1070,9 @@ export class Composer {
 
   // How many characters are missing from the box's words where they hold the log's cut
   // copy of a message (store.js `cutOut`); 0 for words that are whole. Counted once for
-  // the words as they stand: the line that says so asks at every change of the box and
-  // twice at every read of the log (main.js `errorPassed`) for as long as it is there,
-  // and the count walks every character of what may be half a million.
+  // the words as they stand: the line that says so asks at every frame (main.js
+  // `lineNow`) for as long as it is there, and the count walks every character of what
+  // may be half a million.
   lacks() {
     const said = this.said();
     if (this.lacking?.said !== said) this.lacking = { said, lacks: cutOut(said) };
@@ -1221,7 +1240,9 @@ export class Composer {
       });
     const hadError = Boolean(this.error);
     this.error = null;
-    this.v.errorPassed(cx); // a line over the box that spoke of a text no longer in it
+    // A line over the box that spoke of a text no longer in it: asked now, since a key
+    // in the box draws no frame of the pane (below).
+    this.v.errorPassed(cx);
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
     if (mode === 'slash') this.picks.turn(`slash|${text}`);
@@ -1402,7 +1423,7 @@ export class Composer {
       'An empty line stands above what you typed: without it, Enter would take your first line for a command or a "!" line.',
       // (While the empty line is what keeps his first line from running: made plain
       // words since, the line under it needs none.)
-      () => this.text().startsWith('\n') && this.opens('', this.text().slice(1))
+      this.byText(text => text.startsWith('\n') && this.opens('', text.slice(1)))
     );
   }
 
@@ -2071,9 +2092,8 @@ export class Composer {
     this.files = this.files.filter(f => f.id !== id);
     // (It may have been all there was in the box of a message without words.)
     this.leftBox();
-    // (And what a line over the box spoke of: "Take the file off to run the line" stood
-    // on over a line with no file, until the log's next word. Under a card there is none.)
-    this.v.errorPassed(cx);
+    // (What a line over the box said of the file goes with it by itself: the frame asks,
+    // main.js `lineNow`.)
     this.input.focus();
     cx.notify();
   }
@@ -2254,11 +2274,9 @@ export class Composer {
   // `words`: a command sends the box's words, and only words (commands.js `refused`):
   // asked here of the box as it stands when it goes, a paste under way landed.
   async submit(cx, { person = false, enter = false, words = false } = {}) {
-    // (The line of an Enter that waited and sent nothing goes with the next Enter.)
-    if (this.unsent) {
-      this.unsent = null;
-      this.v.errorPassed(cx);
-    }
+    // (The line of an Enter that waited and sent nothing goes with the next Enter: its
+    // `stays` asks for this.)
+    this.unsent = null;
     // While earlier prompts are searched, "send" picks one: the draft underneath is not
     // what the person is looking at.
     if (this.search) {

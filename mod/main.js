@@ -801,11 +801,25 @@ export default class MyClaude extends View {
 
   // -- what follows the session ----------------------------------------------------------------
 
-  // The line above the box: the last thing that did not work, in words. Kept with where
-  // the conversation stood when it was said: `changed` takes the line away once that is
-  // the past.
+  // The line above the box: the last thing that did not work, in words. One rule for
+  // when it goes, in two halves:
+  //   said plainly (`error = …`), it is about the conversation, and is kept with where
+  //   that stood: `changed` takes it away once that is the past (the next turn);
+  //   said of something (`errorWhile`: a card, the box's text, a file, a message that
+  //   waits), it stands for as long as that is so, and no longer.
+  // The second half is asked HERE, by every reading of the line, so by every frame: a
+  // line whose reason is gone is given to nobody, and is dropped. (It was asked only
+  // where somebody remembered to call `errorPassed`, and three times nobody had: a line
+  // about a file stood on after the file was taken off, one about a card after its
+  // answer.) So each `stays` is cheap: what is at hand, compared.
+  lineNow() {
+    const failed = this.failed;
+    if (failed?.stays && !failed.stays()) return (this.failed = null);
+    return failed;
+  }
+
   get error() {
-    const text = this.failed?.text;
+    const text = this.lineNow()?.text;
     return (typeof text === 'function' ? text() : text) || null;
   }
 
@@ -815,8 +829,8 @@ export default class MyClaude extends View {
   }
 
   // The same line, said of something that is still on screen (a message given back to
-  // the box): it stays as long as `stays()` holds, whatever the conversation does
-  // meanwhile, and goes when that is gone (`errorPassed`).
+  // the box, a card, a file): it stays as long as `stays()` holds, whatever the
+  // conversation does meanwhile, and goes when that is gone (`lineNow`).
   errorWhile(text, stays) {
     this.error = text;
     this.failed.stays = stays;
@@ -826,22 +840,22 @@ export default class MyClaude extends View {
   // [[text, stays]]): the line is those that hold now. Joined once, the whole of it
   // stood while any part held: "may or may not have arrived" over a message the log
   // had shown, "Back in the box" over a box its copy had left.
+  // (Each part is asked once a reading: the words are of the parts `stays` just found.)
   errorOf(parts) {
     const holding = () => parts.filter(([, stays]) => stays());
+    let held = holding();
     this.errorWhile(
-      () =>
-        holding()
-          .map(([text]) => text)
-          .join(' '),
-      () => holding().length > 0
+      () => held.map(([text]) => text).join(' '),
+      () => (held = holding()).length > 0
     );
   }
 
-  // What such a line spoke of may be gone: then so is the line.
+  // What such a line spoke of has changed where no frame is sure to follow (a key in the
+  // box draws none of the pane; an answer that arrives): asked now, and the pane is drawn
+  // again where the line went. Nobody has to call this for the line to go: the next
+  // frame asks by itself.
   errorPassed(cx) {
-    if (!this.failed?.stays || this.failed.stays()) return;
-    this.error = null;
-    cx.notify();
+    if (this.failed && !this.lineNow()) cx.notify();
   }
 
   // Something that may fail: what went wrong is said in the line above the box, after
@@ -955,12 +969,12 @@ export default class MyClaude extends View {
     this.rows.refresh();
     // A turn that began after the error line was said, or Claude Code started again: what
     // the line spoke of is over, and it would only be read as news of now.
-    // (A line about something still on screen stays with it: see `errorWhile`.)
-    this.errorPassed(cx);
+    // (A line about something still on screen stays with it, and goes with it, whatever
+    // the turns do: see `errorWhile`.)
     const failed = this.failed;
     if (
       failed &&
-      !failed.stays?.() &&
+      !failed.stays &&
       (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since))
     )
       this.error = null;

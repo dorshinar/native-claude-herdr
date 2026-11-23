@@ -14,7 +14,8 @@
 //   ms after the ask.
 // Time moves a millisecond at a time. `play(sc)` runs one scenario and says what broke:
 //  (a) no pane is split, swapped away or closed by the mod but a pane made with `new`
-//      whose copy began nothing;
+//      whose copy began nothing, nor any copy of it before that one (the mod's files
+//      saved, the app's start: `hadBegun`);
 //  (b) no conversation is shown twice in a tab;
 //  (c) no pane on screen is blank for more than two seconds.
 import { farSide } from './far.mjs';
@@ -61,10 +62,13 @@ const copied = value => JSON.parse(JSON.stringify(value));
 //   slack: how much longer than two seconds a pane may be blank (150 ms: the frames in
 //     which it looks at its tab, and waits for a pane beside it to begin);
 //   unread: [from, to, how]: in those ms the document cannot be read ('throw': herdr-core
-//     says no; 'deaf': it never answers);
+//     says no; 'deaf': it never answers), or comes with nothing in it ('empty');
 //   does: [{ at, what }]: 'closes' (he closes the pane he was in at the first key),
 //     'switches' (he goes to the other tab), 'reloads' (the mod's files are saved: every
-//     copy is made anew, and the module holds nothing), or a function of the world;
+//     copy is made anew, and the module holds nothing), 'restarts' (the app ends and
+//     starts: the same, and its panes come back with the ids they had; with `dark`, it
+//     lists none of the mod's panes for that many ms), or a function of the world
+//     (`world.closes(id)`: he closes that pane);
 //   held: the test's clock (stubs/pane.mjs `holdClock`).
 // → { P: every pane of the mod, open: the ones still there, asks: what the mod asked the
 //     app, problems, reads: how often the document was read, got: the panes asked for
@@ -192,7 +196,12 @@ export async function play(sc) {
                       data: { kind: 'unavailable' },
                     },
                   }
-                : { result: { value: copied(document), version: 1 } }
+                : {
+                    result: {
+                      value: how === 'empty' ? { spaces: [] } : copied(document),
+                      version: 1,
+                    },
+                  }
             )
           ),
       });
@@ -209,12 +218,12 @@ export async function play(sc) {
     });
     if (p.how !== 'start') focus(p.id);
   };
-  const copyFor = p => {
+  const copyFor = (p, restored = false) => {
     const cx = context();
     cx.started = true;
     const v = new MyClaude();
     globalThis.__props = p.props ?? undefined;
-    Object.assign(p, { v, cx, copy: keeps.copy(p.props) });
+    Object.assign(p, { v, cx, copy: keeps.copy(p.props, { restored }) });
     p.copy.run(() => v.init({}, cx));
   };
   // A pane is in the layout, behind `beside` (or last in its tab).
@@ -230,6 +239,11 @@ export async function play(sc) {
       gone: null,
       by: null,
       blank: 0,
+      since: null, // from when it has shown nothing
+      remade: null, // its copy was just made anew: { showed: the one before it showed something }
+      anew: null, // when it was first on screen with that copy
+      again: 0, // …and how long it was blank from then
+      hadBegun: false, // a copy of it before this one began
       began: false,
       v: null,
     };
@@ -265,16 +279,21 @@ export async function play(sc) {
       focus(globalThis.__panes.findLast(x => x.tab === tab)?.pane);
     const p = P.find(x => x.id === name);
     if (!p) return;
-    Object.assign(p, { gone: held.now - T0, by, began: Boolean(p.v?.began) });
+    Object.assign(p, {
+      gone: held.now - T0,
+      by,
+      began: Boolean(p.v?.began || p.hadBegun),
+    });
     p.v?.session?.close();
     p.v?.keyboard.close();
   };
   // (a) what the mod names to the app is a pane made with `new` whose copy began nothing.
   const itsOwn = (name, pane) => {
     const p = P.find(x => x.id === pane && x.gone === null);
-    if (p && p.kind === 'new' && !p.v?.began) return true;
+    const began = p?.v?.began || p?.hadBegun;
+    if (p && p.kind === 'new' && !began) return true;
     problems.push(
-      `(a) ${name} of ${pane}: ${p ? `a ${p.kind} pane${p.v?.began ? ' that has begun' : ''}` : 'no pane of the mod that is there'}`
+      `(a) ${name} of ${pane}: ${p ? `a ${p.kind} pane${began ? ' that has begun' : ''}` : 'no pane of the mod that is there'}`
     );
     return false;
   };
@@ -353,7 +372,16 @@ export async function play(sc) {
   const keys = [...(sc.keys ?? [])];
   const does = [...(sc.does ?? [])];
   let wasIn = null;
-  const world = { P, asks, focus, held, T0, layout, alive };
+  const world = {
+    P,
+    asks,
+    focus,
+    held,
+    T0,
+    layout,
+    alive,
+    closes: name => close(name, 'him'),
+  };
   const happens = () => {
     for (;;) {
       const next = due.findIndex(x => x.at <= held.now);
@@ -400,15 +428,28 @@ export async function play(sc) {
         focus(shown() === 'A' ? 'pU' : 'pT');
         at = shown() === 'A' ? layout.A.at(-1) : layout.B.at(-1);
       }
-      if (what === 'reloads') {
+      if (what === 'reloads' || what === 'restarts') {
         const made = alive().filter(p => p.v);
         for (const p of made) {
+          p.hadBegun ||= p.v.began;
           p.v.session?.close();
           p.v.keyboard.close();
         }
         forgetAll();
         bornAnew();
-        for (const p of made) copyFor(p);
+        if (what === 'restarts') keeps.restart();
+        if (what === 'restarts' && sc.dark) {
+          const rows = globalThis.__panes.filter(x => x.mod);
+          globalThis.__panes = globalThis.__panes.filter(x => !x.mod);
+          due.push({
+            at: held.now + sc.dark,
+            f: () => globalThis.__panes.push(...rows.filter(x => tabOf(x.pane))),
+          });
+        }
+        for (const p of made) {
+          p.remade = { showed: Boolean(p.v.began || p.v.fresh?.left) };
+          copyFor(p, what === 'restarts');
+        }
       }
     }
     for (const p of alive()) {
@@ -430,8 +471,18 @@ export async function play(sc) {
         });
       }
       // (c) how long a pane on screen has said and shown nothing.
-      if (p.kind === 'new' && p.v.fresh && !p.v.fresh.left)
-        p.blank = held.now - T0 - (p.how === 'start' ? 0 : p.made);
+      // (A pane that showed something is blank from when it is on screen again; one
+      // that did not, still.)
+      if (p.remade) {
+        Object.assign(p, { anew: held.now - T0, again: 0 });
+        if (p.remade.showed) p.since = p.anew;
+        p.remade = null;
+      }
+      if (p.kind === 'new' && p.v.fresh && !p.v.fresh.left) {
+        p.since ??= p.how === 'start' ? 0 : p.made;
+        p.blank = Math.max(p.blank, held.now - T0 - p.since);
+        if (p.anew !== null) p.again = held.now - T0 - p.anew;
+      }
     }
     held.now += 1;
     if (t % 50 === 0) await turns(8);

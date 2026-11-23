@@ -14,7 +14,8 @@
 // Two places, by what is kept:
 // - What every copy must read as it stands now, small and seldom written: the app's
 //   shared state, one for all copies, saved by the app. `my-claude.tabs`: what a pane
-//   opened without props goes by in its tab; `my-claude.kept`: the person's choices.
+//   opened without props goes by in its tab, and which of the tab's panes made with
+//   `new` stay as they are (`stays`); `my-claude.kept`: the person's choices.
 //   (Setting it draws every mod again, and a key never leaves it: so two keys, and
 //   nothing the clock writes.)
 // - What belongs to one conversation: the draft and what was pasted into it, written by
@@ -144,7 +145,7 @@ export function tabRecord(tab) {
   if (told?.slot) return told;
   const was = oldRecord(tab);
   if (!was) return null;
-  tell({ [tab]: was });
+  tell({ [tab]: { ...stayIn(told), ...was } });
   return shared(TABS)[tab];
 }
 
@@ -157,19 +158,65 @@ function oldRecord(tab) {
 
 // The one place that writes the records: `more` ({ tab: { slot, cwd, machine } }) is told
 // as of now, in one telling (each draws every mod again), and the list is cut to the 300
-// told or used last.
+// told or used last. (A tab told as null: its record goes.)
 const TABS_KEPT = 300;
 function tell(more) {
   const at = Date.now();
   const next = Object.entries({
     ...shared(TABS),
     ...Object.fromEntries(
-      Object.entries(more).map(([tab, record]) => [tab, { ...record, at }])
+      Object.entries(more).map(([tab, record]) => [tab, record && { ...record, at }])
     ),
   })
+    .filter(([tab, record]) => record || !Object.hasOwn(more, tab))
     .sort((a, b) => (b[1]?.at ?? 0) - (a[1]?.at ?? 0))
     .slice(0, TABS_KEPT);
   setShared(TABS, Object.fromEntries(next));
+}
+
+// What a tab's record says of the tab's panes made with `new` (`stays`): whoever tells
+// what the tab's pane goes by tells that along.
+const stayIn = record => ({
+  ...(record?.stay ? { stay: record.stay } : {}),
+  ...(record?.unread ? { unread: true } : {}),
+});
+
+// The panes made with `new` that stay as they are (newpane.js). The machine's document
+// has such a pane as any pane made with `new`, and only the module that left it so knew
+// better: the module after it (the mod's files saved, the app's start) took it for a
+// pane to replace, with the conversation it had begun. A pane's id is the same then
+// (seen live, 0.1.16 to 0.1.17), so each is kept by its id, as the app names it, in its
+// tab's record, which a tab no pane goes by has for this alone:
+//   stay: { pane: 'tab' (it goes by its tab) | 'left' (its place is taken, and the app
+//     did not close it) };
+//   unread: one of them went on by the tab while the document could not be read, and
+//     which one only the next document says.
+// → { tab: { stay, unread } }, of the records that say any of it.
+export function stays() {
+  const out = {};
+  for (const [tab, record] of Object.entries(shared(TABS) ?? {}))
+    if (record?.stay || record?.unread)
+      out[tab] = { stay: record.stay ?? {}, unread: Boolean(record.unread) };
+  return out;
+}
+
+// `more`: { tab: { stay, unread } }, as those tabs have it from now on, in one telling.
+// Told by what a document says or once by a pane that goes on, never by a clock.
+export function keepStays(more) {
+  const all = shared(TABS) ?? {};
+  tell(
+    Object.fromEntries(
+      Object.entries(more).map(([tab, { stay = {}, unread = false }]) => {
+        const { stay: _stay, unread: _unread, at: _at, ...rest } = all[tab] ?? {};
+        const record = {
+          ...rest,
+          ...(Object.keys(stay).length ? { stay } : {}),
+          ...(unread ? { unread: true } : {}),
+        };
+        return [tab, Object.keys(record).length ? record : null];
+      })
+    )
+  );
 }
 
 export function keepTabRecord(tab, { slot, cwd = null, machine = null }) {
@@ -186,7 +233,7 @@ export function keepTabRecord(tab, { slot, cwd = null, machine = null }) {
     Date.now() - had.at < DAY_MS
   )
     return;
-  tell({ [tab]: { slot, cwd, machine } });
+  tell({ [tab]: { ...stayIn(had), slot, cwd, machine } });
 }
 
 const chosen = key => {
@@ -208,7 +255,7 @@ export function takeOver() {
     for (const { id } of space.tabs ?? []) {
       if (tabs[id]?.slot) continue;
       const was = oldRecord(id);
-      if (was) more[id] = was;
+      if (was) more[id] = { ...stayIn(tabs[id]), ...was };
     }
   if (Object.keys(more).length) tell(more);
   const choices = {};

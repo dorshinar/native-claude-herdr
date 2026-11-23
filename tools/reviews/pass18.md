@@ -129,7 +129,7 @@
   own under `/tmp` (`$TMPDIR` is unset: name the folder). Never write under
   `~/.local/state/my-claude`: the person's live panes run the helper from there (8S1).
   Start, use and end a daemon of your own within ONE command. The whole suite is green
-  (node NODE_COUNT, python PY_COUNT; python takes two to four minutes alone: bound it
+  (node 3737, python 1229; python takes two to four minutes alone: bound it
   with `timeout 540`; its own limit is 480 s): a test that fails is a finding.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:
   `test_link11.py`'s "a log that starts over" failed seven runs of eight and passed

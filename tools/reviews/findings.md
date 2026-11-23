@@ -3050,3 +3050,11 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - Documents: FEATURES F9 is `n/a` (counts 109 / 7 / 4); MORNING's three places and a line under what changed; a dated section in LOG.md.
 - Seen, not fixed: `usage.input` / `output` / `cacheRead` / `cacheWrite` / `apiMs` in store.js and `modelInUse().id` have no reader left in `mod/`; `tools/trimfixture.py` still names `statusline`.
 
+
+# Pass 18 (2026-11-23; over pass 17's fixes, FB5 rebuilt on the layout document and FB6; the brief: `tools/reviews/pass18.md`; main at f97bf0d and after: node 3737, python 1229, lint 0)
+
+Before the lenses: a whole run of both suites beside another whole run failed once in
+`test_tests12.WhatARunLeavesInTmp` (a run that stays no time had ended, and removed its
+folder, before the test looked at it: the flake a17 saw once). The run now waits for the
+test's look (f97bf0d). Seen in the test app after c17: the form's "Fill in the form above
+first" line leaves with the form at Esc, the draft stays.

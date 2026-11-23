@@ -39,6 +39,7 @@ import select
 import signal
 import stat
 import threading
+import traceback
 
 
 class Later:
@@ -150,13 +151,27 @@ def under(value, *names):
     return value
 
 
+TRACE_FRAMES = 12  # of where something was raised, so many frames are said, the last ones (see raised_at)
+
+
+def raised_at(e):
+    """Where something was raised, as python says it, for a terminal: what a guard
+    says of what it caught (`%r`) names the kind and no place, and the place is what
+    a defect of the reader's own is found by. The last frames only: a value nested
+    deep raises a thousand frames down."""
+    try:
+        return "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-TRACE_FRAMES, chain=False))
+    except Exception:
+        return ""
+
+
 def passed_over(what, e):
     """A word on what one of the pane's short commands left out of its answer because
-    reading it raised: for whoever runs the command by hand. (The pane reads a
-    command's answer, and what else it wrote only where it failed.) So that a defect
-    of the reader's own is not swallowed with the file that showed it."""
+    reading it raised, and where it was raised: for whoever runs the command by hand.
+    (The pane reads a command's answer, and what else it wrote only where it failed.)
+    So that a defect of the reader's own is not swallowed with the file that showed it."""
     try:
-        sys.stderr.write("my-claude: %s was passed over: %r\n" % (what, e))
+        sys.stderr.write("my-claude: %s was passed over: %r\n%s" % (what, e, raised_at(e)))
     except Exception:
         pass
 
@@ -5327,6 +5342,21 @@ class Daemon:
         except Exception:
             pass
 
+    def traced(self, e):
+        """Where something a guard caught was raised (see raised_at), beside the line
+        that says what: for the daemon's terminal alone (its other output: no line of
+        the log, which the pane reads). Once for each thing raised: what a reader
+        raised is said where it is caught and again by the reading that tells the
+        pane of it."""
+        try:
+            if getattr(e, "mc_traced", False):
+                return
+            e.mc_traced = True
+            sys.stderr.write(raised_at(e))
+            sys.stderr.flush()
+        except Exception:
+            pass
+
     # -- state file ---------------------------------------------------------------------------
 
     def state_said(self):
@@ -5960,6 +5990,7 @@ class Daemon:
             return reader(*asked)
         except Exception as e:
             self.say("%s raised on the conversation's file: %r" % (getattr(reader, "__name__", "a reader"), e))
+            self.traced(e)
             self.unread = e
             return None
 
@@ -6174,6 +6205,7 @@ class Daemon:
             if put is not None:
                 raise
             self.say("the conversation was not read back whole: %r" % (e,))
+            self.traced(e)
             self.unread = None
             try:
                 self.note("error", text=SOME_NOT_READ_BACK, unread=type(e).__name__)
@@ -6210,6 +6242,7 @@ class Daemon:
                 return
             told.append(text)
             self.say("not read back from the conversation's file: %r" % (why,))
+            self.traced(why)
             written("b", {"type": "error", "text": text, "unread": type(why).__name__})
 
         # An entry of a file that cannot be written into the log is passed over by
@@ -6237,6 +6270,7 @@ class Daemon:
             if note != self.note:
                 raise
             self.say("read_history raised on the conversation's file: %r" % (e,))
+            self.traced(e)
             entries, extras, unread = [], {}, e
         # (`damaged`: so many rows of the file name a row before them that it lacks.)
         note("history_begin", session_id=session_id, count=len(entries), path=path, **({"damaged": extras["damaged"]} if extras.get("damaged") else {}))
@@ -6449,6 +6483,7 @@ class Daemon:
             # with what was read until then, which is less than it has. It stays, and
             # is tried again after a while: every try reads the session's file.
             self.say("the log was not started over, the conversation's file could not be read back: %r" % (e,))
+            self.traced(e)
             self.log_raised()
             return False
         # What stands and whose message was not among those read back (the file has the
@@ -6547,6 +6582,7 @@ class Daemon:
                 over = self.log_over()
             except Exception as e:
                 self.say("the log could not be started over: %r" % (e,))
+                self.traced(e)
                 self.log_raised()
             if short and not over:
                 self.log_tried = time.time()
@@ -6747,6 +6783,7 @@ class Daemon:
         whatever becomes of a note: one that raised ended the thread, the pipe closed
         under Claude Code, and nothing said so."""
         self.say("a note could not be written: %r" % (e,))
+        self.traced(e)
 
     def heard(self, proc):
         """Whether a Claude Code is the one the daemon has and still listens to: not one
@@ -7735,6 +7772,7 @@ class Daemon:
                 self.note("error", text=left_ended(lines), left=len(left))
             except Exception as e:
                 self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
+                self.traced(e)
         for group in left:
             signal_group(group, signal.SIGTERM)
 
@@ -8204,6 +8242,7 @@ class Daemon:
                 threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
             except Exception as e:
                 self.say("a command could not be taken: %r" % (e,))
+                self.traced(e)
                 try:
                     conn.close()
                 except Exception:

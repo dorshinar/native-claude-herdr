@@ -30,6 +30,10 @@ the run's rows were lost with a line said.
 tried every ten seconds for the daemon's life, each try a reading of the whole file. The
 wait doubles with each try that raised, to ten minutes; a turn's end (the file changed)
 is tried at the next look.
+
+19D6: what a guard says of what it caught (`%r`) names the kind and no place: where it
+was raised goes to the daemon's terminal beside it (stderr), its last frames, and to no
+line of the log.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
 import ast
@@ -45,7 +49,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 import test_bridge as tb
@@ -549,6 +553,117 @@ class ALogThatCannotStartOver(d18.Conversations):
             d.log_failed -= bridge.LOG_SHORT_S
             d.tend_log()
         self.assertEqual(len(tried), 6)
+
+
+class WhereItWasRaised(d18.Conversations):
+    """19D6: each guard's catch with its place, in the daemon's terminal alone."""
+
+    SESSION = "sess-d19t"
+    raising = d18.TheDoors.raising
+
+    def own(self, d):
+        """The daemon's own word of where (the tests' daemons say none), and what its
+        terminal has: (the lines said, the other output)."""
+        del d.traced
+        said, err = [], io.StringIO()
+        d.say = said.append
+        return said, err
+
+    def frames(self, text):
+        return text.count('  File "')
+
+    def test_the_place_itself(self):
+        def deep(n):
+            return deeper(n - 1) if n else {}["of the test's"]
+
+        def deeper(n):
+            return deep(n)  # (two by turns: python says a line that repeats once, with a count)
+
+        try:
+            deep(200)
+        except KeyError as e:
+            at = bridge.raised_at(e)
+        self.assertTrue(at.startswith("Traceback (most recent call last):"), at[:80])
+        self.assertTrue(at.rstrip().endswith("KeyError: \"of the test's\""), at[-80:])
+        self.assertIn("in deep", at)
+        # The last frames, so many: where it was raised is among them.
+        self.assertEqual((self.frames(at), bridge.TRACE_FRAMES), (12, 12))
+        self.assertIn('{}["of the test\'s"]', at)
+        # Of something that was never raised, and of what is no exception: no raise here.
+        self.assertIn("ValueError: x", bridge.raised_at(ValueError("x")))
+        self.assertEqual(bridge.raised_at(None), bridge.raised_at(None))
+
+    def test_a_reading_that_raises_is_said_with_its_place_and_the_log_has_none_of_it(self):
+        d18.written(self.SESSION, self.cwd, d18.LINES)
+        d = self.daemon()
+        said, err = self.own(d)
+        with self.raising("read_history"), redirect_stderr(err):
+            self.assertTrue(d.spawn(d.session_id))
+        self.assertTrue(any("KeyError" in line and "read_history" in line for line in said), said)
+        where = err.getvalue()
+        # Once for the one thing raised, though two lines speak of it; with the
+        # daemon's own function that called the reader, and the line that raised.
+        self.assertEqual(where.count("Traceback (most recent call last):"), 1, where)
+        self.assertIn("in history_told", where)
+        self.assertIn("bridge.py", where)
+        self.assertIn("KeyError: \"of the test's: read_history\"", where)
+        with open(d.log.path, encoding="utf-8") as f:
+            log = f.read()
+        self.assertNotIn("Traceback", log)
+        self.assertNotIn("in history_told", log)
+        self.assertEqual(len(d18.not_read(tb.log_of(d))), 1)
+
+    def test_each_guard_says_where(self):
+        # What a cut asks of the file; a part beside the messages; a log that starts
+        # over, by the reading and by itself; a message that cannot be told.
+        for name, door, kind in (("ends_at", "cut", AttributeError), ("run_read", "start", TypeError), ("said_whole", "start", ValueError)):
+            d18.written(self.SESSION, self.cwd, d18.LINES)
+            d = self.daemon(**({"at": "a4", "at_end": "a4"} if door == "cut" else {}))
+            said, err = self.own(d)
+            with self.raising(name, kind, only=(lambda e: e.get("uuid") == "b1") if name == "said_whole" else None), redirect_stderr(err):
+                self.assertTrue(d.spawn(d.session_id), name)
+            where = err.getvalue()
+            self.assertEqual((where.count("Traceback (most recent call last):"), where.count("%s: of the test's: %s" % (kind.__name__, name))), (1, 1), (name, where))
+            self.assertTrue(any(kind.__name__ in line for line in said), (name, said))
+            self.gone(d)
+        d18.written(self.SESSION, self.cwd, d18.LINES)
+        d = self.daemon()
+        self.assertTrue(d.spawn(d.session_id))
+        d18.at_rest(d)
+        d.log.began = d.log.size - bridge.LOG_MOST - 1
+        said, err = self.own(d)
+        with self.raising("read_history"), redirect_stderr(err):
+            d.tend_log()
+        self.assertEqual((err.getvalue().count("Traceback"), err.getvalue().count("in log_over")), (1, 1), err.getvalue())
+        d.log_over = lambda: {}["of the test's"]
+        d.log_failed = 0.0
+        with redirect_stderr(err):
+            d.tend_log()
+        self.assertEqual((err.getvalue().count("Traceback"), err.getvalue().count("in tend_log")), (2, 1), err.getvalue())
+
+    def test_a_value_nested_deep_is_said_in_a_few_frames(self):
+        deep = {"type": "assistant", "uuid": "deep-1", "parentUuid": "a4", "timestamp": d18.T(50),
+                "message": {"id": "m-deep", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_deep", "name": "Bash", "input": {"x": d18.DEEP}}]}}
+        d18.written(self.SESSION, self.cwd, d18.LINES + [deep])
+        d = self.daemon()
+        said, err = self.own(d)
+        with redirect_stderr(err):
+            self.assertTrue(d.spawn(d.session_id))
+        where = err.getvalue()
+        self.assertEqual(where.count("Traceback (most recent call last):"), 1, where[:400])
+        self.assertIn("RecursionError", where)
+        self.assertLessEqual(self.frames(where), bridge.TRACE_FRAMES)
+        self.assertLess(len(where), 6000)
+
+    def test_a_conversation_passed_over_by_the_list_is_said_with_its_place(self):
+        d18.written(self.SESSION, self.cwd, d18.LINES)
+        out, err = io.StringIO(), io.StringIO()
+        with self.raising("session_summary", TypeError), redirect_stdout(out), redirect_stderr(err):
+            bridge.cmd_sessions({"cwd": self.cwd})
+        self.assertEqual(d18.strict(out.getvalue())["sessions"], [])
+        where = err.getvalue()
+        self.assertIn("was passed over: TypeError", where)
+        self.assertEqual((where.count("Traceback (most recent call last):"), where.count("in cmd_sessions")), (1, 1), where)
 
 
 def strict_log(d):

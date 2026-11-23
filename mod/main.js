@@ -123,6 +123,10 @@ const CUT_OFF =
 // How far into its life a pane opened without props still waits for the app's list of
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
+// While herdr-core says no, the document that says which panes go by a tab is asked
+// for again this long after the first ask, then after twice that, and so on
+// (`awaitsOwn`): five asks in LISTS_MS.
+const OWN_AGAIN_MS = 250;
 // A pane opened without props looks for its tab this long after a frame drew it
 // (`lookSoon`). While the app names no tab at all, it asks for its next frame at once
 // for a second (the app's first moments), then each second for half a minute, then
@@ -212,7 +216,7 @@ export default class MyClaude extends View {
     this.askDue = null; // the frame it will ask for later, while the app names no tab (`lookNow`)
     this.unnamedAt = 0; // since when its looks find no tab named (0: the last one found one)
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
-    this.tabsOwn = null; // the panes that go by a tab, as its machine's layout document was asked for them: { tab, since, out, panes } (`awaitsOwn`)
+    this.tabsOwn = null; // the panes that go by a tab, as its machine's layout document was asked for them: { tab, since, out, asked, panes } (`awaitsOwn`)
     this.copies = null; // how many panes of the mod the app had at the clock's last look
     this.selfAsk = { at: 0, out: false, none: false, tries: 0, over: false }; // its machine's layout document, as it is asked which pane this is (`whoAmI`)
     // -- how the conversation is drawn
@@ -785,16 +789,21 @@ export default class MyClaude extends View {
   // True while the layout document is awaited that says which panes of the tab go by
   // the tab (agentabsent.js `ownPanes`): asked for by a look at a tab nothing is kept
   // of, where more than one native pane is listed and something stands for one of them
-  // (`standsFor`). The pane begins at the look after the answer. Asked again at a look
-  // while herdr-core says no, and waited for LISTS_MS from the first ask at most.
+  // (`standsFor`). The pane begins at the look after the answer. Asked again while
+  // herdr-core says no, 250 ms after the first ask, then 750 ms, 1.75 s and 3.75 s
+  // after it (`asked`: how often so far), and waited for LISTS_MS from the first ask at
+  // most. (It was asked again at every look, a process each: 42 in those five seconds.)
   awaitsOwn(tab) {
     const native = panes().filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
     if (native.length < 2 || !this.standInsIn(tab, native).length) return false;
-    if (this.tabsOwn?.tab !== tab) this.tabsOwn = { tab, since: Date.now(), out: false, panes: null };
+    const now = Date.now();
+    if (this.tabsOwn?.tab !== tab) this.tabsOwn = { tab, since: now, out: false, asked: 0, panes: null };
     const ask = this.tabsOwn;
-    if (ask.panes || Date.now() - ask.since >= LISTS_MS) return false;
+    if (ask.panes || now - ask.since >= LISTS_MS) return false;
     if (ask.out || !this.care) return true;
+    if (now - ask.since < OWN_AGAIN_MS * (2 ** ask.asked - 1)) return true;
     ask.out = true;
+    ask.asked += 1;
     const machine = machineOf(tab);
     this.care.core('doc.get', { name: DOC, on: machine }).then(
       doc => {

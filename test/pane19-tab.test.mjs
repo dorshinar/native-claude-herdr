@@ -44,13 +44,19 @@ const MADE_UP = /^p[0-9a-f]{12}$/;
 
 // A tab B nothing is kept of, with those blocks and those stand-ins, and a copy made
 // for its pane pB, opened without props. `doc`: what herdr-core answers for the layout
-// document: 'read' (after `readMs`), 'away' (it says no), 'deaf' (it never answers).
+// document: 'read' (after `readMs`), 'away' (it says no; with `awayMs`, for that long,
+// and then it is read), 'deaf' (it never answers).
 // → { v, looks(n): n frames of the pane, each with the look that follows it, asks: how
 //   often the document was asked for, end() }
-function tabB(blocks, standIns, { doc = 'read', readMs = 0 } = {}) {
+function tabB(
+  blocks,
+  standIns,
+  { doc = 'read', readMs = 0, awayMs = Infinity } = {}
+) {
   farSide();
   const app = appKeeps();
-  const st = { asks: 0 };
+  const st = { asks: 0, at: [] };
+  const t0 = held.now;
   globalThis.__spaces = [
     { id: 'sp', active: true, folder: '/w', tabs: [{ id: 'B', active: true }] },
   ];
@@ -73,14 +79,17 @@ function tabB(blocks, standIns, { doc = 'read', readMs = 0 } = {}) {
       ['doc.get', 'herdr-app', null]
     );
     // (Until the pane has started: from then on it asks which pane it is itself.)
-    if (!st.v.ready) st.asks += 1;
+    if (!st.v.ready) {
+      st.asks += 1;
+      st.at.push(held.now - t0);
+    }
     const said = reply => ({
       code: 0,
       stdout: `${JSON.stringify(reply)}\n`,
       stderr: '',
     });
     if (doc === 'deaf') return new Promise(() => {});
-    if (doc === 'away')
+    if (doc === 'away' && held.now - t0 < awayMs)
       return Promise.resolve(
         said({
           error: { message: 'the core is away', data: { kind: 'unavailable' } },
@@ -209,14 +218,35 @@ for (const doc of ['away', 'deaf'])
       assert.equal(st.v.began, true);
       assert.match(st.v.slot, MADE_UP);
       assert.equal([TABS, SPLIT].includes(st.v.slot), false);
-      assert.ok(
-        doc === 'deaf' ? st.asks === 1 : st.asks > 1,
-        `asked for again at a look while it says no (${st.asks})`
+      // 20C2: asked again while it says no, further apart each time, not at every
+      // look (42 asks, a process each): at the first look that is 250, 750, 1750 and
+      // 3750 ms after the first ask.
+      const first = st.at[0];
+      assert.deepEqual(
+        st.at.map(at => at - first),
+        doc === 'deaf' ? [0] : [0, 360, 840, 1800, 3840]
       );
     } finally {
       st.end();
     }
   });
+
+test('20C2: herdr-core says no for the pane’s first half second: the document is asked again and read within the next, and the pane opens its own conversation', async () => {
+  const st = tabB(
+    both,
+    [standIn('t9', 'pB', TABS, 9), standIn('t5', 'pS', SPLIT, 5)],
+    { doc: 'away', awayMs: 500 }
+  );
+  try {
+    await st.looks(4);
+    assert.deepEqual([st.v.began, st.asks], [false, 2]);
+    await st.looks(6);
+    assert.deepEqual([st.v.began, st.v.slot, st.asks], [true, TABS, 3]);
+    assert.ok(st.at[2] < 1200, `read ${st.at[2]} ms into the pane's life`);
+  } finally {
+    st.end();
+  }
+});
 
 test('19A2: the tab’s only native pane, its record gone: what its stand-in says, at its first look and with no document, as before', async () => {
   const st = tabB([block('pB')], [standIn('t3', 'pB', TABS, 3)], {

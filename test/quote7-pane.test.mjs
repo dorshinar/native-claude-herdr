@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { holdClock, storage } from './stubs/pane.mjs';
-import { click } from './stubs/tree.mjs';
+import { click, elements } from './stubs/tree.mjs';
 
 holdClock();
 
@@ -429,4 +429,25 @@ test('5R6: a key that never came back (its pane closed while it was out) holds t
   assert.equal(slow, 1, 'one key at a time');
   arrive();
   await cx.settle();
+});
+
+// -- FB7 --------------------------------------------------------------------------------------
+
+test('FB7: the Quote button keeps its own background under the pointer: the hover colour (see-through) lies on a layer inside it', async () => {
+  const t = await talked({ answer: NAMES });
+  const { v } = t;
+  offered(t, 'key is in @~/.ssh/id_ed25519 as');
+  const withId = id =>
+    elements(t.draw()).find(el => el.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-${id}`));
+  const says = (el, call) => el.calls.some(([n]) => n === call);
+  const [pill, inside] = [withId('quote'), withId('quote-inside')];
+  assert.deepEqual([says(pill, 'bg'), says(pill, 'hover'), says(pill, 'on_click')], [true, false, true]);
+  assert.deepEqual([says(inside, 'bg'), says(inside, 'hover')], [false, true]);
+  // (The layer is the pill's child: the pill's colour is under it.)
+  assert.equal(
+    elements(pill.calls.filter(([n]) => n === 'child').map(([, a]) => a)).some(el =>
+      el.calls.some(([n, a]) => n === 'id' && a[0] === `${v.key}-quote-inside`)
+    ),
+    true
+  );
 });

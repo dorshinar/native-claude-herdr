@@ -861,32 +861,17 @@ export function quoteAction(v, id, tip, text, tell) {
 export function quoteChip(v, t) {
   const chip = v.quote.chip;
   const offer = chip.kind === 'offer';
-  const pill = h_flex()
-    .id(`${v.key}-quote`)
-    .h(CHIP_H)
+  // (The hover's colour is see-through, made to lie on a surface: on the pill itself it
+  // took the place of the pill's own, and the rows under it showed through. It lies on
+  // a layer inside the pill.)
+  const inside = h_flex()
+    .id(`${v.key}-quote-inside`)
+    .h_full()
     .px(10)
     .gap(6)
-    .flex_none()
     .items_center()
     .rounded(13)
-    .bg(t.popover ?? t.surface)
-    .border_1()
-    .border_color(offer ? t.accent : t.line)
-    .shadow_md()
-    .whitespace_nowrap()
-    .text_size(SIZE.tiny)
-    .text_color(offer ? t.foreground : t.muted)
-    // (It floats over the rows: what is under it does not hear the press.)
-    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
-    .when(offer, el =>
-      el
-        .cursor_pointer()
-        .hover(st => st.bg(t.hover))
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          quoteCopied(v, cx);
-        })
-    )
+    .when(offer, el => el.hover(st => st.bg(t.hover)))
     .when(chip.kind !== 'said', el =>
       el.child(icon('quote', 11, offer ? t.accent : t.dim))
     )
@@ -901,6 +886,27 @@ export function quoteChip(v, t) {
             : `${copyKey()}, then type or press Quote`
       )
     );
+  const pill = h_flex()
+    .id(`${v.key}-quote`)
+    .h(CHIP_H)
+    .flex_none()
+    .rounded(13)
+    .bg(t.popover ?? t.surface)
+    .border_1()
+    .border_color(offer ? t.accent : t.line)
+    .shadow_md()
+    .whitespace_nowrap()
+    .text_size(SIZE.tiny)
+    .text_color(offer ? t.foreground : t.muted)
+    // (It floats over the rows: what is under it does not hear the press.)
+    .on_mouse_down('left', (_e, cx) => cx.stop_propagation())
+    .when(offer, el =>
+      el.cursor_pointer().on_click((_e, cx) => {
+        cx.stop_propagation();
+        quoteCopied(v, cx);
+      })
+    )
+    .child(inside);
   if (chip.at)
     return div().absolute().top(chip.at.top).left(chip.at.left).child(pill);
   // No place is known (or it is a word about the box): over the end, above "Latest".

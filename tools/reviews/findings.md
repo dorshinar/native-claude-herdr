@@ -3304,3 +3304,14 @@ layout document were run together (`both.mjs`: the real pane with its Agent and 
   SEEN LIVE beside 18A1: three native panes in one tab are three "probe · live3" in
   Herdr's list of agents (17A3, Dor's call; 0.1.17 has `pane.rename` for scripts).
 - Not got to: two apps on one core; a remote space; `standin.js`'s script (unchanged).
+
+## From Dor: FB7 (2026-11-23): "the quote button loses background on hover"
+
+- [x] **FB7**: `mod/quote.js` `quoteChip`: the pill that floats over the rows took the
+  theme's hover colour as its background under the pointer; that colour is see-through
+  (made to lie on a surface), so the pill's own went and the rows under it showed
+  through. The hover colour lies on a layer inside the pill now; the pill keeps its own.
+  (The "Latest" button, the other thing that floats over the rows, changes only its
+  text's colour: no other element has both a floating place and a see-through hover.)
+  Test: quote7-pane "FB7" (red before). SEEN LIVE (0.1.17, the test app): a selection,
+  Ctrl+C, the pointer on "Quote": the pill a shade lighter, nothing behind it shows.

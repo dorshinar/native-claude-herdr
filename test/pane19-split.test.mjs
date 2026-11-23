@@ -50,3 +50,57 @@ test('19H4: a space with a machine of its own: the pane in its place is for that
   assert.deepEqual(out.problems, []);
   assert.deepEqual(splits(out).map(a => [a.args.props.cwd, a.args.props.machine]), [['/other', 'far']]);
 });
+
+// -- 19H2 ------------------------------------------------------------------------------------------
+// The mod's files are saved, or the app starts, while the pane a key's pane was to be
+// replaced by is asked for and not in the document yet: the new module sees the key's
+// pane as one with no pane in its place. It asks for none until a document asked for a
+// full second after it was loaded still shows none (the time this module gives its own
+// asks to be in the document, `LAND_MS`): one key is one conversation. (It waited
+// 100 ms: with a document 200 ms or more behind, a second pane was asked for, and one
+// empty conversation too many stood beside the first.)
+for (const lag of [14, 80, 200, 300, 600])
+  for (const what of ['reloads', 'restarts'])
+    test(`19H2: a document ${lag} ms behind, a key, and ${what === 'reloads' ? "the mod's files saved" : 'the app started again'} 20 to 950 ms later: one pane in the key's place, asked for once`, async () => {
+      for (const after of [20, 60, 120, 250, 450, 700, 950]) {
+        const sc = { keys: [1000], docLag: lag, pre: 1, does: [{ at: 1000 + after, what }], held, until: 9000 };
+        const out = await play(sc);
+        oncePerKey(assert, out, sc, `${what} ${after} ms after the key`);
+        assert.equal(splits(out).length, 1, `${what} ${after} ms after the key: asked for once`);
+        assert.deepEqual(out.stayed, []);
+      }
+    });
+
+test('19H2: a document 900 ms behind, the most the second bears: still one pane asked for (the key’s pane is blank for longer than two seconds: that is the lag’s)', async () => {
+  for (const what of ['reloads', 'restarts'])
+    for (const after of [20, 250, 700, 950]) {
+      const out = await play({ keys: [1000], docLag: 900, pre: 1, does: [{ at: 1000 + after, what }], held, until: 9000 });
+      assert.deepEqual([splits(out).length, out.places, out.got.length, out.stayed.length], [1, [1], 1, 0], `${what} ${after} ms after the key`);
+      assert.deepEqual(out.problems.filter(p => !p.startsWith('(c)')), []);
+    }
+});
+
+test("19H2: a key in the module's first second (the mod's files just saved): its pane waits that second out, then is replaced, once", async () => {
+  for (const at of [3050, 3400, 3900]) {
+    const sc = { keys: [at], pre: 1, does: [{ at: 3000, what: 'reloads' }], held, until: 9000 };
+    const out = await play(sc);
+    oncePerKey(assert, out, sc, `a key ${at - 3000} ms after the mod's files were saved`);
+    const [ask] = splits(out);
+    assert.equal(splits(out).length, 1);
+    assert.ok(ask.at >= 4000 && ask.at < 4200, `asked for a second after the module was loaded (${ask.at})`);
+  }
+});
+
+test('19H2: a key later than that is asked for at the first document that has its pane, as before', async () => {
+  const sc = { keys: [5000], pre: 1, does: [{ at: 3000, what: 'reloads' }], held, until: 9000 };
+  const out = await play(sc);
+  oncePerKey(assert, out, sc, 'a key two seconds after');
+  assert.ok(splits(out)[0].at < 5150, `asked for within the document's lag and a read (${splits(out)[0].at})`);
+});
+
+test("19H2: a pane left with none in its place (no split was on its way) is replaced a second after the module was loaded", async () => {
+  const sc = { left: ['A'], keys: [], pre: 1, held, until: 6000 };
+  const out = await play(sc);
+  oncePerKey(assert, out, sc, 'a pane left over');
+  assert.ok(splits(out)[0].at >= 1000 && splits(out)[0].at < 1200, `${splits(out)[0].at}`);
+});

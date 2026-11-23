@@ -159,9 +159,10 @@ for (const [door, { asks }] of Object.entries(DOORS))
           then.key ? [0, 2, 2] : [0, 1, 1],
           what
         );
-        // (At once where every copy is made anew or a key comes; else at the copy's try.)
+        // (At once where a key comes; a second after every copy was made anew: the
+        // module before it may have asked for the pane, 19H2; else at the copy's try.)
         const at = out.asks.find(a => a.at > HEALS).at;
-        const due = then.does ? HEALS : (then.key ?? 9500);
+        const due = then.does ? HEALS + 1000 : (then.key ?? 9500);
         assert.equal(at >= due && at < due + 250, true, `${what}: asked at ${at}`);
         assert.equal(
           out.asks.every(a => a.at <= HEALS || a.at < due + 400),

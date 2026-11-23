@@ -1224,7 +1224,7 @@ export function parseClass(source) {
 const ER_LINK =
   /^([\w-]+)\s+([|}o]?[|o}{]?(?:--|\.\.)[|o}{]?[|{o]?)\s+([\w-]+)\s*(?::\s*(.+))?$/;
 
-export function parseER(source) {
+function parseER(source) {
   const g = { direction: 'TD', nodes: new Map(), edges: [], groups: [] };
   const fields = new Map();
   const node = id => {

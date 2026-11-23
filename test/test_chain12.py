@@ -447,7 +447,7 @@ class WhatAReplacedClaudeCodeStillSaysOfAnError(Rewound):
         os.close(old.mouth)
         self.assertTrue(tb.until(lambda: threading.active_count() <= self.threads + 2))
         time.sleep(0.05)
-        self.assertEqual((d.not_found, tb.log_of(d)[lines:], d.cut_holds(self.path)), (None, [], True))
+        self.assertEqual((d.not_found, tb.log_of(d)[lines:], d.read_from(self.path)), (None, [], "a1"))
         # The one that runs is heard as ever: what it says of an error is noted.
         os.write(d.started[-1].err, b"a warning of the one that runs\n")
         self.assertTrue(tb.until(lambda: [n["text"] for n in tb.notes(d, "stderr")] == ["a warning of the one that runs"]))
@@ -527,7 +527,7 @@ class WhatACompactionKept(unittest.TestCase):
             self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": [U(name) for name in ("u1", "u2", "u3", "u4")]})["kept"],
                              {U("u1"): True, U("u2"): True, U("u3"): True, U("u4"): True})
             self.assertEqual(d.handle({"op": "rewind", "uuid": U(to), "conversation": True}), {"ok": True, "text": "message %s" % to[1]})
-            self.assertEqual((cut_of(d), d.cut_holds(path), tb.notes(d, "error")), ((d.session_id, U(at), False), True, []), to)
+            self.assertEqual((cut_of(d), d.read_from(path), tb.notes(d, "error")), ((d.session_id, U(at), False), U(at), []), to)
 
     def test_what_went_with_the_compaction_cannot_be_gone_back_to(self):
         d, path = a_pane_on("c12q1b", talk(4)[:6] + self.compacted()[6:])
@@ -680,10 +680,10 @@ class WhereClaudeCodePicksItUp(unittest.TestCase):
         written([user("v2", "a1", "another 2", 20)], path + ".more")
         with open(path, "ab") as f, open(path + ".more", "rb") as more_rows:
             f.write(more_rows.read())
-        self.assertEqual((bridge.ends_at(path), d.cut_holds(path)), (U("n2"), True))
+        self.assertEqual((bridge.ends_at(path), d.read_from(path) is not None), (U("n2"), True))
         with open(path, "ab") as f:
             f.write(json.dumps(checkpoint("v2"), separators=(",", ":")).encode() + b"\n")
-        self.assertEqual((bridge.ends_at(path), d.cut_holds(path)), (U("v2"), False))
+        self.assertEqual((bridge.ends_at(path), d.read_from(path)), (U("v2"), None))
 
 
 class ARowWhoseParentTheFileLacks(unittest.TestCase):

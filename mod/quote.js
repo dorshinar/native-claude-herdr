@@ -273,7 +273,7 @@ const CHIP_H = 26;
 const WIDE = { hint: 240, offer: 96 }; // px, about: what keeps the chip inside the view
 
 // The system's copy key, as the person reads it.
-export const copyKey = () =>
+const copyKey = () =>
   appWindow()?.platform === 'macos' ? 'Cmd+C' : 'Ctrl+C';
 
 // -- copy on select -----------------------------------------------------------------------------

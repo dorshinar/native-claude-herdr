@@ -342,7 +342,7 @@ export function parseState(source) {
   return g;
 }
 
-export function parseMindmap(source) {
+function parseMindmap(source) {
   const g = {
     direction: 'LR',
     nodes: new Map(),
@@ -784,7 +784,7 @@ export function parseSequence(source) {
   return { people, names, steps };
 }
 
-export function layoutSequence(seq) {
+function layoutSequence(seq) {
   if (!seq.people.length) return null;
   const col = new Map();
   const boxes = seq.people.map(id => ({
@@ -928,7 +928,7 @@ export function parsePie(source) {
   return pie;
 }
 
-export function layoutPie(pie) {
+function layoutPie(pie) {
   const total = pie.slices.reduce((sum, s) => sum + s.value, 0);
   if (!total) return null;
   const R = 74;
@@ -1040,7 +1040,7 @@ function niceStep(span, ticks) {
   return (norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10) * mag;
 }
 
-export function layoutXY(chart) {
+function layoutXY(chart) {
   const n = Math.max(0, ...chart.series.map(s => s.values.length));
   if (!n) return null;
   const cats =

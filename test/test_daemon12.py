@@ -221,7 +221,7 @@ class WhoOnlyReadsTheConversationBackWritesNothing(Rewound):
         d = self.rewound("d12h3a")
         del d.opts["at_end"]
         before = dict(d.opts)
-        self.assertEqual((d.cut_holds(self.path), d.read_from(self.path), d.saved_to()), (True, "a1", "a1"))
+        self.assertEqual((d.read_from(self.path), d.saved_to()), ("a1", "a1"))
         self.assertEqual(d.opts, before)
         d.handle({"op": "restart", "resume": True, "reason": "restart"})
         self.assertEqual((cut_of(d), kept(d)), ((self.sid, "a1", False), ("a1", "a2")))

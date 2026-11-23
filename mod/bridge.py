@@ -2118,8 +2118,8 @@ def went_on_from(path, uuid):
 
 def behind_cut(path, at, was):
     """What a conversation's file has behind a rewind's cut (the entry `at`) on the cut's
-    own course, where the file ends in it: (the file's last row, how many "!" lines of
-    the person are among those rows), by uuid; None where the file does not end so.
+    own course, where the file ends in it: the file's last row, by its uuid; None where
+    the file does not end so.
     Such rows were written by the Claude Code that was started on the cut, with no
     turn (a turn's end takes the cut out): his "!" lines, and whatever Claude Code
     notes by itself. `was`: where the file ended when the cut was made (`at_end`): what
@@ -2136,17 +2136,15 @@ def behind_cut(path, at, was):
             return None
     except (OSError, TypeError):
         return None
-    lines, uuid, passed = 0, last["uuid"], set()
+    uuid, passed = last["uuid"], set()
     while uuid != at:
         e = rows.get(uuid)
         if e is None or uuid in passed or uuid == was:
             return None  # (it ends on another course, or on the one that was gone back from)
         passed.add(uuid)
-        said = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
-        lines += e.get("type") == "user" and isinstance(said, str) and said.startswith("<bash-input>")
         # (A parent that is no word is none: the row hangs on nothing, and so not on the cut.)
         uuid = e.get("parentUuid") if isinstance(e.get("parentUuid"), str) else None
-    return (last["uuid"], lines) if passed else None
+    return last["uuid"] if passed else None
 
 
 def picked_up(path, uuid):
@@ -2806,9 +2804,6 @@ WENT_ON = ("This conversation went on somewhere else after you went back to an e
 # …and when it named an entry Claude Code does not pick up (see picked_up).
 CUT_GONE = ("Claude Code no longer has this conversation as it was where you went back to: it keeps only what came after "
             "the last compaction. It is shown as it is now.")
-# …and when a start left out the "!" lines he ran behind a cut that stands (see Daemon.lines_left_out).
-LINES_LOST = ('The "!" lines you ran since going back are not in Claude\'s context any more: Claude Code did not keep them '
-              "across this restart. Run them again if Claude needs their output.")
 # What a rewind to such an entry is answered, before anything is ended (the pane writes "Could not rewind: " before it).
 NOT_KEPT = ("Claude Code no longer has this conversation as it was before that message: it keeps only what came after "
             "the last compaction. Nothing was changed.")
@@ -3747,14 +3742,6 @@ def two_parts(raw):
     out so has everything in the first."""
     cut = -1 if raw.isascii() else raw.rfind(BEYOND)
     return (raw, b"") if cut < 0 else (raw[:cut], raw[cut + len(BEYOND):])
-
-
-def names_of(raw):
-    return [n for part in two_parts(raw) if part for n in part.decode("utf-8", "replace").split("\n")]
-
-
-def list_files(cwd, max_age=120, trusted=None):
-    return names_of(files_raw(cwd, max_age, trusted))
 
 
 def cmd_dirs(args):
@@ -5861,8 +5848,8 @@ class Daemon:
         written last, and that is what the pane is shown. Undone: it went on from where
         it ended before the cut, so what was gone back from is part of it again.
         (A cut kept by a build that did not mark it is believed once more, and marked
-        here: a start writes the slot's state, the rule below is also asked by those
-        who only read the conversation back.)"""
+        here: a start writes the slot's state, and the rule itself, Cut.fails, is also
+        asked by those who only read the conversation back: read_from.)"""
         cut = self.cut
         if not cut.at:
             return None
@@ -5874,11 +5861,6 @@ class Daemon:
             return None
         self.end_cut()
         return self.reads(cut.said, why, path)
-
-    def cut_holds(self, path):
-        """The rule itself (see Cut.fails), for whoever reads a conversation back by its
-        cut. Nothing is written here: `saved_to` and a log that starts over ask too."""
-        return self.reads(self.cut.fails, path) is None
 
     def reads(self, reader, *asked):
         """What a reader of the conversation's file answers (where it ends, whether a
@@ -5898,20 +5880,6 @@ class Daemon:
             self.unread = e
             return None
 
-    def lines_left_out(self, session_id):
-        """At a start that is told a cut: whether the person's "!" lines stand behind
-        that cut in the conversation's file, on the cut's own course, where the file
-        ends (see behind_cut): the Claude Code that is started does not have them, and
-        the pane no longer shows them. The file's last row then, by which it is said
-        once (LINES_LOST), or None: nothing to say, or said for that row already (the
-        log keeps the note, see each_in). Not asked of a copy: what stands behind its
-        cut is its original's."""
-        cut = self.cut
-        found = behind_cut(self.transcript(session_id), cut.at, cut.was) if cut.at and not cut.copy else None
-        if not found or not found[1]:
-            return None
-        return None if any(line.get("lost") == found[0] for _uuid, line, _t in self.each) else found[0]
-
     def read_from(self, path):
         """The entry a conversation's file is read back from while its Claude Code runs
         on (a log that starts over, the look at what the file has saved): by the cut,
@@ -5928,7 +5896,7 @@ class Daemon:
         if not cut.at or self.reads(cut.fails, path):
             return None
         behind = None if cut.copy else self.reads(behind_cut, path, cut.at, cut.was)
-        return behind[0] if behind else cut.at
+        return cut.at if behind is None else behind
 
     def running(self):
         return bool(self.proc) and self.proc.poll() is None

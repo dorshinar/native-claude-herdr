@@ -406,10 +406,10 @@ class TheMembersAtAStart(Conversations):
         for odd in ODD:
             lines = LINES[:2] + [dict(LINES[2], parentUuid="a1"), dict(LINES[3], parentUuid=odd)]
             path = written(self.SESSION, self.cwd, lines)
-            self.assertIn(bridge.behind_cut(path, "a1", "u1"), (None, ("b2", 1)), repr(odd)[:40])
-        # The rows behind a cut as the file has them: his "!" line is counted.
+            self.assertIn(bridge.behind_cut(path, "a1", "u1"), (None, "b2"), repr(odd)[:40])
+        # The rows behind a cut as the file has them: his "!" line, found by the file's last row.
         path = written(self.SESSION, self.cwd, LINES[:4])
-        self.assertEqual(bridge.behind_cut(path, "a1", "u1"), ("b2", 1))
+        self.assertEqual(bridge.behind_cut(path, "a1", "u1"), "b2")
 
     def test_what_is_no_file_under_the_conversations_name(self):
         # (17S1's kinds, through the start itself: none is waited for, none raises.)

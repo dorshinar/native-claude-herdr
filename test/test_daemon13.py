@@ -471,8 +471,8 @@ class ALineBehindGoBackInAFileWithCheckpoints(unittest.TestCase):
     Where no checkpoint names the line's rows (Claude Code was ended from outside), the
     newest one still names the turn that was gone back from, and that is where Claude
     Code picks the file up: the cut stands, the start is told it, and the line's rows
-    are left out (`lines_left_out` knows of them, once for a row; nothing says it to the
-    pane yet). (Taken out, the cut gave way to the turn the person went back from, and
+    are left out (`behind_cut` finds them; nothing says it to the pane). (Taken out,
+    the cut gave way to the turn the person went back from, and
     the line was gone all the same.) While Claude Code runs the file is read back to
     the line, not to the cut."""
 
@@ -498,25 +498,19 @@ class ALineBehindGoBackInAFileWithCheckpoints(unittest.TestCase):
     def told(self, d):
         return [(note["text"], note.get("mild")) for note in tb.notes(d, "error")]
 
-    def test_the_cut_stands_and_what_the_start_leaves_out_is_known_once(self):
+    def test_the_cut_stands_and_what_the_start_leaves_out_is_found_behind_it(self):
         d = self.went_back_and_ran_a_line("d13d2a")
-        self.assertEqual((bridge.ends_at(self.path), d.cut_holds(self.path)), ("t4", True))
+        self.assertEqual((bridge.ends_at(self.path), d.read_from(self.path)), ("t4", "b2"))
         # (What a terminal would be started with still has the cut: /terminal is refused.)
         self.assertEqual(bridge.started_with(d.meta(), False, {}, d.slot).get("at"), "t2")
         # What a start that is told the cut leaves out: his line, known by the file's last row.
-        self.assertEqual((bridge.behind_cut(self.path, "t2", "t4"), d.lines_left_out(self.sid)), (("b2", 1), "b2"))
+        self.assertEqual(bridge.behind_cut(self.path, "t2", "t4"), "b2")
         self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
         self.assertEqual((cut_of(d), d.opts.get("at")), ((self.sid, "t2", False), "t2"))
         self.assertEqual(shown(d), ["first", "answer one"])
-        # Once the log has a note that names that row, there is nothing more to say of it,
-        # also for the daemon that comes next (it reads the notes the log kept).
-        d.note("error", text=bridge.LINES_LOST, mild=True, lost="b2")
-        self.assertIsNone(d.lines_left_out(self.sid))
-        self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
-        self.assertEqual((cut_of(d), d.lines_left_out(self.sid)), ((self.sid, "t2", False), None))
         # Another line that is lost the same way is another row.
         more(self.path, row("user", "b3", "t2", "<bash-input>pwd</bash-input>"), row("user", "b4", "b3", "<bash-stdout>/w\n</bash-stdout><bash-stderr></bash-stderr>"))
-        self.assertEqual(d.lines_left_out(self.sid), "b4")
+        self.assertEqual(bridge.behind_cut(self.path, "t2", "t4"), "b4")
 
     def test_rows_behind_the_cut_that_are_no_line_of_his_say_nothing(self):
         d = self.went_back_and_ran_a_line("d13d2b")
@@ -525,9 +519,9 @@ class ALineBehindGoBackInAFileWithCheckpoints(unittest.TestCase):
         with open(self.path, "w") as f:
             f.writelines(lines)
         # (What was gone back from hangs on the cut too: none of what came behind it.)
-        self.assertEqual((bridge.behind_cut(self.path, "t2", "t4"), d.lines_left_out(self.sid)), (None, None))
+        self.assertIsNone(bridge.behind_cut(self.path, "t2", "t4"))
         more(self.path, row("attachment", "t5", "t2"))
-        self.assertEqual((bridge.behind_cut(self.path, "t2", "t4"), d.lines_left_out(self.sid)), (("t5", 0), None))
+        self.assertEqual(bridge.behind_cut(self.path, "t2", "t4"), "t5")
         # (Of a cut that has no mark of where the file ended, nothing is said.)
         self.assertIsNone(bridge.behind_cut(self.path, "t2", None))
         self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
@@ -536,7 +530,7 @@ class ALineBehindGoBackInAFileWithCheckpoints(unittest.TestCase):
     def test_where_claude_code_left_by_itself_the_line_is_picked_up_and_nothing_is_said(self):
         d = self.went_back_and_ran_a_line("d13d2c")
         more(self.path, checkpoint("b2", "! ls"), {"type": "cost-state", "sessionId": "s"})
-        self.assertEqual((bridge.ends_at(self.path), d.cut_holds(self.path)), ("b2", False))
+        self.assertEqual((bridge.ends_at(self.path), d.read_from(self.path)), ("b2", None))
         self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
         # Picked up plainly, where the checkpoint says: the line's rows, behind what the cut left.
         self.assertEqual((cut_of(d), d.opts.get("at"), self.told(d)), ((self.sid, None, False), None, []))

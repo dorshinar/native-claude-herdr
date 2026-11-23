@@ -34,7 +34,7 @@ import { core } from './agent.js';
 import { DOC } from './agentlists.js';
 import { startFolder } from './input.js';
 import { openViews } from './keyboard.js';
-import { findPane, machineOf, named } from './standin.js';
+import { machineOf, modPanes, named } from './standin.js';
 import { MOD, newUuid } from './transport.js';
 import { SIZE } from './ui.js';
 
@@ -99,10 +99,6 @@ const reads = machine => {
 // A pane to replace, by the props it was made with. (One made with a fixture as well
 // shows that at once: main.js `init`.)
 const isNew = props => Boolean(props.new && !props.slot && !props.fixture);
-const tabsIn = doc =>
-  (Array.isArray(doc?.spaces) ? doc.spaces : [])
-    .flatMap(space => (Array.isArray(space?.tabs) ? space.tabs : []))
-    .map(tab => tab.id);
 
 // A machine's document is asked for: not within 60 ms of the last ask, nor within half
 // a second of it where that one has not answered. (herdr-core answers through a
@@ -156,9 +152,12 @@ function renew(machine) {
 // app that the document does not have as such a pane now. `asked`: when the document
 // was asked for.
 function taken(machine, doc, now, asked) {
-  const all = []; // the mod's blocks, in the document's order: { id, props, tab }
-  for (const tab of [...new Set(tabsIn(doc))].map(id => named(machine, id)))
-    findPane(doc, MOD, { tab, match: (props, id) => (all.push({ id, props, tab }), false) });
+  // The mod's blocks, in the document's order: { id, props, tab }.
+  const all = [...modPanes(doc, MOD)].map(at => ({
+    id: at.pane,
+    props: at.props,
+    tab: named(machine, at.tab),
+  }));
   const fresh = all.filter(block => isNew(block.props));
   const there = new Set(fresh.map(block => named(machine, block.id)));
   for (const [pane, job] of JOBS)

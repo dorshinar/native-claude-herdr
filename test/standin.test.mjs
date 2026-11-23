@@ -12,13 +12,14 @@ import {
   atItsEnd,
   bare,
   belongsFirst,
-  findPane,
   isFirst,
   isPaneId,
   linesFor,
   machineOf,
+  modPanes,
   named,
   orphans,
+  paneAt,
   placeOf,
   terminalsOf,
   traded,
@@ -164,29 +165,35 @@ test('names of another machine, as the app and that machine write them', () => {
   assert.equal(machineOf(undefined), null);
 });
 
-test('a pane is found by its slot, or by its tab when it has none', () => {
-  assert.deepEqual(findPane(doc(), MOD, { match: p => p.slot === 'a' }), {
-    space: SP[0],
-    tab: TB[1],
-    pane: P[1],
-  });
-  assert.deepEqual(findPane(doc(), MOD, { tab: TB[1], match: p => !p.slot }), {
+test('the mod’s panes of a document, in its order, each with its space, its tab and the props it was opened with; one of them by its id', () => {
+  const opened = {
+    cwd: '/tmp/mc-agents',
+    opts: { model: 'haiku' },
+    slot: 'a',
+  };
+  assert.deepEqual(
+    [...modPanes(doc(), MOD)],
+    [
+      { space: SP[0], tab: TB[1], pane: P[1], props: opened },
+      { space: SP[0], tab: TB[1], pane: P[3], props: {} },
+      { space: SP[1], tab: TB[2], pane: P[4], props: {} },
+    ]
+  );
+  assert.deepEqual([...modPanes(doc(), 'another-mod')], []);
+  assert.deepEqual([...modPanes({}, MOD)], []);
+  assert.deepEqual([...modPanes(null, MOD)], []);
+  assert.deepEqual([...modPanes({ spaces: [{ tabs: 'x' }, null] }, MOD)], []);
+  assert.deepEqual(paneAt(doc(), MOD, P[3]), {
     space: SP[0],
     tab: TB[1],
     pane: P[3],
+    props: {},
   });
-  // The app names a tab of another machine with the machine in front.
-  assert.deepEqual(
-    findPane(doc(), MOD, { tab: `far/${TB[2]}`, match: p => !p.slot }),
-    {
-      space: SP[1],
-      tab: TB[2],
-      pane: P[4],
-    }
-  );
-  assert.equal(findPane(doc(), MOD, { match: p => p.slot === 'zz' }), null);
-  assert.equal(findPane({}, MOD), null);
-  assert.equal(findPane(null, MOD), null);
+  // The app names a pane of another machine with the machine in front.
+  assert.equal(paneAt(doc(), MOD, `far/${P[4]}`).tab, TB[2]);
+  assert.equal(paneAt(doc(), MOD, P[0]), null, 'a terminal’s block');
+  assert.equal(paneAt(doc(), MOD, `p${'0'.repeat(32)}`), null);
+  assert.equal(paneAt(null, MOD, P[1]), null);
 });
 
 test('a stand-in is one block more in one tab, and nothing else in the document moves', () => {

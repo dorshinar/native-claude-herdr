@@ -25,10 +25,10 @@ import { agentSwitch } from './agentswitch.js';
 import { tabRecord } from './kept.js';
 import {
   bare,
-  findPanes,
   isPaneId,
   linesFor,
   machineOf,
+  modPanes,
   named,
   paneAt,
   placeOf,
@@ -115,12 +115,13 @@ export const tabsOwn = props => !props.slot && !props.new;
 // `locate`, which shares such panes out among the copies), the keyboard (agent.js
 // `whichPanes`: only where there is one), and what stands for the tab's pane where the
 // tab's record is gone (main.js `standsFor`).
-export const ownPanes = (doc, slot, tab = null) =>
-  slot
-    ? findPanes(doc, MOD, { tab, match: p => Boolean(p.slot) && slotName(p.slot) === slot })
-    : tab
-      ? findPanes(doc, MOD, { tab, match: tabsOwn })
-      : [];
+export const ownPanes = (doc, slot, tab = null) => {
+  if (!slot && !tab) return [];
+  const can = slot ? p => Boolean(p.slot) && slotName(p.slot) === slot : tabsOwn;
+  return [...modPanes(doc, MOD)]
+    .filter(at => (!tab || at.tab === bare(tab)) && can(at.props))
+    .map(at => ({ space: at.space, tab: at.tab, pane: at.pane }));
+};
 
 // Whether a pane has a copy of its own that looks after its stand-in. `name`, `tab`:
 // the pane and its tab as the app names them; `slot`: its conversation.

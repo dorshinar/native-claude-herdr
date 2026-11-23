@@ -6687,6 +6687,11 @@ class Daemon:
         name no row the pane has, so it puts them behind the others in their order:
         the list as it was said, whether the pane read along or opens later
         (lists_once keeps what follows a task's last whole list)."""
+        if "workflow_progress_delta" in msg:
+            # The daemon's own key, and no word of Claude Code's: one that came with the
+            # message went into the log as it came, and the pane laid its rows over
+            # the list.
+            msg = {key: value for key, value in msg.items() if key != "workflow_progress_delta"}
         rows, task = msg.get("workflow_progress"), msg.get("task_id")
         if not isinstance(rows, list) or not isinstance(task, str):
             return msg, False

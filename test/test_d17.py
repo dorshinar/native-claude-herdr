@@ -38,6 +38,10 @@ of its steps: `steps` answered nothing, and none of that agent's steps opened. H
 field that reader touches takes every odd shape, in every line of an agent's file, and
 the steps Claude Code wrote still open: by the command's own door, with and without a
 run, and at a resume.
+
+Hardening (17S): `workflow_progress_delta` is the daemon's own key. One that Claude Code's
+own `task_progress` came with went into the log as it came, and the pane laid its rows
+over the list. It is taken out before anything is decided.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d17.py' -v
 """
 import json
@@ -753,6 +757,44 @@ def with_at(value, at, odd):
     out = dict(value) if isinstance(value, dict) else list(value)
     out[at[0]] = with_at(value[at[0]], at[1:], odd)
     return out
+
+
+class TheDaemonsOwnKey(unittest.TestCase):
+    """`workflow_progress_delta` on a message of Claude Code's own."""
+
+    FORGED = [t16.A(1, "done", resultPreview="not what the agent said")]
+
+    def test_it_is_taken_out_whatever_else_the_message_holds(self):
+        d = t16.a_daemon_of_ones_own()
+        rows = [t16.P(1), t16.A(1), t16.A(2)]
+        # With no list of its own, with a whole list, with rows that changed, with nothing new.
+        bare = {k: v for k, v in t16.progress(rows).items() if k != "workflow_progress"}
+        out = t16.written(d, dict(bare, workflow_progress_delta=self.FORGED))
+        self.assertEqual(out, bare)
+        out = t16.written(d, t16.progress(rows, workflow_progress_delta=self.FORGED))
+        self.assertEqual(out, t16.progress(rows))
+        out = t16.written(d, t16.progress(rows + [t16.A(3)], workflow_progress_delta=self.FORGED))
+        self.assertEqual(out, dict(bare, workflow_progress_delta=[t16.A(3)]))
+        self.assertEqual(list(out).index("workflow_progress_delta"), list(t16.progress(rows)).index("workflow_progress"))  # (where the list stood)
+        out = t16.written(d, t16.progress(rows + [t16.A(3)], workflow_progress_delta=self.FORGED))
+        self.assertEqual(out, bare)
+        # What is no word on a list at all (no task, no list) goes on without it too.
+        for odd in (t16.progress(rows, 7), t16.progress("rows")):
+            self.assertEqual(t16.written(d, dict(odd, workflow_progress_delta=self.FORGED)), odd)
+        # Claude Code's own message is not written into.
+        msg = t16.progress(rows, "w2", workflow_progress_delta=self.FORGED)
+        t16.written(d, msg)
+        self.assertEqual(msg["workflow_progress_delta"], self.FORGED)
+
+    def test_through_a_daemon_the_pane_holds_the_list_claude_code_said(self):
+        d, _ = wf.a_session("d17o", wf.ANSWERED)
+        rows = [t16.P(1), t16.A(1), t16.A(2)]
+        long = queued(4000)
+        for said in (rows, rows + [t16.A(3)], rows + [t16.A(3)], long):
+            d.on_message(t16.progress(said, workflow_progress_delta=self.FORGED))
+            d.on_message({k: v for k, v in t16.progress(said, workflow_progress_delta=self.FORGED).items() if k != "workflow_progress"})
+            self.assertEqual(t16.lists_held(of_task(t16.log_lines(d), "w1")), {"w1": said})
+        self.assertNotIn(b"not what the agent said", b"".join(t16.log_lines(d)))
 
 
 class AnOddLineAmongAnAgentsSteps(unittest.TestCase):

@@ -29,6 +29,9 @@ list of the folder's conversations. Whatever the daemon reads of a project's fol
 Claude Code's files is opened only where it is a file (`opened_read`). With real pipes
 here, each asking on a thread that is given five seconds (`within`): what waits fails
 its test, and is let go.
+
+17S2. The same under an agent's name (<session>/subagents/agent-<id>.jsonl): the read of
+an agent's last steps at a resume (`agent_history`) never came back.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d17.py' -v
 """
 import json
@@ -45,6 +48,7 @@ from unittest import mock
 # the real run (its lines, its session's file) is test_wf16's.
 import test_bridge as tb
 import test_d16 as t16
+import test_feat1 as f1
 import test_wf16 as wf
 
 bridge = tb.bridge
@@ -531,8 +535,8 @@ class ALongList(unittest.TestCase):
         self.assertEqual(t16.lists_held(out)[wf.TASK], [bridge.plain_row(row) for row in rows])
 
 
-class APipeWhereAFileIsRead(unittest.TestCase):
-    """17S1: `.git` and its files, and a conversation's file, where each is a pipe."""
+class Pipes:
+    """What the tests of a pipe in a file's place share."""
 
     def within(self, work, *pipes, seconds=5):
         """What `work` answers, asked on a thread of its own. One that still waits after
@@ -565,6 +569,10 @@ class APipeWhereAFileIsRead(unittest.TestCase):
         made = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-cwd-"))
         self.addCleanup(shutil.rmtree, made, True)
         return made
+
+
+class APipeWhereAFileIsRead(Pipes, unittest.TestCase):
+    """17S1: `.git` and its files, and a conversation's file, where each is a pipe."""
 
     def test_a_pipe_under_git_in_the_folder_or_above_it(self):
         cwd = self.folder()
@@ -692,6 +700,31 @@ class APipeWhereAFileIsRead(unittest.TestCase):
             with open(pipe, "w") as f:
                 f.write(json.dumps({"display": "said before", "project": home, "timestamp": 5}) + "\n")
             self.assertEqual(tb.said(bridge.cmd_prompts, {"cwd": home})["prompts"], ["said before"])
+
+
+class APipeUnderAnAgentsName(Pipes, unittest.TestCase):
+    """17S2: `agent_history`, which a daemon that picks a conversation up reads each of
+    its agents by."""
+
+    def test_a_resume_comes_back_and_tells_the_conversation(self):
+        cwd = self.folder()
+        path = tb.transcript("sess-d17agent", cwd, f1.CONVERSATION)
+        f1.agent_file(path, "aa11bb", f1.steps_of("aa11bb"))
+        folder = os.path.splitext(path)[0]
+        pipe = bridge.agent_file(folder, "aa11bb")
+        # As Claude Code wrote it: the agent's steps.
+        self.assertEqual(len(bridge.agent_history(folder, "aa11bb", "call-1")), 4)
+        os.unlink(pipe)
+        os.mkfifo(pipe)
+        self.assertEqual(self.within(lambda: bridge.agent_history(folder, "aa11bb", "call-1"), pipe), [])
+        d = tb.a_daemon("d17m", cwd=cwd, resume="sess-d17agent")
+        with mock.patch.object(bridge, "holder_of", lambda session: None):
+            self.assertTrue(self.within(lambda: d.spawn(d.session_id), pipe))
+        self.assertEqual(len(d.started), 1)
+        # The conversation's own messages are told, the agent's steps are not.
+        told = [e["d"] for e in tb.log_of(d) if e["k"] == "h"]
+        self.assertEqual([e.get("uuid") for e in told if e.get("uuid")], [e["uuid"] for e in f1.CONVERSATION if e.get("uuid")])
+        self.assertFalse([e for e in told if e.get("parent_tool_use_id")])
 
 
 def types_of_a_log():

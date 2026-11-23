@@ -1623,7 +1623,9 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None, blobs=None, roo
     kept = []
     read = held = 0
     try:
-        with open(path, "rb") as f:
+        # (As a file or not at all, like a page of its steps: a pipe under an agent's
+        # name held the start that picked the conversation up, for good.)
+        with opened_read(path) as f:
             end = f.seek(0, os.SEEK_END)
             for _place, raw in lines_before(f, end, 1 << 18, max(0, end - max(AGENT_TAIL, min(AGENT_READ, room[0])))):
                 read += len(raw) + 1

@@ -3782,3 +3782,46 @@ walk of 50 runs: no stand-in for a `new` pane at any 250 ms, none twice).
   stand-in's pane with the conversation's title; what Herdr's list draws from a pane's
   name is unverified; `mod/standin.js` `atItsEnd` rebuilds the block and would drop a
   name at every move.
+
+## 19Q: protocol (at 059da51; Claude Code 2.1.330 against 2.1.328; probes in /tmp/p19-proto/probes/)
+
+How it compared: all 544 protocol schemas of both texts with the minified names
+blanked (3 new names, 32 changed, each read); the sets of `subtype:"…"`, the system
+subtypes written, enums and capabilities (170 = 170, 79 = 79, equal sets); a
+statement-level diff of both builds read around about 100 anchors. Offsets are bytes
+in `/tmp/p9-proto/s330.txt`.
+
+- [ ] **19Q1 (medium, narrow; ran it)**: `mod/bridge.py` `SCHEDULE_AGE_S = 7 * 24 *
+  3600`. In 2.1.330 a recurring schedule lives 30 days by default
+  (`recurringMaxAgeMs:2592000000` @29883414; 2.1.328: 604800000), and CronCreate's
+  answer names the age per job, `maxAgeMs` ("0 = never"); a resume re-arms by the
+  job's own `maxAgeMs`. From day 7 on `Wakes.scheduled` is False while Claude Code
+  still fires the schedule: the daemon rests, is reaped half an hour after its tab
+  stops being shown and replaced at an install; the "reaped" line carries
+  `scheduled=False`, so the pane says nothing of a schedule; firings are missed until
+  the tab is shown again. Probe: `cron330.py` (held 7.0 days against 30). Unverified:
+  the server config `tengu_kairos_cron_config` may override the 30 days; the answer's
+  `maxAgeMs` is right either way. → d19.
+- New in 2.1.330, none a finding: a permission ask for an MCP-served skill
+  (`tool_kind:"mcp_skill"`, an ordinary `can_use_tool`; how the card words it is
+  unverified); a cancelled MCP task is `task_updated {status:"killed"}` (`mod/store.js`
+  maps killed to stopped: sound); a workflow's kill emits "stopped" once, from the
+  registry's settle (same on the wire); agents ended by Stop may be resumed by Claude
+  behind a flag that is off (`tengu_tender_feather`; on the wire a `task_started` for
+  an ended id, as for a continued agent; not seen live); new requests a host may send
+  (`dictate`, `log_host_events`, `update_queued_message`) and optional fields; the
+  bypass-to-auto switch passes over non-`cli` entrypoints, so the daemon's launch
+  keeps its mode; new session-file rows (`host-row`, `hybrid-organization`,
+  `message_pdf_reads`): `read_history` skips them, chain intact (`hostrow.py`).
+- `fixtures/workflow.jsonl` was recorded on 2.1.330 (its init says so), not 2.1.328;
+  every key of its `task_*` events is in 2.1.330's schemas.
+- SAME in both builds: the `task_*` schemas and writers, `workflow_progress` rows and
+  their key, `(throttle-retry)`, `usage_limit_wait.resets_at`, paused and
+  `total_paused_ms`, the resumed run and its files, `prompt_suggestion`,
+  `session_state_changed`, `command_lifecycle`, `set_permission_mode` and the mode
+  enums, `file_suggestions`, `rewind_files`, elicitation, `get_settings`, `get_usage`,
+  init and initialize's answer, every flag in `argv()`, `custom-title`, `cost-state`,
+  the preserved rows, ScheduleWakeup / CronDelete / CronList / the one-shot's
+  `nextFireAt`. ` (after usage limit)` is in neither build as one string.
+- Not got to: anything live on 2.1.330; the server flags' state; 2.1.329's text; hook
+  payloads under `--include-hook-events`; LOG.md's 28 citations one by one.

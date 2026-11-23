@@ -134,12 +134,26 @@ class TheEndOfARunStartedAgain(unittest.TestCase):
         d, _ = a_session("q16c", wf.SESSION[:wf.ANSWERED], FIRST_FILE)
         wf.run_live(d, [again(line) for line in wf.LIVE if line.get("subtype") != "task_notification"])
         self.assertEqual(d.flows, {TASK2: RUN})
+        # "No later", by the looks at the file and not by a bound on the test's own time
+        # (which a busy machine breaks): the wait is counted from before the first look,
+        # so a look that begins RUN_WAIT after the first is past it, and none follows one
+        # that was.
+        really, looks = bridge.run_read, []
+
+        def read(path):
+            looks.append(time.time())
+            return really(path)
+
         began = time.time()
-        wf.run_live(d, [again(line) for line in wf.LIVE if line.get("subtype") == "task_notification"])
+        with mock.patch.object(bridge, "run_read", read):
+            wf.run_live(d, [again(line) for line in wf.LIVE if line.get("subtype") == "task_notification"])
         took = time.time() - began
         (end,) = ends(d, TASK2)
         self.assertNotIn("workflow_result", end)
-        self.assertTrue(bridge.RUN_WAIT <= took < bridge.RUN_WAIT + 2, took)
+        self.assertGreaterEqual(took, bridge.RUN_WAIT)
+        self.assertGreater(len(looks), 1, "it looked again while it waited")
+        past = [at - looks[0] for at in looks if at - looks[0] >= bridge.RUN_WAIT]
+        self.assertLessEqual(len(past), 1, "looked on past the wait: %r" % past)
 
     def test_the_resumes_own_file_is_waited_for_over_the_earlier_one(self):
         # The order the reviewer could not see live: the news first, then the write

@@ -3499,7 +3499,7 @@ went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` onl
   prop-less pane is null, and the stub can never answer null: `mod/main.js`
   `props() ?? {}` → `props()` leaves c17-panes, split16-pane, main14-box, agent.test
   green.
-- [ ] **18T14 (low)**: `test/stubs/splits.mjs` holds no room: close-then-swap is caught
+- [x] **18T14 (low; new18: the split model has rooms)**: `test/stubs/splits.mjs` holds no room: close-then-swap is caught
   only by the order of the two asks; the point of the trade (the closed pane's room
   goes to the pane before it) is in no test.
 - 18T15 = 18C4 (`refused` asked twice for a scripted send: one of the two is untested

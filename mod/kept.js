@@ -178,7 +178,7 @@ function tell(more) {
 // what the tab's pane goes by tells that along.
 const stayIn = record => ({
   ...(record?.stay ? { stay: record.stay } : {}),
-  ...(record?.unread ? { unread: true } : {}),
+  ...(record?.unknown ? { unknown: record.unknown } : {}),
 });
 
 // The panes made with `new` that stay as they are (newpane.js). The machine's document
@@ -189,29 +189,29 @@ const stayIn = record => ({
 // tab's record, which a tab no pane goes by has for this alone:
 //   stay: { pane: 'tab' (it goes by its tab) | 'left' (its place is taken, and the app
 //     did not close it) };
-//   unread: one of them went on by the tab while the document could not be read, and
-//     which one only the next document says.
-// → { tab: { stay, unread } }, of the records that say any of it.
+//   unknown: how many of them went on by the tab that no document had as such a pane
+//     (it could not be read, or was behind): which ones a later document says.
+// → { tab: { stay, unknown } }, of the records that say any of it.
 export function stays() {
   const out = {};
   for (const [tab, record] of Object.entries(shared(TABS) ?? {}))
-    if (record?.stay || record?.unread)
-      out[tab] = { stay: record.stay ?? {}, unread: Boolean(record.unread) };
+    if (record?.stay || record?.unknown)
+      out[tab] = { stay: record.stay ?? {}, unknown: record.unknown ?? 0 };
   return out;
 }
 
-// `more`: { tab: { stay, unread } }, as those tabs have it from now on, in one telling.
+// `more`: { tab: { stay, unknown } }, as those tabs have it from now on, in one telling.
 // Told by what a document says or once by a pane that goes on, never by a clock.
 export function keepStays(more) {
   const all = shared(TABS) ?? {};
   tell(
     Object.fromEntries(
-      Object.entries(more).map(([tab, { stay = {}, unread = false }]) => {
-        const { stay: _stay, unread: _unread, at: _at, ...rest } = all[tab] ?? {};
+      Object.entries(more).map(([tab, { stay = {}, unknown = 0 }]) => {
+        const { stay: _stay, unknown: _unknown, at: _at, ...rest } = all[tab] ?? {};
         const record = {
           ...rest,
           ...(Object.keys(stay).length ? { stay } : {}),
-          ...(unread ? { unread: true } : {}),
+          ...(unknown > 0 ? { unknown } : {}),
         };
         return [tab, Object.keys(record).length ? record : null];
       })

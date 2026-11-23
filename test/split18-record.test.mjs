@@ -26,16 +26,16 @@ test('a tab no pane goes by: its record says which panes stay, and nothing else;
   keepStays({ A: { stay: { p1: 'tab' } } });
   assert.deepEqual(list(), { A: { stay: { p1: 'tab' }, at: clock.now } });
   assert.equal(tabRecord('A'), null);
-  assert.deepEqual(stays(), { A: { stay: { p1: 'tab' }, unread: false } });
+  assert.deepEqual(stays(), { A: { stay: { p1: 'tab' }, unknown: 0 } });
 });
 
 test('the tab’s pane tells what it goes by afterwards: what stays is in the record still; and the other way round', () => {
   fresh();
-  keepStays({ A: { stay: { p1: 'tab' }, unread: true } });
+  keepStays({ A: { stay: { p1: 'tab' }, unknown: 2 } });
   keepTabRecord('A', conv);
   assert.deepEqual(list().A, {
     stay: { p1: 'tab' },
-    unread: true,
+    unknown: 2,
     ...conv,
     at: clock.now,
   });
@@ -47,14 +47,14 @@ test('the tab’s pane tells what it goes by afterwards: what stays is in the re
   keepTabRecord('B', conv);
   keepStays({ B: { stay: { p2: 'left' } } });
   assert.deepEqual(list().B, { ...conv, stay: { p2: 'left' }, at: clock.now });
-  assert.deepEqual(stays(), { B: { stay: { p2: 'left' }, unread: false } });
+  assert.deepEqual(stays(), { B: { stay: { p2: 'left' }, unknown: 0 } });
 });
 
-test('told as it is from now on: a pane that is gone is out of it, `unread` is over; a record that says nothing more goes, one that has the tab’s conversation keeps that', () => {
+test('told as it is from now on: a pane that is gone is out of it, nothing is waited for any more; a record that says nothing more goes, one that has the tab’s conversation keeps that', () => {
   fresh();
   keepTabRecord('A', conv);
   keepStays({
-    A: { stay: { p1: 'tab', p2: 'left' }, unread: true },
+    A: { stay: { p1: 'tab', p2: 'left' }, unknown: 2 },
     B: { stay: { p3: 'left' } },
   });
   keepStays({ A: { stay: { p2: 'left' } }, B: { stay: {} } });

@@ -144,14 +144,14 @@ test('18H1: the document cannot be read from the key until after the mod’s fil
     const what = `${how} until ${to}`;
     assert.deepEqual(seen.out.problems, [], what);
     assert.match(seen.before.p1 ?? '', /^p[0-9a-f]{12}$/, what);
-    assert.deepEqual(seen.stay.A.unread, true, what);
+    assert.deepEqual([seen.stay.A.stay, seen.stay.A.unknown], [undefined, 1], what);
     assert.deepEqual(
       [seen.after, seen.later, seen.out.asks],
       [seen.before, [], []],
       what
     );
     assert.deepEqual(
-      [seen.kept.A.stay, seen.kept.A.unread],
+      [seen.kept.A.stay, seen.kept.A.unknown],
       [{ p1: 'tab' }, undefined],
       what
     );
@@ -251,6 +251,59 @@ test('a pane that had begun in one tab, a pane that says it can be closed in the
   );
   assert.deepEqual(seen.after, seen.before);
   assert.deepEqual(seen.later, Array(3).fill('close p2'));
+});
+
+test('a tab with a pane that was left and a pane that went on by the tab: no copy knows which of the two its pane is, so afterwards both go by the tab: one shows the tab’s conversation, the other says that it has none, and the app is not asked to close either', async () => {
+  for (const [first, then] of [
+    [{ close: 'deaf' }, { split: 'throw' }],
+    [{ split: 'throw' }, { close: 'deaf' }],
+  ])
+    for (const how of ['reloads', 'restarts']) {
+      const sc = { keys: [1500, 6000], fail: first };
+      const seen = await across(sc, how, {
+        at: 10000,
+        until: 15000,
+        heals: false,
+        does: [{ at: 5000, what: (w, run) => (run.fail = then) }],
+      });
+      const what = JSON.stringify([first, then, how]);
+      assert.deepEqual(seen.out.problems, [], what);
+      assert.deepEqual(seen.later, [], what);
+      assert.deepEqual(Object.keys(seen.after), Object.keys(seen.before), what);
+      const [place] = seen.out.got;
+      assert.equal(seen.after[place.id], seen.before[place.id], what);
+      assert.deepEqual(
+        seen.out.stayed.map(p => seen.after[p.id]).sort(),
+        [seen.record, 'spare'].sort(),
+        what
+      );
+      assert.deepEqual(
+        Object.values(seen.kept.A.stay),
+        ['tab', 'tab'],
+        'kept as two that go by the tab'
+      );
+    }
+});
+
+test('the two at once, in one module: the app does not close the first key’s pane while the second key’s split is refused: no line that the pane can be closed is said by a copy that cannot know it, and the app is asked no more to close it', async () => {
+  const sc = {
+    keys: [1500, 1900],
+    fail: { close: 'deaf' },
+    held,
+    until: 8000,
+    does: [{ at: 1700, what: () => (sc.fail = { close: 'deaf', split: 'throw' }) }],
+  };
+  const out = await play(sc);
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(out.asks.map(said), [
+    'split p1',
+    'swap p1',
+    'close p1',
+    'split p3',
+    // (Once more, a second after the first: then the tab has a pane that goes by it.)
+    'close p1',
+  ]);
+  assert.deepEqual(out.stayed.map(p => p.line ?? 'conversation').sort(), ['conversation', 'spare']);
 });
 
 test('a key after the mod’s files were saved, beside the pane that stays: a conversation of its own, the pane asked for once; the pane that stays is not among the panes to replace, whenever the key comes and however far behind the document is', async () => {
@@ -357,16 +410,96 @@ test('what stays is told once: when the split failed, and nothing more by any fr
   }
 });
 
-test('the document comes with nothing in it for 2.6 s at the key (no pane of the mod to replace: the pane goes on by its tab): one of the tab’s went on, the tab’s record says; the first whole document says which, and it stays', async () => {
-  for (const how of ['reloads', 'restarts']) {
-    const sc = { keys: [1500], unread: [1400, 4100, 'empty'] };
-    const seen = await across(sc, how);
-    assert.deepEqual(seen.out.problems, [], how);
-    assert.match(seen.before.p1 ?? '', /^p[0-9a-f]{12}$/, how);
-    assert.deepEqual([seen.stay.A.stay, seen.stay.A.unread], [undefined, true], how);
-    assert.deepEqual([seen.after, seen.out.asks], [seen.before, []], how);
-    assert.deepEqual([seen.kept.A.stay, seen.kept.A.unread], [{ p1: 'tab' }, undefined], how);
+test('18A4: the document is read all along and comes with nothing in it for over two seconds after the key (no pane of the mod to replace: the pane goes on by its tab): the tab’s record waits for one pane; the first whole document says which, to this module or the one after it, and it stays', async () => {
+  for (const how of ['reloads', 'restarts'])
+    for (const to of [4100, 7600]) {
+      const sc = { keys: [1500], unread: [1400, to, 'empty'] };
+      const seen = await across(sc, how);
+      const what = `${how}, empty until ${to}`;
+      assert.deepEqual(seen.out.problems, [], what);
+      assert.match(seen.before.p1 ?? '', /^p[0-9a-f]{12}$/, what);
+      assert.deepEqual(
+        [seen.stay.A.stay, seen.stay.A.unknown],
+        to < 7000 ? [{ p1: 'tab' }, undefined] : [undefined, 1],
+        what
+      );
+      assert.deepEqual([seen.after, seen.out.asks], [seen.before, []], what);
+      assert.deepEqual([seen.kept.A.stay, seen.kept.A.unknown], [{ p1: 'tab' }, undefined], what);
+    }
+});
+
+test('18A4: the document is behind the layout by more than the two seconds a copy waits: the pane went on by its tab and began; the next key’s read of the document makes no job for it, in the same module', async () => {
+  // (The lens' probe: behind all along, so the second key's pane goes on by its tab too.)
+  for (const sc of [
+    { keys: [200, 6000], docLag: 2500 },
+    { keys: [200, 6000], docLag: 2500, pre: 1 },
+    { keys: [200], docLag: 2500 },
+  ]) {
+    const out = await play({ ...sc, held, until: 14000 });
+    const what = JSON.stringify(sc);
+    assert.deepEqual([out.problems, out.asks], [[], []], what);
+    const [first, second] = out.stayed;
+    assert.match(first.shows ?? '', /^p[0-9a-f]{12}$/, what);
+    if (second) assert.deepEqual([second.line, second.v.began], ['spare', false], what);
   }
+});
+
+test('18A4: behind by more than the wait once, then as ever: the pane that began stays, and the key after it is a conversation of its own; with the mod’s files saved in between too', async () => {
+  for (const lag of [2500, 4000])
+    for (const does of [[], [{ at: 5000, what: 'reloads' }]]) {
+      const seen = {};
+      const sc = { keys: [200, 6000], docLagAt: t => (t < 3000 ? lag : 14) };
+      const out = await play({
+        ...sc,
+        held,
+        until: 10000,
+        does: [
+          ...does,
+          { at: 5500, what: w => (seen.before = picture(w)) },
+          { at: 10000, what: w => (seen.after = picture(w)) },
+        ].sort((a, b) => a.at - b.at),
+      });
+      const what = JSON.stringify([lag, does]);
+      assert.deepEqual(out.problems, [], what);
+      assert.match(seen.before.p1 ?? '', /^p[0-9a-f]{12}$/, what);
+      assert.equal(seen.after.p1, seen.before.p1, what);
+      assert.deepEqual(out.asks.map(said), ['split p2', 'swap p2', 'close p2'], what);
+      assert.deepEqual(out.places, [0, 1], what);
+    }
+  // Still behind when the next key comes: which of the two the record waits for nobody
+  // knows, and neither is replaced.
+  const sc = { keys: [200, 6000], docLagAt: t => (t < 3000 ? 8000 : 14) };
+  const out = await play({ ...sc, held, until: 12000 });
+  assert.deepEqual([out.problems, out.asks], [[], []]);
+  assert.deepEqual(
+    out.stayed.map(p => [p.id, p.line, p.v.began]),
+    [
+      ['p1', null, true],
+      ['p2', 'spare', false],
+    ]
+  );
+});
+
+test('what is kept of a pane can be asked by its id: one that goes by its tab, one whose place is taken, and no other pane', async () => {
+  const { staysAs } = await import('../mod/newpane.js');
+  const asked = [];
+  const ask = w => asked.push(w.alive().map(p => [p.id, staysAs(p.id)]));
+  await play({ keys: [1500], fail: { split: 'throw' }, pre: 1, held, until: 5000, does: [{ at: 1520, what: ask }, { at: 4900, what: ask }] });
+  await play({ keys: [1500], fail: { close: 'deaf' }, held, until: 5000, does: [{ at: 4900, what: ask }] });
+  assert.deepEqual(asked, [
+    [
+      ['p1', null],
+      ['p2', null],
+    ],
+    [
+      ['p1', null],
+      ['p2', 'tab'],
+    ],
+    [
+      ['p1', 'left'],
+      ['p2', null],
+    ],
+  ]);
 });
 
 test('a document that lacks the tab (one with nothing in it, read first by the module after) says nothing of the tab’s panes: what is kept of them stays', async () => {

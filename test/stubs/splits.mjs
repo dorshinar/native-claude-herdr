@@ -54,6 +54,8 @@ const copied = value => JSON.parse(JSON.stringify(value));
 //   keys: [ms…] when a split key is pressed, in the pane he is in then; given: the
 //     props the key's panes are made with (default { new: true });
 //   eps, lat, jit, refresh, docLag, readMs, closeMs: the app's delays (above);
+//   docLagAt: how far behind the document is for what changes at that ms, where that
+//     is not the same all along;
 //   machine: the space's machine;
 //   pre: panes with a slot of their own that are there (a number, or their props);
 //   first: a pane without props too; left: the tabs of `new` panes that are there (the
@@ -122,7 +124,11 @@ export async function play(sc) {
       ],
     });
   };
-  const changed = () => due.push({ at: held.now + docLag, f: written });
+  const changed = () =>
+    due.push({
+      at: held.now + (sc.docLagAt ? sc.docLagAt(held.now - T0) : docLag),
+      f: written,
+    });
   written();
   globalThis.__spaces = [
     {

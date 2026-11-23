@@ -30,7 +30,7 @@ export const appHome = () => globalThis.__appHome ?? '/app',
   },
   shared = key => globalThis.__shared?.[key] ?? null,
   spaces = () => globalThis.__spaces ?? [],
-  theme = () => ({}),
+  theme = () => globalThis.__theme ?? {},
   fonts = () => {
     globalThis.__fontsRead = (globalThis.__fontsRead ?? 0) + 1;
     return globalThis.__fonts ?? [];

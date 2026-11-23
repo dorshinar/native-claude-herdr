@@ -31,9 +31,9 @@ import {
   absentLetGo,
   copies,
   madeElsewhere,
+  ownPanes,
   speakForAbsent,
   standForAbsent,
-  tabsOwn,
 } from './agentabsent.js';
 import { Handover, forgetListed } from './agentkeys.js';
 import {
@@ -67,7 +67,6 @@ import {
   MAKE,
   SCRIPT,
   bare,
-  findPane,
   atItsEnd,
   belongsFirst,
   isFirst,
@@ -87,7 +86,7 @@ import {
   withoutBlock,
 } from './standin.js';
 import { readToEnd } from './states.js';
-import { Deadlines, newUuid, slotName } from './transport.js';
+import { Deadlines, newUuid } from './transport.js';
 
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
 // After a block was written (see watch):
@@ -166,6 +165,52 @@ export async function core(guard, method, params) {
     throw error;
   }
   return reply.result;
+}
+
+// The machines whose document may have a copy's pane: its tab's; for a copy that does
+// not know its tab (opened with a slot of its own, and not drawn yet) Claude's machine
+// first, then this computer, then the others.
+const docsFor = (view, tab) =>
+  tab
+    ? [machineOf(tab)]
+    : [
+        ...new Set([
+          view.p.machine ?? null,
+          null,
+          ...machines().map(m => m.name ?? null),
+        ]),
+      ];
+
+// Which panes of the app a copy of the mod can be, as the layout documents say
+// (agentabsent.js `ownPanes`): their names as the app has them, from the first document
+// that has one; none where none has (a pane just made is in its machine's document
+// some ms later). One, as a rule, and that is the copy's own pane. Asked by the pane
+// itself as it starts (main.js `whoAmI`), for where the keyboard is: it needs no Agent
+// (the switch may be off, and an Agent looks only once its log is read). Throws where
+// no document could be read.
+export async function whichPanes(view) {
+  const tab = view.p.tab && view.p.tab !== 'none' ? view.p.tab : null;
+  const slot = view.ownSlot ? view.slot : null;
+  if (!slot && !tab) return [];
+  const guard = (p, ms, what) => view.session.guard(p, ms, what);
+  let failed = null;
+  let read = 0;
+  for (const machine of docsFor(view, tab)) {
+    let doc;
+    try {
+      doc = await core(guard, 'doc.get', { name: DOC, on: machine });
+    } catch (error) {
+      failed ??= error;
+      continue; // a machine that is away has nothing on screen either
+    }
+    read += 1;
+    // (By its slot anywhere in the document: the tab such a copy goes by is the app's
+    // word on the tab being shown, and may be another pane's. See `locate`.)
+    const mine = ownPanes(doc.value, slot, slot ? null : tab);
+    if (mine.length) return mine.map(p => named(machine, p.pane));
+  }
+  if (!read && failed) throw failed;
+  return [];
 }
 
 // Lines for a stand-in, through its fifo on its machine (`pane`: its name there). Answers
@@ -583,10 +628,11 @@ export class Agent {
       .map(s => ({ address: s.address, pane: named(s.machine, s.pane) }));
   }
 
-  // The pane's own name as the app has it, where the pane itself knows it: a press in
-  // it told it (keyboard.js `pressed`: a pane is told its name no other way). Not a name
-  // that no layout had as a pane of this conversation when it was looked for (locate),
-  // nor one whose pane a copy of another conversation holds (disowns).
+  // The pane's own name as the app has it, where the pane itself knows it: its machine's
+  // document had one pane it can be (main.js `whoAmI`), or a press in it told it
+  // (keyboard.js `pressed`). Not a name that no layout had as a pane of this
+  // conversation when it was looked for (locate), nor one whose pane a copy of another
+  // conversation holds (disowns).
   get own() {
     const name = this.view.keyboard?.paneId ?? null;
     return name && name !== this.notOwn ? name : null;
@@ -612,17 +658,16 @@ export class Agent {
     );
   }
 
-  // Finds the pane in a machine's document. A pane opened without props is the mod's pane
-  // of its tab (see identity in main.js), which a pane a split key made is not
-  // (agentabsent.js `tabsOwn`); one with a slot of its own is found by it, in its tab
-  // once it knows that, else on any machine.
+  // Finds the pane in a machine's document, among the panes this copy can be
+  // (agentabsent.js `ownPanes`). A pane opened without props is the mod's pane of its
+  // tab (see identity in main.js), which a pane a split key made is not; one with a
+  // slot of its own (`slot`) is found by it, in its tab once it knows that, else on
+  // any machine.
   async locate() {
     const v = this.view;
     const tab = v.p.tab && v.p.tab !== 'none' ? v.p.tab : null;
     if (!this.ownSlot && !tab) return null;
-    const match = this.ownSlot
-      ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
-      : tabsOwn;
+    const slot = this.ownSlot ? v.slot : null;
     // By its own name where the pane knows it: two panes of one conversation in one
     // tab are told apart by nothing else. A name that is no such pane (of another
     // conversation, in no layout; for a pane known by its tab, in another tab) is not
@@ -634,7 +679,7 @@ export class Agent {
     // from then on, and no later press gave the name back.)
     const own = this.own;
     if (own) {
-      const mine = await this.findOwn(own, match, this.ownSlot ? null : tab);
+      const mine = await this.findOwn(own, slot, this.ownSlot ? null : tab);
       if (mine) {
         const where = named(mine.at.machine, mine.at.tab);
         if (this.ownSlot && where !== tab) v.tabIs(where);
@@ -646,12 +691,12 @@ export class Agent {
       }
       this.notOwn = own;
     }
-    const found = await this.findIn(tab, match);
+    const found = await this.findIn(tab, slot);
     if (found || !tab || !this.ownSlot) return found;
     // Not in the tab it goes by: a pane with a slot of its own takes the tab it is
     // drawn in from the app's word on the tab being shown (main.js), and may have got
     // another pane's. Its slot says where it is, and its tab is put right.
-    const there = await this.findIn(null, match);
+    const there = await this.findIn(null, slot);
     if (there) v.tabIs(named(there.at.machine, there.at.tab));
     return there;
   }
@@ -750,20 +795,21 @@ export class Agent {
     return false;
   }
 
-  // The pane of that name (as the app has it) where `match` takes it, and it is in that
-  // tab where one is given: { at, doc }. Null where its machine's document has no such
+  // The pane of that name (as the app has it) where it is one this copy can be (`slot`:
+  // see locate), and it is in that tab where one is given: { at, doc }. Null where its machine's document has no such
   // pane (yet), false where it has one that is not this copy's to take. It is this
   // copy's whoever holds it: a
   // copy that came by it without knowing its own name lets go and finds another (two
   // that both know it by name share it; a press leaves no two open panes of one
   // conversation with one name: keyboard.js `pressed`).
-  async findOwn(name, match, tab = null) {
+  async findOwn(name, slot, tab = null) {
     const machine = machineOf(name);
     const doc = await this.core('doc.get', { name: DOC, on: machine });
     if (!isPaneId(bare(name))) return false;
     const found = paneAt(doc.value, MOD, name);
     if (!found) return null;
-    if (!match(found.props)) return false;
+    if (!ownPanes(doc.value, slot, found.tab).some(p => p.pane === bare(name)))
+      return false;
     if (tab && named(machine, found.tab) !== tab) return false;
     const other = this.holder(name);
     if (other && other.own !== name) {
@@ -775,8 +821,8 @@ export class Agent {
     return { at: this.at, doc };
   }
 
-  // The first of the mod's panes that `match` takes, in that tab, or with no tab given
-  // on any machine: { at, doc }, or null.
+  // The first of the panes this copy can be (`slot`: see locate), in that tab, or with
+  // no tab given on any machine: { at, doc }, or null.
   // A pane another copy holds is passed over while there is one that none holds: two
   // panes opened with one slot, or two without props in one tab, are told apart by
   // nothing else, and both copies took the first (they fed one stand-in the same lines,
@@ -789,18 +835,9 @@ export class Agent {
   // its own by name (`own`), nor one a copy that does not hold it at this moment knows
   // so (anothersOwn). Where every such pane is held, the first is taken as
   // before: two copies of one pane (a second window) share it and its stand-in.
-  async findIn(tab, match) {
-    const v = this.view;
-    const names = tab
-      ? [machineOf(tab)]
-      : [
-          ...new Set([
-            v.p.machine ?? null,
-            null,
-            ...machines().map(m => m.name ?? null),
-          ]),
-        ];
-    const read = []; // the documents that were read and had no pane to take: [machine, doc]
+  async findIn(tab, slot) {
+    const names = docsFor(this.view, tab);
+    const read = []; // the documents that were read and had no pane to take: [machine, doc, its panes this copy can be]
     for (const machine of names) {
       let doc;
       try {
@@ -809,9 +846,9 @@ export class Agent {
         if (names.length === 1) throw error;
         continue; // a machine that is away has nothing on screen either
       }
-      const free = (props, id) => {
-        if (!match(props)) return false;
-        const name = named(machine, id);
+      const mine = ownPanes(doc.value, slot, tab);
+      const free = ({ pane }) => {
+        const name = named(machine, pane);
         if (this.anothersOwn(name)) return false;
         const other = this.holder(name);
         return (
@@ -819,7 +856,7 @@ export class Agent {
           (other.own !== name && Boolean(tab) && other.view.p.tab !== tab)
         );
       };
-      const found = findPane(doc.value, MOD, { tab, match: free });
+      const found = mine.find(free);
       // The pane's id names the stand-in's fifo (a path on that machine): an id of any
       // other make than the app's is not taken from a document.
       if (found && isPaneId(found.pane)) {
@@ -831,11 +868,10 @@ export class Agent {
         this.at = { machine, ...found };
         return { at: this.at, doc };
       }
-      read.push([machine, doc]);
+      read.push([machine, doc, mine]);
     }
-    // None that no copy holds: the first that matches, shared with the copy that has it.
-    for (const [machine, doc] of read) {
-      const found = findPane(doc.value, MOD, { tab, match });
+    // None that no copy holds: the first of them, shared with the copy that has it.
+    for (const [machine, doc, [found]] of read) {
       if (found && isPaneId(found.pane)) {
         this.at = { machine, ...found };
         return { at: this.at, doc };

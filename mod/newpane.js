@@ -258,10 +258,11 @@ export function bornAnew() {
 }
 
 // The copy of the mod that stands for a native pane, where that is certain, or null. A
-// copy is not told its pane: it knows its name once the mouse was pressed in it
-// (keyboard.js `pressed`). Else it is the one copy with the keyboard in a place of its
-// own (its box, a card: `held`), that is in the pane's tab or has not learned its tab
-// yet; else the copy of the tab's only native pane.
+// copy is not told its pane: it knows its name by its machine's document, or once the
+// mouse was pressed in it (keyboard.js `known`, `pressed`). Else it is the one copy
+// with the keyboard in a place of its own (its box, a card: `held`), that is in the
+// pane's tab or has not learned its tab yet; else the copy of the tab's only native
+// pane.
 function copyOf(pane, all) {
   const copies = openViews().filter(v => v.ready);
   const named = copies.filter(v => v.keyboard.paneId === pane.pane);

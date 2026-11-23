@@ -87,7 +87,8 @@ export class Keyboard {
     // The text field that last said it has the keyboard, until it says it lost it:
     // { input, place, drawn, typed, before }.
     this.typing = null;
-    this.paneId = null; // the app's name for this pane, once it is known (`pressed`)
+    this.paneId = null; // the app's name for this pane, once it is known (`known`, `pressed`)
+    this.sure = false; // …and the layout document said it (`known`): no press changes it
     this.text = false; // a press in the pane left the keyboard on a text of the conversation (`onText`)
     this.pressedAt = 0; // when the mouse last went down in the pane (`pressed`)
     this.wasNamed = false; // whether the app named this pane at the last look (`came`)
@@ -173,6 +174,16 @@ export class Keyboard {
     OPEN.delete(this);
   }
 
+  // Which pane of the app this one is, by its machine's layout document: the one pane
+  // there that this copy can be (main.js `whoAmI`). The app tells a copy nothing of its
+  // pane; the document does, with no press and no Agent. It is this pane's name from
+  // here on: a press names the pane the app has in front a moment later, which is
+  // another where the focus moved in that moment.
+  known(name) {
+    this.paneId = name;
+    this.sure = true;
+  }
+
   // How many other open panes of the mod go by that tab (main.js `leaves`).
   othersIn(tab) {
     return [...OPEN].filter(other => other !== this && other.v.p.tab === tab).length;
@@ -233,18 +244,34 @@ export class Keyboard {
 
   // The app's own word that the keyboard is in this pane: it is the focused pane (with a
   // terminal focused the app names no pane).
-  // Which pane the app means: the one this pane knows itself to be (`pressed`); until
+  // Which pane the app means: the one this pane knows itself to be (`known`, `pressed`);
+  // else the one its Agent found for it in a layout (agent.js `locate`: of two panes
+  // opened alike each copy holds one, and no document says which is which); until
   // then, the only native pane of its tab. Not while a place of another pane of the mod
   // holds the keyboard: a `focus` sent to every pane of a tab ends in the last one, with
   // the app's word still on the pane before.
+  // (Two native panes in one tab knew themselves only once each was pressed: until
+  // then the app's word on either left the keyboard nowhere, and a copy that started
+  // took it whichever of them the app named: main.js `start`.)
   named() {
+    if (!this.inFront()) return false;
+    return !this.own() || ![...OPEN].some(other => other !== this && other.held());
+  }
+
+  // The pane this one is, as far as it knows (see `named`), or null.
+  own() {
+    return this.paneId ?? this.v.agent?.paneId ?? null;
+  }
+
+  // Whether the pane the app calls focused is this one, wherever among the mod's panes
+  // the keyboard is: what a copy that just started goes by (main.js `start`: the pane
+  // he pressed a split key in still has the keyboard in its box when the app names the
+  // new pane).
+  inFront() {
     const at = focused();
     if (!at?.pane) return false;
-    if (this.paneId)
-      return (
-        at.pane === this.paneId &&
-        ![...OPEN].some(other => other !== this && other.held())
-      );
+    const own = this.own();
+    if (own) return at.pane === own;
     const tab = this.v.p.tab;
     if (!tab || at.tab !== tab) return false;
     const native = panes().filter(x => x.mod === MOD && x.tab === tab);
@@ -277,8 +304,14 @@ export class Keyboard {
   // Whether the keyboard is with the pane by the app's word alone, in none of its places,
   // and no press in the pane has just brought it there (a press on a text of the
   // conversation leaves it on that text, which is the kit's to keep: `onText`).
-  loose() {
-    return this.place() === null && this.named() && Date.now() - this.pressedAt > PRESS_MS;
+  // `front`: by the app's word on the focused pane alone, whatever another pane of the
+  // mod holds (`inFront`): for a copy that just started.
+  loose(front = false) {
+    return (
+      this.place() === null &&
+      (front ? this.inFront() : this.named()) &&
+      Date.now() - this.pressedAt > PRESS_MS
+    );
   }
 
   // Whether a text of the conversation has the keyboard. The kit's own text takes it with
@@ -307,8 +340,9 @@ export class Keyboard {
   }
 
   // The mouse was pressed in the pane: the app has this pane in front from then on, so
-  // the pane it names as focused a moment later is this one. (A pane is told its own name
-  // no other way, and two native panes in one tab are told apart by nothing else.) Not
+  // the pane it names as focused a moment later is this one. (What names a pane that no
+  // document tells apart from another: two panes opened alike, a pane whose document
+  // was not read. One the document named keeps that name: `known`.) Not
   // when another pane of the mod was pressed meanwhile.
   // Nor a name that another open pane of this pane's conversation knows itself by: the
   // focus moved within that moment (a jump to the other pane's agent, a key of the
@@ -326,12 +360,12 @@ export class Keyboard {
     cx.timer.after(120, cx => {
       const at = focused();
       if (pressedIn !== this || !at?.pane) return;
-      if (panes().some(x => x.pane === at.pane && x.mod === MOD)) {
+      if (!this.sure && panes().some(x => x.pane === at.pane && x.mod === MOD)) {
         const twin = [...OPEN].find(
           other => other !== this && other.paneId === at.pane && other.v.slot === this.v.slot
         );
-        if (twin) twin.paneId = null;
-        else this.paneId = at.pane;
+        if (!twin) this.paneId = at.pane;
+        else if (!twin.sure) twin.paneId = null;
       }
       // The press left the keyboard in none of the pane's places: on a text (`onText`).
       // (Drawn again: a card that waits says by it which key brings the keyboard.)

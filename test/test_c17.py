@@ -7,7 +7,6 @@ for ids. A conversation's id had a rule of its own in `find_transcript` beside
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_c17.py' -v
 """
 import os
-import re
 import tempfile
 import unittest
 from unittest import mock
@@ -56,11 +55,28 @@ class AWorktreesNameIsThePanesWord(unittest.TestCase):
         self.assertIn("!/^[A-Za-z0-9][\\w.-]*$/.test(wanted)", text)
 
     def test_the_daemon_asks_it_where_it_names_the_worktree(self):
-        # (By the daemon's own text: its start is the one place that takes the name.)
-        with open(bridge.__file__, encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn("if worktree_named(self.worktree_next):", text)
-        self.assertIsNone(re.search(r're\.fullmatch\(r"\[A-Za-z0-9\]\[\\w', text))
+        # By what runs (the line's text stood in a comment as well as in the code): a
+        # daemon's options and the `restart` op give a name to the start, and neither
+        # asked the rule before. One that is no name starts the worktree unnamed
+        # (Claude Code names it): no word of it is among Claude Code's arguments,
+        # where one that begins with a dash would be an option of claude's own.
+        for nth, (name, good) in enumerate(NAMES + [("--x", False), ("--dangerously-skip-permissions", False), ("-w", False)]):
+            if not name:
+                continue  # (no worktree was asked for)
+            by_options = tb.a_daemon("c17-wt-a%d" % nth, worktree=name)
+            by_options.spawn(None)
+            by_restart = tb.a_daemon("c17-wt-b%d" % nth)
+            by_restart.spawn(None)
+            by_restart.handle({"op": "restart", "resume": False, "worktree": name})
+            for how, d, starts in (("its options", by_options, 1), ("restart", by_restart, 2)):
+                with self.subTest(name=name, by=how):
+                    argv = d.started[-1].argv
+                    self.assertEqual(len(d.started), starts)
+                    self.assertIn("--worktree", argv)
+                    self.assertEqual(name in argv, good)
+                    if good:
+                        self.assertEqual(tb.flag(argv, "--worktree"), name)
+            tb.put_away()
 
 
 class AConversationsIdAndASlotsName(unittest.TestCase):

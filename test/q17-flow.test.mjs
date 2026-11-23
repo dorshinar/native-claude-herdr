@@ -955,13 +955,14 @@ test('h17 drawn: "Background work" says until when a run waits, as its row does,
   w.cx.elapse(60000);
   await w.tick();
   assert.deepEqual(waiting(), ['waiting']);
-  // Held for a login: no time is said, in the row or here.
+  // Held for a login: no time is said, in the row or here; here it stands alone, so it
+  // says why (no reset brings it back).
   w.progress({
     summary: 'Paused · login changed · continue it from the terminal',
     usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 },
   });
   await w.tick();
-  assert.deepEqual(waiting(), ['waiting']);
+  assert.deepEqual(waiting(), ['waiting · login changed']);
   // It goes on: its clock again.
   w.progress({ summary: 'working' });
   await w.tick();

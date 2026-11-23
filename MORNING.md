@@ -459,7 +459,8 @@ The pane's own commands (`/help` lists them): `/clear /resume /model /mode /plan
 /usage /copy /export /rewind /fork /continue /tasks /background /diff /mcp /permissions /hooks
 /memory /skills /agents /output-style /cd /add-dir /worktree /btw /terminal /status /stop
 /exit /restart /plugin /config /stats /release-notes /todos /sandbox /chrome /color /rename
-/agent /quote`. Everything else that starts with `/` goes to Claude Code. `/copy 2` copies
+/agent /quote`. Everything else that starts with `/` goes to Claude Code, except its
+screens that only the terminal has (`/statusline`, `/login`, …: the pane says so). `/copy 2` copies
 the answer before the last, `/export name.md` writes to that file, `/marketplace` is
 `/plugin`.
 

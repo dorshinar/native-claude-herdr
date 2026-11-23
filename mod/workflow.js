@@ -56,8 +56,9 @@ export function resetsIn(until, now = Date.now()) {
 //               that is from now stands beside it (`resetsIn`).
 //   waitStands  where a clock would count, for the run and for an agent of it that
 //               would be at work or waits its turn: "waiting"; with the wait, until
-//               when (an entry of "Background work" stands alone and says it; an
-//               agent's line on the row stands under the run's, which does).
+//               when, or that the login changed: no reset brings that one back (an
+//               entry of "Background work" stands alone and says it; an agent's line
+//               on the row stands under the run's, which does).
 //   waitTells   of one agent of the run, as a sentence (`flowEarlier`).
 export const waitSays = wait =>
   wait.login
@@ -66,6 +67,7 @@ export const waitSays = wait =>
       ? 'waits for the usage limit'
       : 'waits for the usage limit to reset';
 export function waitStands(wait = null, now = Date.now()) {
+  if (wait?.login) return 'waiting · login changed';
   const until = wait?.until ? resetsIn(wait.until, now) : '';
   return until ? `waiting · ${until}` : 'waiting';
 }

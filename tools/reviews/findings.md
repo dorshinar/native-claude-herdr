@@ -3174,7 +3174,7 @@ every quoted on-screen string is in the code; every file PLAN names exists).
 - [ ] **18W2 (low)**: `mod/composer.js` `NOT_READ`: "…Press Enter again to send without
   it." is also said over a "!" line and a "/" command, where the next Enter runs the
   line. (Given to box18.)
-- [ ] **18W3 (low)**: `mod/sheets.js` `standing` with `mod/workflow.js` `waitStands`: a
+- [x] **18W3 (low; fixed by the main session: `waitStands` says "waiting · login changed", pins in c17-words and q17-flow turned)**: `mod/sheets.js` `standing` with `mod/workflow.js` `waitStands`: a
   run held because the login changed reads only "waiting" in "Background work"; no
   reset brings it back, and the row itself says "the login changed: continue it from
   the terminal". Fix named: for `wait.login`, "waiting · login changed".
@@ -3183,7 +3183,24 @@ every quoted on-screen string is in the code; every file PLAN names exists).
 - [x] **18W5 (low)**: no lens's file list nor the brief's named `mod/newpane.js`,
   `mod/askwords.js`, `mod/workflow.js`, `mod/tasks.js`. Added (bugs-pane, agent,
   bugs-rows, the brief).
-- [ ] **18W6 (low, older)**: `mod/sheets.js` (/help's text) and `MORNING.md`:
+- [x] **18W6 (low, older; fixed by the main session: /help's sentence and MORNING.md say the exception)**: `mod/sheets.js` (/help's text) and `MORNING.md`:
   "Everything else that starts with `/` goes to Claude Code as typed": the names in
   `TERMINAL_ONLY` do not; the pane answers them itself.
 - Not got to: LOG.md before line 1079; MORNING.md 477 to 795 beyond spot checks.
+
+## 18B: bugs-rows (at 9d52870; probes in /tmp/p18-rows/probes/): CLEAN
+
+No high, no medium, no low confirmed by running. Pass 17's fixes in the lens hold, as
+run: `laidOver` by an index (12,721 wire lines, 2,456 of them written as several log
+lines, 17,007 pane openings: 0 differences against whole lists; a planted break is
+caught); the real run's fixture against `replay_workflows`; paused has ended in a table
+of 640 cells (5 kinds × 32 status doors × listed or not × with and without
+`task_started`); `taskSince` / `taskTook`; 13 run states × 9 agent states agree across
+row, agent lines, Background work and the earlier-try sentence; `flatJson` / `asJson` /
+`depthOf` over 60,000 values, 100,000 deep in 105 ms; `askwords.js` line for line what
+`asks.js` had; an old log's `statusline` line ignored. Seen, not counted (read only or
+unreachable): a whole list over 512 KB said again shows its first part alone for a frame
+if a tail answer ends between its lines (comes back by itself); "killed" as a news
+status (the schema says "stopped"); `endedAt` staying after "paused then running"
+(unreachable per 17Q2). Not got to: the retained row views' redraw at a wait's reset
+time in the real pane; `rowparts.js` `textShows` with a non-string `text`.

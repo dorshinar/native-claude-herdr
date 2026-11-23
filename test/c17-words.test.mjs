@@ -176,7 +176,7 @@ test('17C5: the wait in words: one place, the three shapes of it', () => {
   );
   assert.deepEqual(
     [until, timeless, login, null].map(wait => waitStands(wait, NOW)),
-    ['waiting · resets in 1h 30m', 'waiting', 'waiting', 'waiting']
+    ['waiting · resets in 1h 30m', 'waiting', 'waiting · login changed', 'waiting']
   );
   // (A time that is past is no time to say.)
   assert.equal(waitStands(until, NOW + 2 * HOUR * 1000), 'waiting');

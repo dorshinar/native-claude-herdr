@@ -308,6 +308,7 @@ def a_daemon(slot, **opts):
         bridge.trust_folder(cwd)
     d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "CLAUDE_CONFIG_DIR": CLAUDE_HOME}, "test"
     d.say = lambda text: None
+    d.traced = lambda e: None  # (where a guard's catch was raised, for the terminal: `del d.traced` for the daemon's own)
     d.report = lambda *a, **k: None
     # Telling Claude Code of the folder's trust takes a start of its own (see
     # TheYesIsToldBeforeTheConversationStarts): here it cannot be told, and the

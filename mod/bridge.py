@@ -39,6 +39,7 @@ import select
 import signal
 import stat
 import threading
+import traceback
 
 
 class Later:
@@ -78,7 +79,10 @@ DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
 FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is doing
 FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
 WAKE_LATE_S = 10 * 60  # a wake-up that has not come this long after the time it was set for is not coming
-SCHEDULE_AGE_S = 7 * 24 * 3600  # Claude Code ends a schedule that comes again and again after a week
+# How long Claude Code keeps a schedule that comes again and again, where the answer
+# that made it names no age of its own: 30 days since 2.1.330 (`recurringMaxAgeMs`:
+# 2592000000), 7 days before (2.1.328: 604800000). See schedule_age.
+SCHEDULE_AGE_S = 30 * 24 * 3600
 
 
 def now_ms():
@@ -150,13 +154,27 @@ def under(value, *names):
     return value
 
 
+TRACE_FRAMES = 12  # of where something was raised, so many frames are said, the last ones (see raised_at)
+
+
+def raised_at(e):
+    """Where something was raised, as python says it, for a terminal: what a guard
+    says of what it caught (`%r`) names the kind and no place, and the place is what
+    a defect of the reader's own is found by. The last frames only: a value nested
+    deep raises a thousand frames down."""
+    try:
+        return "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-TRACE_FRAMES, chain=False))
+    except Exception:
+        return ""
+
+
 def passed_over(what, e):
     """A word on what one of the pane's short commands left out of its answer because
-    reading it raised: for whoever runs the command by hand. (The pane reads a
-    command's answer, and what else it wrote only where it failed.) So that a defect
-    of the reader's own is not swallowed with the file that showed it."""
+    reading it raised, and where it was raised: for whoever runs the command by hand.
+    (The pane reads a command's answer, and what else it wrote only where it failed.)
+    So that a defect of the reader's own is not swallowed with the file that showed it."""
     try:
-        sys.stderr.write("my-claude: %s was passed over: %r\n" % (what, e))
+        sys.stderr.write("my-claude: %s was passed over: %r\n%s" % (what, e, raised_at(e)))
     except Exception:
         pass
 
@@ -309,9 +327,9 @@ def projects_root(env=None):
 
 
 def find_transcript(session_id, cwd=None, env=None):
-    # An id is plain letters, digits, "_" and "-" (`id_named`): nothing that could name
-    # another folder.
-    if not session_id or not id_named(str(session_id)):
+    # An id is plain letters, digits, "_" and "-", the first a letter or a digit
+    # (`session_named`): nothing that could name another folder, or an option.
+    if not session_id or not session_named(str(session_id)):
         return None
     root = projects_root(env)
     if cwd:
@@ -693,6 +711,45 @@ def lists_cut(value, keep):
     return value
 
 
+INFINITE = (float("inf"), float("-inf"))
+FINITE_DEEP = 200  # how far into a value `finite` goes: what is nested deeper is not said
+
+
+def finite(value, deep=FINITE_DEEP):
+    """`value` with nothing where it has a number JSON has no word for: not a number, or
+    an infinity (python reads `NaN` and `Infinity` in a file, and `1e999`, which is
+    JSON's own grammar, as infinity). Through lists and objects, so far down; what is
+    nested deeper than any file of Claude Code's is nothing too: this never raises."""
+    if isinstance(value, float):
+        return value if value == value and value not in INFINITE else None
+    if isinstance(value, (list, tuple, dict)):
+        if deep <= 0:
+            return None
+        if isinstance(value, dict):
+            out = {}
+            for key, inner in value.items():
+                out[key] = finite(inner, deep - 1)
+            return out
+        out = []
+        for inner in value:
+            out.append(finite(inner, deep - 1))
+        return out
+    return value
+
+
+def as_json(value, **how):
+    """`value` as JSON that any reader takes: the one writer for what the pane reads
+    (every line of the log, every command's answer, the socket's). Python writes a
+    number that is none as `NaN` or `Infinity`, which is no JSON: the pane's
+    `JSON.parse` refuses the whole line, so a row was missing with nothing said, and a
+    command's whole answer. Such a number is written as null (see finite), the line
+    around it as it is: looked for only where the writing refuses it."""
+    try:
+        return json.dumps(value, allow_nan=False, **how)
+    except ValueError:
+        return json.dumps(finite(value), allow_nan=False, **how)
+
+
 def lists_whole(kind, data):
     """Whether a line of the log is one whose lists the pane keeps as they are, item by
     item, and so needs whole however long the line: what a Claude Code says of itself
@@ -935,6 +992,19 @@ def id_named(value):
     return isinstance(value, str) and bool(PLAIN_ID.fullmatch(value))
 
 
+def session_named(value):
+    """Whether a word is a conversation's id: as `id_named`, and its first a letter or a
+    digit. A conversation's id is a file's name and an argument of Claude Code's too
+    (`--resume ID`), where a word that begins with a dash is an option: a file named
+    `--dangerously-skip-permissions.jsonl` among a folder's conversations was listed,
+    and picked, it was that option. (Claude Code's own are uuids; the rule the pane
+    shares for an agent's id, `PLAIN_ID`, is not narrowed: no agent's id is an
+    argument.) Asked wherever a conversation is named from outside: where its file is
+    looked for (find_transcript: a start whose conversation has no file starts none
+    with its name), in the list of a folder's conversations, at `ensure`."""
+    return id_named(value) and value[0] not in "-_"
+
+
 def run_named(run_id):
     """Whether a word is a run's id as a file is named by it: letters, digits, "_", "-"
     and ".", and not dots alone."""
@@ -1166,14 +1236,28 @@ NONE_READ_BACK = "This conversation could not be read back from its file and is 
 def a_time(value):
     """A time as a file or the wire says one (a number: milliseconds), or None for
     anything else. One that is a word was added to and compared where it was asked
-    after: at a start, which then started nothing, and by every `status` after it."""
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else None
+    after: at a start, which then started nothing, and by every `status` after it.
+    An infinity is no time (`1e999` in a file): a schedule was waited for until it."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and value not in INFINITE else None
 
 
 def a_name(value):
     """A schedule's id as a file or the wire says one (a word, or a number), or None:
     what is kept under it is kept by it, and a list is no key."""
     return value if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "" else None
+
+
+def schedule_age(said):
+    """For how long (ms) a schedule that comes again and again stands, from when it was
+    made, as the answer that made it says: `maxAgeMs` (since 2.1.330: "Age at which a
+    recurring job ends; 0 = never"), which Claude Code arms it by again when it picks
+    the conversation up. An answer that names none (2.1.328's; a list's job), or no
+    age (a word), is given the default. So is "never": a schedule nobody ends would
+    hold the daemon that knows of it for good, and one that is ended where the daemon
+    does not hear of it never lets go; after the default it holds nothing here,
+    though Claude Code may come for it still (the next message starts it again)."""
+    age = a_time(said.get("maxAgeMs"))
+    return age if age and age > 0 else SCHEDULE_AGE_S * 1000
 
 
 def schedule_word(e, content, calls):
@@ -1293,11 +1377,16 @@ def read_history(path, limit=600, leaf=None):
                     listed, segment = meta.get("preservedMessages"), meta.get("preservedSegment")
                     if listed or segment:
                         named = listed if isinstance(listed, dict) else segment if isinstance(segment, dict) else {}
+                        # (Rows that are listed, and by no list: which they are is not
+                        # known, as where what lists them is no object. A number
+                        # there was asked whether it holds a row.)
                         rows = listed.get("uuids") if isinstance(listed, dict) else None
                         if isinstance(rows, list):
                             rows = set(u for u in rows if isinstance(u, str))
                         elif not listed:
                             rows = segment_rows(segment, links, over, anew, walls)
+                        else:
+                            rows = None
                         keeps[part] = (named.get("anchorUuid"), rows)
                     elif long:
                         cleared = part
@@ -2745,8 +2834,11 @@ class Cut:
         conversation ends at `at` until something new is said after it. A copy: any
         start before its first turn is a start of the copy: without the flag it would
         resume the conversation it was made from, and the next message would cut
-        that one at `at`."""
-        return (["--resume-session-at", self.at] if self.at else []) + (["--fork-session"] if self.copy else [])
+        that one at `at`. (An entry's name is the file's word, and an argument here:
+        one that begins with a dash is not passed on, as a conversation's is not:
+        see session_named.)"""
+        at = self.at if isinstance(self.at, str) and not self.at.startswith("-") else None
+        return (["--resume-session-at", at] if at else []) + (["--fork-session"] if self.copy else [])
 
     def has(self, uuid, picked):
         """Whether Claude Code has the entry named, and so can end the conversation there:
@@ -3553,7 +3645,8 @@ def cmd_sessions(args):
     folder = os.path.join(projects_root(slot_env(args.get("slot"))), project_slug(cwd))
     out = []
     try:
-        names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
+        # (A file whose name is no conversation's id is none: see session_named.)
+        names = [n for n in os.listdir(folder) if n.endswith(".jsonl") and session_named(n[:-6])]
     except OSError:
         names = []
     written = []
@@ -3600,7 +3693,7 @@ def cmd_sessions(args):
             cache_write(record, json.dumps(kept).encode("utf-8"))
         except OSError:
             pass
-    print(json.dumps({"cwd": cwd, "sessions": out}))
+    print(as_json({"cwd": cwd, "sessions": out}))
 
 
 def cmd_prompts(args):
@@ -3636,7 +3729,7 @@ def cmd_prompts(args):
         prompts.append(text)
         if len(prompts) >= limit:
             break
-    print(json.dumps({"prompts": prompts}))
+    print(as_json({"prompts": prompts}))
 
 
 # Git as the daemon runs it in the person's folder, which may not be trusted yet: a folder's
@@ -3770,7 +3863,7 @@ def cmd_dirs(args):
                 break
     if typed in ("~", ".."):
         items.insert(0, typed + "/")
-    print(json.dumps({"items": items, "cwd": cwd}))
+    print(as_json({"items": items, "cwd": cwd}))
 
 
 def name_score(low, query, loose):
@@ -3952,9 +4045,9 @@ def cmd_files(args):
     # "@" never waits for a large repository to be listed again.
     raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120, env=slot_env(args.get("slot")))
     if args.get("warm"):
-        print(json.dumps({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
+        print(as_json({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
         return
-    print(json.dumps({"items": search_files(raw, query, limit)}))
+    print(as_json({"items": search_files(raw, query, limit)}))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -4038,16 +4131,16 @@ def cmd_plugins(args):
     if isinstance(args.get("details"), str):
         name = args["details"]
         if not re.fullmatch(r"[\w@][\w.@:+-]{0,199}", name):
-            print(json.dumps({"error": "not a plugin name"}))
+            print(as_json({"error": "not a plugin name"}))
             return
         try:
             res = subprocess.run([claude, "plugin", "details", name], cwd=run_in, capture_output=True, text=True, timeout=40,
                                  stdin=subprocess.DEVNULL, env=env)
             text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res.stdout or "").strip()
-            print(json.dumps({"text": text[:20000]} if res.returncode == 0 and text
+            print(as_json({"text": text[:20000]} if res.returncode == 0 and text
                              else {"error": (res.stderr or res.stdout or "no answer").strip().split("\n")[-1][:300]}))
         except Exception as e:
-            print(json.dumps({"error": str(e)[:300]}))
+            print(as_json({"error": str(e)[:300]}))
         return
     out = {"cwd": cwd, "trusted": trusted, "installed": None, "about": {}, "markets": {}}
     try:
@@ -4089,7 +4182,7 @@ def cmd_plugins(args):
         source = market.get("source") if isinstance(market, dict) else None
         if isinstance(source, dict):
             out["markets"][name] = {"kind": source.get("source"), "where": source.get("repo") or source.get("path") or source.get("url")}
-    print(json.dumps(out))
+    print(as_json(out))
 
 
 def note_sections(path, own=False):
@@ -4147,9 +4240,9 @@ def cmd_notes(args):
         if best is None or version_key(found["sections"][0]) > version_key(best["sections"][0]):
             best = dict(found, where=where)
     if not best:
-        print(json.dumps(dict(out, missing=True)))
+        print(as_json(dict(out, missing=True)))
         return
-    print(json.dumps(dict(out, text="".join(best["sections"][:limit]), count=min(60, len(best["sections"])), shown=min(limit, len(best["sections"])),
+    print(as_json(dict(out, text="".join(best["sections"][:limit]), count=min(60, len(best["sections"])), shown=min(limit, len(best["sections"])),
                           at=best["at"], where=best["where"])))
 
 
@@ -4159,7 +4252,7 @@ def cmd_stats(args):
     path = claude_keeps(slot_env(args.get("slot")), "stats-cache.json")
     stats = read_json(path, None)
     if not isinstance(stats, dict):
-        print(json.dumps({"missing": True}))
+        print(as_json({"missing": True}))
         return
     keep = {k: stats.get(k) for k in ("lastComputedDate", "modelUsage", "totalSessions", "totalMessages", "longestSession",
                                       "firstSessionDate", "hourCounts")}
@@ -4169,14 +4262,14 @@ def cmd_stats(args):
         at = int(os.path.getmtime(path) * 1000)
     except OSError:
         at = None  # (gone since it was read: Claude Code writes it anew under another name first)
-    print(json.dumps({"stats": keep, "at": at}))
+    print(as_json({"stats": keep, "at": at}))
 
 
 def cmd_todos(args):
     """A conversation's task list as Claude Code keeps it (tasks/<session id>/<n>.json)."""
     session = args.get("session") if isinstance(args.get("session"), str) else ""
     tasks = []
-    if id_named(session):
+    if session_named(session):
         folder = claude_keeps(slot_env(args.get("slot")), "tasks", session)
         try:
             names = [n for n in os.listdir(folder) if n.endswith(".json")]
@@ -4186,7 +4279,7 @@ def cmd_todos(args):
             task = read_json(os.path.join(folder, name), None)
             if isinstance(task, dict) and task.get("id") is not None:
                 tasks.append({k: task.get(k) for k in ("id", "subject", "description", "activeForm", "status", "owner", "blockedBy")})
-    print(json.dumps({"tasks": tasks}))
+    print(as_json({"tasks": tasks}))
 
 
 def cmd_steps(args):
@@ -4197,12 +4290,12 @@ def cmd_steps(args):
     cwd = args.get("cwd") if isinstance(args.get("cwd"), str) else None
     path = find_transcript(session, cwd and os.path.abspath(os.path.expanduser(cwd)), slot_env(args.get("slot")))
     if not path:
-        print(json.dumps({"steps": [], "before": None, "missing": True}))
+        print(as_json({"steps": [], "before": None, "missing": True}))
         return
     one = lambda name: args.get(name) if isinstance(args.get(name), str) and args.get(name) else None  # noqa: E731
     # (A run that is named and is no name is no run: not the session's own agent of that id.)
     run = args.get("run") if "run" in args else None
-    print(json.dumps(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"),
+    print(as_json(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"),
                                 run=run if run is None or isinstance(run, str) else "")))
 
 
@@ -4213,17 +4306,20 @@ def cmd_steps(args):
 def rests(meta):
     """Whether nothing is under way that would end with the daemon that says `meta` of
     itself (Daemon.meta: a daemon's answer to `status`, the slot's state file): no turn
-    and no message that waits for one, no question, no "!" command, no work in the
-    background, nothing the session wakes for by itself. The one place that says it:
+    and no message that waits for one, no question, no "!" command (one that runs, or
+    what one left running: see Daemon.shells_held), no work in the background, nothing
+    the session wakes for by itself. The one place that says it:
     the daemon asked to stop if it rests, and `ensure` before it replaces a daemon or
     tells one to end that gives no answer."""
     return (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending") and not meta.get("shells")
             and not meta.get("background") and not meta.get("scheduled"))
 
 
-def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None):
-    """Whether a daemon whose log nobody has read for `quiet` seconds stops itself."""
-    idle = state in ("idle", "exited", "starting") and not pending and not background
+def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None, shells=0):
+    """Whether a daemon whose log nobody has read for `quiet` seconds stops itself.
+    `shells`: the person's "!" commands that would end with it (Daemon.shells_held):
+    work under way, as Claude's own in the background is, a closed pane or not."""
+    idle = state in ("idle", "exited", "starting") and not pending and not background and not shells
     # A session with a schedule or a loop wakes by itself: it is given a day.
     limit = FORGOTTEN_S if scheduled else DETACHED_REAP_S if detached else IDLE_REAP_S
     # Nobody looked for a day: whatever it waits for (a question nobody will answer,
@@ -4590,7 +4686,7 @@ class Log:
         return line
 
     def written_as(self, kind, data, t):
-        line = json.dumps({"s": 0, "t": t, "k": kind, "d": data}, separators=(",", ":"), ensure_ascii=False)
+        line = as_json({"s": 0, "t": t, "k": kind, "d": data}, separators=(",", ":"), ensure_ascii=False)
         try:
             return line.encode("utf-8")
         except UnicodeEncodeError:
@@ -4736,6 +4832,7 @@ ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again af
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
 LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
+LOG_FAILED_S = 600.0  # a log whose start-over raised: so long between two tries at most, doubled from LOG_SHORT_S with each (see Daemon.log_waits)
 LOG_LEVEL_S = 20.0  # …and the session file has the last message the log has, or this long has passed
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
@@ -4818,6 +4915,19 @@ def group_there(group):
     except OSError:
         pass
     return True
+
+
+def left_ended(lines):
+    """The row for what "!" lines left running and the daemon's end ended: each line by
+    its words, the first 200 of them, and five lines at most (the rest by their number,
+    as a line whose words are not known)."""
+    named = ["`!%s`" % (line if len(line) <= 200 else line[:200] + "…") for line in lines if line]
+    if not named:
+        return "%s left running by a \"!\" line ended with Claude Code." % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
+    rest = len(lines) - len(named)
+    if len(named) > 5:
+        named, rest = named[:5], rest + len(named) - 5
+    return "What %s%s left running ended with Claude Code." % (", ".join(named), " and %d more" % rest if rest else "")
 
 
 SHELL_KEEPS = 1 << 20  # of what a "!" command wrote, so much of its start and so much of its end are kept (see Most)
@@ -4990,8 +5100,8 @@ class Wakes:
         """What the answer to a call that makes a schedule or ends one says the session
         will wake for. An answer that is no such thing (the call failed: its error's
         words) changes nothing. `at`: when the answer was given, for one read from the
-        session's file (a schedule that comes again is ended seven days after it was
-        made, whenever the daemon hears of it). Of what the answer holds, a time
+        session's file (a schedule that comes again is ended at its age after it was
+        made, whenever the daemon hears of it: see schedule_age). Of what the answer holds, a time
         counts where it is a number and an id where it is a word or a number (a_time,
         a_name): the answer may be a file's."""
         if not isinstance(result, dict):
@@ -5006,16 +5116,17 @@ class Wakes:
                 self.until["loop"] = result["scheduledFor"]
         elif tool == "CronCreate" and a_name(result.get("id")):
             # One that comes again and again, until it is cancelled or Claude Code ends
-            # it; one for a single time, until that time (a day, where it names none).
-            self.until[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else a_time(result.get("nextFireAt")) or now + FORGOTTEN_S * 1000
+            # it, at the age its answer names; one for a single time, until that time
+            # (a day, where it names none).
+            self.until[result["id"]] = now + schedule_age(result) if result.get("recurring") else a_time(result.get("nextFireAt")) or now + FORGOTTEN_S * 1000
         elif tool == "CronDelete":
             self.until.pop(a_name(result.get("id")), None)
             if result.get("endedLoopWakeup"):
                 self.until.pop("loop", None)
         elif tool == "CronList" and isinstance(result.get("jobs"), list):
             # All that stands, a loop's wake-up among it. One that comes again keeps the
-            # time it had: the list does not say when it was made, and one that the
-            # daemon first hears of here was made seven days before at the most.
+            # time it had: the list does not say when it was made, nor its age, and one
+            # that the daemon first hears of here was made that age before at the most.
             # The loop's wake-up is listed as a schedule for one time, under a number of
             # its own and with the time it is set for (2.1.328): it stays the loop's.
             # Under its number the daemon no longer knew it for a loop's, held on after
@@ -5023,7 +5134,7 @@ class Wakes:
             loop = self.until.get("loop")
             listed = [job for job in result["jobs"] if isinstance(job, dict) and a_name(job.get("id"))]
             its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
-            self.until = {job["id"]: (self.until.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
+            self.until = {job["id"]: (self.until.get(job["id"]) or now + schedule_age(job)) if job.get("recurring")
                           else a_time(job.get("nextFireAt")) or now + FORGOTTEN_S * 1000
                           for job in listed if job["id"] != its}
             if its:
@@ -5111,6 +5222,7 @@ class Daemon:
         self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         self.log_failed = 0.0  # when a log last could not be started over for what the reading of the session's file raised
+        self.log_fails = 0  # …and how many times running: each doubles the wait for the next try (see log_waits)
         self.unread = None  # what a reader of the session's file last raised, until a reading says it (see reads)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -5172,6 +5284,7 @@ class Daemon:
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
+        self.left_by = {}  # …and the line that left it, by its group: said when it is ended with the daemon (see end_shells)
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
         self.said_unruled = False  # the pane was told that Claude Code does not hold it (once: see say_unruled)
@@ -5263,6 +5376,21 @@ class Daemon:
         except Exception:
             pass
 
+    def traced(self, e):
+        """Where something a guard caught was raised (see raised_at), beside the line
+        that says what: for the daemon's terminal alone (its other output: no line of
+        the log, which the pane reads). Once for each thing raised: what a reader
+        raised is said where it is caught and again by the reading that tells the
+        pane of it."""
+        try:
+            if getattr(e, "mc_traced", False):
+                return
+            e.mc_traced = True
+            sys.stderr.write(raised_at(e))
+            sys.stderr.flush()
+        except Exception:
+            pass
+
     # -- state file ---------------------------------------------------------------------------
 
     def state_said(self):
@@ -5284,8 +5412,9 @@ class Daemon:
             "state": self.state_said(), "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
             "background": self.background, "scheduled": self.wakes.scheduled,
-            # The person's "!" commands that run right now: they end with this process.
-            "shells": len(self.shells),
+            # The person's "!" commands that run right now, and what one left running
+            # (`!server &`): they end with this process.
+            "shells": self.shells_held(),
             # Where the conversation is instead of here: "terminal" is the pane's word for
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
@@ -5297,6 +5426,24 @@ class Daemon:
             "config_dir": self.ran_in(ask=False).get("CLAUDE_CONFIG_DIR") or None,
             "file": os.path.abspath(__file__),
         }
+
+    def left_running(self):
+        """What the person's "!" lines left running that would end with this daemon: each
+        group that still has somebody in it and still holds its line's output (see
+        end_shells). A look for whoever asks, the list as it is: one question of the
+        system for each such job."""
+        return [(group, reader) for group, reader in list(self.shells_left) if reader.is_alive() and group_there(group)]
+
+    def shells_held(self):
+        """How many of the person's "!" commands would end with this daemon: those that
+        run right now, and what a line left running (`!npm run dev &`: its row is long
+        over). While there is one the daemon does not rest: it is not replaced by a
+        newer build and not put to sleep for being unread, as for Claude's own work in
+        the background, until the job is over (seen here, and by the main loop within
+        its second) or a day went by with nobody looking. Counted by nothing, such a
+        job ended without a word at every install, and half an hour after its tab was
+        last shown."""
+        return len(self.shells) + len(self.left_running())
 
     def rests(self):
         """Whether nothing is under way that would end with this daemon (see `rests`):
@@ -5877,6 +6024,7 @@ class Daemon:
             return reader(*asked)
         except Exception as e:
             self.say("%s raised on the conversation's file: %r" % (getattr(reader, "__name__", "a reader"), e))
+            self.traced(e)
             self.unread = e
             return None
 
@@ -6091,6 +6239,7 @@ class Daemon:
             if put is not None:
                 raise
             self.say("the conversation was not read back whole: %r" % (e,))
+            self.traced(e)
             self.unread = None
             try:
                 self.note("error", text=SOME_NOT_READ_BACK, unread=type(e).__name__)
@@ -6127,6 +6276,7 @@ class Daemon:
                 return
             told.append(text)
             self.say("not read back from the conversation's file: %r" % (why,))
+            self.traced(why)
             written("b", {"type": "error", "text": text, "unread": type(why).__name__})
 
         # An entry of a file that cannot be written into the log is passed over by
@@ -6154,6 +6304,7 @@ class Daemon:
             if note != self.note:
                 raise
             self.say("read_history raised on the conversation's file: %r" % (e,))
+            self.traced(e)
             entries, extras, unread = [], {}, e
         # (`damaged`: so many rows of the file name a row before them that it lacks.)
         note("history_begin", session_id=session_id, count=len(entries), path=path, **({"damaged": extras["damaged"]} if extras.get("damaged") else {}))
@@ -6285,7 +6436,10 @@ class Daemon:
             run = run_read(run_file(path, res.get("runId")))
             if run is None or not run_left_by(run, res["taskId"]):
                 continue
-            content = (e.get("message") or {}).get("content")
+            # (A row's message is an object or none, as said_whole takes it: one that
+            # is a word, in a row that is no message, was asked for its content.)
+            message = e.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
             tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None) \
                 if isinstance(content, list) else None
             said = lambda key: run[key] if isinstance(run.get(key), str) and run[key] else None  # noqa: E731
@@ -6363,7 +6517,8 @@ class Daemon:
             # with what was read until then, which is less than it has. It stays, and
             # is tried again after a while: every try reads the session's file.
             self.say("the log was not started over, the conversation's file could not be read back: %r" % (e,))
-            self.log_failed = time.time()
+            self.traced(e)
+            self.log_raised()
             return False
         # What stands and whose message was not among those read back (the file has the
         # last six hundred) is said behind them: it still holds. (A turn's end without
@@ -6399,6 +6554,7 @@ class Daemon:
         was = self.log.size
         if not self.log.again(lines, since):
             return False
+        self.log_fails = 0
         self.say("the log had %d bytes: started over with %d" % (was, self.log.size))
         self.save()
         try:
@@ -6420,6 +6576,22 @@ class Daemon:
             return data.get("request_id") in self.pending
         return self.state == "exited"
 
+    def log_raised(self):
+        """A start-over of the log raised: when, and one time more (see log_waits)."""
+        self.log_fails += 1
+        self.log_failed = time.time()
+
+    def log_waits(self):
+        """For how long a log whose start-over raised is left as it is before the next
+        try: LOG_SHORT_S after the first, twice as long after each one more, ten
+        minutes at most (LOG_FAILED_S). Every try reads the session's whole file, and
+        while a line stands in it that makes the reading raise, every try fails: at
+        one each ten seconds a file of hundreds of megabytes was read for as long as
+        the daemon lived. A turn's end forgets the wait, not the count (on_result:
+        the file has changed, and the next look tries); a log that starts over
+        forgets both."""
+        return min(LOG_SHORT_S * 2 ** min(self.log_fails - 1, 20), LOG_FAILED_S) if self.log_fails else 0.0
+
     def tend_log(self):
         """The main loop's look at the log, once a second. A log that grew long starts
         over when Claude Code next rests (see log_over). So does one that is short of
@@ -6428,22 +6600,24 @@ class Daemon:
         it is said what is missing, where no other line came to say it with; and a
         start-over that did not come about for such a log is tried again only after a
         while (each try reads the session's file, and a disk that is still full fails
-        every one). So is one that raised, for any log (see log_over): asked again
-        every second, a session's file of hundreds of megabytes was read every second."""
+        every one). So is one that raised, for any log (see log_over), after a while
+        that grows (log_waits): asked again every second, a session's file of
+        hundreds of megabytes was read every second."""
         log = self.log
         if log.dropped:
             with log.lock:
                 log.owed()
         short = log.short and not log.dropped and time.time() - self.log_tried >= LOG_SHORT_S
-        if time.time() - self.log_failed < LOG_SHORT_S:
-            return  # (it raised a moment ago: see log_over)
+        if time.time() - self.log_failed < self.log_waits():
+            return  # (it raised a while ago: see log_over)
         if short or log.size - log.began > LOG_MOST:
             over = False
             try:
                 over = self.log_over()
             except Exception as e:
                 self.say("the log could not be started over: %r" % (e,))
-                self.log_failed = time.time()
+                self.traced(e)
+                self.log_raised()
             if short and not over:
                 self.log_tried = time.time()
 
@@ -6643,6 +6817,7 @@ class Daemon:
         whatever becomes of a note: one that raised ended the thread, the pipe closed
         under Claude Code, and nothing said so."""
         self.say("a note could not be written: %r" % (e,))
+        self.traced(e)
 
     def heard(self, proc):
         """Whether a Claude Code is the one the daemon has and still listens to: not one
@@ -7138,6 +7313,9 @@ class Daemon:
             self.turn = False
         self.cut_for = False
         self.rested.set()
+        # (The session's file has changed: a log that could not be started over for
+        # what the reading raised is tried at the next look, see log_waits.)
+        self.log_failed = 0.0
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
             self.end_cut()
@@ -7605,21 +7783,32 @@ class Daemon:
         finally:
             self.at_rest = False  # (told to Claude Code now: in its file with the next turn at the latest)
             self.shells.discard(threading.current_thread())
+            if self.shells_left:
+                self.save()  # (the slot's state says what this daemon holds of the person's: see tend_left)
 
     def end_shells(self):
         """The daemon ends, and what still runs of the person's "!" commands with it, each
         in a group of its own (see apart): the shell of one that runs, and what a shell
         that is over left running, where it still holds the command's output (by that
         it is known to be there: a group's number alone may be another's by now).
-        Started in the daemon's own group, they ended with its terminal."""
+        Started in the daemon's own group, they ended with its terminal.
+        What a line left running is the person's job, and its row said long ago that
+        the line was over: the log says that it was ended, and by which line, before it
+        is (a row that stays: an error of the daemon's own)."""
         for proc in list(self.shell_procs):
             signal_group(proc.pid, signal.SIGTERM)
         self.tend_left()
         with self.left_lock:
-            left = list(self.shells_left)
-        for group, reader in left:
-            if reader.is_alive():
-                signal_group(group, signal.SIGTERM)
+            left = [group for group, reader in self.shells_left if reader.is_alive()]
+            lines = [self.left_by.get(group) for group in left]
+        if left:
+            try:
+                self.note("error", text=left_ended(lines), left=len(left))
+            except Exception as e:
+                self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
+                self.traced(e)
+        for group in left:
+            signal_group(group, signal.SIGTERM)
 
     def tend_left(self):
         """Forgets each group a "!" line left behind once nothing is in it, or nothing
@@ -7627,9 +7816,15 @@ class Daemon:
         what holds the output may have left the group (`!setsid server &`), and a group
         with nobody in it gives its number back. Kept until the daemon's end, the
         signal of that end went to whichever group of the person had the number by
-        then."""
+        then. The slot's state file says how many there are (`shells`): written
+        anew when that changed, for whoever reads it of a daemon that gives no answer."""
         with self.left_lock:
-            self.shells_left = [(group, reader) for group, reader in self.shells_left if reader.is_alive() and group_there(group)]
+            before = len(self.shells_left)
+            self.shells_left = self.left_running()
+            self.left_by = {group: self.left_by[group] for group, _reader in self.shells_left if group in self.left_by}
+            fewer = len(self.shells_left) != before
+        if fewer:
+            self.save()
 
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
@@ -7650,6 +7845,7 @@ class Daemon:
             elif left:
                 with self.left_lock:
                     self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
+                    self.left_by[left[0]] = command
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
@@ -8080,6 +8276,7 @@ class Daemon:
                 threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
             except Exception as e:
                 self.say("a command could not be taken: %r" % (e,))
+                self.traced(e)
                 try:
                     conn.close()
                 except Exception:
@@ -8204,7 +8401,7 @@ class Daemon:
                     unstarted = self.came_to_nothing(cmd, reply)
             except Exception as e:
                 reply = {"ok": False, "error": str(e)}
-            conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+            conn.sendall((as_json(reply) + "\n").encode("utf-8"))
             if unstarted:
                 self.let_go()
         except Exception:
@@ -8274,7 +8471,7 @@ class Daemon:
             self.tend_left()
             self.tend_log()
             quiet = self.unread_for(time.time())
-            if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):
+            if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at, self.shells_held()):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.wakes.scheduled)
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
@@ -8532,21 +8729,21 @@ def cmd_handed(slot):
     path = os.path.join(slot_dir(slot), "meta.json")
     if linked("slots", slot):
         # (No state file of my-claude's: what stands under its name there is not written again.)
-        print(json.dumps({"ok": False}))
+        print(as_json({"ok": False}))
         return
     deadline = time.time() + HANDED_WAIT_S
     while slot_locked(slot):
         if not (read_json(path) or {}).get("stopping"):
-            print(json.dumps({"ok": False}))
+            print(as_json({"ok": False}))
             return
         if time.time() >= deadline:
-            print(json.dumps({"ok": False, "busy": True}))
+            print(as_json({"ok": False, "busy": True}))
             return
         time.sleep(0.05)
     meta = read_json(path)
     if meta:
         write_json(path, dict(meta, handed_off="terminal"))
-    print(json.dumps({"ok": bool(meta)}))
+    print(as_json({"ok": bool(meta)}))
 
 
 def parse_flags(argv):
@@ -8760,14 +8957,19 @@ def cmd_ensure(slot, args):
     # Said here, to the pane, which shows it as the reason, and before anything is
     # made or started (`--spawn` too): see no_link.
     if no_link(slot):
-        print(json.dumps({"error": no_link(slot)}))
+        print(as_json({"error": no_link(slot)}))
+        return
+    # Nor for a conversation named by what is no conversation's id (see session_named):
+    # said the same way, before a daemon that runs is told anything.
+    if args.get("resume") and not session_named(args["resume"]):
+        print(as_json({"error": "%s is not a conversation's id: nothing was started" % str(args["resume"])[:80]}))
         return
     os.makedirs(d, exist_ok=True)
     waits = Waits(args)
     pid = daemon_pid(slot)
     if not pid and slot_locked(slot):
         # A daemon is starting right now (it holds the slot, its pid is not written yet).
-        print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+        print(as_json({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
         return
     # A daemon on its way out: there is nothing to say of it that holds a moment later.
     # `ensure` has no lock of its own, and two ask at once (two panes of a slot, a
@@ -8787,10 +8989,10 @@ def cmd_ensure(slot, args):
     if left:
         gone = daemon_ended(slot, waits.take(ENDS_S))
         if not (left.get("replaced") or args.get("wake")):
-            print(json.dumps({"started": False, "gone": True}))
+            print(as_json({"started": False, "gone": True}))
             return
         if not gone:
-            print(json.dumps({"started": False, "ending": True, "meta": left}))
+            print(as_json({"started": False, "ending": True, "meta": left}))
             return
         pid = None
     # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
@@ -8799,7 +9001,7 @@ def cmd_ensure(slot, args):
     # slept, and started Claude Code beside the terminal one had gone on in.
     replace = bool(args.get("replace"))
     if replace and not pid and not left:
-        print(json.dumps({"started": False, "gone": True}))
+        print(as_json({"started": False, "gone": True}))
         return
     # No daemon, and the last one said in the slot's state that it was ending, by itself
     # (put to sleep, stopped, gone for a terminal): the same answer as to whoever met it
@@ -8815,7 +9017,7 @@ def cmd_ensure(slot, args):
         last = read_json(os.path.join(d, "meta.json"), {}) or {}
         asleep = (last.get("session_id") and os.path.exists(os.path.join(d, "events.jsonl"))) or last.get("handed_off") == "terminal"
         if last.get("stopping") and not last.get("replaced") and asleep:
-            print(json.dumps({"started": False, "gone": True}))
+            print(as_json({"started": False, "gone": True}))
             return
     if pid:
         try:
@@ -8823,15 +9025,15 @@ def cmd_ensure(slot, args):
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
             # Background commands, watches and schedules end with the process, and so
-            # does a "!" command of the person: a daemon that holds any is not replaced
-            # under them.
+            # does a "!" command of the person, with what it left running (`!server &`):
+            # a daemon that holds any is not replaced under them.
             resting = rests(meta)
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.
             if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
                 resting = False
             if not (stale and resting):
-                print(json.dumps({"started": False, "meta": meta, "stale": stale}))
+                print(as_json({"started": False, "meta": meta, "stale": stale}))
                 return
             # One whose Claude Code does not run (it left, or the conversation is held
             # elsewhere) stays as it is: the daemon that replaces it starts Claude
@@ -8840,7 +9042,7 @@ def cmd_ensure(slot, args):
             # nobody asked for Claude Code). The person's own word starts it (`--wake`:
             # a message, the button under a conversation that does not run).
             if not args.get("wake") and meta.get("state") in ("exited", "stopped"):
-                print(json.dumps({"started": False, "meta": meta, "stale": stale, "asleep": True}))
+                print(as_json({"started": False, "meta": meta, "stale": stale, "asleep": True}))
                 return
             # A newer bridge file replaces a resting daemon; the session is picked up again.
             # Told to stop if it still rests: what came since the look (a message, a
@@ -8849,10 +9051,10 @@ def cmd_ensure(slot, args):
             # stops all the same.)
             told = heard(slot, {"op": "stop", "resting": True}, waits.take(ASKED_S, ASKED_S))
             if not told.get("ok") and daemon_pid(slot):
-                print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
+                print(as_json({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
             if not daemon_ended(slot, waits.take(ENDS_S)):
-                print(json.dumps({"started": False, "ending": True, "meta": told.get("meta") or meta}))
+                print(as_json({"started": False, "ending": True, "meta": told.get("meta") or meta}))
                 return
         except Silent:
             # The number in the pid file may be another process's by now, believed only
@@ -8860,20 +9062,20 @@ def cmd_ensure(slot, args):
             # its own yet (it reads the log of the one before first). Nothing is said of
             # that process, and it is not told to end: the slot's daemon is starting.
             if not is_daemon(pid, slot):
-                print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                print(as_json({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
                 return
             # No answer: taken for hung and told to end, so that another can be started.
             # Not one that was stopped: it is as it was once it is continued, and the
             # signal would wait for that moment and end it then, with whatever Claude
             # was doing. Nothing can be started beside it meanwhile: it holds the slot.
             if is_stopped(pid):
-                print(json.dumps({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                print(as_json({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
                 return
             # (Not for the clock: whether it rests is not known, and whoever opens the
             # pane or sends a message asks plainly.)
             left = read_json(os.path.join(d, "meta.json"), {}) or {}
             if replace:
-                print(json.dumps({"started": False, "silent": True, "meta": left}))
+                print(as_json({"started": False, "silent": True, "meta": left}))
                 return
             # Nor is no answer the same as hung: on a loaded machine a daemon in the
             # middle of a turn can take longer than the question waits, and told to end
@@ -8894,7 +9096,7 @@ def cmd_ensure(slot, args):
                 except Silent:
                     pass
             if at_work:
-                print(json.dumps({"started": False, "silent": True, "meta": left}))
+                print(as_json({"started": False, "silent": True, "meta": left}))
                 return
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -8904,7 +9106,7 @@ def cmd_ensure(slot, args):
             # later the next one's start was answered whether it had gone or not, and
             # one still there holds the slot (see `ending`, above).
             if not daemon_ended(slot, waits.take(ENDS_S)):
-                print(json.dumps({"started": False, "ending": True, "meta": left}))
+                print(as_json({"started": False, "ending": True, "meta": left}))
                 return
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
     kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
@@ -8915,7 +9117,7 @@ def cmd_ensure(slot, args):
         cwd = kept["cwd"]
     cwd = os.path.abspath(os.path.expanduser(cwd))
     if not os.path.isdir(cwd):
-        print(json.dumps({"error": "no such folder: %s" % cwd}))
+        print(as_json({"error": "no such folder: %s" % cwd}))
         return
     opts["cwd"] = cwd
     # A slot that ran before picks its session up again, unless told otherwise. The
@@ -8942,7 +9144,7 @@ def cmd_ensure(slot, args):
         # The caller starts it as an hc terminal: a process started from a remote exec is
         # ended with it, and a terminal is what herdr-core keeps alive.
         packed = base64.b64encode(json.dumps(opts).encode("utf-8")).decode("ascii")
-        print(json.dumps({"start": {"argv": [sys.executable or "python3"] + started_by(os.path.abspath(__file__)) + ["serve", slot, "--opts", packed]},
+        print(as_json({"start": {"argv": [sys.executable or "python3"] + started_by(os.path.abspath(__file__)) + ["serve", slot, "--opts", packed]},
                           "cwd": cwd, "name": "mc-" + slot}))
         return
     pid = os.fork()
@@ -8971,7 +9173,7 @@ def cmd_ensure(slot, args):
             except Exception:
                 pass
         time.sleep(0.05)
-    print(json.dumps({"started": True, "meta": meta}))
+    print(as_json({"started": True, "meta": meta}))
 
 
 def main():
@@ -8982,7 +9184,7 @@ def main():
     cmd = argv[0]
     args, rest = parse_flags(argv[1:])
     if cmd == "version":
-        print(json.dumps({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
+        print(as_json({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
     elif cmd == "ensure":
         cmd_ensure(rest[0], args)
     elif cmd in ("tail", "send"):
@@ -8993,7 +9195,7 @@ def main():
         # its name before it runs, and what stands beside it under these two names is
         # held against nothing. The pane never asks this of it.
         if PLACED_FILE.fullmatch(os.path.basename(__file__)):
-            print(json.dumps({"error": "%s is not run from the pane's copy of the helper: run bridge.py %s from my-claude's own folder" % (cmd, cmd)}))
+            print(as_json({"error": "%s is not run from the pane's copy of the helper: run bridge.py %s from my-claude's own folder" % (cmd, cmd)}))
             return 2
         beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), cmd + ".py")
         os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
@@ -9006,14 +9208,14 @@ def main():
         if args.get("cut"):
             # (Asked for a terminal, as the cut is: the pane's /terminal.)
             said["terminal"] = for_terminal(said["start"])
-        print(json.dumps(said))
+        print(as_json(said))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":
         try:
-            print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))
+            print(as_json(talk(rest[0], {"op": "stop"}, timeout=10)))
         except Exception as e:
-            print(json.dumps({"ok": False, "error": str(e)}))
+            print(as_json({"ok": False, "error": str(e)}))
     elif cmd == "list":
         out = []
         root = os.path.join(STATE, "slots")
@@ -9024,7 +9226,7 @@ def main():
                             "session_id": meta.get("session_id"), "title": meta.get("title")})
         except OSError:
             pass
-        print(json.dumps({"slots": out}))
+        print(as_json({"slots": out}))
     elif cmd == "sessions":
         cmd_sessions(args)
     elif cmd == "prompts":
@@ -9048,7 +9250,7 @@ def main():
         opts.setdefault("cwd", os.getcwd())
         Daemon(rest[0], opts).run()
     else:
-        print(json.dumps({"error": "unknown command %s" % cmd}))
+        print(as_json({"error": "unknown command %s" % cmd}))
         return 2
     return 0
 

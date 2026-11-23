@@ -280,11 +280,19 @@ class APaneThatOpensOnARun(unittest.TestCase):
 
     def test_a_line_that_would_not_read_back_the_same_stays_whole(self):
         # A number no JSON has, as python writes it: written again it would be a line
-        # the pane cannot read. The line stays as it is, list and all.
-        odd = dict(LISTED, task_id="w1", usage={"total_tokens": float("inf")})
+        # the pane cannot read. The line stays as it is, list and all. (As the log of
+        # a daemon before 19D2 has it: the log's writer says null there now.)
+        odd = dict(LISTED, task_id="w1", usage={"total_tokens": 1000000000000007})
         lines = a_log(self.path, [odd, dict(LISTED, task_id="w1")])
+        lines[0] = lines[0].replace(b'"total_tokens":1000000000000007', b'"total_tokens":Infinity')
         self.assertIn(b"Infinity", lines[0])
+        with open(self.path, "wb") as f:
+            f.write(b"".join(line + b"\n" for line in lines))
         self.assertEqual(tb.tail.snapshot_lines(self.path)[0], lines)
+        # (And this daemon's own line of it: null, and so written again without its list.)
+        written = a_log(self.path, [dict(odd, usage={"total_tokens": float("inf")}), dict(LISTED, task_id="w1")])
+        self.assertIn(b'"usage":{"total_tokens":null}', written[0])
+        self.assertNotEqual(tb.tail.snapshot_lines(self.path)[0][0], written[0])
 
     def test_the_reader_goes_on_from_the_right_place(self):
         # An answer that is full ends at a line, and the next goes on behind it: by the

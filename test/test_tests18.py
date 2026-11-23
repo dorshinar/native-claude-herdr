@@ -247,9 +247,9 @@ class TheLookAtALogGrownLong(d18.Conversations):
             d.tend_log()
         self.assertEqual(len(tried), 2)
         self.assertEqual(len([line for line in said_in_terminal if "KeyError" in line and "could not be started over" in line]), 2, said_in_terminal)
-        # The daemon's own again: it starts over.
+        # The daemon's own again: it starts over. (After two that raised: twice the wait.)
         del d.log_over
-        d.log_failed -= bridge.LOG_SHORT_S
+        d.log_failed -= d.log_waits()
         was = d18.generation(d)
         d.tend_log()
         self.assertNotEqual(d18.generation(d), was)

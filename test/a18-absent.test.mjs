@@ -119,6 +119,21 @@ for (const how of [null, 'left', 'tab']) {
   });
 }
 
+test('a press named the spare pane before its own: that name is not gone by', async () => {
+  for (const how of [null, 'left', 'tab']) {
+    forgetAll();
+    world.reset();
+    const p = pane(null, 3, { open: { blocks: [native(4, NEW), native(3)] } });
+    told(p.tab, { slot: 'slot-3' });
+    if (how) stay(p, { 4: how });
+    p.view.keyboard = { paneId: ids.pane(4) };
+    await world.advance(10000);
+    assert.equal(p.agent.paneId, ids.pane(3), `kept as: ${how}`);
+    assert.equal(p.agent.speaks, true);
+    assert.equal(standIns(of(4)).length, 0);
+  }
+});
+
 test('a copy that went on by its tab finds no pane until its tab says which stays so; then that one', async () => {
   const p = pane(null, 3, { open: { blocks: [native(3, NEW)] } });
   told(p.tab, { slot: 'slot-3' });
@@ -152,6 +167,10 @@ test('a second pane comes to stay by the tab, before the first: the stand-in sta
     [ids.pane(3)],
     'the one a copy holds'
   );
+  // (Held, whatever the app's list has of its stand-in: one just started is not in it.)
+  world.terms.get(first).listed = false;
+  assert.deepEqual(tabsOwn(docOf(), null, p.tab), [ids.pane(3)]);
+  world.terms.get(first).listed = true;
   // The mod's files are saved: no copy holds a pane, and the stand-in lives.
   forgetAll();
   world.agents.length = 0;

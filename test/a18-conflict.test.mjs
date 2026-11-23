@@ -98,7 +98,8 @@ test('a layout that changes ahead of every write: four tries a second apart, the
   assert.equal(p.agent.speaks, false);
   await world.advance(3000);
   assert.equal(refused(), 4, 'not at once again');
-  await world.advance(60000);
+  // And after that wait as from the start: read again, a second apart.
+  await world.advance(9000);
   assert.equal(refused(), 6);
   assert.equal(p.agent.error, null);
   assert.equal(p.agent.speaks, true);

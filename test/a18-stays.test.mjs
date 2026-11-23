@@ -169,6 +169,31 @@ test("a pane a split key made that went on by its tab is that conversation's age
   );
 });
 
+test("the core away at the key: the pane goes on by its tab unread, and is the conversation's agent once a document says which pane it is", async () => {
+  const w = begin({});
+  terminalFirst(w);
+  await w.run(1000);
+  inTerminal(w);
+  let away = true;
+  world.before = method => {
+    if (away && method === 'doc.get') throw new Error('the core is away');
+  };
+  const x = w.key();
+  await w.run(3000);
+  assert.equal(x.v.began, true, 'the test: it went on by its tab');
+  assert.equal(staysAs(x.id), null, 'and no document has said that it stays');
+  assert.equal(x.v.agent.at, null);
+  away = false;
+  await w.run(15000);
+  assert.equal(staysAs(x.id), 'tab');
+  assert.equal(x.v.agent.at?.pane, x.id);
+  assert.equal(x.v.agent.speaks, true);
+  assert.deepEqual(
+    w.standIns().map(s => [s.for, s.slot]),
+    [[x.name, x.v.slot]]
+  );
+});
+
 test('two panes that went on by one tab: the conversation has one stand-in, heard once, before and after the files are saved', async () => {
   const sc = { fail: { split: 'throw' }, status: daemon() };
   const w = begin(sc);

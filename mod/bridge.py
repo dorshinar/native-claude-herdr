@@ -5343,6 +5343,7 @@ class Daemon:
         self.deltas = {}  # (parent, index, kind) -> [template, text]
         self.delta_order = []
         self.delta_lock = threading.Lock()
+        self.delta_held = threading.Event()  # set where a piece is held (holds_back): the flusher sleeps until then
         self.thinking_tokens = None
         self.last_read = time.time()
         self.looked_at = self.last_read  # when the main loop last looked at the clock
@@ -7499,10 +7500,12 @@ class Daemon:
                         else:
                             self.deltas[key] = [msg, delta.get(field) or ""]
                             self.delta_order.append(key)
+                    self.delta_held.set()
                     return True
         elif t == "system" and msg.get("subtype") == "thinking_tokens":
             with self.delta_lock:
                 self.thinking_tokens = msg
+            self.delta_held.set()
             return True
         return False
 
@@ -7527,8 +7530,23 @@ class Daemon:
             self.log.append("c", {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": tokens.get("estimated_tokens")})
 
     def flusher(self):
+        """Writes what holds_back holds, DELTA_MS after a piece was held: the pieces
+        that came meanwhile go with it, each block's as one line. It sleeps while
+        nothing is held, until a piece is (`delta_held`, set behind every piece once
+        it is in the queue, the two places of holds_back). It woke every DELTA_MS for
+        the daemon's whole life: 285 times in ten seconds at rest, most of what a
+        resting daemon costs, and a person has many.
+        The word is taken back BEFORE the queue is: a piece held between the two is
+        written by this round and wakes one more that finds nothing; taken back
+        behind it, such a piece's word was gone and the piece waited for the next one
+        to be written, for good where it was a turn's last. (What is queued and what
+        is taken stay under `delta_lock`, as they were.) The daemon's end wakes it."""
         while not self.stopping:
+            self.delta_held.wait()
+            if self.stopping:
+                break
             time.sleep(DELTA_MS / 1000.0)
+            self.delta_held.clear()
             try:
                 self.flush_deltas()
             except Exception:
@@ -8603,6 +8621,7 @@ class Daemon:
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True
+        self.delta_held.set()  # (the flusher sleeps until a piece is held: it ends here)
         self.save()
         self.put_down()
         self.end_shells()

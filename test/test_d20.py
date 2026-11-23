@@ -30,6 +30,10 @@ its end) left the job running, owned by nobody, and the next daemon on the slot 
 start that finds the file so says one line, with the job's line where the file has it
 (`jobs`), and ends nothing: the group's number may be a stranger's by now.
 
+20P4: the thread that writes the held pieces of an answer (`flusher`) woke every 35 ms
+for the daemon's whole life, at rest too: 285 wakes in ten seconds, most of what a
+resting daemon costs, and a person has many. It sleeps until a piece is held.
+
 20C5: "what a line left still runs" was said three ways (two by the output alone) and
 "begins with a dash" twice: `left_runs` and `an_option`.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d20.py' -v
@@ -625,6 +629,154 @@ class WhatHoldsADaemonThatIsLeft(unittest.TestCase):
         self.assertEqual((reply["stale"], reply["holds"], reply["meta"]["jobs"], told), (True, ["shells"], [], ["status"]))
         let_go(gate)
         self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells))
+
+
+def piece(text, index=0, kind="text_delta", field="text"):
+    """A piece of an answer as Claude Code streams it."""
+    return {"type": "stream_event", "event": {"type": "content_block_delta", "index": index, "delta": {"type": kind, field: text}}, "parent_tool_use_id": None}
+
+
+class TheFlusherSleepsWhileNothingIsHeld(unittest.TestCase):
+    """20P4."""
+
+    def flushing(self, slot):
+        """A daemon with its flusher running, as `run` starts it, and the calls of
+        `flush_deltas` that thread made (each with the time)."""
+        d, _claude = tb.running(slot)
+        calls = []
+        real = d.flush_deltas
+
+        def counted():
+            if threading.current_thread() is thread:
+                calls.append(time.time())
+            return real()
+
+        d.flush_deltas = counted
+        thread = threading.Thread(target=d.flusher, daemon=True)
+        thread.start()
+
+        def over():
+            d.stopping = True
+            d.delta_held.set()
+            thread.join(5)
+
+        self.addCleanup(over)
+        return d, calls, thread
+
+    def pieces(self, d):
+        return [e["d"]["event"]["delta"] for e in tb.log_of(d) if e["k"] == "c" and e["d"].get("type") == "stream_event"]
+
+    def test_at_rest_it_does_not_wake(self):
+        d, calls, thread = self.flushing("d20p4a")
+        time.sleep(1.0)
+        self.assertEqual(len(calls), 0, "the flusher woke %d times in a second with nothing held" % len(calls))
+        self.assertTrue(thread.is_alive())
+
+    def test_one_piece_with_nothing_after_it_is_written_within_its_time(self):
+        d, calls, _thread = self.flushing("d20p4b")
+        time.sleep(0.2)
+        began = time.time()
+        d.on_message(piece("alone"))
+        self.assertTrue(tb.until(lambda: self.pieces(d), 2), "a piece waited for the next one")
+        took = time.time() - began
+        self.assertEqual(self.pieces(d), [{"type": "text_delta", "text": "alone"}])
+        # (Its 35 ms, and what a machine at work adds.)
+        self.assertGreaterEqual(took, bridge.DELTA_MS / 1000.0 * 0.5)
+        self.assertLess(took, 0.5)
+        # …and nothing more: it sleeps again.
+        time.sleep(0.5)
+        self.assertLessEqual(len(calls), 2)
+        self.assertEqual((d.deltas, d.delta_order), ({}, []))
+
+    def test_the_count_of_the_thinkings_tokens_alone_is_written_too(self):
+        d, _calls, _thread = self.flushing("d20p4c")
+        d.on_message({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 41})
+        tokens = lambda: [e["d"] for e in tb.log_of(d) if e["k"] == "c" and e["d"].get("subtype") == "thinking_tokens"]  # noqa: E731
+        self.assertTrue(tb.until(tokens, 2))
+        self.assertEqual(tokens(), [{"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 41}])
+
+    def test_pieces_that_come_together_are_one_line(self):
+        d, _calls, _thread = self.flushing("d20p4d")
+        for letter in "abcde":
+            d.on_message(piece(letter))
+        d.on_message(piece("{", 1, "input_json_delta", "partial_json"))
+        self.assertTrue(tb.until(lambda: "".join(p.get("text", "") for p in self.pieces(d)) == "abcde" and any("partial_json" in p for p in self.pieces(d)), 2))
+        time.sleep(0.2)
+        said = self.pieces(d)
+        self.assertEqual(("".join(p.get("text", "") for p in said), "".join(p.get("partial_json", "") for p in said)), ("abcde", "{"))
+        self.assertLessEqual(len(said), 4)
+
+    def test_a_piece_held_right_behind_a_flush_does_not_wait_for_the_next(self):
+        # Whatever the moment: as the flusher takes what is held, just after it has, and
+        # once it is back. A piece held where the flusher had looked already and was not
+        # yet asleep again stayed until the next piece came (nothing does, here).
+        d, _calls, thread = self.flushing("d20p4e")
+        counted = d.flush_deltas
+        late = []
+
+        def with_one_more():
+            counted()
+            if threading.current_thread() is thread and not late:
+                late.append(True)
+                d.holds_back(piece("behind"))  # (as the thread that reads Claude Code holds it)
+
+        d.flush_deltas = with_one_more
+        d.on_message(piece("first"))
+        self.assertTrue(tb.until(lambda: [p.get("text") for p in self.pieces(d)] == ["first", "behind"], 2), self.pieces(d))
+        early = []
+        real_lock = d.delta_lock
+
+        class Before:
+            """The queue's lock, with one more piece held just before the flusher takes it."""
+
+            def __enter__(self):
+                if threading.current_thread() is thread and not early:
+                    early.append(True)
+                    with real_lock:
+                        d.deltas[(None, 0, "text_delta")][1] += " and more"
+                    d.delta_held.set()
+                return real_lock.__enter__()
+
+            def __exit__(self, *a):
+                return real_lock.__exit__(*a)
+
+        d.delta_lock = Before()
+        d.on_message(piece("second"))
+        self.assertTrue(tb.until(lambda: [p.get("text") for p in self.pieces(d)] == ["first", "behind", "second and more"], 2), self.pieces(d))
+        d.delta_lock = real_lock
+        time.sleep(0.3)
+        self.assertEqual((d.deltas, d.thinking_tokens), ({}, None))
+
+    def flushers(self, d):
+        return [t for t in threading.enumerate() if getattr(getattr(t, "_target", None), "__self__", None) is d and t._target.__name__ == "flusher"]
+
+    def test_the_daemons_own_loop_at_rest_and_its_end(self):
+        d = tb.a_daemon("d20p4f", hold=True)
+        calls = []
+        real = d.flush_deltas
+        d.flush_deltas = lambda: (calls.append(threading.current_thread()), real())[1]
+        hold = mock.patch.object(bridge, "HOLD_S", 30.0)
+        hold.start()
+        self.addCleanup(hold.stop)
+        thread = threading.Thread(target=d.run)
+
+        def stop():
+            d.stopping = True
+            d.ending.set()
+            thread.join(20)
+
+        self.addCleanup(stop)
+        thread.start()
+        self.assertTrue(tb.until(lambda: self.flushers(d), 5))
+        flusher = self.flushers(d)[0]
+        time.sleep(1.2)
+        self.assertEqual([t for t in calls if t is flusher], [], "the flusher woke at rest")
+        # A piece is written while the loop runs, and the thread ends with the daemon.
+        d.holds_back(piece("x"))
+        self.assertTrue(tb.until(lambda: [t for t in calls if t is flusher], 2))
+        stop()
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(tb.until(lambda: not flusher.is_alive(), 3), "the flusher sleeps on after the daemon's end")
 
 
 if __name__ == "__main__":

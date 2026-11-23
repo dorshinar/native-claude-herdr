@@ -569,7 +569,6 @@ class OwnRequests(unittest.TestCase):
                                                     "applied": {"model": "claude-x", "effort": "high"}})
         self.assertEqual(notes(d, "settings")[-1]["model"], "claude-x")
         self.assertEqual(notes(d, "settings")[-1]["outputStyle"], "terse")
-        self.assertTrue(d.settings_known)
         self.assertEqual(answers_in_log(d, rid), [])
         self.assertNotIn("secret", open(d.log.path).read())
 

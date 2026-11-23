@@ -82,9 +82,12 @@ for (const second of ['!touch /tmp/ran-by-send', '/mode bypass'])
       []
     );
     assert.equal(c.text(), second, 'what was pasted is in the box');
+    // (18R2: a paste keyed after the command is no part of what the command was for,
+    // as one keyed after an Enter is none of that Enter's: 17R1's line. Before, the
+    // command waited for it too, read the box anew and refused it as a command.)
     assert.equal(
       v.error,
-      'Not sent: press Enter in the pane for a command or a shell line'
+      'Not sent: the paste was still being read. Press Enter again.'
     );
   });
 

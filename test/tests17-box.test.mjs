@@ -84,6 +84,8 @@ test('Enter with a paste under way: its own line break goes once, and a line bre
     job.before = c.boxNow();
     c.land('\n', mark, cx);
     job.after = c.boxNow();
+    // (…and what it read is in the box: `paste` says so of each, 18H3.)
+    job.into = true;
     c.underWay = [];
     c.pasting = null;
   });

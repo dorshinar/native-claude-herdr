@@ -1124,6 +1124,9 @@ const LINE = 19; // a line of a card's box: what stays in sight when a key turns
 const NO_LONGER_WAITS = 'Not answered: Claude Code no longer waits for this answer.';
 // Said where his own "no" left behind what he had typed as an answer (`wordsSkipped`).
 const SKIPPED = 'Skipped: what you typed as an answer did not go.';
+// Said where a "no" would take the box's words while a paste into the box is still
+// being read (`answer`).
+const PASTE_READ = 'Not answered: the paste is still being read. Answer again once it is in the box.';
 
 // What the open cards hold, and what a click or a key on one does. The pane keeps one,
 // beside its Composer and its Agent: `view` is the pane. (Whether a card has the keyboard
@@ -1637,7 +1640,20 @@ export class Asks {
     // (Nor where the "no" has no place for words, a server's request that is no form:
     // the draft stays in the box, his until he sends it. `noSays`.)
     const goes = key === 'deny' && noSays(ask);
-    const said = !goes ? '' : (text ?? this.v.composer.forNo());
+    // A "no" that takes the box's words is for the box of the moment it was pressed, and
+    // a paste still being read is part of that box, as it is of an Enter's (composer.js
+    // `asPressed`): the words went without it, the box was emptied, and the paste landed
+    // there alone. Nothing is answered then, by any door of a "no" (Esc, its button, its
+    // digit, Enter on the choice: all come here), and the line says so while the read
+    // goes on and the card waits. A "no" that takes nothing from the box (an empty one,
+    // a "/" line, a shell line: `forNo`) goes at once, as a yes does.
+    // (`text`: the box's own Enter brought the words, and has waited for the paste.)
+    const c = this.v.composer;
+    if (goes && text === undefined && c.pasting && c.forNo()) {
+      this.cardSays(ask, PASTE_READ, () => Boolean(c.pasting));
+      return void cx.notify();
+    }
+    const said = !goes ? '' : (text ?? c.forNo());
     const response = responseFor(ask, key, said);
     if (said) this.wordsUsed(ask, cx, said);
     const sent = await this.respond(ask, response, cx);

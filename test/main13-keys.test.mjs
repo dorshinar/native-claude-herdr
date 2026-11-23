@@ -74,7 +74,10 @@ test('13H4: the scripted send while a paste is under way waits for it, and sends
   await going;
   await cx.settle();
   assert.deepEqual(sent(far), []);
-  assert.match(v.error ?? '', /^Not sent: press Enter in the pane/);
+  // (18R2: the send is for the box as its turn found it, with the paste: a box that
+  // became a shell line meanwhile is not that box, as for an Enter that waited. 17R1's
+  // line; before, the box was read anew and refused as a shell line.)
+  assert.equal(v.error, 'Not sent: the paste was still being read. Press Enter again.');
   assert.equal(c.text(), '!touch /tmp/ran-by-send');
 });
 

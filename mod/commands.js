@@ -664,8 +664,20 @@ export function namesCommand(text, commands = [], { listed = false } = {}) {
 // /model opus", the box emptied and the line nowhere.
 //   typed, said   as `reads` has them
 export function cardTakes(typed, said = typed) {
+  return Boolean(String(said ?? '').trim()) && boxKind(typed) === 'words';
+}
+
+// What kind of thing the box's text is, by its first character as the box shows it: a
+// shell line, a "/" line (a command of the pane or of Claude Code, a name still being
+// typed, which Enter completes from the list, a path: whatever Enter makes of it, it
+// is not his plain words), or words; an empty box is words. Coarser than `reads` on
+// purpose: for whoever must not take one kind for another whatever follows the first
+// character (`cardTakes`; composer.js `pressedOn`: a paste that lands after the key
+// makes no other kind of the box that key was pressed on).
+export function boxKind(typed) {
   const text = String(typed ?? '');
-  return Boolean(String(said ?? '').trim()) && !text.startsWith('/') && modeOf(text) !== 'bash';
+  if (modeOf(text) === 'bash') return 'shell';
+  return text.startsWith('/') ? 'slash' : 'words';
 }
 
 // Whether a text as it stands in the box begins as something carried out here: a "!"
@@ -830,10 +842,13 @@ export function refused(v) {
 }
 const words = send => (v, _arg, cx) =>
   v.inTurn(async () => {
-    // (A paste under way is part of what is asked about: the send waits for it, and
-    // for one keyed behind it meanwhile.)
-    while (v.composer.pasting) await v.composer.pasting;
-    return refused(v) ? undefined : send(v, cx);
+    // A paste under way is part of what is asked about: the send is for the box as its
+    // turn finds it, with that paste, as an Enter pressed now would be (composer.js
+    // `asPressed`: the one rule for every door, and the one bound on the wait). Waited
+    // out here by a loop of its own, a read the app dropped let the command go thirteen
+    // seconds later on whatever the box held by then: words he had typed since, his
+    // words without the picture that was not read.
+    return v.composer.asPressed(cx, () => (refused(v) ? undefined : send(v, cx)));
   });
 
 export const SCRIPTED = {

@@ -239,3 +239,57 @@ test('17C5: the line of an earlier try says the wait in the same words as the ru
   run.progress({ summary: 'working', workflow_progress: rows });
   assert.equal(says(), 'An earlier try of "read-2". The agent waits to be started again.');
 });
+
+// -- 17C7 -----------------------------------------------------------------------------------------
+
+const { endDid, endWord } = await import('../mod/tasks.js');
+
+test('17C7: how a task ended is said by one table (tasks.js): the word beside it, and the words in a sentence', () => {
+  // [status, the word beside it, in a sentence]
+  for (const [status, word, did] of [
+    ['completed', 'finished', 'finished'],
+    ['failed', 'failed', 'failed'],
+    ['stopped', 'stopped', 'was stopped'],
+    // (No news of an end says these: said as they are; a sentence has "finished".)
+    ['paused', 'paused', 'finished'],
+    ['killed', 'killed', 'finished'],
+    ['archived', 'archived', 'finished'],
+    ['', '', 'finished'],
+    [undefined, undefined, 'finished'],
+    // (A word that is a name of every object is no row of the table.)
+    ['constructor', 'constructor', 'finished'],
+    ['__proto__', '__proto__', 'finished'],
+  ])
+    assert.deepEqual([endWord(status), endDid(status)], [word, did], String(status));
+});
+
+test('17C7: the row of a task, "Background work" and the line of its end say that table\'s words', () => {
+  for (const [status, word, line] of [
+    ['completed', 'finished', 'Background command "d" finished'],
+    ['failed', 'failed', 'Background command "d" failed'],
+    ['stopped', 'stopped', 'Background command "d" was stopped'],
+  ]) {
+    const c = conversation();
+    c.call('b', 'Bash', { command: 'sleep 90', run_in_background: true });
+    c.log({
+      type: 'user',
+      uuid: 'u-b',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b', content: 'started' }] },
+      tool_use_result: { backgroundTaskId: 'tb' },
+    });
+    c.started('b', 'tb', 'local_bash', { is_backgrounded: true });
+    c.log({
+      type: 'system',
+      subtype: 'task_notification',
+      task_id: 'tb',
+      tool_use_id: 'b',
+      status,
+      output_file: '',
+      summary: 'd',
+    });
+    assert.equal(c.said('b').meta, `background · ${word}`, status);
+    assert.equal(c.entry('tb').status, status);
+    const notes = c.state.items.filter(row => row.kind === 'notice').map(row => row.text);
+    assert.ok(notes.includes(line), JSON.stringify(notes));
+  }
+});

@@ -1,7 +1,7 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
 import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
-import { taskRuns, taskSince, taskTook } from './tasks.js';
+import { endWord, taskRuns, taskSince, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
@@ -11,12 +11,11 @@ const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x
 const asText = value =>
   value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
 
-// How a task ended, in a word; null while it runs (or when nothing is known of it).
-// ("paused" is such a word: tasks.js.)
+// How a task ended, in a word (tasks.js `endWord`); null while it runs (or when nothing
+// is known of it). ("paused" is such a word: tasks.js.)
 function taskEnded(task) {
   const status = task?.status;
-  if (taskRuns(status)) return null;
-  return status === 'completed' ? 'finished' : status;
+  return taskRuns(status) ? null : endWord(status);
 }
 
 // Text with terminal colours as runs: [{ text, fg, bold, dim, italic, link }]. `fg` is
@@ -605,7 +604,7 @@ function describeCall(row, cwd, home) {
           160
         ),
         mono: true,
-        meta: [status === 'completed' ? 'finished' : status, lines > 12 ? plural(lines, 'line') : '']
+        meta: [endWord(status), lines > 12 ? plural(lines, 'line') : '']
           .filter(Boolean)
           .join(' · '),
         body: 'output',

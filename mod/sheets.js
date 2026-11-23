@@ -45,7 +45,7 @@ import {
   withEarlier,
 } from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
-import { taskPaused, taskSince } from './tasks.js';
+import { endWord, taskPaused, taskSince } from './tasks.js';
 import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
@@ -675,11 +675,12 @@ function taskHead(v, t, task, index, open) {
   const steps = task.kind === 'local_agent' && Boolean(task.row);
   // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`. `earlier`:
   // a try of one that was started again since: what it is, before how it ended.)
+  // (How it ended: tasks.js `endWord`.)
   const state = task.earlier
     ? 'earlier try'
     : task.status === 'completed'
-      ? 'finished'
-      : (task.word ?? task.status ?? 'ended');
+      ? endWord(task.status)
+      : (task.word ?? endWord(task.status) ?? 'ended');
   // (A pause is the person's own doing, in the terminal: its word is no alarm.)
   const tone = going
     ? t.accent

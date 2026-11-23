@@ -9,7 +9,7 @@
 
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
-import { taskPaused, taskRuns } from './tasks.js';
+import { endDid, taskPaused, taskRuns } from './tasks.js';
 import { cutMarks } from './tools.js';
 
 export function createState() {
@@ -1758,8 +1758,8 @@ function system(state, d, at) {
         // time: while its agents only work on (`state: "progress"`), the list comes
         // every ten seconds, and the totals (`usage`) with every word. The last list
         // stands until the next. The daemon writes a task's first list whole and of each
-        // one after it the rows that changed, under a key of their own (bridge.py
-        // `on_task_progress`): those are laid over the list that stands.
+        // one after it the rows that changed, under a key of their own: those are laid
+        // over the list that stands. (The format, written once: bridge.py `on_task_progress`.)
         workflow: Array.isArray(d.workflow_progress)
           ? d.workflow_progress
           : Array.isArray(d.workflow_progress_delta)
@@ -1810,8 +1810,7 @@ function system(state, d, at) {
       const now = state.tasks.get(d.task_id);
       // Work Claude waited for shows its end on its own row; background work gets a line.
       if (now?.background && !now.hidden) {
-        const how =
-          d.status === 'failed' ? 'failed' : d.status === 'stopped' ? 'was stopped' : 'finished';
+        const how = endDid(d.status);
         taskNote(
           state,
           at,
@@ -2226,16 +2225,20 @@ function startedOver(state, d, at) {
 // the place of the row of its name (its `type` and `index`), whole (a row tried again no
 // longer says why it failed), and one the list does not have stands behind the others.
 // The daemon gives the rows alone only where that makes the list Claude Code said
-// (bridge.py `on_task_progress`, which names a row the same way: `row_named`).
+// (the format, written once: bridge.py `on_task_progress`).
 function laidOver(had, changed) {
-  const name = row => `${row?.type}:${row?.index}`;
-  const now = new Map(changed.map(row => [name(row), row]));
+  const now = new Map(changed.map(row => [rowName(row), row]));
   const rows = (Array.isArray(had) ? had : []).map(row => {
-    const said = now.get(name(row));
-    return now.delete(name(row)) ? said : row;
+    const said = now.get(rowName(row));
+    return now.delete(rowName(row)) ? said : row;
   });
   return [...rows, ...now.values()];
 }
+
+// What a row of a workflow's list goes by where a later word on it is laid over an
+// earlier one: its `type` and its `index`. The one place here that names a row; the
+// daemon names it the same way (bridge.py `row_named`).
+const rowName = row => `${row?.type}:${row?.index}`;
 
 // The rows of a workflow at its end, from the last list it gave (`had`) and the one that
 // rides on the news of its end (`told`), or null without such a one. That one is cut
@@ -2244,11 +2247,10 @@ function laidOver(had, changed) {
 // each row is laid over what the fuller list said of it, and a row it lacks stays.
 function endRows(had, told) {
   if (!Array.isArray(told)) return null;
-  const name = row => `${row?.type}:${row?.index}`;
-  const last = new Map(told.filter(row => row && typeof row === 'object').map(row => [name(row), row]));
+  const last = new Map(told.filter(row => row && typeof row === 'object').map(row => [rowName(row), row]));
   const rows = (Array.isArray(had) ? had : []).map(row => {
-    const now = last.get(name(row));
-    last.delete(name(row));
+    const now = last.get(rowName(row));
+    last.delete(rowName(row));
     return now ? { ...row, ...now } : row;
   });
   return [...rows, ...last.values()];

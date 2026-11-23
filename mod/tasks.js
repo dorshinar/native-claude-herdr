@@ -23,6 +23,21 @@ export const taskRuns = status => !status || status === 'running' || status === 
 // when it ended), named in no list of what runs.
 export const taskPaused = status => status === 'paused';
 
+// How a task's end is said, by the word of its status: the one table.
+//   word  beside it, on its row and in "Background work"
+//   did   in a sentence about it: 'Agent "x" was stopped'
+// A word that is not here is said as it is (`endWord`: "paused", "killed" from a list
+// read by hand, one no Claude Code has yet). In a sentence a task whose end has another
+// word, or none, "finished": the news of an end says completed, failed or stopped.
+const ENDS = {
+  completed: { word: 'finished', did: 'finished' },
+  failed: { word: 'failed', did: 'failed' },
+  stopped: { word: 'stopped', did: 'was stopped' },
+};
+const endOf = status => (Object.hasOwn(ENDS, status ?? '') ? ENDS[status] : null);
+export const endWord = status => endOf(status)?.word ?? status;
+export const endDid = status => (endOf(status) ?? ENDS.completed).did;
+
 // For how long a task was held while it ran, in ms (`total_paused_ms`). 2.1.328 writes
 // it for one kind of task, an in-process teammate (an agent in the background whose
 // permission asks waited: its status stays "running"), and takes it off that agent's

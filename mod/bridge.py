@@ -269,7 +269,7 @@ def slot_env(slot, env=None):
     where that is into the slot's state; of a slot from before it did, the pane's options
     say it. Told of no slot, or of one that never ran, a command reads its own."""
     env = dict(os.environ if env is None else env)
-    if isinstance(slot, str) and re.fullmatch(r"[a-z0-9_-]{1,28}", slot):
+    if isinstance(slot, str) and slot_named(slot):
         meta = read_json(os.path.join(STATE, "slots", slot, "meta.json"), None)
         if isinstance(meta, dict):
             opts = meta.get("opts") if isinstance(meta.get("opts"), dict) else {}
@@ -287,8 +287,9 @@ def projects_root(env=None):
 
 
 def find_transcript(session_id, cwd=None, env=None):
-    # An id is letters, digits and dashes: nothing that could name another folder.
-    if not session_id or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", str(session_id)):
+    # An id is plain letters, digits, "_" and "-" (`id_named`): nothing that could name
+    # another folder.
+    if not session_id or not id_named(str(session_id)):
         return None
     root = projects_root(env)
     if cwd:
@@ -898,8 +899,10 @@ def plain_row(row):
 # read the run back, and none to the pane, whose agents' lines then took no click. One
 # rule for each kind, asked wherever such an id is taken (test_d16.py holds every
 # character against the pane's own rule; d16-lists.test.mjs runs the two side by side).
-PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")  # an agent's, a task's, a conversation's (cmd_todos)
+# (A slot's name has its own, narrower still: `slot_named`.)
+PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")  # an agent's, a task's, a conversation's (cmd_todos, find_transcript)
 RUN_ID = re.compile(r"[A-Za-z0-9_.-]{1,120}")  # a run's: dots too
+WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # a worktree's, as /worktree takes it (mod/commands.js)
 
 
 def id_named(value):
@@ -914,10 +917,39 @@ def run_named(run_id):
     return isinstance(run_id, str) and bool(RUN_ID.fullmatch(run_id)) and bool(run_id.strip("."))
 
 
+def worktree_named(name):
+    """Whether a word is a worktree's name as the pane's /worktree takes one: a letter
+    or a digit, then letters, digits, "_", "." and "-"."""
+    return isinstance(name, str) and bool(WORKTREE_NAME.fullmatch(name))
+
+
+# A workflow's list in the log: THE FORMAT, written here once. Who writes it:
+# Daemon.on_task_progress. Who reads it: tail.py `lists_once`, mod/store.js `laidOver`
+# (and both say so in a line, and no more).
+# A `task_progress` line of the log holds a task's phases and agents under one of two
+# keys, or under neither (then it says nothing of the list, and the last one stands):
+#   LIST_WHOLE  "workflow_progress"        Claude Code's own key: a list, said whole
+#   LIST_ROWS   "workflow_progress_delta"  the daemon's own key, never Claude Code's: rows
+# in three shapes:
+#   1. a whole list (LIST_WHOLE in one line): it is the task's list from here on,
+#      whatever the reader held;
+#   2. the rows that changed (LIST_ROWS in one line): each takes the place of the row of
+#      its name in the list the reader holds, whole (a row's name: `row_named`); one of
+#      a name the list does not have stands behind the others, in the order said;
+#   3. a first line plus rows that append (a list too long for one line, whole or
+#      changed: `rows_in_lines`): the first line holds the first rows under the key the
+#      one line would have had (1 or 2), each line after it the next rows under
+#      LIST_ROWS; read in order they give the list as it was said.
+# A reader that opens late needs a task's last whole list and every line after it, and
+# nothing before (tail.py `lists_once` gives exactly that).
+LIST_WHOLE, LIST_ROWS = "workflow_progress", "workflow_progress_delta"
+
+
 def row_named(row):
     """What a row of a workflow's list goes by where a later word on it is laid over an
     earlier one: its `type` and its `index`, a word and a whole number; None for a row
-    that has no such name. (The pane's store names a row the same: store.js `laidOver`.
+    that has no such name. The one place the daemon names a row. (The pane's store names
+    a row the same: store.js `rowName`.
     A number it would not hold exactly, or one that is no whole number, is no name:
     two rows the daemon tells apart must be two to the pane.)"""
     if not isinstance(row, dict):
@@ -5257,7 +5289,7 @@ class Daemon:
             # A new conversation in a git worktree of its own, once; Claude Code names it
             # when no name is given. Where it is, is asked when it runs (see "where").
             argv.append("--worktree")
-            if isinstance(self.worktree_next, str) and re.fullmatch(r"[A-Za-z0-9][\w.-]*", self.worktree_next):
+            if worktree_named(self.worktree_next):
                 argv.append(self.worktree_next)
             self.ask_where = True
         elif o.get("continue"):
@@ -6671,15 +6703,16 @@ class Daemon:
         return msg, False
 
     def on_task_progress(self, msg):
-        """A workflow's word on where its phases and agents stand (`workflow_progress`).
+        """A workflow's word on where its phases and agents stand (LIST_WHOLE).
         Claude Code says the whole list each time, with every agent's start and every
         end: written as said, the log grew with the square of the agents while a run
         went (60 agents 2.8 MB, 300: 65 MB, 1,000: 687 MB), and it cannot start over
         under background work. A task's first list goes into the log whole; of each
-        one after it only the rows that changed or are new (`workflow_progress_delta`,
-        another key: a reader that knows only the whole list keeps the last one it
-        has), which the pane lays over the list it holds, each row by its name
-        (row_named; store.js `laidOver`). A list that says nothing new leaves no key.
+        one after it only the rows that changed or are new (LIST_ROWS, another key: a
+        reader that knows only the whole list keeps the last one it has), which the
+        pane lays over the list it holds, each row by its name. (The keys and the
+        three shapes of a list in the log: above `row_named`, the one place that
+        says them.) A list that says nothing new leaves no key.
 
         Whole again whenever the rows alone would not give the pane this list: a row
         with no name or two of one name, a row gone, or the rows that were there in
@@ -6708,12 +6741,12 @@ class Daemon:
         name no row the pane has, so it puts them behind the others in their order:
         the list as it was said, whether the pane read along or opens later
         (lists_once keeps what follows a task's last whole list)."""
-        if "workflow_progress_delta" in msg:
+        if LIST_ROWS in msg:
             # The daemon's own key, and no word of Claude Code's: one that came with the
             # message went into the log as it came, and the pane laid its rows over
             # the list.
-            msg = {key: value for key, value in msg.items() if key != "workflow_progress_delta"}
-        rows, task = msg.get("workflow_progress"), msg.get("task_id")
+            msg = {key: value for key, value in msg.items() if key != LIST_ROWS}
+        rows, task = msg.get(LIST_WHOLE), msg.get("task_id")
         if not isinstance(rows, list) or not isinstance(task, str):
             return msg, False
         names = [row_named(row) for row in rows]
@@ -6734,9 +6767,9 @@ class Daemon:
         parts = rows_in_lines(changed)
         if whole and len(parts) == 1:
             return msg, False
-        lines = [{("workflow_progress" if whole and not n else "workflow_progress_delta") if key == "workflow_progress" else key:
-                  part if key == "workflow_progress" else value
-                  for key, value in msg.items() if key != "workflow_progress" or part} for n, part in enumerate(parts)]
+        lines = [{(LIST_WHOLE if whole and not n else LIST_ROWS) if key == LIST_WHOLE else key:
+                  part if key == LIST_WHOLE else value
+                  for key, value in msg.items() if key != LIST_WHOLE or part} for n, part in enumerate(parts)]
         for line in lines[:-1]:
             self.log.append("c", line)
         return lines[-1], False

@@ -171,9 +171,10 @@ def begins(f):
     return 0
 
 
-# What a line of a workflow's progress holds its phases and agents under: the whole list,
-# or the rows that changed since the list before it (bridge.py Daemon.on_task_progress).
+# The two keys a line of a workflow's progress holds its phases and agents under. (The
+# format is written once, where it is made: bridge.py, above `row_named`.)
 LISTS = ("workflow_progress", "workflow_progress_delta")
+LISTED = b'"' + LISTS[0].encode("ascii")  # what either key begins with, in a line's bytes
 
 
 def lists_once(lines, at):
@@ -296,7 +297,7 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
                 if says == said:
                     same.add(i)
                 said, last_init = says, i
-            elif b'"workflow_progress' in line and b'"subtype":"task_progress"' in line:
+            elif LISTED in line and b'"subtype":"task_progress"' in line:
                 lists.append(i)
             continue
         m = parent.search(line)

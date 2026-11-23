@@ -11,7 +11,7 @@ import test from 'node:test';
 import { askingPane, elsewhere, holdClock } from './stubs/pane.mjs';
 import { texts } from './stubs/tree.mjs';
 
-const { choicesOf, responseFor } = await import('../mod/asks.js');
+const { choicesOf, responseFor } = await import('../mod/askwords.js');
 
 holdClock();
 

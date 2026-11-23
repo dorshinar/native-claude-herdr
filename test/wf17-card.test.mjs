@@ -23,8 +23,8 @@ const { KEYS, SCRIPTED, keyAt } = await import('../mod/commands.js');
 const { CAPS, ids: named } = await import('../mod/rowparts.js');
 const { apply, isBusy } = await import('../mod/store.js');
 const { duration } = await import('../mod/format.js');
-const { Asks, askCard, belowSays, boxRows, unseen, workflowAsk } =
-  await import('../mod/asks.js');
+const { Asks, askCard, boxRows } = await import('../mod/asks.js');
+const { belowSays, unseen, workflowAsk } = await import('../mod/askwords.js');
 
 async function card(input, description = 'Review the change') {
   const { v, cx, ask, box } = await askingPane({

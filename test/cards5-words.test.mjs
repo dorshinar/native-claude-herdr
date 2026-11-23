@@ -11,7 +11,7 @@ import { farSide } from './stubs/far.mjs';
 import { askingPane, holdClock } from './stubs/pane.mjs';
 import { elements, given, texts } from './stubs/tree.mjs';
 
-const { choicesOf, responseFor } = await import('../mod/asks.js');
+const { choicesOf, responseFor } = await import('../mod/askwords.js');
 const { keySpelled, keysOn } = await import('../mod/commands.js');
 
 holdClock();

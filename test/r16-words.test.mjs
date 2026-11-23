@@ -30,7 +30,7 @@ import {
 import { click, given, ids } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
-const { isForm, noSays, responseFor } = await import('../mod/asks.js');
+const { isForm, noSays, responseFor } = await import('../mod/askwords.js');
 
 holdClock();
 
@@ -648,7 +648,8 @@ test('16R2: a shell line in the box when the card is skipped: it stays a line of
   // (As every text that comes back above a shell line: the box is words now, and its
   // Enter runs nothing.)
   assert.equal(text, `${FIRST}\n!git status`);
-  assert.equal(c.shell(), false);
+  assert.equal(c.plain(), true, 'words for Claude, as Enter reads the box');
+  assert.equal(c.mode, null, 'and no mark of a shell line');
   assert.equal(v.error, SKIPPED);
 });
 

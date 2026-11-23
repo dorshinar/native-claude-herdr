@@ -812,7 +812,13 @@ const keyed = run => (v, arg, cx) =>
 // `submit`, `words`): between the two a paste may land, and what it brought
 // ("!touch …", "/mode bypass") was read as Enter reads the box.
 export function refused(v) {
-  if (!v.composer.plain()) v.error = 'Not sent: press Enter in the pane for a command or a shell line';
+  // (Said of the box as it stands: the line goes when its text is another.)
+  const text = v.composer.text();
+  if (!v.composer.plain())
+    v.errorWhile(
+      'Not sent: press Enter in the pane for a command or a shell line',
+      () => v.composer.text() === text
+    );
   else if (v.session.state.asks.length && !v.composer.empty())
     // (The line goes with the card it speaks of.)
     v.errorWhile('Not sent: answer what Claude asks in the pane first', () => v.session.state.asks.length > 0);

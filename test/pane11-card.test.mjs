@@ -11,7 +11,8 @@ import test from 'node:test';
 import { askingPane, holdClock } from './stubs/pane.mjs';
 import { elements, texts, theme } from './stubs/tree.mjs';
 
-const { askCard, cutItems, cutSays } = await import('../mod/asks.js');
+const { askCard } = await import('../mod/asks.js');
+const { cutItems, cutSays } = await import('../mod/askwords.js');
 
 holdClock();
 

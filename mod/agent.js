@@ -371,7 +371,9 @@ export class Agent {
       if (this.astray(all)) return this.work(() => this.settle());
     } else if (now >= this.lookAt) return this.work(() => this.attach());
     if (!this.address) return;
-    const said = this.say();
+    // (With the list this tick read: asked of the app again here, it was a third
+    // reading of all the panes each second for every pane at rest.)
+    const said = this.say(all);
     // After a failure it is told again even with nothing new to say: the telling that
     // works is what shows the way to it is open again (see speaks).
     if (said.lines.join('\n') !== this.told || this.failures)
@@ -382,8 +384,9 @@ export class Agent {
     if (seen && clock) standForAbsent(this, now);
   }
 
-  // What the stand-in is to be told now: { status, lines }.
-  say() {
+  // What the stand-in is to be told now: { status, lines }. `all`: the app's list of
+  // panes, where whoever asks has just read it (`tick`).
+  say(all = null) {
     const v = this.view;
     const report = v.report();
     // Its folder means something only where Claude's folders are.
@@ -400,7 +403,7 @@ export class Agent {
     // after it came: rung and toasted over the pane the person was looking at.
     const mine =
       this.toldStatus === 'idle'
-        ? panes().find(p => p.pane === this.paneId)
+        ? (all ?? panes()).find(p => p.pane === this.paneId)
         : null;
     const quiet = Boolean(mine?.zoomed) && v.inFront(mine.tab);
     const stands = stateOf(report.status);

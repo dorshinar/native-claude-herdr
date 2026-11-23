@@ -9,7 +9,7 @@
 
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
-import { taskPaused, taskRuns } from './tasks.js';
+import { endDid, taskPaused, taskRuns } from './tasks.js';
 import { cutMarks } from './tools.js';
 
 export function createState() {
@@ -1758,8 +1758,8 @@ function system(state, d, at) {
         // time: while its agents only work on (`state: "progress"`), the list comes
         // every ten seconds, and the totals (`usage`) with every word. The last list
         // stands until the next. The daemon writes a task's first list whole and of each
-        // one after it the rows that changed, under a key of their own (bridge.py
-        // `on_task_progress`): those are laid over the list that stands.
+        // one after it the rows that changed, under a key of their own: those are laid
+        // over the list that stands. (The format, written once: bridge.py `on_task_progress`.)
         workflow: Array.isArray(d.workflow_progress)
           ? d.workflow_progress
           : Array.isArray(d.workflow_progress_delta)
@@ -1810,8 +1810,7 @@ function system(state, d, at) {
       const now = state.tasks.get(d.task_id);
       // Work Claude waited for shows its end on its own row; background work gets a line.
       if (now?.background && !now.hidden) {
-        const how =
-          d.status === 'failed' ? 'failed' : d.status === 'stopped' ? 'was stopped' : 'finished';
+        const how = endDid(d.status);
         taskNote(
           state,
           at,
@@ -2226,15 +2225,48 @@ function startedOver(state, d, at) {
 // the place of the row of its name (its `type` and `index`), whole (a row tried again no
 // longer says why it failed), and one the list does not have stands behind the others.
 // The daemon gives the rows alone only where that makes the list Claude Code said
-// (bridge.py `on_task_progress`, which names a row the same way: `row_named`).
+// (the format, written once: bridge.py `on_task_progress`).
+// Where each name stands in a list is kept with the list (`PLACES`), so laying k rows
+// over a list of n names k rows and no more. It named every row of the list each time:
+// a pane that opens on a run of 2,000 agents is given one whole list and then every
+// line of changed rows, thousands of them in one stretch, and stood five seconds.
+// The list that comes out is a new one, as before (what holds the old one sees no
+// change in it); the places go on to it.
 function laidOver(had, changed) {
-  const name = row => `${row?.type}:${row?.index}`;
-  const now = new Map(changed.map(row => [name(row), row]));
-  const rows = (Array.isArray(had) ? had : []).map(row => {
-    const said = now.get(name(row));
-    return now.delete(name(row)) ? said : row;
+  const rows = Array.isArray(had) ? had.slice() : [];
+  const at = (Array.isArray(had) && PLACES.get(had)) || placesOf(rows);
+  // (Of two changed rows of one name the later is the word; it stands where the first
+  // was said.)
+  const now = new Map(changed.map(row => [rowName(row), row]));
+  for (const [name, row] of now) {
+    const place = at.get(name);
+    if (place === undefined) at.set(name, rows.push(row) - 1);
+    else rows[place] = row;
+  }
+  // (The places are this list's now: the one they were worked out for has no such row
+  // as those that were put behind the others.)
+  if (Array.isArray(had)) PLACES.delete(had);
+  PLACES.set(rows, at);
+  return rows;
+}
+
+// What a row of a workflow's list goes by where a later word on it is laid over an
+// earlier one: its `type` and its `index`. The one place here that names a row; the
+// daemon names it the same way (bridge.py `row_named`).
+const rowName = row => `${row?.type}:${row?.index}`;
+
+// A list → where each name stands in it: the first row of that name (two rows of one
+// name are no list the daemon lays rows over; the first is the one a later word takes
+// the place of, as a walk from the front had it). Kept for a list `laidOver` made, and
+// gone with the list.
+const PLACES = new WeakMap();
+function placesOf(rows) {
+  const at = new Map();
+  rows.forEach((row, place) => {
+    const name = rowName(row);
+    if (!at.has(name)) at.set(name, place);
   });
-  return [...rows, ...now.values()];
+  return at;
 }
 
 // The rows of a workflow at its end, from the last list it gave (`had`) and the one that
@@ -2244,11 +2276,10 @@ function laidOver(had, changed) {
 // each row is laid over what the fuller list said of it, and a row it lacks stays.
 function endRows(had, told) {
   if (!Array.isArray(told)) return null;
-  const name = row => `${row?.type}:${row?.index}`;
-  const last = new Map(told.filter(row => row && typeof row === 'object').map(row => [name(row), row]));
+  const last = new Map(told.filter(row => row && typeof row === 'object').map(row => [rowName(row), row]));
   const rows = (Array.isArray(had) ? had : []).map(row => {
-    const now = last.get(name(row));
-    last.delete(name(row));
+    const now = last.get(rowName(row));
+    last.delete(rowName(row));
     return now ? { ...row, ...now } : row;
   });
   return [...rows, ...last.values()];
@@ -3210,10 +3241,13 @@ function agentEntry(row, id) {
   // One started in the background has its answer at once (a note for Claude): its task
   // says whether it still runs. One that Claude waits for runs until it answers.
   const detached = Boolean(answer?.isAsync);
-  // (One that was paused has ended, whichever way it was started: tasks.js.)
+  // (One whose task has ended has ended, whichever way it was started and by whatever
+  // word: tasks.js `taskRuns`, the one rule. It asked of the pause alone, and an agent
+  // whose task had failed or was stopped read "running" until its call answered.)
+  const over = Boolean(task) && !taskRuns(task.status);
   const running = detached
-    ? Boolean(task) && taskRuns(task.status)
-    : !row.result && (row.state === 'running' || row.state === 'pending') && !taskPaused(task?.status);
+    ? Boolean(task) && !over
+    : !row.result && (row.state === 'running' || row.state === 'pending') && !over;
   // Cut short (its turn was stopped, or its process ended): "stopped" where something
   // shows that it ran, a task or a step of its own. With neither there is no telling
   // (the call may have been cut while it was written or waited): the word its row has.
@@ -3236,7 +3270,7 @@ function agentEntry(row, id) {
     running,
     status: running
       ? 'running'
-      : task && !taskRuns(task.status)
+      : over
         ? task.status
         : detached && !task
           ? null

@@ -74,11 +74,11 @@ const elsewhere = (owners, skip = []) =>
   Object.entries(sources)
     .filter(([file]) => !skip.includes(file))
     .flatMap(([file, text]) => after(text, owners).map(name => [file, name]));
-// Where the same letter names something else than the pane: a form's value (asks.js,
+// Where the same letter names something else than the pane: a form's value (askwords.js,
 // screens-text.js), a number (mermaid-layout.js), the frame's window of rows
 // (findbar.js `view`).
 const ELSE = {
-  'asks.js': ['trim', 'length'],
+  'askwords.js': ['trim', 'length'],
   'screens-text.js': ['length'],
   'mermaid-layout.js': ['toFixed'],
   'findbar.js': ['ids', 'cut'],

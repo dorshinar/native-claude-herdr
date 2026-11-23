@@ -39,15 +39,6 @@ export function taskWaits(task) {
   return { login, until: !login && at > 0 ? at : null };
 }
 
-// What a run's row says of its wait under its line; where `until` is known, how long
-// that is from now stands beside it (`resetsIn`).
-export const waitSays = wait =>
-  wait.login
-    ? 'the login changed: continue it from the terminal'
-    : wait.until
-      ? 'waits for the usage limit'
-      : 'waits for the usage limit to reset';
-
 // "resets in 2h 5m", as every reset of a limit is said (states.js `limitNote`, the usage
 // sheet); nothing once the moment is past, or for one further off than any limit's
 // window is long (the longest is a week): a number that is no such time.
@@ -56,6 +47,32 @@ export function resetsIn(until, now = Date.now()) {
   const left = until - now;
   return left > 0 && left <= WINDOW_MS ? `resets in ${span(left)}` : '';
 }
+
+// The wait in words: the one place, in the three shapes it is said in, so that the
+// run's row, each agent's line on it, "Background work" and the line of an earlier try
+// say one thing. (It was worded in three files, and an agent of a run that waits read
+// "running" on the row and "waiting" in "Background work".)
+//   waitSays    under the run's line: why it waits. Where `until` is known, how long
+//               that is from now stands beside it (`resetsIn`).
+//   waitStands  where a clock would count, for the run and for an agent of it that
+//               would be at work or waits its turn: "waiting"; with the wait, until
+//               when (an entry of "Background work" stands alone and says it; an
+//               agent's line on the row stands under the run's, which does).
+//   waitTells   of one agent of the run, as a sentence (`flowEarlier`).
+export const waitSays = wait =>
+  wait.login
+    ? 'the login changed: continue it from the terminal'
+    : wait.until
+      ? 'waits for the usage limit'
+      : 'waits for the usage limit to reset';
+export function waitStands(wait = null, now = Date.now()) {
+  const until = wait?.until ? resetsIn(wait.until, now) : '';
+  return until ? `waiting · ${until}` : 'waiting';
+}
+const waitTells = wait =>
+  wait.login
+    ? `The run is held because ${waitSays(wait)}.`
+    : `The agent ${waitSays(wait)}, and is started again ${wait.until ? 'when the limit resets' : 'then'}.`;
 
 // How one agent of a workflow stands. The wire has four words for it (`state`: start,
 // progress, done, error) and says the rest in what rides with them; the terminal tells
@@ -111,10 +128,12 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   result: what it answered, cut short;
 //   agent: its own id, where it has one that names its file (it began: one that waits
 //     has none yet): what a click on the line opens its steps by.
-// `held`: the run waits for the usage limit (`taskWaits`): an agent at work stands as
-// "running", and no clock counts.
+// `held`: the run waits for the usage limit (`taskWaits`): an agent that would be at
+// work, or waits its turn, reads "waiting" (`waitStands`), and no clock counts. Its
+// `state` is as it was: the dot, and what counts the agents, go by that.
 function agentLine(a, live, held = false) {
   const state = agentState(a, live);
+  const waits = held && (state === 'running' || state === 'queued');
   const model = modelName(word(a.model));
   const fallback = modelName(word(a.fallbackModel));
   const tries = amount(a.attempt);
@@ -139,7 +158,9 @@ function agentLine(a, live, held = false) {
     state,
     tone: AGENT_STATES[state].tone,
     label: oneLine(word(a.label) || word(a.promptPreview) || `agent ${a.index}`, 120),
-    right: [state === 'done' ? '' : AGENT_STATES[state].word, took].filter(Boolean).join(' · '),
+    right: [state === 'done' ? '' : waits ? waitStands() : AGENT_STATES[state].word, took]
+      .filter(Boolean)
+      .join(' · '),
     since: state === 'running' && !held && amount(a.startedAt) ? a.startedAt : null,
     facts,
     what: bad
@@ -233,11 +254,9 @@ export function flowEarlier(task, was) {
     : agentState(now, live) !== 'queued'
 
       ? 'The agent was not started again.'
-      : wait?.login
-        ? 'The run is held because the login changed: continue it from the terminal.'
-        : wait
-          ? 'The agent waits for the usage limit, and is started again when the limit resets.'
-          : 'The agent waits to be started again.';
+      : wait
+        ? waitTells(wait)
+        : 'The agent waits to be started again.';
   return {
     ...was,
     state: was.running ? 'stopped' : was.state,

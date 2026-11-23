@@ -4,7 +4,7 @@ import './stubs/register.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { choicesOf, responseFor, guarded, saidSuggestions } = await import('../mod/asks.js');
+const { choicesOf, responseFor, guarded, saidSuggestions } = await import('../mod/askwords.js');
 
 const allowRule = { type: 'addRules', behavior: 'allow', destination: 'localSettings', rules: [{ toolName: 'Bash', ruleContent: 'ls' }] };
 const denyRule = { type: 'addRules', behavior: 'deny', destination: 'userSettings', rules: [{ toolName: 'Bash' }] };

@@ -83,7 +83,7 @@ const COMMANDS = {
   // (Under an older daemon it went to that one, which started Claude Code by its own
   // rules: 6D9's cell for a message that is not the box's own. Chosen with 7H1.)
   said: ['user', STARTS, s => s.user({ text: '/compact', person: true })],
-  'a "!" line': ['bash', STARTS, s => s.shell('!ls')],
+  'a "!" line': ['bash', STARTS, s => s.line('!ls').sent],
   '/restart!': [
     'restart',
     STARTS,

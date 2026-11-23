@@ -809,7 +809,8 @@ export function quoteText(v, text, cx) {
   // command's words.
   const mode = at > 0 ? (modeOf(draft) ?? (c.commandIn(draft) ? 'command' : null)) : null;
   if (mode) {
-    v.error = NOT_INTO[mode];
+    // (Said of the box as it stands: "Clear the box first" goes when its text is another.)
+    v.errorWhile(NOT_INTO[mode], () => c.text() === draft);
     cx.notify();
     return false;
   }

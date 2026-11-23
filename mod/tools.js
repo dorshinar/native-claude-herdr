@@ -1,8 +1,8 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
 import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
-import { taskRuns, taskSince, taskTook } from './tasks.js';
-import { runNamed, taskWaits, waitSays, workflowCounts } from './workflow.js';
+import { endWord, taskRuns, taskSince, taskTook } from './tasks.js';
+import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
@@ -11,12 +11,11 @@ const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x
 const asText = value =>
   value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
 
-// How a task ended, in a word; null while it runs (or when nothing is known of it).
-// ("paused" is such a word: tasks.js.)
+// How a task ended, in a word (tasks.js `endWord`); null while it runs (or when nothing
+// is known of it). ("paused" is such a word: tasks.js.)
 function taskEnded(task) {
   const status = task?.status;
-  if (taskRuns(status)) return null;
-  return status === 'completed' ? 'finished' : status;
+  return taskRuns(status) ? null : endWord(status);
 }
 
 // Text with terminal colours as runs: [{ text, fg, bold, dim, italic, link }]. `fg` is
@@ -605,7 +604,7 @@ function describeCall(row, cwd, home) {
           160
         ),
         mono: true,
-        meta: [status === 'completed' ? 'finished' : status, lines > 12 ? plural(lines, 'line') : '']
+        meta: [endWord(status), lines > 12 ? plural(lines, 'line') : '']
           .filter(Boolean)
           .join(' · '),
         body: 'output',
@@ -914,9 +913,10 @@ function describeCall(row, cwd, home) {
         (row.children ?? []).filter(c => c.kind === 'tool').length;
       const parts = [];
       if (detached && !ended) parts.push('background');
-      // (One Claude waits for says how it ended by its row's own mark, but for a pause:
-      // that is no answer of the call.)
-      else if (ended === 'paused' || (detached && ended !== 'finished')) parts.push(ended);
+      // (One Claude waits for says how it ended by its row's own mark, once its call has
+      // its answer. Until then its task's word says it, whichever it is, as "Background
+      // work" has it: store.js `agentEntry`. A pause brings no answer at all.)
+      else if (ended && ended !== 'finished' && (detached || !row.result)) parts.push(ended);
       if (uses) parts.push(plural(uses, 'tool use'));
       if (s?.totalTokens ?? task?.usage?.total_tokens)
         parts.push(
@@ -1334,7 +1334,7 @@ function describeCall(row, cwd, home) {
           // ("2 failed · failed" read as one thing said twice: the second is the run's.)
           running
             ? waits
-              ? 'waiting'
+              ? waitStands()
               : 'running'
             : ended === 'failed'
               ? 'run failed'

@@ -10,7 +10,8 @@ import { askingPane, holdClock } from './stubs/pane.mjs';
 import { click, elements, ids, texts, theme } from './stubs/tree.mjs';
 
 const { CAPS } = await import('../mod/rowparts.js');
-const { askCard, cutChars } = await import('../mod/asks.js');
+const { askCard } = await import('../mod/asks.js');
+const { cutChars } = await import('../mod/askwords.js');
 
 holdClock();
 

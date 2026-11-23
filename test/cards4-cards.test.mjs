@@ -259,7 +259,8 @@ test("the person's own answer leaves the keyboard on the next card that waits, w
 // -- the path a call asks about -------------------------------------------------------------------------
 
 const { inFolders, unhidden } = await import('../mod/format.js');
-const { askCard, choicesOf } = await import('../mod/asks.js');
+const { askCard } = await import('../mod/asks.js');
+const { choicesOf } = await import('../mod/askwords.js');
 const { CAPS } = await import('../mod/rowparts.js');
 
 // The colour of the element of a card that says `text` (a theme whose colours are their

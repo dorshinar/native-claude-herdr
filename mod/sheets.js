@@ -45,12 +45,12 @@ import {
   withEarlier,
 } from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
-import { taskPaused, taskSince } from './tasks.js';
+import { endWord, taskPaused, taskSince } from './tasks.js';
 import { describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
-import { AGENT_STATES, flowAgent, flowAgentId, flowEarlier, resetsIn, taskWaits } from './workflow.js';
+import { AGENT_STATES, flowAgent, flowAgentId, flowEarlier, taskWaits, waitStands } from './workflow.js';
 
 // The rows of a list of facts that have something to say.
 const said = facts => facts.filter(([, value]) => value);
@@ -281,14 +281,12 @@ const ticking = task =>
 
 // What stands in the clock's place for an entry that goes on and counts no time: why
 // not, or its own word (`word`: an agent of a workflow, by its state: "queued"). One
-// that waits for the usage limit says until when, as the run's row does ("resets in 1h
-// 30m": workflow.js `resetsIn`; it said "waiting" alone). The words change by themselves:
-// the sheet's tick asks for a frame when they are others (`waitsSaid`).
+// that waits for the usage limit says so and until when, in the words the run's row has
+// for it ("waiting · resets in 1h 30m": workflow.js `waitStands`). The words change by
+// themselves: the sheet's tick asks for a frame when they are others (`waitsSaid`).
 function standing(task) {
   const wait = waitingFor(task);
-  if (!wait) return task.word ?? 'running';
-  const until = wait.until ? resetsIn(wait.until) : '';
-  return until ? `waiting · ${until}` : 'waiting';
+  return wait ? waitStands(wait) : (task.word ?? 'running');
 }
 const waitsSaid = list =>
   list
@@ -677,11 +675,12 @@ function taskHead(v, t, task, index, open) {
   const steps = task.kind === 'local_agent' && Boolean(task.row);
   // (`word`, `tone`: an agent of a workflow, by its own state. `flowEntry`. `earlier`:
   // a try of one that was started again since: what it is, before how it ended.)
+  // (How it ended: tasks.js `endWord`.)
   const state = task.earlier
     ? 'earlier try'
     : task.status === 'completed'
-      ? 'finished'
-      : (task.word ?? task.status ?? 'ended');
+      ? endWord(task.status)
+      : (task.word ?? endWord(task.status) ?? 'ended');
   // (A pause is the person's own doing, in the terminal: its word is no alarm.)
   const tone = going
     ? t.accent

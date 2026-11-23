@@ -182,7 +182,7 @@ test('17C5: the wait in words: one place, the three shapes of it', () => {
   assert.equal(waitStands(until, NOW + 2 * HOUR * 1000), 'waiting');
 });
 
-test('17C5: an agent of a run that waits reads "waiting" on the row, as the run does and as "Background work" does; one that ended keeps its word', () => {
+test('17C5, 18Q1: an agent of a run that waits reads "waiting" on the row where it has not begun or joined the wait; one still at work keeps its word and its clock; one that ended keeps its word', () => {
   const run = running();
   assert.deepEqual(
     run.lines().map(a => [a.state, a.right]),
@@ -195,20 +195,46 @@ test('17C5: an agent of a run that waits reads "waiting" on the row, as the run 
   );
   run.progress({ usage_limit_wait: { resets_at: SECONDS + HOUR }, summary: LIMIT });
   assert.match(run.said('t1').meta, / · waiting$/);
-  // (Its state is as it was: the dot and the counts go by that. No clock counts.)
+  // (Its state is as it was: the dot and the counts go by that.) Claude Code's agents
+  // join the wait one by one, each as its own request is refused, and the row of one
+  // that joined has no start: the one whose row still runs is at work (2.1.328).
   assert.deepEqual(
     run.lines().map(a => [a.state, a.right, a.since]),
     [
       ['done', '4s', null],
-      ['running', 'waiting', null],
+      ['running', 'running', NOW - 5000],
       ['queued', 'waiting', null],
       ['failed', 'failed', null],
     ]
   );
-  // "Background work" says the same of that agent, with the time (it stands alone there).
+  // "Background work" says the same of the one that waits, with the time (it stands
+  // alone there).
   const wait = taskWaits(run.task());
   assert.equal(flowAgent(run.task(), 'wf_1', 'a2').running, true);
-  assert.equal(waitStands(wait, NOW).split(' · ')[0], run.lines()[1].right);
+  assert.equal(waitStands(wait, NOW).split(' · ')[0], run.lines()[2].right);
+  // The one at work joins: Claude Code puts a row with no id and no start in its place.
+  run.progress({
+    workflow_progress: [
+      { type: 'workflow_phase', index: 1, title: 'Read' },
+      ...AGENTS.map(a => (a.index === 2 ? { type: 'workflow_agent', index: 2, phaseIndex: 1, label: 'read-2', queuedAt: NOW, state: 'start' } : a)),
+    ],
+    usage_limit_wait: { resets_at: SECONDS + HOUR },
+    summary: LIMIT,
+  });
+  assert.deepEqual(
+    run.lines().map(a => [a.state, a.right, a.since]),
+    [
+      ['done', '4s', null],
+      ['queued', 'waiting', null],
+      ['queued', 'waiting', null],
+      ['failed', 'failed', null],
+    ]
+  );
+  run.progress({
+    workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Read' }, ...AGENTS],
+    usage_limit_wait: { resets_at: SECONDS + HOUR },
+    summary: LIMIT,
+  });
   // It goes on: the words of before.
   run.progress({ summary: 'working' });
   assert.deepEqual(

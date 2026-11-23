@@ -996,16 +996,18 @@ test('h17 drawn: the sheet asks for a frame when the words of a wait are others,
   v.session.close();
 });
 
-test('h17 drawn: an opened agent of a run that waits says until when too', async () => {
+test('h17 drawn, 18Q1: an opened agent of a run that waits, whose row still runs, is at work: the run\'s entry waits, the agent\'s counts', async () => {
   const w = await opened(() => 3);
   w.progress({ summary: LIMIT, usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 } });
   await w.tick();
-  // (The agent kept its row: it works for another model's limit, say. The run's entry
-  // and the agent's both wait.)
+  // (The agent kept its row: it is in a long call, or works for another model's limit.
+  // Claude Code's agents join the wait one by one, and the row of one that joined has
+  // no id: an entry found by its id never waits for the limit.)
   assert.deepEqual(
     w.sheet().filter(text => /^waiting/.test(text)),
-    ['waiting · resets in 1h 30m', 'waiting · resets in 1h 30m']
+    ['waiting · resets in 1h 30m']
   );
-  assert.deepEqual(w.clocks(), []);
+  // (Its entry and the head of its steps; the run's own is the one that went.)
+  assert.equal(w.clocks().length, 2);
   w.v.session.close();
 });

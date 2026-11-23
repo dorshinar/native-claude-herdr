@@ -160,10 +160,14 @@ export function shortPath(path, cwd, home) {
 // Characters that do not show, or that change the order the others are drawn in: the
 // controls, the marks of text direction (after a right-to-left override "txt.exe" reads
 // "exe.txt"), joiners and spaces of no width, soft hyphens, fillers, the invisible "tag"
-// letters, a carriage return that ends no line. (Not the selector that makes a sign an
-// emoji: it hides nothing, and every check mark would be written out.)
+// letters, a carriage return that ends no line, and the rest of what Unicode says is
+// drawn as nothing (the grapheme joiner, shorthand and musical format marks, the code
+// points set aside for such): every code point was walked. Also the blank of the braille
+// block: it is no space to a regexp, so nothing folds it, and it reads as a gap. (Not
+// the selector that makes a sign an emoji: it hides nothing, and every check mark would
+// be written out.)
 const HIDDEN =
-  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF9-\uFFFB]|\r(?!\n)|\uDB40[\uDC00-\uDFFF]/g;
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0D\uFEFF\uFFA0\uFFF0-\uFFFB]|\r(?!\n)|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD73-\uDD7A]|[\uDB40-\uDB43][\uDC00-\uDFFF]/g;
 
 // A text with each of those written out as what it is ("\u{202E}"): what a card asks a
 // yes for reads as it would run.

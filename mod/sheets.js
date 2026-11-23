@@ -270,8 +270,9 @@ function tasksKept(v) {
 const taskLive = (v, id) => ownBackground(v.session.state).some(b => b.task_id === id);
 
 // Whether an entry's clock goes: it runs. (A paused task has ended: tasks.js.)
-// (Not for a run that waits for the usage limit, nor for an agent of it: "waiting"
-// there. workflow.js `taskWaits`; `waits`: an agent of such a run, the run's wait.)
+// (Not for a run that waits for the usage limit, nor for an agent of it that joined the
+// wait: "waiting" there. workflow.js `taskWaits`; `waits`: such an agent, the run's wait.
+// One whose row still runs is at work.)
 // (Nor one that has not begun: an agent of a workflow that waits for a free place has
 // no start to count from, and "running 0ms" stood in its line for as long as it waited.)
 // The clock counts from `taskSince`: the start, later by the time the task was held.
@@ -337,7 +338,7 @@ function flowEntry(v) {
     description: agent.label,
     live: false,
     running: agent.running,
-    waits: agent.running ? taskWaits(task) : null,
+    waits: agent.running && agent.state === 'queued' ? taskWaits(task) : null,
     status: agent.status,
     // (How it ended as its line on the run's row says it, in that line's colour: of the
     // seven states `status` has four, and "skipped" read "stopped", "blocked" "failed".)

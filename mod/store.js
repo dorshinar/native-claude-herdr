@@ -1765,8 +1765,8 @@ function system(state, d, at) {
             ? laidOver(state.tasks.get(d.task_id)?.workflow, d.workflow_progress_delta)
             : null,
         // While a workflow waits for a usage limit to reset, each word says so, and
-        // until when where Claude Code knows (it may not: a hold for a login has no
-        // time); the first without it says the run goes on.
+        // until when (in a hold for a login that time is the old one: workflow.js);
+        // the first without it says the run goes on.
         limitWait: wait(d.usage_limit_wait) ?? (state.tasks.get(d.task_id)?.limitWait ? 0 : null),
       });
       return;

@@ -1253,8 +1253,8 @@ function describeCall(row, cwd, home) {
       const some = value => Number.isFinite(value) && value > 0;
       const took = (ended === 'paused' ? taskTook(task) : null) ?? usage.duration_ms;
 
-      // (While it waits for a usage limit to reset, no agent of it works: its word, until
-      // when, and no clock either. workflow.js `taskWaits`.)
+      // (While it waits for a usage limit to reset: its word, until when, and no clock
+      // either. workflow.js `taskWaits`; an agent of it may still be at work.)
       const wait = running ? taskWaits(task) : null;
       const waits = Boolean(wait);
       // The script as the run was given it (one run by its name or from a file is not in

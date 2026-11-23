@@ -3204,3 +3204,56 @@ if a tail answer ends between its lines (comes back by itself); "killed" as a ne
 status (the schema says "stopped"); `endedAt` staying after "paused then running"
 (unreachable per 17Q2). Not got to: the retained row views' redraw at a wait's reset
 time in the real pane; `rowparts.js` `textShows` with a non-string `text`.
+
+## 18Q: protocol (at 6535646; probe /tmp/p18-proto/src/test/p18-wait.test.mjs)
+
+Pass 17's fixes in this lens hold against 2.1.328's text: paused (set only by the
+terminal's pause and the background hand-off; Stop refused; `P` sets `endTime`),
+`total_paused_ms`, the wait (`resets_at` in epoch seconds, sent every 60 s, the login
+summary's exact words, the 24 h bound), a new id per try, the wait row (no `agentId`,
+`startedAt`, `attempt`), rows keyed `${type}:${index}`, `workflow_progress` whole or
+absent, the resumed run (news first, file after), nothing of the status line left, an
+elicitation's three answers.
+
+- [x] **18Q1 (low-medium; medium by the definition, narrow; fixed by the main session)**:
+  an agent still at work read "waiting", with no clock, while its run waits for the
+  usage limit. The text: the wait begins when the first agent's own request is refused
+  and each agent joins separately (`waitingAgents + 1`); only one that joined gets the
+  id-less row; one in a long call, or on a model whose limit is not the one hit, keeps
+  its row and works on. 17C5 had replaced one guess (all "running") by another (all
+  "waiting") where the list holds the fact. Now `agentLine`: "waiting" for a queued
+  row only, a running row keeps its word and its clock; an entry of "Background work"
+  found by its id waits only where its row is queued; the comments in `workflow.js`,
+  `tools.js`, `transcript.js`, `sheets.js` say what the text says. Pins turned:
+  c17-words (17C5, with the row of an agent that joins), h17-flow (17W1 ×2), q17-flow
+  (h17 drawn). The run's own line stays "waiting" with a clock glyph: Claude Code's
+  terminal calls the whole run "Paused".
+- [x] **18Q2 (low, a comment)**: `mod/store.js` said "a hold for a login has no time";
+  the text always has `resets_at`, stale in a login hold. Corrected.
+- Not got to: the control requests outside the changed areas; a workflow started by a
+  sub-agent; the pane's line for a refused `stop_task`.
+
+## 18S: security (at 6535646; probes in /tmp/p18-sec/)
+
+Pass 17's fixes in this lens hold (11 kinds of odd file under every read: 0 hangs; ids
+in paths against 19 hostile values; `flatJson`; `fieldName` / `unseen`; `claudeSays`;
+`newpane.js`: the pane closed is always the document's own `new` block of this mod; no
+command from settings is run).
+
+- [ ] **18S1 (medium; high by the letter of the definition, narrow reach)**:
+  `mod/composer.js` `pressedOn` (17R1's fix): an Enter that waited for a paste refuses
+  where the paste made a shell line, but carries out a "/" line the paste alone made.
+  Mac, empty box, a clipboard someone else filled, ⌘V ⏎ in one motion: the Enter is
+  pressed on a box that shows nothing, and `/mode bypass` is then sent as
+  `set_permission_mode bypassPermissions` with no question; `/add-dir /`, `/clear`,
+  `/exit`, `/cd /tmp`, a project's command the same. Ran: 28 cases. (Given to box18:
+  a paste may add to a message, never turn the Enter into another kind of act than
+  the box at the press was.)
+- [x] **18S2 (low; fixed by the main session)**: `mod/format.js` `HIDDEN` did not write
+  out U+034F, U+1BCA0 to 1BCA3, U+1D173 to 1D17A, U+FFF0 to FFF8, U+E0400 to E0FFF, nor
+  the braille blank U+2800 (no `\s`: nothing folds it). Added, pinned in h17-cards.
+- [ ] **18S3 (hardening, no reach for content)**: `mod/bridge.py` `trusted_by`,
+  `auto_is_default`, `cmd_prompts`: a `.claude.json` or a `history.jsonl` line that is
+  JSON but no object raises AttributeError. (Given to d18, with 18D2's class.)
+- Not got to: steps drawn from a forged agent file (`rowTexts` with odd types); a form
+  field's default with a line break; the socket and `tidy_state` beyond reading.

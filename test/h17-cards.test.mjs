@@ -396,6 +396,14 @@ test('17H8: a character that does not show is found however deep, the first as t
   assert.equal(hiddenIn({ a: 'x​', b: 'y‮' }), '\\u{200B}');
   assert.equal(hiddenIn({ a: { b: ['p', 'q‮'] }, c: 'x​' }), '\\u{202E}');
   assert.equal(hiddenIn({ 'a​': 'y‮' }), '\\u{200B}', 'the name stands before its value');
+  // 18S2: every code point Unicode says is drawn as nothing, and the braille blank.
+  for (const point of [0x34f, 0x2800, 0xfff0, 0xfff8, 0x1bca0, 0x1bca3, 0x1d173, 0x1d17a, 0xe0001, 0xe0400, 0xe0fff])
+    assert.equal(
+      hiddenIn({ command: `ls ${String.fromCodePoint(point)}x` }),
+      `\\u{${point.toString(16).toUpperCase()}}`
+    );
+  for (const shown of ['\u2714\uFE0F', '\u280B working', 'a\u{1D172}b', '\u00E9', '\u65E5\u672C'])
+    assert.equal(hiddenIn(shown), null, shown);
   // `walked` tells each string once, in the order it is written.
   const seen = [];
   walked({ a: ['b', { c: 'd' }], e: 'f' }, (text, name) => void seen.push(name ? `${text}:` : text));

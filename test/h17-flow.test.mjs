@@ -177,7 +177,7 @@ test('17W1: resetsIn says a time that is ahead, as the usage sheet says one, and
   assert.equal(resetsIn(NOW + 9 * 86400000, NOW), '');
 });
 
-test('17W1: the row of a run that waits: "waiting", until when, no clock, and its agents count no time', () => {
+test('17W1, 18Q1: the row of a run that waits: "waiting", until when, no clock; an agent of it whose row still runs counts on', () => {
   const run = running();
   let d = said(run.row());
   assert.match(d.meta, / · running$/);
@@ -191,12 +191,13 @@ test('17W1: the row of a run that waits: "waiting", until when, no clock, and it
   assert.match(d.under, /(^| · )waits for the usage limit$/);
   assert.equal(d.until, (SECONDS + HOUR) * 1000);
   assert.deepEqual([d.since, d.waits, d.running], [null, true, true]);
-  // Its agents stand as they stood, and none counts.
+  // Its agents stand as they stood; the one at work is at work (it joins the wait when
+  // its own request is refused, and its row has no start then).
   assert.deepEqual(
     agents(run.row()).map(a => [a.state, a.since]),
     [
       ['done', null],
-      ['running', null],
+      ['running', NOW - 5000],
       ['queued', null],
     ]
   );
@@ -318,10 +319,10 @@ test('17W1 drawn: the row says "resets in 1h 30m" and counts down; "Background w
     w.inRow().some(text => / · waiting$/.test(text)),
     JSON.stringify(w.inRow())
   );
-  assert.deepEqual(
-    w.inRow().filter(text => /\b\d+s$/.test(text)),
-    [],
-    'no clock on the row or its agents'
+  assert.equal(
+    w.inRow().filter(text => /\b\d+s$/.test(text)).every(text => /^running \d+s$/.test(text)),
+    true,
+    'no clock on the run\'s own line: only its agents still at work count'
   );
   assert.deepEqual(w.glyphs(), ['clock.svg'], 'and no spinner turns over it');
   // "Background work": no clock, "waiting" in its place, and Stop stays.
@@ -370,7 +371,7 @@ test('17W1 drawn: the row says "resets in 1h 30m" and counts down; "Background w
   v.session.close();
 });
 
-test('17W1 drawn: held for a login: the row says so, with no time; "Background work" says "waiting"', async () => {
+test('17W1 drawn: held for a login: the row says so, with no time; "Background work" says "waiting · login changed"', async () => {
   const w = await watching();
   w.progress({
     usage_limit_wait: { resets_at: Math.floor(Date.now() / 1000) + 5400 },
@@ -390,7 +391,7 @@ test('17W1 drawn: held for a login: the row says so, with no time; "Background w
     false
   );
   assert.deepEqual(w.clocks(), []);
-  assert.equal(w.sheet().filter(text => text === 'waiting').length, 1);
+  assert.equal(w.sheet().filter(text => text === 'waiting · login changed').length, 1);
   w.v.session.close();
 });
 

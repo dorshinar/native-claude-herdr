@@ -20,11 +20,13 @@ export const runNamed = value => (/^\.+$/.test(value) ? '' : named(value, RUN_ID
 // until the limit resets, and goes on with it by itself. It says so with every word of
 // the run, about one a minute, and stops saying it when the run goes on (store.js
 // `limitWait`: when the limit resets, in seconds since 1970 as Claude Code counts them:
-// 2.1.328 writes `new Date(resetsAt * 1000)`; `true` where it names no time). Nothing of
-// the run works meanwhile, and its status stays "running": the row says "waiting" and
-// until when, no clock counts for it or for its agents, and "Background work" says the
-// same (tools.js, `workflowGroups`, sheets.js: all ask here). Null where the run does
-// not wait, or is over. Else:
+// 2.1.328 writes `new Date(resetsAt * 1000)`; `true` where it names no time). Its
+// status stays "running": the row says "waiting" and until when, no clock counts for
+// it, and "Background work" says the same (tools.js, `workflowGroups`, sheets.js: all
+// ask here). Its agents join the wait one by one, each as its own request is refused
+// (2.1.328: `waitingAgents + 1`; the row of one that joined has no id and no start):
+// one in a long call, or on a model whose limit is not the one hit, works on, and its
+// row says so. Null where the run does not wait, or is over. Else:
 //   login  it is held because the login changed (Claude Code's summary alone says so:
 //          "Paused · login changed · continue it from the terminal", where the other
 //          reads "Paused · continues after the usage limit resets at …"): no reset
@@ -130,12 +132,13 @@ const AGAIN = { stalled: 'stalled', throttled: 'throttled', 'user-retry': 'you r
 //   result: what it answered, cut short;
 //   agent: its own id, where it has one that names its file (it began: one that waits
 //     has none yet): what a click on the line opens its steps by.
-// `held`: the run waits for the usage limit (`taskWaits`): an agent that would be at
-// work, or waits its turn, reads "waiting" (`waitStands`), and no clock counts. Its
-// `state` is as it was: the dot, and what counts the agents, go by that.
+// `held`: the run waits for the usage limit (`taskWaits`): an agent that has not begun,
+// or began and joined the wait (Claude Code's row for it has no start either: queued),
+// reads "waiting" (`waitStands`). One whose row still runs is at work: its word and its
+// clock. Its `state` is as it was: the dot, and what counts the agents, go by that.
 function agentLine(a, live, held = false) {
   const state = agentState(a, live);
-  const waits = held && (state === 'running' || state === 'queued');
+  const waits = held && state === 'queued';
   const model = modelName(word(a.model));
   const fallback = modelName(word(a.fallbackModel));
   const tries = amount(a.attempt);
@@ -163,7 +166,7 @@ function agentLine(a, live, held = false) {
     right: [state === 'done' ? '' : waits ? waitStands() : AGENT_STATES[state].word, took]
       .filter(Boolean)
       .join(' · '),
-    since: state === 'running' && !held && amount(a.startedAt) ? a.startedAt : null,
+    since: state === 'running' && amount(a.startedAt) ? a.startedAt : null,
     facts,
     what: bad
       ? oneLine(word(a.error), 200)

@@ -7,10 +7,12 @@ fourteenth install, which has all of pass 18 and nothing of the fixes of passes 
 20: the Mac stopped answering at about 15:00 UTC, and the fifteenth install waits for
 it. The first section is the state in one screen. Everything under it is reference.
 
-What "the Mac stopped answering" means for you: nothing is wrong with your panes. They
-run on that Mac and keep working, on the fourteenth install. Only this session's link
-to the Mac is down (`hc` over ssh, from the cloudtop), so nothing new can be installed
-there. What you can do, either of the two:
+What "the Mac stopped answering" means for you: nothing says your panes are wrong. They
+run on that Mac, on the fourteenth install, and need nothing from the cloudtop to work.
+This session's link to the Mac (`hc` over ssh, from the cloudtop) has not answered
+since: most likely the Mac sleeps or its ssh link ran out. Nobody has looked at the
+Mac itself. Nothing new can be installed there until it answers. What you can do,
+either of the two:
 
 - Bring the link back, with one command on the Mac (one touch of the security key).
   The session then makes the fifteenth install by itself, once your conversations rest:
@@ -24,9 +26,12 @@ there. What you can do, either of the two:
   cd ~/Code/herdr-my-claude && tools/install.sh
   ```
 
-  It copies `mod/` to the Mac beside my-composer, touches the mod's link so that open
-  panes load the new code, runs `herdr-app check` on what is installed and prints the
-  app's `errors`. It reloads open panes, so run it while your conversations rest. The
+  It copies `mod/` AS THE FOLDER STANDS, not the last commit: run it only when
+  `git status --short mod` prints nothing and no session is at work in the repo (a
+  session in the middle of a fix leaves a half-made build there). It copies to the Mac
+  beside my-composer, touches the mod's link so that open panes load the new code,
+  runs `herdr-app check` on what is installed and prints the app's `errors`. It
+  reloads open panes, so run it while your conversations rest. The
   script makes no backup. The session makes one first, of the installed mod on the Mac
   (`~/.cache/my-claude-backups/before-install-<date>*`, as `before-install-1123a.*`
   and `before-install-1123b.*` are).

@@ -30,10 +30,13 @@ a compaction, a message a turn took in, "!" lines, a message stored anew, a work
 run, an agent, schedules) and of the run's file takes every odd value, and each is taken
 through a real start by one of the daemon's doors (a start, one with a cut, one of a
 copy, "Go back", a daemon that is let go, a log that starts over) and through `sessions`.
-In the suite both walks are bounded: every place once (about four hundred starts, some
-seven seconds; the list in two), and on with other values and doors for as long as
-MC_D18_S says (4 seconds by default, half of it for the list: so only on a quick
-machine). MC_D18_ALL=1 walks all of it: every place with every value by every door, some
+In the suite both walks are their floor, always the same cases: every place once, and
+the cases that bring the walk to each guard of the class that a file's content can
+bring it to (some 560 starts in nine seconds, 450 listings in two). Which guards the
+floor ran is counted in the daemon as it runs and asserted (COVER, below): the walk
+holds the class by that, not by how far a machine gets in some seconds. Past the floor
+nothing is walked unless asked: MC_D18_S=N goes on for N seconds with other values and
+doors, MC_D18_ALL=1 walks all of it: every place with every value by every door, some
 50,000 starts in a quarter of an hour, and every value through the list.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d18.py' -v
 """
@@ -290,7 +293,8 @@ def at_rest(d):
 #
 # EXCEPTS: the functions that are the doors, each with its `except`s by name, in the
 # order they stand. They are found in the daemon's own text, so one that is added (or
-# taken out) fails the walk until it has a name here and a number in COVER.
+# taken out) fails the walk until it has a name here and a number in COVER. (Of a
+# function that is not named here nothing is known: a new door needs its line.)
 # KINDS: the looks at a kind, each found by its own words in its function (a look that
 # is added is not found: it needs its line here, and its place in the floor).
 EXCEPTS = {
@@ -330,6 +334,8 @@ KINDS = {
 #     "the counts written": what raises there is the daemon's own (its log, its state,
 #     Claude Code's pipe, its cache), no file of another program.
 #   - "a prompt's kind": its two callers give it `first_text`'s answer, always a string.
+#     It runs only where "a text's kind" is gone, and the list's floor says so then,
+#     by this guard's number.
 STARTS = {
     "a line that cannot be written": 15, "the file's reading": 8, "a part beside the messages": 3, "a log that starts over": 2, "the door": 2,
     "what a cut asks of the file": 1, "the title": 6, "the cost": 7, "the colour": 7, "a time": 17, "a schedule's id": 18,
@@ -412,11 +418,12 @@ class Counted:
         return {guard: len(set(cases)) for guard, cases in self.ran.items()}
 
     def over(self):
+        # (The two names stay: a thread of a daemon that is still inside one of the
+        # functions as they were counted finds them, and counts for nobody.)
         while self.was:
             fn, code = self.was.pop()
             fn.__code__ = code
-        for name in ("_d18_ran", "_d18_met"):
-            bridge.__dict__.pop(name, None)
+        self.case = None
 
 
 class Conversations(unittest.TestCase):
@@ -574,12 +581,12 @@ class EveryOddLine(Conversations):
         self.assertEqual({guard: count for guard, count in counted.cases().items() if count}, STARTS, "the guards the floor ran (COVER)")
         whole = bool(os.environ.get("MC_D18_ALL"))
         seconds = float(os.environ.get("MC_D18_S") or 0)
-        began = time.time()
+        began, once = time.time(), sum(1 for _ in variants(1))
         for nth, case in enumerate(variants()):
-            if nth < len(floor) - len(list(also())) or (not whole and time.time() - began >= seconds):
-                if nth >= len(floor):
-                    break
-                continue
+            if nth < once:
+                continue  # (the floor had it)
+            if not whole and time.time() - began >= seconds:
+                break
             self.started(*case)
 
     def test_every_odd_value_in_every_place_and_the_conversations_are_listed(self):

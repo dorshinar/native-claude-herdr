@@ -126,9 +126,16 @@ const CUT_OFF =
 // terminals before it makes up a conversation for a tab nothing is kept of (`early`).
 const LISTS_MS = 5000;
 // While herdr-core says no, the document that says which panes go by a tab is asked
-// for again this long after the first ask, then after twice that, and so on
-// (`awaitsOwn`): five asks in LISTS_MS.
+// for again this long after the first ask, then after twice that, and so on, a second
+// apart at most (`awaitsOwn`): seven asks in LISTS_MS, the last in its last second.
 const OWN_AGAIN_MS = 250;
+const OWN_APART_MS = 1000;
+// How long after the first of those asks the next is due, `asked` of them made.
+const ownDue = asked => {
+  let ms = 0;
+  for (let i = 0; i < asked; i += 1) ms += Math.min(OWN_AGAIN_MS * 2 ** i, OWN_APART_MS);
+  return ms;
+};
 // A pane opened without props looks for its tab this long after a frame drew it
 // (`lookSoon`). While the app names no tab at all, it asks for its next frame at once
 // for a second (the app's first moments), then each second for half a minute, then
@@ -813,9 +820,12 @@ export default class MyClaude extends View {
   // the tab (agentabsent.js `ownPanes`): asked for by a look at a tab nothing is kept
   // of, where more than one native pane is listed and something stands for one of them
   // (`standsFor`). The pane begins at the look after the answer. Asked again while
-  // herdr-core says no, 250 ms after the first ask, then 750 ms, 1.75 s and 3.75 s
-  // after it (`asked`: how often so far), and waited for LISTS_MS from the first ask at
-  // most. (It was asked again at every look, a process each: 42 in those five seconds.)
+  // herdr-core says no, 250 ms after the first ask, then 750 ms, 1.75 s and every
+  // second from there to 4.75 s after it (`ownDue`, by `asked`: how often so far), and
+  // waited for LISTS_MS from the first ask at most. (It was asked again at every look,
+  // a process each: 42 in those five seconds. Then with the gap doubled every time: the
+  // last ask came 3.75 s in, and a core that was back after it and before the fifth
+  // second was not asked: the tab's pane made up a new conversation, and kept it.)
   awaitsOwn(tab) {
     const native = panes().filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
     if (native.length < 2 || !this.standInsIn(tab, native).length) return false;
@@ -824,7 +834,7 @@ export default class MyClaude extends View {
     const ask = this.tabsOwn;
     if (ask.panes || now - ask.since >= LISTS_MS) return false;
     if (ask.out || !this.care) return true;
-    if (now - ask.since < OWN_AGAIN_MS * (2 ** ask.asked - 1)) return true;
+    if (now - ask.since < ownDue(ask.asked)) return true;
     ask.out = true;
     ask.asked += 1;
     const machine = machineOf(tab);

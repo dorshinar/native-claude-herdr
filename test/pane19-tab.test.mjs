@@ -219,12 +219,13 @@ for (const doc of ['away', 'deaf'])
       assert.match(st.v.slot, MADE_UP);
       assert.equal([TABS, SPLIT].includes(st.v.slot), false);
       // 20C2: asked again while it says no, further apart each time, not at every
-      // look (42 asks, a process each): at the first look that is 250, 750, 1750 and
-      // 3750 ms after the first ask.
+      // look (42 asks, a process each). 21A2: a second apart at most, so the last
+      // ask falls in the last second before the pane gives up: at the first look
+      // that is 250, 750, 1750, 2750, 3750 and 4750 ms after the first ask.
       const first = st.at[0];
       assert.deepEqual(
         st.at.map(at => at - first),
-        doc === 'deaf' ? [0] : [0, 360, 840, 1800, 3840]
+        doc === 'deaf' ? [0] : [0, 360, 840, 1800, 2760, 3840, 4800]
       );
     } finally {
       st.end();
@@ -247,6 +248,41 @@ test('20C2: herdr-core says no for the pane’s first half second: the document 
     st.end();
   }
 });
+
+// 21A2: the asks came 250, 750, 1750 and 3750 ms after the first, and the pane waits
+// five seconds: a core that came back between the last ask and the fifth second was not
+// asked again, and the tab's pane made up a NEW conversation and kept it for the tab.
+for (const awayMs of [1000, 2000, 3700, 4000, 4500, 4800, 6000])
+  test(`21A2: herdr-core says no for the pane’s first ${awayMs / 1000} s: ${awayMs < 5000 ? 'it is asked within the next second, and the pane opens its own conversation' : 'the pane makes up a conversation at its fifth second, as before'}`, async () => {
+    const st = tabB(
+      both,
+      [standIn('t9', 'pB', TABS, 9), standIn('t5', 'pS', SPLIT, 5)],
+      { doc: 'away', awayMs }
+    );
+    const t0 = held.now;
+    try {
+      let beganAt = null;
+      for (let i = 0; i < 70 && beganAt === null; i += 1) {
+        await st.looks(1);
+        if (st.v.began) beganAt = held.now - t0;
+      }
+      assert.equal(tabRecord('B')?.slot, st.v.slot, 'kept for the tab');
+      if (awayMs >= 5000) {
+        assert.match(st.v.slot, MADE_UP);
+        assert.equal([TABS, SPLIT].includes(st.v.slot), false);
+        assert.ok(beganAt >= 5000 && beganAt <= 5240, `began at ${beganAt} ms`);
+        return;
+      }
+      assert.equal(st.v.slot, TABS);
+      // (A second to the next ask, a look to the ask and a look to the beginning.)
+      assert.ok(
+        beganAt > awayMs && beganAt <= awayMs + 1240,
+        `began at ${beganAt} ms: ${beganAt - awayMs} ms after the core was back`
+      );
+    } finally {
+      st.end();
+    }
+  });
 
 test('19A2: the tab’s only native pane, its record gone: what its stand-in says, at its first look and with no document, as before', async () => {
   const st = tabB([block('pB')], [standIn('t3', 'pB', TABS, 3)], {

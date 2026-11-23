@@ -177,20 +177,31 @@ export async function core(guard, method, params) {
 // (Claude's machine came first, and a pane's document is its tab's machine's: a pane in
 // a tab of this computer whose Claude runs far off knew its name, and had the keyboard,
 // only after the far core's answer; with that link hanging, not for 20 s.)
-const docsFor = (view, tab) =>
-  tab
-    ? [machineOf(tab)]
-    : [
-        ...new Set([
-          ...panes()
-            .filter(x => x.mod === MOD)
-            .map(x => machineOf(x.pane)),
-          ...[focused()?.tab].filter(Boolean).map(machineOf),
-          view.p.machine ?? null,
-          null,
-          ...machines().map(m => m.name ?? null),
-        ]),
-      ];
+// Among the machines the app names so, this computer first: its ask needs no link. (In
+// the list's order a far machine listed ahead of it was asked ahead of it: with that
+// link hanging a pane in a tab of this computer waited 20 s for each such machine.)
+// And a far machine whose layout the app calls "unavailable" (an offline core among
+// them) after every other: it is asked all the same, for what the app says may be old.
+const docsFor = (view, tab) => {
+  if (tab) return [machineOf(tab)];
+  const shown = [
+    ...panes()
+      .filter(x => x.mod === MOD)
+      .map(x => machineOf(x.pane)),
+    ...[focused()?.tab].filter(Boolean).map(machineOf),
+  ];
+  const all = [
+    ...new Set([
+      ...shown.filter(m => m === null),
+      ...shown,
+      view.p.machine ?? null,
+      null,
+      ...machines().map(m => m.name ?? null),
+    ]),
+  ];
+  const away = m => m !== null && layoutOf(m) === 'unavailable';
+  return [...all.filter(m => !away(m)), ...all.filter(away)];
+};
 
 // Which panes of the app a copy of the mod can be, as the layout documents say
 // (agentabsent.js `ownPanes`): their names as the app has them, from the first document
@@ -217,8 +228,9 @@ export async function whichPanes(view) {
     read += 1;
     // (By its slot anywhere in the document: the tab such a copy goes by is the app's
     // word on the tab being shown, and may be another pane's. See `locate`.)
+    // (Each pane once: a pane's block may stand twice in a document for a moment.)
     const mine = ownPanes(doc.value, slot, slot ? null : tab);
-    if (mine.length) return mine.map(p => named(machine, p.pane));
+    if (mine.length) return [...new Set(mine.map(p => named(machine, p.pane)))];
   }
   if (!read && failed) throw failed;
   return [];
@@ -830,8 +842,12 @@ export class Agent {
     // name (`findIn` shares such panes out among the copies). (One read made the name
     // for good: a second pane opened with a slot another pane has read the document
     // before its own block was in it, and went by the other pane's name from then on.)
-    const alike = ownPanes(doc.value, slot, slot ? null : found.tab);
-    if (alike.length > 1 && this.view.keyboard?.sure) {
+    // Panes, not blocks: this pane's own block twice (in two tabs, as a move may show
+    // it for a moment) is one pane, and its name stands.
+    const alike = new Set(
+      ownPanes(doc.value, slot, slot ? null : found.tab).map(p => p.pane)
+    );
+    if (alike.size > 1 && this.view.keyboard?.sure) {
       this.view.keyboard.unsure();
       return false;
     }

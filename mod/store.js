@@ -2226,19 +2226,48 @@ function startedOver(state, d, at) {
 // longer says why it failed), and one the list does not have stands behind the others.
 // The daemon gives the rows alone only where that makes the list Claude Code said
 // (the format, written once: bridge.py `on_task_progress`).
+// Where each name stands in a list is kept with the list (`PLACES`), so laying k rows
+// over a list of n names k rows and no more. It named every row of the list each time:
+// a pane that opens on a run of 2,000 agents is given one whole list and then every
+// line of changed rows, thousands of them in one stretch, and stood five seconds.
+// The list that comes out is a new one, as before (what holds the old one sees no
+// change in it); the places go on to it.
 function laidOver(had, changed) {
+  const rows = Array.isArray(had) ? had.slice() : [];
+  const at = (Array.isArray(had) && PLACES.get(had)) || placesOf(rows);
+  // (Of two changed rows of one name the later is the word; it stands where the first
+  // was said.)
   const now = new Map(changed.map(row => [rowName(row), row]));
-  const rows = (Array.isArray(had) ? had : []).map(row => {
-    const said = now.get(rowName(row));
-    return now.delete(rowName(row)) ? said : row;
-  });
-  return [...rows, ...now.values()];
+  for (const [name, row] of now) {
+    const place = at.get(name);
+    if (place === undefined) at.set(name, rows.push(row) - 1);
+    else rows[place] = row;
+  }
+  // (The places are this list's now: the one they were worked out for has no such row
+  // as those that were put behind the others.)
+  if (Array.isArray(had)) PLACES.delete(had);
+  PLACES.set(rows, at);
+  return rows;
 }
 
 // What a row of a workflow's list goes by where a later word on it is laid over an
 // earlier one: its `type` and its `index`. The one place here that names a row; the
 // daemon names it the same way (bridge.py `row_named`).
 const rowName = row => `${row?.type}:${row?.index}`;
+
+// A list → where each name stands in it: the first row of that name (two rows of one
+// name are no list the daemon lays rows over; the first is the one a later word takes
+// the place of, as a walk from the front had it). Kept for a list `laidOver` made, and
+// gone with the list.
+const PLACES = new WeakMap();
+function placesOf(rows) {
+  const at = new Map();
+  rows.forEach((row, place) => {
+    const name = rowName(row);
+    if (!at.has(name)) at.set(name, place);
+  });
+  return at;
+}
 
 // The rows of a workflow at its end, from the last list it gave (`had`) and the one that
 // rides on the news of its end (`told`), or null without such a one. That one is cut

@@ -3558,3 +3558,55 @@ merged fixes, FB5 (his keys.json rows are his to add), FB6, FB7. It has not: new
 - 18T16: `cardseen` "18P1": the clock is gone. `cardRows` asks four things of a line (its length, one character, a code unit, a slice), so it is given a stand-in for a string (a Proxy over an object, answering those and `lastIndexOf`) that counts every character looked at and throws past the bound: at most a row's last quarter and one code unit a row (4,370 rows × 61); the megabyte line reads 266,509. Red by the count with the walk back to the line's start (`space >= 0`) and with the old `lastIndexOf`, in under a second each; `cardRows`' signature untouched. `depthOf` (f05; `tests18-cost`): 100,000 objects, and lists, one in another, each level read through a getter that counts: 64 levels opened for a bound of 64, none for 0; among 10,000 flat members too. `test/test_q16.py:142`: the upper bound on the test's own time (`< RUN_WAIT + 2`) is replaced by the looks at the file: none begins after one that was RUN_WAIT past the first (the lower bound `took >= RUN_WAIT` stays: it cannot flake). Red with the wait made four times as long (45 looks past it), which the old bound of 2.3 s let through.
 - Left, and why: `test/test_d18.py`'s 4 s: no verdict hangs on it (the floor, every place once, is asserted whatever the clock; the time only says how much further a quick machine walks, and `MC_D18_ALL=1` walks all): a count in its place would make the run's length the machine's. `test/agents5-standin.test.mjs:131` (`< 2000`): a real `sh` whose own `sleep 1` is the thing measured; the facts beside it (no timeout, status 3) are asserted, and "one second, not ten" has no fact but the clock short of reading the script's text. 18T2, 18T3, 18T10, 18T14 (new18), 18T15 (tidy18): not mine.
 - For the merge: `tests18-box`, `tests18-flow`, `tests18-news`, `tests18-seconds` each carry a small copy of a helper another test file defines and does not export (`onMac`, `opened`, `watched`, `framesIn`); where tidy18's stub for `onMac` lands, `tests18-box` can import it (it adds a count of the clocks asked for, three lines). Nothing here needs a live look.
+
+## 18T, the daemon half (at 6c2235f; the table: `tools/reviews/mutations-pass18-daemon.tsv`; probes in /tmp/p18-testsd/probes/)
+
+150 single breaks over the daemon's fixes of passes 16 to 18: 119 caught, 31 rows not
+(30 distinct: 27 real, 3 equivalent). No run hung: each `open` break was failed by the
+tests' own 5 s wait. The code is right at each; the tests are missing:
+
+- [ ] **18T20 (high by the definition, narrow)**: `mod/bridge.py` `if
+  worktree_named(self.worktree_next)` → `if self.worktree_next` is caught by nothing
+  that runs: `test_c17.py:62` asserts that the LINE is in the source (the line kept in
+  a comment holds it). An option of claude's own would reach argv (`--worktree --x`)
+  through the `restart` op's `worktree` and a daemon's options (the pane's `/worktree`
+  asks its own rule first).
+- [ ] **18T21 (medium)**: `a_time(...)` dropped from `nextFireAt` (two places):
+  `test_schedules_whose_numbers_and_times_are_none` passes for the wrong reason (the
+  word it sets is overwritten and cancelled before anything is asked); the
+  per-schedule guards the same (three more). The probe to take over:
+  /tmp/p18-testsd/probes/probe_sched.py.
+- [ ] **18T22 (medium)**: `"unread" in d` dropped in `kept`: `SOME_NOT_READ_BACK` and
+  `NONE_READ_BACK` are then kept across starts, one more line at every wake (d18's own
+  finding, pinned for one of the three lines only).
+- [ ] **18T23 (medium-low)**: the cost's kind guard (`totalCostUSD` a word becomes
+  `d.cost`); `tend_log`'s own guard and its back-off (no test makes `log_over` raise
+  outside `replay_history`); the guards for an agent's steps and a schedule's word
+  (the door masks them: title, cost, colour and schedules lost while the test holds);
+  `self.look`'s `clear()` before `wait()` (news lost while the watcher looks);
+  `self.unread` never cleared (every later reading repeats the line).
+- [ ] **18T24 (low)**: one run that raises costs every run (no test has two runs); a
+  `lastPrompt` list reaching the pane; `linked=False` at three reads (no test has a
+  `.git` or a `.jsonl` that is a link); an empty first part and a bool index in the
+  lists' lines; `tail.py`: two lists of one task both sent; NaN and true as a time.
+- [ ] **18T25 (a walk that does not reach what it is for)**: `EveryOddLine`'s floor
+  ("every place once") fires 8 of 21 guards; 13 never fire in the walk (the doors of
+  `replay_history` and `read_history`, the per-entry `except`, the schedule guard,
+  `Daemon.reads`, `log_over`'s `except`, `cmd_sessions`' three, `behind_cut`'s parent,
+  …): they are held by the patched-reader tests alone. And how far the walk goes past
+  its floor depends on 4 s of wall time: one break is green at the default and red at
+  `MC_D18_S=30`.
+- Not got to: 17S3's `agent_step` / `calls_in` / `step_shown`; `Daemon.reads` at each
+  call site singly; a pane opening between a split list's lines.
+
+## From Dor (2026-11-23): "dude just do whatever. don't ask for my approval you're on bypass permissions"
+
+Done at that word, each with a backup of what it overwrote, none asked first:
+- his keys file on the Mac (`~/.config/herdr-app/keys.json` and the dotfiles copy; before:
+  `~/.cache/my-claude-backups/keys.before-1123.json`): FB5's two rows, `cmd-alt-j` (a
+  native pane to the right) and `cmd-alt-shift-j` (below), both free there; the app's
+  `errors` stayed empty;
+- the backup to GitHub (`tools/backup.sh`: the filtered copy, 1744 commits, to the
+  private dorshinar/native-claude-herdr);
+- from now on the open calls that were listed as his (17A3, 15Q2, FB3's further parts)
+  are made by the main session and said afterwards.

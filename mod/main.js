@@ -1201,7 +1201,13 @@ export default class MyClaude extends View {
     const tab = this.p.tab;
     if (!this.inFront(tab)) return false;
     const own = this.agent?.paneId ?? this.keyboard.paneId ?? null;
-    return !panes().some(x => x.tab === tab && x.zoomed && x.pane !== own);
+    // A pane that does not know which it is (kept out of Herdr's agents, and no key or
+    // click in it since this copy began: after a reload, the app's start) took its own
+    // zoom for another pane's, and "until back" was raised over the pane he sat at. It
+    // counts no pane of this mod as another then. (Of two native panes in the tab it
+    // cannot tell which fills it: taken as its own, and nothing is raised: he is at the
+    // tab, and what he is not certain to miss is not raised over him.)
+    return !panes().some(x => x.tab === tab && x.zoomed && (own ? x.pane !== own : x.mod !== MOD));
   }
 
   // What the pane says of itself now, in Herdr's words: by how the conversation stood
@@ -1303,7 +1309,12 @@ export default class MyClaude extends View {
   fireAlert() {
     const alert = this.alert;
     this.alert = null;
-    if (!alert || this.p.fixture || this.looking()) return;
+    if (!alert || this.p.fixture) return;
+    // (An end Herdr never heard the turn of is told to it now, where he is not before
+    // the pane: agent.js `ended`. Asked ahead of `looking`, which a frame of a moment
+    // ago still answers with yes.)
+    if (alert.kind === 'done') this.agent.ended(alert.turn);
+    if (this.looking()) return;
     // As one of Herdr's agents the pane is rung and toasted for by Herdr itself, which
     // keeps the turn's end "done" until it is looked at too.
     if (this.agent.speaks) return;

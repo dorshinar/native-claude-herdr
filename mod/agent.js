@@ -33,6 +33,7 @@ import {
   madeElsewhere,
   speakForAbsent,
   standForAbsent,
+  tabsOwn,
 } from './agentabsent.js';
 import { Handover, forgetListed } from './agentkeys.js';
 import {
@@ -243,6 +244,7 @@ export class Agent {
     this.order = null; // the tab's panes in order, when their order was last looked into
     this.front = false; // the stand-in's block was put first in its tab, not last
     this.movedAt = 0; // when its block was last moved to the tab's other end (see settle)
+    this.met = 0; // how often in a row that move met another writer's change of the document
     this.settles = 0; // looks into the order it has now (see settle)
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
@@ -609,15 +611,18 @@ export class Agent {
   }
 
   // Finds the pane in a machine's document. A pane opened without props is the mod's pane
-  // of its tab (see identity in main.js); one with a slot of its own is found by it, in
-  // its tab once it knows that, else on any machine.
+  // of its tab (see identity in main.js): one of those the tab's conversation has there
+  // (agentabsent.js `tabsOwn`: not a pane a split key made that holds no conversation,
+  // or is on its way out); one with a slot of its own is found by it, in its tab once it
+  // knows that, else on any machine. (`match`: a pane's props, its id, and the document
+  // of `machine` it is in.)
   async locate() {
     const v = this.view;
     const tab = v.p.tab && v.p.tab !== 'none' ? v.p.tab : null;
     if (!this.ownSlot && !tab) return null;
     const match = this.ownSlot
       ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
-      : p => !p.slot;
+      : (p, id, doc, machine) => !p.slot && tabsOwn(doc, machine, tab).includes(id);
     // By its own name where the pane knows it: two panes of one conversation in one
     // tab are told apart by nothing else. A name that is no such pane (of another
     // conversation, in no layout; for a pane known by its tab, in another tab) is not
@@ -758,7 +763,7 @@ export class Agent {
     if (!isPaneId(bare(name))) return false;
     const found = paneAt(doc.value, MOD, name);
     if (!found) return null;
-    if (!match(found.props)) return false;
+    if (!match(found.props, bare(name), doc.value, machine)) return false;
     if (tab && named(machine, found.tab) !== tab) return false;
     const other = this.holder(name);
     if (other && other.own !== name) {
@@ -805,7 +810,7 @@ export class Agent {
         continue; // a machine that is away has nothing on screen either
       }
       const free = (props, id) => {
-        if (!match(props)) return false;
+        if (!match(props, id, doc.value, machine)) return false;
         const name = named(machine, id);
         if (this.anothersOwn(name)) return false;
         const other = this.holder(name);
@@ -830,7 +835,10 @@ export class Agent {
     }
     // None that no copy holds: the first that matches, shared with the copy that has it.
     for (const [machine, doc] of read) {
-      const found = findPane(doc.value, MOD, { tab, match });
+      const found = findPane(doc.value, MOD, {
+        tab,
+        match: (props, id) => match(props, id, doc.value, machine),
+      });
       if (found && isPaneId(found.pane)) {
         this.at = { machine, ...found };
         return { at: this.at, doc };
@@ -1199,12 +1207,19 @@ export class Agent {
     const now = Date.now();
     if (!w.reached) w.reached = now;
     if (now - w.reached < SURE) return;
-    await this.core('doc.set', {
-      name: DOC,
-      on: w.machine,
-      value: next,
-      version: doc.version,
-    });
+    try {
+      await this.core('doc.set', {
+        name: DOC,
+        on: w.machine,
+        value: next,
+        version: doc.version,
+      });
+    } catch (error) {
+      // Another writer came first: the machine answers, and the next look reads its
+      // document again. No failure of the pane's own doing either.
+      if (error.kind !== 'conflict') throw error;
+      return;
+    }
     w.removed = Date.now();
   }
 
@@ -1415,7 +1430,6 @@ export class Agent {
         this.settleAt = Date.now() + Math.max(wait, 2000);
         return;
       }
-      this.movedAt = Date.now();
       try {
         await this.core('doc.set', {
           name: DOC,
@@ -1424,9 +1438,24 @@ export class Agent {
           version: doc.version,
         });
       } catch (error) {
+        // Nothing was moved (the minute is counted from a move, below): this order is
+        // looked into again.
         this.order = null;
-        throw error;
+        // Another writer came first (the app, at any change of the tab: a pane closed
+        // beside this one), which is the document's way of saying "read again", and no
+        // failure of the pane's: as one it kept Herdr from hearing the pane for seconds
+        // (see speaks), and the pane rang for itself. Read again at the next tick. A
+        // few times in a row: a document that keeps changing is left for later, as in
+        // attach.
+        if (error.kind !== 'conflict' || this.met >= 3) {
+          this.met = 0;
+          throw error;
+        }
+        this.met += 1;
+        return;
       }
+      this.met = 0;
+      this.movedAt = Date.now();
       this.wrote(machine, tab, moved.block);
       this.front = moved.first;
       return;

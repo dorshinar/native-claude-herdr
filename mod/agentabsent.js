@@ -22,8 +22,10 @@ import {
 } from './agentlists.js';
 import { agentSwitch } from './agentswitch.js';
 import { tabRecord } from './kept.js';
+import { staysAs } from './newpane.js';
 import {
   bare,
+  findPane,
   isPaneId,
   linesFor,
   machineOf,
@@ -53,7 +55,8 @@ const heard = new Map();
 let making = null; // the Agent that is making a stand-in for a pane that does not run: one at a time
 let makingFor = null; // and the pane it is for, as the app names it
 // Such a pane, by its name → { n: how often one was tried for it, at: not again before,
-// not: the Agents that cannot know its conversation, for as long as each is there }.
+// not: the Agents that cannot know its conversation, for as long as each is there, met:
+// how often in a row its block met another writer's change (see standFor) }.
 const tried = new Map();
 
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
@@ -89,6 +92,42 @@ export function absentLetGo(agent) {
 // True while a pane that runs is making that pane's stand-in (it took the pane for one
 // with no copy of its own): the pane's own copy then starts none, and finds this one.
 export const madeElsewhere = name => Boolean(making) && makingFor === name;
+
+// The panes of a tab that its conversation has in a document, as that machine names
+// them: a pane opened without a slot is known by its tab (main.js `identity`). Not every
+// pane without a slot is one. A pane a split key made (`new`: newpane.js) is none while
+// it is being replaced, and none once its place was taken and the app left it open
+// ('left': it holds no conversation). One that went on by its tab ('tab') shows the
+// tab's conversation, or says that it has none because another pane shows it: no id
+// says which. So such a pane counts only in a tab with no pane opened without props
+// (there that pane shows the conversation), and of several only one does: one
+// conversation is in Herdr's list once, and one pane hears for it. That one is the pane
+// a copy that runs holds, else the one a stand-in lives for, else the first: so it
+// stays the same pane while panes come to stay beside it and when every copy is made
+// anew. (The copy that shows the conversation takes it for its own, whichever of them
+// it is drawn in: what it tells is the conversation's, and its own box takes the
+// keyboard from the stand-in.)
+export function tabsOwn(doc, machine, tab) {
+  const plain = [];
+  const kept = [];
+  findPane(doc, MOD, {
+    tab,
+    match: (props, id) => {
+      if (props.slot) return false;
+      if (!props.new) plain.push(id);
+      else if (staysAs(named(machine, id)) === 'tab') kept.push(id);
+      return false;
+    },
+  });
+  if (plain.length || kept.length < 2) return plain.length ? plain : kept;
+  const held = new Set([...copies].filter(c => !c.closed).map(c => c.paneId));
+  const stood = new Set(standIns({ machine }).map(s => s.pane));
+  const one =
+    kept.find(id => held.has(named(machine, id))) ??
+    kept.find(id => stood.has(id)) ??
+    kept[0];
+  return [one];
+}
 
 // Whether a pane has a copy of its own that looks after its stand-in. `name`, `tab`:
 // the pane and its tab as the app names them; `slot`: its conversation.
@@ -395,6 +434,15 @@ async function standFor(agent, { pane: name, tab }, record) {
   const doc = await agent.core('doc.get', { name: DOC, on: machine });
   const at = paneAt(doc.value, MOD, pane);
   if (!at || at.props.fixture || at.props.agent === false) return never();
+  // A pane a split key made is stood for only where it is the tab's conversation's
+  // (`tabsOwn`). One that was left holds none, for good. One that is being replaced, or
+  // that another pane of its tab comes before, is looked at again: newpane.js closes
+  // the first within a moment (a stand-in started for it was nobody's), and either may
+  // yet come to be the tab's.
+  if (!at.props.slot && !tabsOwn(doc.value, machine, at.tab).includes(pane)) {
+    if (staysAs(name) === 'left') never();
+    return;
+  }
   const slot = slotName(at.props.slot ?? record?.slot ?? '');
   if (!slot) {
     // A pane opened without a slot is known by its tab. It has not told what it goes by
@@ -462,6 +510,11 @@ async function standFor(agent, { pane: name, tab }, record) {
     await agent.end(address);
     return;
   }
+  // Another writer came first (the app, at any change of a tab): the document's way of
+  // saying "read again", and no try that failed. Read again at the next look, a few
+  // times in a row; a document that keeps changing waits as any other failure does.
+  if (failed?.kind === 'conflict' && (was.met ?? 0) < 3)
+    tried.set(name, { ...was, met: (was.met ?? 0) + 1 });
   if (failed) throw failed;
   // Watched by this pane; should it have closed meanwhile, by another that runs.
   const watcher = agent.closed

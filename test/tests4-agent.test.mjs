@@ -69,8 +69,10 @@ test('the panes of the tab change before the app has read the block that was wri
   assert.equal(shared(SWITCH)?.off, true);
 });
 
-// settle: a write that failed leaves the order to be looked into again.
-test("the block's move to the tab's other end meets a newer document: it is made again a minute on, not left where it no longer belongs", async () => {
+// settle: a write that failed leaves the order to be looked into again. (One that met a
+// newer document is no failure: read again at the next tick. It waited a minute, counted
+// from the move that was not made: 18A3, test/a18-conflict.test.mjs.)
+test("the block's move to the tab's other end meets a newer document: it is made again at the next tick, not left where it no longer belongs", async () => {
   const p = pane(null, 1, { open: { blocks: [native(1), shell(41, 't41')] } });
   await world.advance(5000);
   assert.deepEqual(order(p), ['stand-in', 'native', 't41']);
@@ -83,10 +85,10 @@ test("the block's move to the tab's other end meets a newer document: it is made
     first = false;
     world.open(null, 2);
   };
-  await world.advance(5000);
+  await world.advance(1000);
   assert.equal(first, false, 'the write was tried');
   assert.deepEqual(order(p), ['stand-in', 't41', 'native'], 'and refused');
-  await world.advance(90000);
+  await world.advance(4000);
   assert.deepEqual(order(p), ['t41', 'native', 'stand-in']);
   assert.equal(p.agent.speaks, true);
 });

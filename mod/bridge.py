@@ -4213,17 +4213,20 @@ def cmd_steps(args):
 def rests(meta):
     """Whether nothing is under way that would end with the daemon that says `meta` of
     itself (Daemon.meta: a daemon's answer to `status`, the slot's state file): no turn
-    and no message that waits for one, no question, no "!" command, no work in the
-    background, nothing the session wakes for by itself. The one place that says it:
+    and no message that waits for one, no question, no "!" command (one that runs, or
+    what one left running: see Daemon.shells_held), no work in the background, nothing
+    the session wakes for by itself. The one place that says it:
     the daemon asked to stop if it rests, and `ensure` before it replaces a daemon or
     tells one to end that gives no answer."""
     return (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending") and not meta.get("shells")
             and not meta.get("background") and not meta.get("scheduled"))
 
 
-def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None):
-    """Whether a daemon whose log nobody has read for `quiet` seconds stops itself."""
-    idle = state in ("idle", "exited", "starting") and not pending and not background
+def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None, shells=0):
+    """Whether a daemon whose log nobody has read for `quiet` seconds stops itself.
+    `shells`: the person's "!" commands that would end with it (Daemon.shells_held):
+    work under way, as Claude's own in the background is, a closed pane or not."""
+    idle = state in ("idle", "exited", "starting") and not pending and not background and not shells
     # A session with a schedule or a loop wakes by itself: it is given a day.
     limit = FORGOTTEN_S if scheduled else DETACHED_REAP_S if detached else IDLE_REAP_S
     # Nobody looked for a day: whatever it waits for (a question nobody will answer,
@@ -4820,6 +4823,19 @@ def group_there(group):
     return True
 
 
+def left_ended(lines):
+    """The row for what "!" lines left running and the daemon's end ended: each line by
+    its words, the first 200 of them, and five lines at most (the rest by their number,
+    as a line whose words are not known)."""
+    named = ["`!%s`" % (line if len(line) <= 200 else line[:200] + "…") for line in lines if line]
+    if not named:
+        return "%s left running by a \"!\" line ended with Claude Code." % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
+    rest = len(lines) - len(named)
+    if len(named) > 5:
+        named, rest = named[:5], rest + len(named) - 5
+    return "What %s%s left running ended with Claude Code." % (", ".join(named), " and %d more" % rest if rest else "")
+
+
 SHELL_KEEPS = 1 << 20  # of what a "!" command wrote, so much of its start and so much of its end are kept (see Most)
 
 
@@ -5172,6 +5188,7 @@ class Daemon:
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
+        self.left_by = {}  # …and the line that left it, by its group: said when it is ended with the daemon (see end_shells)
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
         self.said_unruled = False  # the pane was told that Claude Code does not hold it (once: see say_unruled)
@@ -5284,8 +5301,9 @@ class Daemon:
             "state": self.state_said(), "pending": list(self.pending.keys()), "started_at": self.started_at,
             "size": self.log.size, "seq": self.log.seq, "exit": self.exit, "opts": self.opts,
             "background": self.background, "scheduled": self.wakes.scheduled,
-            # The person's "!" commands that run right now: they end with this process.
-            "shells": len(self.shells),
+            # The person's "!" commands that run right now, and what one left running
+            # (`!server &`): they end with this process.
+            "shells": self.shells_held(),
             # Where the conversation is instead of here: "terminal" is the pane's word for
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
@@ -5297,6 +5315,24 @@ class Daemon:
             "config_dir": self.ran_in(ask=False).get("CLAUDE_CONFIG_DIR") or None,
             "file": os.path.abspath(__file__),
         }
+
+    def left_running(self):
+        """What the person's "!" lines left running that would end with this daemon: each
+        group that still has somebody in it and still holds its line's output (see
+        end_shells). A look for whoever asks, the list as it is: one question of the
+        system for each such job."""
+        return [(group, reader) for group, reader in list(self.shells_left) if reader.is_alive() and group_there(group)]
+
+    def shells_held(self):
+        """How many of the person's "!" commands would end with this daemon: those that
+        run right now, and what a line left running (`!npm run dev &`: its row is long
+        over). While there is one the daemon does not rest: it is not replaced by a
+        newer build and not put to sleep for being unread, as for Claude's own work in
+        the background, until the job is over (seen here, and by the main loop within
+        its second) or a day went by with nobody looking. Counted by nothing, such a
+        job ended without a word at every install, and half an hour after its tab was
+        last shown."""
+        return len(self.shells) + len(self.left_running())
 
     def rests(self):
         """Whether nothing is under way that would end with this daemon (see `rests`):
@@ -7605,21 +7641,31 @@ class Daemon:
         finally:
             self.at_rest = False  # (told to Claude Code now: in its file with the next turn at the latest)
             self.shells.discard(threading.current_thread())
+            if self.shells_left:
+                self.save()  # (the slot's state says what this daemon holds of the person's: see tend_left)
 
     def end_shells(self):
         """The daemon ends, and what still runs of the person's "!" commands with it, each
         in a group of its own (see apart): the shell of one that runs, and what a shell
         that is over left running, where it still holds the command's output (by that
         it is known to be there: a group's number alone may be another's by now).
-        Started in the daemon's own group, they ended with its terminal."""
+        Started in the daemon's own group, they ended with its terminal.
+        What a line left running is the person's job, and its row said long ago that
+        the line was over: the log says that it was ended, and by which line, before it
+        is (a row that stays: an error of the daemon's own)."""
         for proc in list(self.shell_procs):
             signal_group(proc.pid, signal.SIGTERM)
         self.tend_left()
         with self.left_lock:
-            left = list(self.shells_left)
-        for group, reader in left:
-            if reader.is_alive():
-                signal_group(group, signal.SIGTERM)
+            left = [group for group, reader in self.shells_left if reader.is_alive()]
+            lines = [self.left_by.get(group) for group in left]
+        if left:
+            try:
+                self.note("error", text=left_ended(lines), left=len(left))
+            except Exception as e:
+                self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
+        for group in left:
+            signal_group(group, signal.SIGTERM)
 
     def tend_left(self):
         """Forgets each group a "!" line left behind once nothing is in it, or nothing
@@ -7627,9 +7673,15 @@ class Daemon:
         what holds the output may have left the group (`!setsid server &`), and a group
         with nobody in it gives its number back. Kept until the daemon's end, the
         signal of that end went to whichever group of the person had the number by
-        then."""
+        then. The slot's state file says how many there are (`shells`): written
+        anew when that changed, for whoever reads it of a daemon that gives no answer."""
         with self.left_lock:
-            self.shells_left = [(group, reader) for group, reader in self.shells_left if reader.is_alive() and group_there(group)]
+            before = len(self.shells_left)
+            self.shells_left = self.left_running()
+            self.left_by = {group: self.left_by[group] for group, _reader in self.shells_left if group in self.left_by}
+            fewer = len(self.shells_left) != before
+        if fewer:
+            self.save()
 
     def shell(self, cmd, command, uid, out_uuid):
         self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
@@ -7650,6 +7702,7 @@ class Daemon:
             elif left:
                 with self.left_lock:
                     self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
+                    self.left_by[left[0]] = command
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
@@ -8274,7 +8327,7 @@ class Daemon:
             self.tend_left()
             self.tend_log()
             quiet = self.unread_for(time.time())
-            if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at):
+            if should_reap(quiet, self.state, self.pending, self.background, self.wakes.scheduled, self.detached_at, self.shells_held()):
                 self.note("reaped", quiet_s=int(quiet), background=self.background, scheduled=self.wakes.scheduled)
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
@@ -8823,8 +8876,8 @@ def cmd_ensure(slot, args):
             meta = reply.get("meta") or {}
             stale = meta.get("file") != os.path.abspath(__file__)
             # Background commands, watches and schedules end with the process, and so
-            # does a "!" command of the person: a daemon that holds any is not replaced
-            # under them.
+            # does a "!" command of the person, with what it left running (`!server &`):
+            # a daemon that holds any is not replaced under them.
             resting = rests(meta)
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.

@@ -139,13 +139,14 @@ DOORS = ("start", "cut", "copy", "back", "let go", "log over")
 def variants(rounds=None):
     """Every place of every line of LINES, and of RUN, with an odd value: (which file, the
     line's number, the place, the value, the door). In rounds: each takes every place
-    once, with another value and by another door than the round before (the values and
-    the doors are of numbers with no common divisor: all rounds are every place with
-    every value by every door)."""
+    once, with another value and by another door than the round before, and all of
+    them are every place with every value by every door (the values go round once in
+    as many rounds as there are values, and the doors move one on with them, and one
+    more each time the values have gone round)."""
     places = [("lines", n, at) for n, line in enumerate(LINES) for at in d17.places(line)] + [("run", 0, at) for at in d17.places(RUN)]
     for r in range(len(ODD) * len(DOORS) if rounds is None else rounds):
         for i, (which, n, at) in enumerate(places):
-            yield which, n, at, ODD[(i + r) % len(ODD)], DOORS[(i + r) % len(DOORS)]
+            yield which, n, at, ODD[(i + r) % len(ODD)], DOORS[(i + r % len(ODD) + r // len(ODD)) % len(DOORS)]
 
 
 def changed(which, n, at, odd):
@@ -210,6 +211,8 @@ class Conversations(unittest.TestCase):
         self.slot = "d18-%d" % Conversations.made
         self.cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
         self.addCleanup(shutil.rmtree, self.cwd, True)
+        # (A conversation is looked for in every folder's files: none of this id stays behind.)
+        self.addCleanup(shutil.rmtree, os.path.join(bridge.projects_root(), bridge.project_slug(self.cwd)), True)
         self.held = mock.patch.object(bridge, "holder_of", lambda session: None)
         self.held.start()
         self.addCleanup(self.held.stop)
@@ -408,6 +411,40 @@ class TheMembersAtAStart(Conversations):
         path = written(self.SESSION, self.cwd, LINES[:4])
         self.assertEqual(bridge.behind_cut(path, "a1", "u1"), ("b2", 1))
 
+    def test_what_is_no_file_under_the_conversations_name(self):
+        # (17S1's kinds, through the start itself: none is waited for, none raises.)
+        folder = os.path.join(bridge.projects_root(), bridge.project_slug(self.cwd))
+        os.makedirs(folder)
+        path = os.path.join(folder, self.SESSION + ".jsonl")
+        server = socket.socket(socket.AF_UNIX)
+        self.addCleanup(server.close)
+
+        def bound(path):
+            was = os.getcwd()
+            os.chdir(os.path.dirname(path))  # (a socket's path is short)
+            try:
+                server.bind(os.path.basename(path))
+            finally:
+                os.chdir(was)
+
+        def unreadable(path):
+            tb.transcript(self.SESSION, self.cwd, LINES)
+            os.chmod(path, 0)
+
+        kinds = {"a pipe": os.mkfifo, "a folder": os.mkdir, "a socket": bound, "a link to nowhere": lambda p: os.symlink(p + "-nowhere", p),
+                 "a link to itself": lambda p: os.symlink(p, p), "a link to /dev/zero": lambda p: os.symlink("/dev/zero", p),
+                 "a file that may not be read": unreadable}
+        for kind, make in kinds.items():
+            make(path)
+            d = self.daemon()
+            self.assertTrue(within(lambda: d.spawn(d.session_id), 10), kind)
+            self.assertEqual((len(d.started), shown(tb.log_of(d)), not_read(tb.log_of(d))), (1, [], []), kind)
+            self.gone(d)
+            if os.path.isdir(path) and not os.path.islink(path):
+                os.rmdir(path)
+            else:
+                os.unlink(path)
+
     def test_schedules_whose_numbers_and_times_are_none(self):
         for n, at, odd in ((18, ("toolUseResult", "nextFireAt"), "soon"), (18, ("toolUseResult", "id"), ["x"]), (16, ("toolUseResult", "id"), {"a": 1}),
                            (20, ("toolUseResult", "jobs", 0, "id"), ["x"]), (20, ("toolUseResult", "jobs", 1, "nextFireAt"), "x"),
@@ -598,6 +635,7 @@ class TheListOfConversations(unittest.TestCase):
         self.cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
         self.addCleanup(shutil.rmtree, self.cwd, True)
         self.folder = os.path.join(bridge.projects_root(), bridge.project_slug(self.cwd))
+        self.addCleanup(shutil.rmtree, self.folder, True)
         for name, at in (("good-1", 100), ("good-2", 200)):
             path = tb.transcript(name, self.cwd, [said("user", "u1", None, "the first of " + name, 0), said("assistant", "a1", "u1", "yes", 1),
                                                   said("user", "u2", "a1", "and more", 2)])

@@ -230,6 +230,8 @@ export class Agent {
     this.seenAt = 0; // since when, without a break
     this.told = null; // what the stand-in was last told: its lines
     this.toldStatus = null; // and the state among them
+    this.hid = false; // a state other than idle was kept from Herdr (see say), and Herdr has heard none since
+    this.unheard = false; // a turn ended that Herdr never heard of, away from the person (see ended)
     this.written = null; // a block just written, while the app's reading of it is watched
     this.busy = false;
     this.failures = 0;
@@ -401,7 +403,17 @@ export class Agent {
         ? panes().find(p => p.pane === this.paneId)
         : null;
     const quiet = Boolean(mine?.zoomed) && v.inFront(mine.tab);
-    const status = quiet ? 'idle' : stateOf(report.status);
+    const stands = stateOf(report.status);
+    if (quiet && stands !== 'idle') this.hid = true;
+    // (Before the pane again: the end that was to be told, `ended`, is no news to him.)
+    if (quiet) this.unheard = false;
+    // A turn's end Herdr is to hear of and never heard the turn of: the turn first,
+    // the rest at the next tick, and Herdr rings, toasts and marks it as any other.
+    const status = quiet
+      ? 'idle'
+      : this.unheard && stands === 'idle'
+        ? 'working'
+        : stands;
     return {
       status,
       lines: linesFor({ ...report, status, cwd: here ? report.cwd : null }),
@@ -411,6 +423,23 @@ export class Agent {
   heard(said) {
     this.told = said.lines.join('\n');
     this.toldStatus = said.status;
+    if (said.status !== 'idle') this.hid = this.unheard = false;
+  }
+
+  // The moment to ring for what ended has come (main.js `fireAlert`; `turn`: a turn
+  // ended, not a card with none under way). A turn kept from Herdr because the person
+  // was before the zoomed pane, who left, and it ended before the next tick could say
+  // "working": Herdr heard nothing, so it rings for nothing, and the pane leaves the
+  // ringing to Herdr (`speaks`): the end was lost for good. Where he is not before the
+  // pane now, Herdr is told the turn after all, and then its end (`say`). By the app's
+  // word (`inFront`), not by a frame: a frame of a moment ago still reads as "looking"
+  // just after he left. Before it, he saw the end: nothing is told, then or later.
+  ended(turn) {
+    const hid = this.hid;
+    this.hid = false;
+    if (!hid || !turn || !this.speaks) return;
+    const mine = panes().find(p => p.pane === this.paneId);
+    if (!this.view.inFront(mine?.tab)) this.unheard = true;
   }
 
   work(job) {

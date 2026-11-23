@@ -80,9 +80,17 @@ FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is do
 FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
 WAKE_LATE_S = 10 * 60  # a wake-up that has not come this long after the time it was set for is not coming
 # How long Claude Code keeps a schedule that comes again and again, where the answer
-# that made it names no age of its own: 30 days since 2.1.330 (`recurringMaxAgeMs`:
-# 2592000000), 7 days before (2.1.328: 604800000). See schedule_age.
-SCHEDULE_AGE_S = 30 * 24 * 3600
+# that made it names no age of its own: 7 days (604800000), in 2.1.328 and in 2.1.330
+# alike (there an absent `maxAgeMs` is that number: `let{maxAgeMs:s=B}=e`). 2.1.330
+# names the age of every such job in its answer (30 days, 2592000000, where nobody set
+# another), so an answer that names none is one 2.1.328 wrote. See schedule_age.
+SCHEDULE_AGE_S = 7 * 24 * 3600
+# …and how long one is held here whose age is not known or is none: "never" (an age of
+# 0), and a job first heard of in a list, which names no age (2.1.330's 30 days).
+SCHEDULE_HELD_S = 30 * 24 * 3600
+# …and no age that is named holds longer than this, a year (365 days): an age of 1e18
+# held the daemon that knew of the schedule for ever, as "never" would.
+SCHEDULE_MOST_S = 365 * 24 * 3600
 
 
 def now_ms():
@@ -155,15 +163,26 @@ def under(value, *names):
 
 
 TRACE_FRAMES = 12  # of where something was raised, so many frames are said, the last ones (see raised_at)
+CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # every control character but a tab and a line's end
+
+
+def printable(text):
+    """A text as it may be written to a terminal: each control character in it by its
+    number (`\\x1b`), a tab and a line's end as they are. What a file or another
+    program said is in it, and a terminal obeys an escape (its title, its colours, a
+    line written over)."""
+    return CONTROLS.sub(lambda found: "\\x%02x" % ord(found.group()), text)
 
 
 def raised_at(e):
     """Where something was raised, as python says it, for a terminal: what a guard
     says of what it caught (`%r`) names the kind and no place, and the place is what
     a defect of the reader's own is found by. The last frames only: a value nested
-    deep raises a thousand frames down."""
+    deep raises a thousand frames down. What was raised says its message in words of
+    a file's (python writes them as they are, where `%r` beside it does not): no
+    control character of them reaches the terminal (see printable)."""
     try:
-        return "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-TRACE_FRAMES, chain=False))
+        return printable("".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-TRACE_FRAMES, chain=False)))
     except Exception:
         return ""
 
@@ -992,6 +1011,14 @@ def id_named(value):
     return isinstance(value, str) and bool(PLAIN_ID.fullmatch(value))
 
 
+def an_option(word):
+    """Whether a word handed to Claude Code as an argument would be read as an option of
+    its own there: it begins with a dash. Asked of every word of a file's or the
+    pane's that becomes an argument by itself (a conversation's id, the entry a
+    conversation is cut at)."""
+    return isinstance(word, str) and word.startswith("-")
+
+
 def session_named(value):
     """Whether a word is a conversation's id: as `id_named`, and its first a letter or a
     digit. A conversation's id is a file's name and an argument of Claude Code's too
@@ -1002,7 +1029,7 @@ def session_named(value):
     argument.) Asked wherever a conversation is named from outside: where its file is
     looked for (find_transcript: a start whose conversation has no file starts none
     with its name), in the list of a folder's conversations, at `ensure`."""
-    return id_named(value) and value[0] not in "-_"
+    return id_named(value) and not an_option(value) and value[0] != "_"
 
 
 def run_named(run_id):
@@ -1247,17 +1274,23 @@ def a_name(value):
     return value if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "" else None
 
 
-def schedule_age(said):
+def schedule_age(said, listed=False):
     """For how long (ms) a schedule that comes again and again stands, from when it was
     made, as the answer that made it says: `maxAgeMs` (since 2.1.330: "Age at which a
     recurring job ends; 0 = never"), which Claude Code arms it by again when it picks
-    the conversation up. An answer that names none (2.1.328's; a list's job), or no
-    age (a word), is given the default. So is "never": a schedule nobody ends would
-    hold the daemon that knows of it for good, and one that is ended where the daemon
-    does not hear of it never lets go; after the default it holds nothing here,
-    though Claude Code may come for it still (the next message starts it again)."""
-    age = a_time(said.get("maxAgeMs"))
-    return age if age and age > 0 else SCHEDULE_AGE_S * 1000
+    the conversation up; a year at the most (SCHEDULE_MOST_S). An answer that names
+    none is 2.1.328's: seven days, as Claude Code itself takes an age that is absent
+    (SCHEDULE_AGE_S; held thirty, the daemon stood for a schedule Claude Code had
+    ended). Thirty days (SCHEDULE_HELD_S) where the age is not known: a job of a list
+    (`listed`), which names none, and an age that is no age (a word). And for "never":
+    a schedule nobody ends would hold the daemon that knows of it for good, and one
+    that is ended where the daemon does not hear of it never lets go; after that time
+    it holds nothing here, though Claude Code may come for it still (the next message
+    starts it again)."""
+    if "maxAgeMs" not in said:
+        return (SCHEDULE_HELD_S if listed else SCHEDULE_AGE_S) * 1000
+    age = a_time(said["maxAgeMs"])
+    return min(age, SCHEDULE_MOST_S * 1000) if age and age > 0 else SCHEDULE_HELD_S * 1000
 
 
 def schedule_word(e, content, calls):
@@ -2837,7 +2870,7 @@ class Cut:
         that one at `at`. (An entry's name is the file's word, and an argument here:
         one that begins with a dash is not passed on, as a conversation's is not:
         see session_named.)"""
-        at = self.at if isinstance(self.at, str) and not self.at.startswith("-") else None
+        at = self.at if isinstance(self.at, str) and not an_option(self.at) else None
         return (["--resume-session-at", at] if at else []) + (["--fork-session"] if self.copy else [])
 
     def has(self, uuid, picked):
@@ -4303,16 +4336,26 @@ def cmd_steps(args):
 # The daemon
 
 
+def holds(meta):
+    """What is under way that would end with the daemon that says `meta` of itself
+    (Daemon.meta: a daemon's answer to `status`, the slot's state file), each by its
+    name: a turn, or a message that waits for one ("turn"), a question ("question"),
+    a "!" command, one that runs or what one left running ("shells": see
+    Daemon.shells_held), work in the background ("background"), something the session
+    wakes for by itself ("scheduled"). The one place that says it: the daemon asked to
+    stop if it rests, `ensure` before it replaces a daemon or tells one to end that
+    gives no answer, and what `ensure` tells the pane of a daemon it leaves (`holds`:
+    the pane says which, where it is no turn. A job a "!" line left keeps a pane on
+    the older build for as long as it lives, and nothing said so)."""
+    return [name for name, held in (("turn", meta.get("state") not in ("idle", "exited", "stopped", "starting")), ("question", meta.get("pending")),
+                                    ("shells", meta.get("shells")), ("background", meta.get("background")),
+                                    ("scheduled", meta.get("scheduled"))) if held]
+
+
 def rests(meta):
     """Whether nothing is under way that would end with the daemon that says `meta` of
-    itself (Daemon.meta: a daemon's answer to `status`, the slot's state file): no turn
-    and no message that waits for one, no question, no "!" command (one that runs, or
-    what one left running: see Daemon.shells_held), no work in the background, nothing
-    the session wakes for by itself. The one place that says it:
-    the daemon asked to stop if it rests, and `ensure` before it replaces a daemon or
-    tells one to end that gives no answer."""
-    return (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending") and not meta.get("shells")
-            and not meta.get("background") and not meta.get("scheduled"))
+    itself: see `holds`."""
+    return not holds(meta)
 
 
 def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None, shells=0):
@@ -4917,17 +4960,62 @@ def group_there(group):
     return True
 
 
-def left_ended(lines):
-    """The row for what "!" lines left running and the daemon's end ended: each line by
-    its words, the first 200 of them, and five lines at most (the rest by their number,
-    as a line whose words are not known)."""
+def left_runs(left):
+    """Whether what a "!" line left running still runs and would end with the daemon:
+    `left`, its group and the thread that reads its line's output on (see apart).
+    Somebody is in the group, and something still holds that output: by the output it
+    is known to be the line's (a group's number alone may be another's by now). The one
+    place that says it: it was said three ways, two of them by the output alone."""
+    group, reader = left
+    return reader.is_alive() and group_there(group)
+
+
+def left_named(lines):
+    """What "!" lines left running, as a row begins that says what became of it: each
+    line by its words, the first 200 of them, and five lines at most (the rest by
+    their number, as a line whose words are not known)."""
     named = ["`!%s`" % (line if len(line) <= 200 else line[:200] + "…") for line in lines if line]
     if not named:
-        return "%s left running by a \"!\" line ended with Claude Code." % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
+        return "%s left running by a \"!\" line" % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
     rest = len(lines) - len(named)
     if len(named) > 5:
         named, rest = named[:5], rest + len(named) - 5
-    return "What %s%s left running ended with Claude Code." % (", ".join(named), " and %d more" % rest if rest else "")
+    return "What %s%s left running" % (", ".join(named), " and %d more" % rest if rest else "")
+
+
+def left_ended(lines):
+    """The row for what "!" lines left running and the daemon's end ended."""
+    return "%s ended with Claude Code." % left_named(lines)
+
+
+def left_orphaned(lines):
+    """…and for what the daemon before this one held when it was ended from outside:
+    nothing ran at its end, so the job may run on, and nobody here can say (see
+    jobs_orphaned)."""
+    return ("%s may still be running on Claude's machine, or ended with the helper that held it: "
+            "that helper was ended from outside, and nothing here ends the command now." % left_named(lines))
+
+
+JOBS_SAID = 100  # of the jobs a state file says a daemon held, so many are believed (a file's number)
+
+
+def jobs_orphaned(left):
+    """What "!" lines had left running under the daemon whose state file says `left`,
+    where that daemon did not end by its own doing: the line of each as the file has
+    it (`jobs`), None for one it does not name; or None where there is nothing to
+    say. A daemon that ends says first that it is ending (`stopping`), and its end
+    ends its jobs and says so (Daemon.end_shells). One that is killed outright says
+    nothing and ends nothing: each job is in a group of its own and runs on, held by
+    nobody (its output goes nowhere: it ends at its next word, or never). The next
+    daemon said `shells: 0` over it with no word. It ends none of them: all it has
+    is a count and the lines, and a group's number, had the file one, may be
+    another's by now. A file's words: a count that is no count says nothing."""
+    count = left.get("shells")
+    if left.get("stopping") or not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        return None
+    jobs = left.get("jobs")
+    lines = [job for job in jobs if isinstance(job, str) and job][:JOBS_SAID] if isinstance(jobs, list) else []
+    return lines + [None] * (min(count, JOBS_SAID) - len(lines))
 
 
 SHELL_KEEPS = 1 << 20  # of what a "!" command wrote, so much of its start and so much of its end are kept (see Most)
@@ -5134,7 +5222,7 @@ class Wakes:
             loop = self.until.get("loop")
             listed = [job for job in result["jobs"] if isinstance(job, dict) and a_name(job.get("id"))]
             its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
-            self.until = {job["id"]: (self.until.get(job["id"]) or now + schedule_age(job)) if job.get("recurring")
+            self.until = {job["id"]: (self.until.get(job["id"]) or now + schedule_age(job, listed=True)) if job.get("recurring")
                           else a_time(job.get("nextFireAt")) or now + FORGOTTEN_S * 1000
                           for job in listed if job["id"] != its}
             if its:
@@ -5226,6 +5314,7 @@ class Daemon:
         self.unread = None  # what a reader of the session's file last raised, until a reading says it (see reads)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
+        self.orphaned = None  # …and the "!" lines' jobs it held when it was ended from outside, until that is said (see say_orphaned)
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
         self.said_unread = False  # …that it did not read it (again after a /restart: `unkept`)
         self.vouched = set()  # the folders whose trust this daemon told Claude Code in a start for that alone (see vouch)
@@ -5254,6 +5343,7 @@ class Daemon:
         self.deltas = {}  # (parent, index, kind) -> [template, text]
         self.delta_order = []
         self.delta_lock = threading.Lock()
+        self.delta_held = threading.Event()  # set where a piece is held (holds_back): the flusher sleeps until then
         self.thinking_tokens = None
         self.last_read = time.time()
         self.looked_at = self.last_read  # when the main loop last looked at the clock
@@ -5415,6 +5505,9 @@ class Daemon:
             # The person's "!" commands that run right now, and what one left running
             # (`!server &`): they end with this process.
             "shells": self.shells_held(),
+            # …and the line of each job, for the daemon after one that is ended from
+            # outside to name (see jobs_orphaned).
+            "jobs": self.jobs_held(),
             # Where the conversation is instead of here: "terminal" is the pane's word for
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
@@ -5432,7 +5525,7 @@ class Daemon:
         group that still has somebody in it and still holds its line's output (see
         end_shells). A look for whoever asks, the list as it is: one question of the
         system for each such job."""
-        return [(group, reader) for group, reader in list(self.shells_left) if reader.is_alive() and group_there(group)]
+        return [left for left in list(self.shells_left) if left_runs(left)]
 
     def shells_held(self):
         """How many of the person's "!" commands would end with this daemon: those that
@@ -5444,6 +5537,12 @@ class Daemon:
         job ended without a word at every install, and half an hour after its tab was
         last shown."""
         return len(self.shells) + len(self.left_running())
+
+    def jobs_held(self):
+        """The "!" lines whose jobs still run (see left_running), as they were typed, the
+        first 400 characters of each."""
+        by = dict(self.left_by)
+        return [by[group][:400] for group, _reader in self.left_running() if by.get(group)]
 
     def rests(self):
         """Whether nothing is under way that would end with this daemon (see `rests`):
@@ -5660,6 +5759,7 @@ class Daemon:
             self.replay_history(resume, self.cut.at, after=self.behind())
             if undone:
                 self.note("error", text=undone)
+            self.say_orphaned()
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -5683,6 +5783,7 @@ class Daemon:
             self.end_cut()
             self.keep_cut(copy=False)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
+            self.say_orphaned()
         own, self.layered = with_denial(self.opts.get("args") or [])
         argv = self.argv(resume) + own
         env = self.ran_in()
@@ -5838,12 +5939,22 @@ class Daemon:
                 self.note("error", text="Claude Code did not read that this folder is trusted: %s in this conversation. "
                                         "/restart tells it again." % off)
 
+    def say_orphaned(self):
+        """Says once what the daemon before this one left to nobody: the jobs of "!"
+        lines it held when it was ended from outside (see jobs_orphaned). An error of
+        the daemon's own, behind the conversation that was read back: a row that
+        stays. Nothing is ended."""
+        lines, self.orphaned = self.orphaned, None
+        if lines:
+            self.note("error", text=left_orphaned(lines), orphaned=len(lines))
+
     def end_leftover(self):
         """The Claude Code of the daemon that held this slot before, when it still runs: a
         daemon that was killed, not stopped, leaves it working with nobody to read it,
         and the next one would write the same session file beside it. Known by its
         arguments and not by its number alone, which may be another process's by now."""
         left, self.left = self.left, {}
+        self.orphaned = jobs_orphaned(left) or self.orphaned
         pid = left.get("claude_pid")
         if not isinstance(pid, int) or pid <= 1:
             return
@@ -7389,10 +7500,12 @@ class Daemon:
                         else:
                             self.deltas[key] = [msg, delta.get(field) or ""]
                             self.delta_order.append(key)
+                    self.delta_held.set()
                     return True
         elif t == "system" and msg.get("subtype") == "thinking_tokens":
             with self.delta_lock:
                 self.thinking_tokens = msg
+            self.delta_held.set()
             return True
         return False
 
@@ -7417,8 +7530,23 @@ class Daemon:
             self.log.append("c", {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": tokens.get("estimated_tokens")})
 
     def flusher(self):
+        """Writes what holds_back holds, DELTA_MS after a piece was held: the pieces
+        that came meanwhile go with it, each block's as one line. It sleeps while
+        nothing is held, until a piece is (`delta_held`, set behind every piece once
+        it is in the queue, the two places of holds_back). It woke every DELTA_MS for
+        the daemon's whole life: 285 times in ten seconds at rest, most of what a
+        resting daemon costs, and a person has many.
+        The word is taken back BEFORE the queue is: a piece held between the two is
+        written by this round and wakes one more that finds nothing; taken back
+        behind it, such a piece's word was gone and the piece waited for the next one
+        to be written, for good where it was a turn's last. (What is queued and what
+        is taken stay under `delta_lock`, as they were.) The daemon's end wakes it."""
         while not self.stopping:
+            self.delta_held.wait()
+            if self.stopping:
+                break
             time.sleep(DELTA_MS / 1000.0)
+            self.delta_held.clear()
             try:
                 self.flush_deltas()
             except Exception:
@@ -7794,21 +7922,37 @@ class Daemon:
         Started in the daemon's own group, they ended with its terminal.
         What a line left running is the person's job, and its row said long ago that
         the line was over: the log says that it was ended, and by which line, before it
-        is (a row that stays: an error of the daemon's own)."""
-        for proc in list(self.shell_procs):
+        is (a row that stays: an error of the daemon's own).
+        Each is told to end and then made to, as a "!" line at its limit is (see
+        apart): after the one word, a job that does not heed it (`trap '' TERM`), or
+        that is stopped, ran on with nobody's name on it under a row that said it had
+        ended. The moment between the two (SHELL_ENDS_S) is waited only while one of
+        them is still there, and at every end of the daemon, one that a signal asked
+        for too: Claude Code's own end before it takes longer (see ENDS_S)."""
+        running = list(self.shell_procs)
+        for proc in running:
             signal_group(proc.pid, signal.SIGTERM)
         self.tend_left()
         with self.left_lock:
-            left = [group for group, reader in self.shells_left if reader.is_alive()]
-            lines = [self.left_by.get(group) for group in left]
+            left = self.left_running()
+            lines = [self.left_by.get(group) for group, _reader in left]
         if left:
             try:
                 self.note("error", text=left_ended(lines), left=len(left))
             except Exception as e:
                 self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
                 self.traced(e)
-        for group in left:
+        for group, _reader in left:
             signal_group(group, signal.SIGTERM)
+        deadline = time.time() + SHELL_ENDS_S
+        while True:
+            # (A line that runs, by its shell; what one left, as it is counted.)
+            still = [proc.pid for proc in running if proc.poll() is None] + [one[0] for one in left if left_runs(one)]
+            if not still or time.time() >= deadline:
+                break
+            time.sleep(0.02)
+        for group in still:
+            signal_group(group, signal.SIGKILL)
 
     def tend_left(self):
         """Forgets each group a "!" line left behind once nothing is in it, or nothing
@@ -7844,7 +7988,7 @@ class Daemon:
                 code = 124
             elif left:
                 with self.left_lock:
-                    self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
+                    self.shells_left = self.left_running() + [left]
                     self.left_by[left[0]] = command
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
@@ -7903,6 +8047,7 @@ class Daemon:
                 # until the next wake.)
                 path = self.transcript(self.session_id)
                 self.replay_history(self.session_id, self.read_from(path) if path else None, after=self.behind())
+            self.say_orphaned()
             if to_terminal and not self.handed_off:
                 self.handed_off = "terminal"
                 self.note("handed_off", to="terminal", session_id=self.session_id)
@@ -8476,6 +8621,7 @@ class Daemon:
                 self.say("nobody has looked for %d s: stopping" % int(quiet))
                 break
         self.stopping = True
+        self.delta_held.set()  # (the flusher sleeps until a piece is held: it ends here)
         self.save()
         self.put_down()
         self.end_shells()
@@ -8903,8 +9049,9 @@ def ends_for(slot, pid):
 
 # A daemon that is ending is waited for this long. It ends Claude Code first: a turn's end
 # (TURN_END_S), its leaving and the two signals behind that (LEAVE_S, 2, 2), its last words
-# (LAST_WORDS_S), and then its own last steps. Ten seconds were less than that: a Claude
-# Code whose SessionEnd hooks take a while was enough.
+# (LAST_WORDS_S), and then its own last steps (among them the moment a "!" command that
+# does not leave at a word is given, SHELL_ENDS_S: see Daemon.end_shells). Ten seconds
+# were less than that: a Claude Code whose SessionEnd hooks take a while was enough.
 ENDS_S = 20.0
 
 
@@ -9027,13 +9174,17 @@ def cmd_ensure(slot, args):
             # Background commands, watches and schedules end with the process, and so
             # does a "!" command of the person, with what it left running (`!server &`):
             # a daemon that holds any is not replaced under them.
-            resting = rests(meta)
+            held = holds(meta)
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.
-            if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
-                resting = False
-            if not (stale and resting):
+            if stale and not held and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
+                held = ["turn"]
+            if not stale:
                 print(as_json({"started": False, "meta": meta, "stale": stale}))
+                return
+            if held:
+                # (`holds`: for the pane to say what keeps it on the older build.)
+                print(as_json({"started": False, "meta": meta, "stale": stale, "holds": held}))
                 return
             # One whose Claude Code does not run (it left, or the conversation is held
             # elsewhere) stays as it is: the daemon that replaces it starts Claude
@@ -9051,7 +9202,9 @@ def cmd_ensure(slot, args):
             # stops all the same.)
             told = heard(slot, {"op": "stop", "resting": True}, waits.take(ASKED_S, ASKED_S))
             if not told.get("ok") and daemon_pid(slot):
-                print(as_json({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
+                # (How it stands now, where it says: what came since the look holds it.)
+                meta = told.get("meta") or meta
+                print(as_json({"started": False, "meta": meta, "stale": stale, "holds": holds(meta) if isinstance(meta, dict) else []}))
                 return
             if not daemon_ended(slot, waits.take(ENDS_S)):
                 print(as_json({"started": False, "ending": True, "meta": told.get("meta") or meta}))

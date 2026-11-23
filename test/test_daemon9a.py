@@ -344,10 +344,11 @@ class AskedOnlyToReplace(unittest.TestCase):
 
     def test_what_stays_is_answered_as_before(self):
         this = os.path.abspath(bridge.__file__)
-        for n, (meta, stale) in enumerate((({"file": this, "state": "idle"}, False), ({"file": OLD, "state": "running"}, True),
-                                           ({"file": OLD, "state": "idle", "background": 1}, True))):
+        # (20D1: of an older one that stays, with what holds it, by name: test_d20.py.)
+        for n, (meta, more) in enumerate((({"file": this, "state": "idle"}, {"stale": False}), ({"file": OLD, "state": "running"}, {"stale": True, "holds": ["turn"]}),
+                                          ({"file": OLD, "state": "idle", "background": 1}, {"stale": True, "holds": ["background"]}))):
             reply, told, _ = ensure("d9d1e%d" % n, meta, replace=True)
-            self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": stale}, ["status"]), meta)
+            self.assertEqual((reply, [cmd["op"] for cmd in told]), (dict({"started": False, "meta": meta}, **more), ["status"]), meta)
 
     def test_one_that_gives_no_answer_is_not_ended_for_the_clock(self):
         folder = bridge.slot_dir("d9d1f")
@@ -442,7 +443,7 @@ class ACommandOfThePersonIsWork(unittest.TestCase):
     def test_a_daemon_with_one_is_not_replaced(self):
         meta = {"file": OLD, "state": "idle", "shells": 1}
         reply, told, _ = ensure("d9d2c", meta)
-        self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": True}, ["status"]))
+        self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": True, "holds": ["shells"]}, ["status"]))
         reply, told, _ = ensure("d9d2d", dict(meta, shells=0))
         self.assertEqual(([cmd["op"] for cmd in told], "start" in reply), (["status", "stop"], True))
 
@@ -525,10 +526,10 @@ class StopIfYouRest(unittest.TestCase):
         reply, told, signals = ensure("d9r5f", meta, stops={"ok": False, "busy": True, "meta": now})
         self.assertEqual(told, [{"op": "status"}, {"op": "stop", "resting": True}])
         # How it stands now is in the answer; nothing is started beside it, or ended.
-        self.assertEqual((reply, signals), ({"started": False, "meta": now, "stale": True}, []))
+        self.assertEqual((reply, signals), ({"started": False, "meta": now, "stale": True, "holds": ["turn"]}, []))
         # So where the daemon refuses whoever asks (see from_claude): it lives, and stays.
         reply, _, _ = ensure("d9r5g", meta, stops={"ok": False, "error": "refused: …"})
-        self.assertEqual(reply, {"started": False, "meta": meta, "stale": True})
+        self.assertEqual(reply, {"started": False, "meta": meta, "stale": True, "holds": []})
 
     def test_a_message_between_the_look_and_the_stop_keeps_its_turn(self):
         # The whole of it, against a daemon that runs: an older build's, by its word.

@@ -32,7 +32,7 @@ through a real start by one of the daemon's doors (a start, one with a cut, one 
 copy, "Go back", a daemon that is let go, a log that starts over) and through `sessions`.
 In the suite both walks are their floor, always the same cases: every place once, and
 the cases that bring the walk to each guard of the class that a file's content can
-bring it to (some 560 starts in nine seconds, 450 listings in two). Which guards the
+bring it to (some 580 starts in nine seconds, 450 listings in two). Which guards the
 floor ran is counted in the daemon as it runs and asserted (COVER, below): the walk
 holds the class by that, not by how far a machine gets in some seconds. Past the floor
 nothing is walked unless asked: MC_D18_S=N goes on for N seconds with other values and
@@ -188,7 +188,7 @@ def changed(which, n, at, odd):
 
 def also():
     """The floor's own cases, beside every place once: what brings the walk to each guard
-    that a file's content can bring it to (COVER has the count), as (which file, the
+    that a file's content can bring it to (COVER names them), as (which file, the
     line, the place, the value, the door)."""
     # A place whose kind the daemon looks at takes one value of each kind: the title
     # (the two it reads first), the colour, the cost (which is a number of JSON's, too).
@@ -297,11 +297,11 @@ def at_rest(d):
 # trust. Counted (pass 18's tests lens: a marker in each), its floor ran 8 of 21, the
 # others were held only by tests that make a reader raise, and how far the walk went
 # past its floor hung on the seconds it was given. So the guards are counted while the
-# floor is walked, in the daemon as it runs, and the count is asserted (COVER below).
+# floor is walked, in the daemon as it runs, and which ran is asserted (COVER below).
 #
 # EXCEPTS: the functions that are the doors, each with its `except`s by name, in the
 # order they stand. They are found in the daemon's own text, so one that is added (or
-# taken out) fails the walk until it has a name here and a number in COVER. (Of a
+# taken out) fails the walk until it has a name here and a place in COVER. (Of a
 # function that is not named here nothing is known: a new door needs its line.)
 # KINDS: the looks at a kind, each found by its own words in its function (a look that
 # is added is not found: it needs its line here, and its place in the floor).
@@ -327,10 +327,14 @@ KINDS = {
     "session_summary": {"isinstance(e, dict)": "a row's line", "isinstance(e['cwd'], str)": "a row's folder", "isinstance(e['gitBranch'], str)": "a row's branch",
                         "isinstance(last, str)": "a row's last prompt", "isinstance(word, str)": "a row's title"},
 }
-# COVER: in how many cases of its floor each walk ran each guard (a guard it did not run
-# is not named: STARTS for the starts, LISTED for the list of conversations). The
-# cases are fixed, so the numbers are; one that changes says that the floor reaches
-# something else than it did. HELD: the guards no content of a file brings the walk to,
+# COVER: the guards each walk's floor ran, by name (a guard it did not run is not named:
+# STARTS for the starts, LISTED for the list of conversations). The cases are fixed, so
+# the names are: a guard the floor no longer comes to, or one it newly runs, fails the
+# walk. In how many cases each ran is not held (it was: every fix that closed one
+# member before a guard turned two of the numbers, five times for two guards, and said
+# nothing of the class that the names do not; a failure prints them). What that gives
+# up: a guard that fewer cases reach than before, and at least one still, says nothing.
+# HELD: the guards no content of a file brings the walk to,
 # as far as anyone has found (every value at every place, 49,896 starts and 15,624
 # listings, and a hunt with several changes at once ran none of them), each with the
 # test that holds it by a reader made to raise. They are the net under the members
@@ -347,15 +351,14 @@ KINDS = {
 #   - "a prompt's kind": its two callers give it `first_text`'s answer, always a string.
 #     It runs only where "a text's kind" is gone, and the list's floor says so then,
 #     by this guard's number.
-STARTS = {
-    "a line that cannot be written": 17, "a part beside the messages": 1, "the rows a compaction kept": 14, "the message of a run's answer": 8,
-    "the title": 6, "the cost": 7, "the colour": 7, "a time": 17, "a schedule's id": 18,
-    "the number a message was sent under": 20, "a parent behind a cut": 12,
-}
-LISTED = {
-    "the folder": 1, "a file's time": 1, "the counts kept": 2, "a message's kind": 16, "a text's kind": 7, "a row's line": 2, "a row's folder": 6,
-    "a row's branch": 6, "a row's last prompt": 7, "a row's title": 6,
-}
+STARTS = (
+    "a line that cannot be written", "a part beside the messages", "the rows a compaction kept", "the message of a run's answer",
+    "the title", "the cost", "the colour", "a time", "a schedule's id", "the number a message was sent under", "a parent behind a cut",
+)
+LISTED = (
+    "the folder", "a file's time", "the counts kept", "a message's kind", "a text's kind", "a row's line", "a row's folder",
+    "a row's branch", "a row's last prompt", "a row's title",
+)
 HELD = {
     "the file's reading": ("test_d18.TheDoors.test_a_file_that_cannot_be_read_at_all_costs_the_history",),
     "a log that starts over": ("test_d18.TheDoors.test_a_log_does_not_start_over_with_less_than_it_has",),
@@ -393,7 +396,7 @@ class Counted:
             handlers = sorted((n for n in ast.walk(node) if isinstance(n, ast.ExceptHandler)), key=lambda n: n.lineno) if name in EXCEPTS else []
             names = EXCEPTS.get(name, ())
             if len(handlers) != len(names):
-                raise AssertionError("%s has %d `except`s and EXCEPTS names %d: name each, and give it its number in COVER" % (name, len(handlers), len(names)))
+                raise AssertionError("%s has %d `except`s and EXCEPTS names %d: name each, and give it its place in COVER" % (name, len(handlers), len(names)))
             for handler, guard in zip(handlers, names):
                 self.ran[guard] = []
                 count = ast.Expr(ast.Call(ast.Name("_d18_ran", ast.Load()), [ast.Constant(guard)], []))
@@ -594,7 +597,8 @@ class EveryOddLine(Conversations):
             counted.case = case[:3] + (repr(case[3])[:40], case[4])
             self.started(*case)
         counted.over()
-        self.assertEqual({guard: count for guard, count in counted.cases().items() if count}, STARTS, "the guards the floor ran (COVER)")
+        ran = {guard: count for guard, count in counted.cases().items() if count}
+        self.assertEqual(sorted(ran), sorted(STARTS), "the guards the floor ran (COVER), each with its cases: %r" % (ran,))
         whole = bool(os.environ.get("MC_D18_ALL"))
         seconds = float(os.environ.get("MC_D18_S") or 0)
         began, once = time.time(), sum(1 for _ in variants(1))
@@ -654,7 +658,8 @@ class EveryOddLine(Conversations):
         counted.case = "no folder"
         self.assertEqual(listed(counted.case, os.path.join(self.cwd, "no-conversations-here")), [])
         counted.over()
-        self.assertEqual({guard: count for guard, count in counted.cases().items() if count}, LISTED, "the guards the floor ran (COVER)")
+        ran = {guard: count for guard, count in counted.cases().items() if count}
+        self.assertEqual(sorted(ran), sorted(LISTED), "the guards the floor ran (COVER), each with its cases: %r" % (ran,))
         whole = bool(os.environ.get("MC_D18_ALL"))
         seconds = float(os.environ.get("MC_D18_S") or 0)
         began = time.time()
@@ -669,7 +674,8 @@ class EveryOddLine(Conversations):
         # (The tables themselves: what the two floors ran is asserted where they are walked.)
         guards = [guard for names in EXCEPTS.values() for guard in names] + [guard for looks in KINDS.values() for guard in looks.values()]
         self.assertEqual(len(guards), len(set(guards)))
-        self.assertEqual(sorted(set(STARTS) | set(LISTED) | set(HELD)), sorted(guards))
+        # Each guard once: run by one floor, or held by a test, and by one of the three alone.
+        self.assertEqual(sorted(list(STARTS) + list(LISTED) + list(HELD)), sorted(guards))
         for guard, tests in HELD.items():
             for test in tests:
                 module, case, name = test.split(".")

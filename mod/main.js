@@ -91,7 +91,9 @@ import {
   MOD,
   Session,
   fetchBlob,
+  heldNotice,
   newUuid,
+  sendNowLater,
   slotName,
   whyNot,
 } from './transport.js';
@@ -273,6 +275,7 @@ export default class MyClaude extends View {
     this.warmed = false; // the folder's file list was read ahead of the first "@"
     // -- what its clock keeps
     this.thawAsked = 0; // when a daemon found stopped was last asked whether it goes on
+    this.heldTold = null; // what holds a daemon of an earlier build that the pane has said (`heldSaid`)
     this.lookedAt = 0; // when a conversation that sleeps was last asked about, or was last awake
     this.askedToDraw = 0; // when a sleeping pane last asked for a frame, to learn whether it is in view
     this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
@@ -480,6 +483,7 @@ export default class MyClaude extends View {
     if (!this.p.fixture) this.whoAmI();
     this.keyboardCame(cx);
     this.session.renew();
+    this.heldSaid(cx);
     this.composer.saveDraft();
     this.learnTab(cx);
     this.seenAgain(looking);
@@ -512,6 +516,21 @@ export default class MyClaude extends View {
       if (toast.due <= Date.now()) this.raise(toast);
     }
     if (this.held.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
+  }
+
+  // The daemon of an earlier build stays for something that is no turn (transport.js
+  // `held`: what a "!" line left running, work in the background, a schedule), for as
+  // long as that lives: days, for a server. Nothing said so: Send now was off, and
+  // whatever else the update brought to the daemon was not there. Said once for each
+  // thing that holds it, in the line above the box and over no line that stands there;
+  // what the clock asks later (`renew`, up to every quarter of an hour) says nothing.
+  heldSaid(cx) {
+    const held = this.session.held;
+    if (!held) return void (this.heldTold = null);
+    if (held === this.heldTold || this.error) return;
+    this.heldTold = held;
+    this.error = heldNotice(held);
+    cx.notify();
   }
 
   // A process that was found stopped is asked now and then whether it goes on.
@@ -2422,7 +2441,7 @@ export default class MyClaude extends View {
       if (!this.session.recorded)
         this.errorWhile(
           this.session.stale
-            ? 'Send now comes when this turn ends: the conversation was started before the pane was updated'
+            ? sendNowLater(this.session.held)
             : 'This Claude Code has no Send now: the message waits for the turn to end',
           () => waits().length > 0
         );

@@ -39,7 +39,9 @@ line of the log.
 2.1.330 (7 before), and the answer that made it names its age (`maxAgeMs`; 0: never). The
 daemon gave every one seven days: from day 7 on it took itself for one that wakes for
 nothing while Claude Code still came for the schedule, was put to sleep half an hour
-after its tab was last shown, and the schedule with it.
+after its tab was last shown, and the schedule with it. (20Q1: an answer that names no
+age is 2.1.328's and lives seven days in either build; thirty are for "never", an age
+that is none, and a job first heard of in a list. 20D3: a year at most. test_d20.py.)
 
 19S5: a conversation's id took a leading dash, and an id is an argument of Claude Code's
 (`--resume ID`): a file named `--dangerously-skip-permissions.jsonl` among a folder's
@@ -305,7 +307,7 @@ class AJobALineLeftRunning(unittest.TestCase):
         real = bridge.signal_group
 
         def signalled(group, sig):
-            said_at_the_signal.append((group, [note["text"] for note in ended(d)]))
+            said_at_the_signal.append((group, sig, [note["text"] for note in ended(d)]))
             real(group, sig)
 
         with mock.patch.object(bridge, "signal_group", signalled):
@@ -313,7 +315,10 @@ class AJobALineLeftRunning(unittest.TestCase):
             thread.join(20)
         self.assertFalse(thread.is_alive())
         words = "What `!npm run dev &` left running ended with Claude Code."
-        self.assertEqual(said_at_the_signal, [(job.pid, [words])])
+        # (20D2: told to end, and made to where it still counts as there a moment later.
+        # This stand-in does: its reader lives to the test's end, and the job is the
+        # test's own child, over and not collected yet. The second signal finds nobody.)
+        self.assertEqual(said_at_the_signal, [(job.pid, signal.SIGTERM, [words]), (job.pid, signal.SIGKILL, [words])])
         self.assertEqual(job.wait(10), -signal.SIGTERM)
         log = tb.log_of(d)
         line = [e for e in log if e["d"].get("type") == "error" and "left" in e["d"]]
@@ -685,7 +690,8 @@ class WhereItWasRaised(d18.Conversations):
 
 
 class TheAgeOfAScheduleThatComesAgain(unittest.TestCase):
-    """19Q1: by the answer that made it, and thirty days where that names none."""
+    """19Q1: by the answer that made it; seven days where that names none (20Q1), thirty
+    for "never" and where the age is not known."""
 
     HOUR, DAY = t8.HOUR, t8.DAY
     # CronCreate's answer as 2.1.330 gives it (the lens' probe).
@@ -703,20 +709,20 @@ class TheAgeOfAScheduleThatComesAgain(unittest.TestCase):
             scheduled = wakes.scheduled
         return scheduled, bridge.should_reap(45 * 60, "idle", None, 0, scheduled, None)
 
-    def test_the_default_is_thirty_days(self):
-        self.assertEqual(bridge.SCHEDULE_AGE_S * 1000, 2592000000)
+    def test_the_defaults_are_seven_days_and_thirty(self):
+        self.assertEqual((bridge.SCHEDULE_AGE_S * 1000, bridge.SCHEDULE_HELD_S * 1000), (604800000, 2592000000))
 
     def test_the_age_the_answer_names(self):
         made = bridge.now_ms()
         for said, age in ((2592000000, 30 * self.DAY), (604800000, 7 * self.DAY), (3600000, self.HOUR), (10.5 * self.DAY, 10.5 * self.DAY),
-                          (400 * self.DAY, 400 * self.DAY)):
+                          (300 * self.DAY, 300 * self.DAY), (400 * self.DAY, 365 * self.DAY)):
             self.assertEqual(self.held(dict(self.ANSWER, maxAgeMs=said), made).until, {"0a1b2c3d": made + age}, said)
-        # "Never", a word, anything that is no age, and an answer that names none (2.1.328's): the default.
+        # "Never", a word, anything that is no age: thirty days. An answer that names none (2.1.328's): seven.
         for said in (0, 0.0, "2592000000", "never", None, True, False, -5, [5], {"ms": 5}, float("nan"), float("inf"), json.loads("1e999")):
             self.assertEqual(self.held(dict(self.ANSWER, maxAgeMs=said), made).until, {"0a1b2c3d": made + 30 * self.DAY}, repr(said))
         missing = {key: value for key, value in self.ANSWER.items() if key != "maxAgeMs"}
-        self.assertEqual(self.held(missing, made).until, {"0a1b2c3d": made + 30 * self.DAY})
-        self.assertEqual([bridge.schedule_age(said) for said in ({}, {"maxAgeMs": 0}, {"maxAgeMs": 1}, {"maxAgeMs": 5000})], [30 * self.DAY, 30 * self.DAY, 1, 5000])
+        self.assertEqual(self.held(missing, made).until, {"0a1b2c3d": made + 7 * self.DAY})
+        self.assertEqual([bridge.schedule_age(said) for said in ({}, {"maxAgeMs": 0}, {"maxAgeMs": 1}, {"maxAgeMs": 5000})], [7 * self.DAY, 30 * self.DAY, 1, 5000])
         # One for a single time has no age: until its time, as before.
         once = {"id": "0a0a0a0a", "recurring": False, "nextFireAt": made + 5 * self.HOUR, "maxAgeMs": 2592000000}
         self.assertEqual(self.held(once, made).until, {"0a0a0a0a": made + 5 * self.HOUR})
@@ -726,7 +732,7 @@ class TheAgeOfAScheduleThatComesAgain(unittest.TestCase):
         kept, reaped = (True, False), (False, True)
         for name, answer, days in (
                 ("2.1.330's answer", self.ANSWER, ((1, kept), (6.9, kept), (7.1, kept), (8, kept), (29.9, kept), (30.1, reaped))),
-                ("an answer that names no age", {"id": "0a1b2c3d", "recurring": True}, ((6.9, kept), (7.1, kept), (29.9, kept), (30.1, reaped))),
+                ("an answer that names no age", {"id": "0a1b2c3d", "recurring": True}, ((6.9, kept), (7.1, reaped), (29.9, reaped), (30.1, reaped))),
                 ("never", dict(self.ANSWER, maxAgeMs=0), ((6.9, kept), (7.1, kept), (29.9, kept), (30.1, reaped))),
                 ("seven days by its own word", dict(self.ANSWER, maxAgeMs=604800000), ((6.9, kept), (7.1, reaped), (29.9, reaped))),
                 ("sixty days by its own word", dict(self.ANSWER, maxAgeMs=60 * self.DAY), ((30.1, kept), (59.9, kept), (60.1, reaped)))):
@@ -788,7 +794,8 @@ class TheAgeOfAScheduleThatComesAgain(unittest.TestCase):
                 ("one of two days, made three days ago", dict(self.ANSWER, maxAgeMs=2 * self.DAY), now - 3 * self.DAY, now - self.DAY),
                 ("never, made eight days ago", dict(self.ANSWER, maxAgeMs=0), now - 8 * self.DAY, now + 22 * self.DAY),
                 ("an age that is a word, made eight days ago", dict(self.ANSWER, maxAgeMs="x"), now - 8 * self.DAY, now + 22 * self.DAY),
-                ("2.1.328's, made eight days ago", {"id": "0a1b2c3d", "recurring": True, "durable": False}, now - 8 * self.DAY, now + 22 * self.DAY))):
+                ("2.1.328's, made eight days ago", {"id": "0a1b2c3d", "recurring": True, "durable": False}, now - 8 * self.DAY, now - self.DAY),
+                ("2.1.328's, made six days ago", {"id": "0a1b2c3d", "recurring": True, "durable": False}, now - 6 * self.DAY, now + self.DAY))):
             d = self.picked_up("d19q1b%d" % n, t8.Kept().call("toolu_c1", "CronCreate", answer, made, cron="0 * * * *"))
             stands = until > now
             self.assertEqual((d.wakes.until, d.wakes.scheduled, d.meta()["scheduled"], d18.not_read(tb.log_of(d))), ({"0a1b2c3d": until}, stands, stands, []), name)

@@ -32,6 +32,7 @@ import { BoxMarks, moved, ownLines } from './boxmarks.js';
 import { promptsWith } from './find.js';
 import { kept, sendingOf } from './kept.js';
 import { types } from './keyboard.js';
+import { bound } from './keymap.js';
 import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
 import {
   MODES,
@@ -172,7 +173,6 @@ const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
 // The key contexts of the box, by where the table of keys says a key is taken (commands.js).
 const CONTEXTS = { box: 'MyClaudeBox', list: 'MyClaudeList', bang: 'MyClaudeBang' };
-let keysBound = false;
 let pictures = 0;
 
 // What the box binds on a platform: the keys the table has for the box and for its list.
@@ -187,9 +187,7 @@ export function boxBindings(platform) {
 }
 
 function bindKeys(cx) {
-  if (keysBound) return;
-  cx.bind_keys(boxBindings(appWindow()?.platform));
-  keysBound = true;
+  bound(cx, 'box', cx => cx.bind_keys(boxBindings(appWindow()?.platform)));
 }
 
 // What the line above the box says of a message that is in the box as the log's cut copy

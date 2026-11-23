@@ -23,6 +23,7 @@
 import { focused, panes, window as appWindow } from 'herdr';
 
 import { keyedOn, keysOn } from './commands.js';
+import { bound } from './keymap.js';
 import { MOD } from './transport.js';
 
 // The key contexts of the two places where the pane reads its keys as they go down
@@ -32,7 +33,6 @@ import { MOD } from './transport.js';
 // stop before, and the mode stayed), and a binding in a pane's own context comes before
 // the app's.
 const CONTEXTS = { pane: 'MyClaudePane', card: 'MyClaudeCard' };
-let keysBound = false;
 
 // What those two places bind on a platform.
 export function placeBindings(platform) {
@@ -92,11 +92,9 @@ export class Keyboard {
     this.pressedAt = 0; // when the mouse last went down in the pane (`pressed`)
     this.wasNamed = false; // whether the app named this pane at the last look (`came`)
     OPEN.add(this);
-    // (The keymap is the app's: bound once in a run of it.)
-    if (!keysBound) {
-      cx.bind_keys(placeBindings(appWindow()?.platform));
-      keysBound = true;
-    }
+    // (The keymap is the app's: bound once in a run of the module, and again when the
+    // app builds it anew. keymap.js.)
+    bound(cx, 'places', cx => cx.bind_keys(placeBindings(appWindow()?.platform)));
   }
 
   // An element as one of those two places: its key context, and what the bound keys of

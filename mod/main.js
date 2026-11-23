@@ -54,6 +54,7 @@ import {
   takeOver,
 } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
+import { keysLooked } from './keymap.js';
 import {
   bringRow,
   closeFind,
@@ -575,6 +576,8 @@ export default class MyClaude extends View {
     if (fewer) kept.again(cx);
     // (…or was dropped with no copy closing, which nothing says: one that is long out.)
     kept.look();
+    // (The app built its keymap anew, and the mod's keys went with the old one.)
+    keysLooked(cx);
     if (this.session.kick(fewer, cx)) cx.spawn(async cx => this.session.run(cx));
   }
 

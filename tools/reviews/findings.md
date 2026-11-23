@@ -3610,3 +3610,23 @@ Done at that word, each with a backup of what it overwrote, none asked first:
   private dorshinar/native-claude-herdr);
 - from now on the open calls that were listed as his (17A3, 15Q2, FB3's further parts)
   are made by the main session and said afterwards.
+
+## From Dor: FB8 (2026-11-23): "I think the tab completions stopped working, check that"
+
+- [x] **FB8 (high by the definition for the pane's keys: none of the bound ones acted;
+  caused by the main session's own edit of his keys.json)**: the app's keymap is one for
+  the whole app, and the app builds it anew from keys.json whenever that file changes:
+  what a mod bound with `cx.bind_keys` is gone from then on, and the app says nothing.
+  The mod bound its four sets (the box's, the find bar's, the pane's and the card's, the
+  agent's) once in a run of the module. So after the two FB5 rows were added to his keys
+  file, Tab, ↑ and Esc in the box did nothing (the list stayed open, nothing was
+  completed) until the mod's files were next saved. REPRODUCED in the test app (0.1.17):
+  the same two rows added to its keys.json: "/mo" then Tab: nothing; ↑ and Esc: nothing;
+  after a save of the mod's files: Tab completes. His Mac's mod was reloaded at once
+  (`touch -h` of the mod's link), which bound the keys again. THE FIX: `mod/keymap.js`:
+  every set is bound through `bound(cx, name, bind)`, and the pane's one-second loop
+  asks `keysLooked(cx)`: when the app's own keys (`keys()`) are others than at the last
+  look, every set is bound again (a set bound twice is the same keys for the same
+  actions). SEEN LIVE with the fix: the keys file changed, Tab still completes. Test:
+  `test/keymap.test.mjs`. Not covered: a keymap the app builds anew for another reason
+  than its keys changing (none is known; nothing would show it).

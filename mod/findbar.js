@@ -34,6 +34,7 @@ import {
   stops,
 } from './find.js';
 import { plural } from './format.js';
+import { bound } from './keymap.js';
 import { CAPS, ids as names, pagesOpen } from './rowparts.js';
 import { isBusy } from './store.js';
 import { changes, foldRuns, turnFooter } from './transcript.js';
@@ -46,7 +47,6 @@ const AFTER = 15; // and when a frame has the time for them
 const HEAVY_MS = 12; // a frame that took longer has no time to spare for more rows
 const LOOKS = 12; // frames spent on bringing one row into sight at most
 const UNDER = 46; // what the bar covers at the top of the view
-let keysBound = false;
 
 // What the bar binds in its field on a platform: the keys the table has for it
 // (commands.js KEYS, "find").
@@ -59,9 +59,7 @@ export function findBindings(platform) {
 }
 
 function bindKeys(cx) {
-  if (keysBound) return;
-  cx.bind_keys(findBindings(appWindow()?.platform));
-  keysBound = true;
+  bound(cx, 'find', cx => cx.bind_keys(findBindings(appWindow()?.platform)));
 }
 
 function makeInput(v) {

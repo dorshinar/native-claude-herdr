@@ -5,6 +5,7 @@
 import { checking, focused, keys, panes, run, terminals } from 'herdr';
 
 import { standIns } from './agentlists.js';
+import { bound } from './keymap.js';
 import { isPaneId, named } from './standin.js';
 
 const MOMENT = 300; // after the pane ran a command from its stand-in: the command's own time to act
@@ -25,11 +26,14 @@ const FROM_AGENT = [
   { action: 'mod.open:attention', run: ['mod.open', { name: 'attention' }] },
 ];
 const KEYS = 'MyClaudeAgent';
-let keysBound = false;
 
 function bindKeys(cx) {
-  if (keysBound || checking()) return;
-  keysBound = true;
+  if (checking()) return;
+  bound(cx, 'agent', bindThem);
+}
+
+// (From the app's own keys: bound again when those change, as every set is. keymap.js.)
+function bindThem(cx) {
   for (const key of keys()) {
     const index = FROM_AGENT.findIndex(c => c.action === key.action);
     if (index < 0 || key.section !== 'global') continue;

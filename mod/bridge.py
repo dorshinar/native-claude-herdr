@@ -667,11 +667,22 @@ def lists_whole(kind, data):
     and its answer to `initialize` or to a reload (the commands the "/" list is made
     of, the models, the agents; known as the pane knows it, by its `commands`). Cut to
     its ends like a tool's long answer, such a list lost its middle without a word,
-    and held a string where the pane reads a command."""
+    and held a string where the pane reads a command.
+
+    And a workflow's word on its phases and agents (`task_progress`: the whole list,
+    or the rows that changed): the pane counts the rows and lays later ones over them,
+    each by its name. Cut to its ends, a run of 4,000 agents read "0/400 agents
+    done", and the rows that were cut out came behind the others when they next
+    changed, out of order. What bounds such a line is where it is made: of a run
+    that goes, the daemon puts a long list into several lines (rows_in_lines); of a
+    run read back, RUN_ROWS rows of a file of RUN_FILE at the most. (A list no rows
+    can be laid over, one with a row that has no name, stays one line however long:
+    past what one answer to the pane carries, the reader says that it left it out,
+    tail.py `left_out`.)"""
     if kind != "c":
         return False
     if data.get("type") == "system":
-        return data.get("subtype") in ("init", "commands_changed")
+        return data.get("subtype") in ("init", "commands_changed", "task_progress")
     if data.get("type") == "control_response":
         outer = data.get("response")
         inner = outer.get("response") if isinstance(outer, dict) else None
@@ -853,6 +864,7 @@ NEWS_SOON = 2.0
 RUNS_KNOWN = 200  # of this Claude Code's workflows, the last so many are known by their task
 LISTS_KNOWN = 8  # …and of so many the last list is remembered whatever its length: what the next is told against (see Daemon.on_task_progress)
 ROWS_KNOWN = 20000  # …and of more, while all the lists remembered have no more rows than this together
+LIST_LINE = LINE_MOST // 2  # bytes of a workflow's rows in one line of the log: more of them go into the next line (see rows_in_lines)
 
 
 def whole(value):
@@ -906,6 +918,26 @@ def row_named(row):
     if not isinstance(kind, str) or isinstance(index, bool) or not isinstance(index, int) or abs(index) > 2 ** 53:
         return None
     return kind, index
+
+
+def rows_in_lines(rows):
+    """A workflow's rows in the parts that go into the log one line each: in their
+    order, as many to a part as are LIST_LINE bytes at the most, one at the least.
+    A list of 4,000 agents that wait is 1.1 MB and one of 40,000 is 11 MB: more than
+    a line of the log holds uncut (LINE_MOST), and more than one answer to the pane
+    carries (tail.py ANSWER_MOST: such a line never reaches the pane). Each part is a
+    line well under the first, with what else the message says.
+    (A row is measured as json writes it by itself, every letter beyond ASCII
+    spelled out: never less than its bytes in the line.)"""
+    parts, size = [[]], 0
+    for row in rows:
+        length = len(json.dumps(row)) + 1
+        if parts[-1] and size + length > LIST_LINE:
+            parts.append([])
+            size = 0
+        parts[-1].append(row)
+        size += length
+    return parts
 
 
 def run_file(path, run_id):
@@ -6607,7 +6639,15 @@ class Daemon:
         went into the log whole, 24.6 MB where eight runs wrote 1.2. By rows, what
         is held is bounded whatever a run's length and whether its end is ever
         said: a list goes with the news of its task's end and with its Claude
-        Code's own end, see read_stdout.)"""
+        Code's own end, see read_stdout.)
+
+        A list too long for one line, whole or the rows that changed (4,000 agents
+        queued at once), goes into several, written here but for the last: each is
+        this message with a part of the rows (rows_in_lines), the first under the
+        key the one line would have had and the others as rows that changed. Those
+        name no row the pane has, so it puts them behind the others in their order:
+        the list as it was said, whether the pane read along or opens later
+        (lists_once keeps what follows a task's last whole list)."""
         rows, task = msg.get("workflow_progress"), msg.get("task_id")
         if not isinstance(rows, list) or not isinstance(task, str):
             return msg, False
@@ -6624,11 +6664,17 @@ class Daemon:
             if held <= ROWS_KNOWN:
                 break
             held -= len((self.lists.pop(old, None) or now)[1]) + 1
-        if not had or had[0] != now[0] or self.log.short or self.log.dropped or names[:len(had[1])] != had[1]:
+        whole = not had or had[0] != now[0] or self.log.short or self.log.dropped or names[:len(had[1])] != had[1]
+        changed = rows if whole else [row for n, row in enumerate(rows) if n >= len(had[2]) or now[2][n] != had[2][n]]
+        parts = rows_in_lines(changed)
+        if whole and len(parts) == 1:
             return msg, False
-        changed = [row for n, row in enumerate(rows) if n >= len(had[2]) or now[2][n] != had[2][n]]
-        return {("workflow_progress_delta" if key == "workflow_progress" else key): (changed if key == "workflow_progress" else value)
-                for key, value in msg.items() if key != "workflow_progress" or changed}, False
+        lines = [{("workflow_progress" if whole and not n else "workflow_progress_delta") if key == "workflow_progress" else key:
+                  part if key == "workflow_progress" else value
+                  for key, value in msg.items() if key != "workflow_progress" or part} for n, part in enumerate(parts)]
+        for line in lines[:-1]:
+            self.log.append("c", line)
+        return lines[-1], False
 
     def on_task_notification(self, msg):
         """The news that a task ended. A workflow's says how it ended and not what it

@@ -12,10 +12,21 @@ agents: 24.6 MB against 1.2 MB for 8). Remembered now by their rows: the lists o
 last eight that spoke whatever their length, and of more while all of them together
 have no more than ROWS_KNOWN rows; the oldest forgotten first, the one that speaks never.
 A list goes with its task's end, however it ended, and with its Claude Code's.
+
+17B1. A `task_progress` line over the log's megabyte was cut in the middle of its list
+like a tool's long answer ("… [3600 items cut] …"): 4,000 agents queued at once read
+"0/400 agents done", and the rows cut out came behind the others later, out of order.
+Such a list is never cut now (`lists_whole`), and a long one goes into several lines,
+each a part of the rows (`rows_in_lines`): the first as the one line would have been,
+the others as rows that changed, which the pane puts behind the others. Read here
+through the real tail.py, a pane that opens and one that reads along; the store itself
+is asked in d17-lists.test.mjs.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d17.py' -v
 """
 import json
 import os
+import shutil
+import tempfile
 import threading
 import time
 import unittest
@@ -331,6 +342,193 @@ class TheListsRemembered(unittest.TestCase):
         self.assertTrue(d.start_over(None))
         self.assertIsNot(d.proc, first)
         self.assertEqual(d.lists, {})
+
+
+# A row of the real run for an agent that waits (0.27 KB), and a list of so many of them
+# behind one phase.
+QUEUED = next(row for e in t16.REAL if e["d"].get("subtype") == "task_progress" for row in e["d"].get("workflow_progress") or []
+              if row["type"] == "workflow_agent" and "agentId" not in row)
+
+
+def queued(agents, **more):
+    return [t16.P(1)] + [dict(dict(QUEUED, index=n + 1, label="review file number %d" % n), **more) for n in range(agents)]
+
+
+def of_task(lines, task):
+    return [line for line in lines if b'"subtype":"task_progress"' in line and json.loads(line)["d"].get("task_id") == task]
+
+
+def read_along(d, place):
+    """What a pane that had read a daemon's log up to `place` is given from there on, by
+    the real tail.py as the pane runs it, answer by answer: (the lines, how many answers)."""
+    out, answers = [], 0
+    while place < os.path.getsize(d.log.path):
+        head, body, _ = tb.tail_of(d.slot, str(place))
+        assert head["o"] > place, head
+        out += [line for line in body.split(b"\n") if line]
+        place, answers = head["o"], answers + 1
+    return out, answers
+
+
+class ALongList(unittest.TestCase):
+    """17B1: a workflow's list longer than a line of the log holds."""
+
+    def test_the_rows_in_parts_of_a_lines_length(self):
+        self.assertEqual(bridge.LIST_LINE, bridge.LINE_MOST // 2)
+        self.assertEqual(bridge.rows_in_lines([]), [[]])
+        rows = queued(4000)
+        parts = bridge.rows_in_lines(rows)
+        self.assertEqual([row for part in parts for row in part], rows)
+        self.assertEqual(len(parts), 3)
+        written = lambda part: len(json.dumps(part, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))  # noqa: E731
+        self.assertTrue(all(written(part) <= bridge.LIST_LINE for part in parts))
+        # As much as fits: a part and the first row of the next are more than one holds.
+        self.assertTrue(all(len(json.dumps(part + nxt[:1])) > bridge.LIST_LINE for part, nxt in zip(parts, parts[1:])))
+        # Letters of three bytes each: counted as no less.
+        wide = queued(4000, label="\u5be9\u67fb" * 40)
+        self.assertTrue(all(written(part) <= bridge.LIST_LINE for part in bridge.rows_in_lines(wide)))
+        self.assertGreater(written(wide), 2 * bridge.LIST_LINE)
+        # A row longer than a line's part is a part by itself, and nothing is lost.
+        with mock.patch.object(bridge, "LIST_LINE", 600):
+            odd = [t16.A(1), t16.A(2, note="n" * 900), t16.A(3), t16.A(4)]
+            self.assertEqual(bridge.rows_in_lines(odd), [[odd[0]], [odd[1]], odd[2:]])
+
+    def test_a_workflows_list_is_a_list_the_pane_needs_whole(self):
+        whole = lambda **said: bridge.lists_whole("c", dict({"type": "system"}, **said))  # noqa: E731
+        self.assertTrue(whole(subtype="task_progress", workflow_progress=[]))
+        self.assertTrue(whole(subtype="task_progress", workflow_progress_delta=[]))
+        self.assertFalse(whole(subtype="task_notification", workflow_progress=[]))
+        self.assertFalse(bridge.lists_whole("u", {"type": "system", "subtype": "task_progress"}))
+        # Through the log's own writer: 5,000 rows that have no name (1.4 MB; nothing can
+        # be laid over such a list, so it is one line), not one of them cut.
+        log = types_of_a_log()
+        rows = [dict(QUEUED, index=None, label="review file number %d" % n) for n in range(5000)]
+        line = log.line("c", t16.progress(rows))
+        self.assertGreater(len(line), bridge.LINE_MOST)
+        self.assertEqual(json.loads(line)["d"]["workflow_progress"], rows)
+        # Any other long list is cut to its ends as it was.
+        cut = json.loads(log.line("c", {"type": "user", "tool_use_result": {"lines": ["a line of some length %d" % n for n in range(60000)]}}))
+        self.assertEqual(len(cut["d"]["tool_use_result"]["lines"]), 401)
+
+    def said(self, d, rows, task="w1", **more):
+        """A list said to a real daemon: (its message, the lines it left in the log)."""
+        msg = t16.progress(rows, task, usage_limit_wait={"resets_at": 7}, **more)
+        before = len(t16.log_lines(d))
+        d.on_message(json.loads(json.dumps(msg)))
+        return msg, t16.log_lines(d)[before:]
+
+    def test_four_thousand_agents_queued_at_once(self):
+        d, _ = wf.a_session("d17g", wf.ANSWERED)
+        rows = queued(4000)
+        began = os.path.getsize(d.log.path)
+        self.said(d, rows[:1])
+        # By the rows that changed (the list was said once, while it was short).
+        msg, lines = self.said(d, rows)
+        self.assertEqual(len(lines), 3)
+        self.assertLess(max(len(line) for line in lines), bridge.LINE_MOST)
+        told = [json.loads(line)["d"] for line in lines]
+        self.assertEqual([len(e["workflow_progress_delta"]) for e in told], [len(part) for part in bridge.rows_in_lines(rows[1:])])
+        self.assertEqual([row for e in told for row in e["workflow_progress_delta"]], rows[1:])
+        # Each line is the message, with a part of the rows where its list stood.
+        rest = lambda e, key: [(k, v) for k, v in e.items() if k != key]  # noqa: E731
+        for e in told:
+            self.assertEqual(rest(e, "workflow_progress_delta"), rest(msg, "workflow_progress"))
+            self.assertEqual(list(e).index("workflow_progress_delta"), list(msg).index("workflow_progress"))
+        self.assertEqual([json.loads(line)["s"] for line in lines], list(range(d.log.seq - 2, d.log.seq + 1)))
+        self.assertEqual(t16.lists_held(of_task(t16.log_lines(d), "w1")), {"w1": rows})
+        # A row that changes afterwards is one row in one line, laid over its own.
+        now = [dict(row, state="progress", agentId="a1", startedAt=5) if row.get("index") == 700 and row["type"] == "workflow_agent" else row for row in rows]
+        _, lines = self.said(d, now)
+        self.assertEqual([json.loads(line)["d"].get("workflow_progress_delta") for line in lines], [[now[700]]])
+        self.assertEqual(t16.lists_held(of_task(t16.log_lines(d), "w1")), {"w1": now})
+        # Whole (another task's first word): the first line the whole list's key, the others rows.
+        msg, lines = self.said(d, rows, "w2")
+        told = [json.loads(line)["d"] for line in lines]
+        self.assertEqual([[key for key in e if key.startswith("workflow_progress")] for e in told],
+                         [["workflow_progress"], ["workflow_progress_delta"], ["workflow_progress_delta"]])
+        self.assertEqual(rest(told[0], "workflow_progress"), rest(msg, "workflow_progress"))
+        self.assertEqual(t16.lists_held(of_task(t16.log_lines(d), "w2")), {"w2": rows})
+        self.assertEqual(len(d.lists["w2"][1]), 4001)
+        self.assertNotIn(b"items cut", b"".join(t16.log_lines(d)))
+        # A pane that opens, in answers of every size, and one that read along: the same.
+        for most in (tb.tail.MAX_SNAPSHOT, 300000):
+            out, _ = t16.read_through(d.log.path, most)
+            self.assertEqual(t16.lists_held(out), {"w1": now, "w2": rows}, most)
+        out, _ = read_along(d, began)
+        self.assertEqual(t16.lists_held(out), {"w1": now, "w2": rows})
+
+    def test_forty_thousand_are_more_than_one_answer_and_all_arrive(self):
+        d, _ = wf.a_session("d17h", wf.ANSWERED)
+        rows = queued(40000)
+        began = os.path.getsize(d.log.path)
+        self.said(d, rows[:1])
+        _, lines = self.said(d, rows)  # (the rows that changed)
+        self.assertGreater(sum(len(line) for line in lines), tb.tail.ANSWER_MOST)
+        self.assertLess(max(len(line) for line in lines), bridge.LINE_MOST)
+        self.assertEqual(len(lines), len(bridge.rows_in_lines(rows[1:])))
+        self.assertGreater(len(lines), 20)
+        _, lines = self.said(d, rows, "w2")  # (whole)
+        self.assertGreater(sum(len(line) for line in lines), tb.tail.ANSWER_MOST)
+        self.assertLess(max(len(line) for line in lines), bridge.LINE_MOST)
+        held = {"w1": rows, "w2": rows}
+        out, answers = t16.read_through(d.log.path)
+        self.assertGreater(answers, 3)
+        self.assertEqual(t16.lists_held(out), held)
+        self.assertFalse([line for line in out if b"left_out" in line or b"items cut" in line])
+        out, answers = read_along(d, began)
+        self.assertGreater(answers, 20)
+        self.assertEqual(t16.lists_held(out), held)
+        self.assertFalse([line for line in out if b"left_out" in line or b"items cut" in line])
+
+    def test_a_list_nothing_can_be_laid_over_longer_than_an_answer_is_said_to_be_left_out(self):
+        # Rows with no name (no Claude Code says such): one line, whole, 9 MB. The reader
+        # gives a line of its own in its place, which the pane shows as an error, and goes on.
+        d, _ = wf.a_session("d17i", wf.ANSWERED)
+        rows = [dict(QUEUED, index=None, label="review file number %d" % n) for n in range(32000)]
+        began = os.path.getsize(d.log.path)
+        _, (line,) = self.said(d, rows)
+        self.assertGreater(len(line), tb.tail.ANSWER_MOST)
+        self.assertEqual(len(json.loads(line)["d"]["workflow_progress"]), 32000)
+        self.said(d, queued(3), "w2")
+        for out in (t16.read_through(d.log.path)[0], read_along(d, began)[0]):
+            mine = [json.loads(one) for one in out if json.loads(one)["s"] >= json.loads(line)["s"]]
+            self.assertEqual([(e["k"], e["d"].get("type")) for e in mine], [("b", "error"), ("c", "system")])
+            self.assertEqual((mine[0]["s"], mine[0]["d"]["left_out"]), (json.loads(line)["s"], len(line)))
+            self.assertIn("too large to show", mine[0]["d"]["text"])
+            self.assertEqual(mine[1]["d"]["workflow_progress"], queued(3))
+        # Its next word is whole again: no row is ever told against a list the pane may not have.
+        _, (line,) = self.said(d, rows[:40])
+        self.assertEqual(json.loads(line)["d"]["workflow_progress"], rows[:40])
+
+    def test_a_run_read_back_with_two_thousand_agents_is_told_whole(self):
+        # (The third door: 2,000 rows of a run's file, 1.5 MB in one line, were cut the same way.)
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        path = tb.transcript(wf.SID, cwd, wf.SESSION)
+        folder = os.path.join(os.path.splitext(path)[0], "workflows")
+        os.makedirs(folder)
+        self.addCleanup(shutil.rmtree, cwd, True)
+        rows = [dict(wf.RUN_FILE["workflowProgress"][-1], index=n + 1, label="review-%d" % n, resultPreview="r" * 500)
+                for n in range(bridge.RUN_ROWS)]
+        with open(os.path.join(folder, wf.RUN + ".json"), "w", encoding="utf-8") as f:
+            json.dump(dict(wf.RUN_FILE, workflowProgress=rows), f)
+        self.assertLess(os.path.getsize(f.name), bridge.RUN_FILE)
+        d = tb.a_daemon("d17j", cwd=cwd, resume=wf.SID)
+        with mock.patch.object(bridge, "holder_of", lambda session: None):
+            d.spawn(d.session_id)
+        (line,) = of_task(t16.log_lines(d), wf.TASK)
+        self.assertGreater(len(line), bridge.LINE_MOST)
+        self.assertEqual(json.loads(line)["d"]["workflow_progress"], [bridge.plain_row(row) for row in rows])
+        out, _ = t16.read_through(d.log.path)
+        self.assertEqual(t16.lists_held(out)[wf.TASK], [bridge.plain_row(row) for row in rows])
+
+
+def types_of_a_log():
+    """A log's own writer of a line (`Log.line`), with no file under it."""
+    import types
+    log = types.SimpleNamespace(blobs=None)
+    log.written_as = lambda kind, data, t: bridge.Log.written_as(log, kind, data, t)
+    log.line = lambda kind, data: bridge.Log.line(log, kind, data, t=1)
+    return log
 
 
 if __name__ == "__main__":

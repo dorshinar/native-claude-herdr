@@ -18,6 +18,12 @@ one SIGTERM with no look after it: a job that ignores the signal, or is stopped,
 on under a row that said it had ended. After the word each group has a moment to leave
 (SHELL_ENDS_S, as a "!" line at its limit) and is then made to.
 
+20R2: a daemon that held such a job and was ended from outside (SIGKILL: nothing ran at
+its end) left the job running, owned by nobody, and the next daemon on the slot said
+`shells: 0` and no word, though the slot's state file said 1 and no `stopping`. The
+start that finds the file so says one line, with the job's line where the file has it
+(`jobs`), and ends nothing: the group's number may be a stranger's by now.
+
 20C5: "what a line left still runs" was said three ways (two by the output alone) and
 "begins with a dash" twice: `left_runs` and `an_option`.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d20.py' -v
@@ -25,9 +31,11 @@ Run: timeout 200 python3 -m unittest discover -s test -p 'test_d20.py' -v
 import io
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -313,6 +321,166 @@ class SaidOnce(unittest.TestCase):
         # (`runs_claude` looks for a script among a command line's words: another question).
         self.assertEqual(re.findall(r"^.*startswith\(\"-\"\).*$", text, re.M),
                          ['    return isinstance(word, str) and word.startswith("-")', '    script = next((a for a in args[1:] if not a.startswith("-")), "")'])
+
+
+class AJobTheDaemonBeforeLeftToNobody(unittest.TestCase):
+    """20R2."""
+
+    WORDS = ("may still be running on Claude's machine, or ended with the helper that held it: "
+             "that helper was ended from outside, and nothing here ends the command now.")
+
+    def setUp(self):
+        self.pids = []
+        self.addCleanup(self.end_mine)
+
+    def end_mine(self):
+        for pid in self.pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def after(self, slot, left, **opts):
+        """A daemon on a slot whose state file says `left` of the daemon before."""
+        os.makedirs(bridge.slot_dir(slot), exist_ok=True)
+        bridge.write_json(os.path.join(bridge.slot_dir(slot), "meta.json"), left)
+        return tb.a_daemon(slot, **opts)
+
+    def orphaned(self, d):
+        return [note for note in tb.notes(d, "error") if "orphaned" in note]
+
+    def started(self, slot, left):
+        d = self.after(slot, left)
+        signals = []
+        with mock.patch.object(bridge, "signal_group", lambda group, sig: signals.append((group, sig))), \
+                mock.patch.object(bridge.os, "killpg", lambda group, sig: signals.append((group, sig))), \
+                mock.patch.object(bridge.os, "kill", lambda pid, sig: signals.append((pid, sig))):
+            self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual(signals, [], "something was signalled at the start")
+        return d
+
+    def test_the_words(self):
+        say = bridge.left_orphaned
+        self.assertEqual(say(["npm run dev &"]), "What `!npm run dev &` left running " + self.WORDS)
+        self.assertEqual(say(["a &", None, "b &"]), "What `!a &`, `!b &` and 1 more left running " + self.WORDS)
+        self.assertEqual(say([None]), "A command left running by a \"!\" line " + self.WORDS)
+        self.assertEqual(say([None, None]), "2 commands left running by a \"!\" line " + self.WORDS)
+        # The daemon's own end says its line as before.
+        self.assertEqual(bridge.left_ended(["npm run dev &"]), "What `!npm run dev &` left running ended with Claude Code.")
+        self.assertEqual(bridge.left_ended([None]), "A command left running by a \"!\" line ended with Claude Code.")
+
+    def test_a_state_that_says_a_job_was_held_and_no_end(self):
+        d = self.started("d20r2a", {"shells": 1, "jobs": ["npm run dev &"], "state": "idle", "stopping": False, "pid": 4242})
+        notes = self.orphaned(d)
+        self.assertEqual([(note["text"], note["orphaned"]) for note in notes], [("What `!npm run dev &` left running " + self.WORDS, 1)])
+        # A row that stays, as the daemon's other errors: behind its message at every later start.
+        self.assertEqual(bridge.kept("b", notes[0])[0], bridge.EACH)
+        # Said once: this daemon's next start has no second word, and holds nothing of it.
+        self.assertEqual((d.meta()["shells"], d.meta()["jobs"]), (0, []))
+        self.assertTrue(d.start_again("restart"))
+        self.assertEqual(len([e for e in tb.log_of(d) if e["d"].get("type") == "error" and "orphaned" in e["d"]]), 1)
+
+    def test_what_the_file_says_of_it(self):
+        named = "What `!a &` left running " + self.WORDS
+        for n, (left, said) in enumerate((
+                ({"shells": 1}, ["A command left running by a \"!\" line " + self.WORDS]),
+                ({"shells": 2, "jobs": ["a &"]}, ["What `!a &` and 1 more left running " + self.WORDS]),
+                ({"shells": 1, "jobs": ["a &", "b &"]}, ["What `!a &`, `!b &` left running " + self.WORDS]),
+                ({"shells": 1, "jobs": "a &"}, ["A command left running by a \"!\" line " + self.WORDS]),
+                ({"shells": 2, "jobs": [5, None, "a &", ["x"], ""]}, ["What `!a &` and 1 more left running " + self.WORDS]),
+                ({"shells": 1, "jobs": ["a &"], "stopping": None}, [named]),
+                ({"shells": 1, "jobs": ["x" * 300]}, ["What `!%s…` left running %s" % ("x" * 200, self.WORDS)]),
+                # It ended by its own doing (its own end said what it ended), or held none.
+                ({"shells": 1, "jobs": ["a &"], "stopping": True}, []),
+                ({"shells": 0, "jobs": []}, []),
+                ({"shells": 0, "jobs": ["a &"]}, []),
+                ({}, []),
+                # A number that is none.
+                ({"shells": True, "jobs": ["a &"]}, []),
+                ({"shells": "1", "jobs": ["a &"]}, []),
+                ({"shells": -1}, []),
+                ({"shells": [1]}, []),
+                ({"shells": 1.5}, []),
+                ({"shells": 10 ** 30, "jobs": ["a &"]}, ["What `!a &` and 99 more left running " + self.WORDS]))):
+            d = self.started("d20r2b%d" % n, left)
+            self.assertEqual([note["text"] for note in self.orphaned(d)], said, left)
+            tb.put_away()
+
+    def test_behind_the_conversation_that_is_read_back(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.addCleanup(shutil.rmtree, cwd, True)
+        self.addCleanup(shutil.rmtree, os.path.join(bridge.projects_root(), bridge.project_slug(cwd)), True)
+        tb.transcript("sess-d20r2c", cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        left = {"session_id": "sess-d20r2c", "shells": 1, "jobs": ["npm run dev &"], "opts": {"cwd": cwd}}
+        with mock.patch.object(bridge, "holder_of", lambda session: None):
+            d = self.after("d20r2c", left, cwd=cwd, resume="sess-d20r2c")
+            self.assertTrue(d.spawn(d.session_id))
+        kinds = [e["d"].get("type") for e in tb.log_of(d)]
+        order = [kind for kind in kinds if kind in ("history_begin", "history_end", "error", "spawn")]
+        self.assertEqual(order, ["history_begin", "history_end", "error", "spawn"])
+        self.assertEqual(len(self.orphaned(d)), 1)
+
+    def test_a_daemon_that_is_let_go_says_it_too(self):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.addCleanup(shutil.rmtree, cwd, True)
+        self.addCleanup(shutil.rmtree, os.path.join(bridge.projects_root(), bridge.project_slug(cwd)), True)
+        tb.transcript("sess-d20r2d", cwd, [tb.said_by("user", "u1", None), tb.said_by("assistant", "a1", "u1")])
+        left = {"session_id": "sess-d20r2d", "shells": 1, "jobs": ["npm run dev &"], "opts": {"cwd": cwd}}
+        d = self.after("d20r2d", left, cwd=cwd, resume="sess-d20r2d", hold=True)
+        d.let_go()
+        self.assertEqual((d.started, len(self.orphaned(d))), ([], 1))
+
+    def test_a_real_job_and_a_daemon_that_ran_no_end(self):
+        d, claude = tb.running("d20r2e")
+        d.env["SHELL"] = "/bin/sh"
+        tb.answer_to(d, claude, "initialize", {})
+        d.state, d.at_rest = "idle", True
+        pidfile = os.path.join(d.cwd, "pid")
+        line = "sleep 25 & echo $! > %s; echo started" % pidfile
+        self.assertEqual(d.handle({"op": "bash", "command": line, "uuid": "b1", "timeout": 15}), {"ok": True})
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells, 10))
+        with open(pidfile) as f:
+            job = int(f.read())
+        self.pids.append(job)
+        # What the daemon says of itself, and the slot's file with it.
+        self.assertEqual((d.meta()["shells"], d.meta()["jobs"]), (1, [line]))
+        kept = lambda: bridge.read_json(os.path.join(d.dir, "meta.json"), {})  # noqa: E731
+        self.assertTrue(tb.until(lambda: kept().get("jobs") == [line], 5), kept())
+        self.assertEqual((kept()["shells"], kept()["stopping"]), (1, False))
+        # Ended from outside: nothing of its end runs, and the slot is free.
+        d.lock.close()
+        after = tb.a_daemon("d20r2e", cwd=d.cwd)
+        self.assertTrue(after.spawn(after.session_id))
+        self.assertEqual([note["text"] for note in self.orphaned(after)], ["What `!%s` left running %s" % (line, self.WORDS)])
+        self.assertEqual((after.meta()["shells"], after.meta()["jobs"]), (0, []))
+        os.kill(job, 0)  # (it runs on: nothing was ended)
+        self.assertEqual(self.state_of(job) in (b"S", b"R"), True)
+
+    def state_of(self, pid):
+        return (bridge.stat_of(pid) or (None,))[0]
+
+    def test_a_job_that_is_over_is_in_no_state(self):
+        d, claude = tb.running("d20r2f")
+        d.env["SHELL"] = "/bin/sh"
+        tb.answer_to(d, claude, "initialize", {})
+        d.state, d.at_rest = "idle", True
+        pidfile = os.path.join(d.cwd, "pid")
+        line = "sleep 25 & echo $! > %s; echo started" % pidfile
+        self.assertEqual(d.handle({"op": "bash", "command": line, "uuid": "b1", "timeout": 15}), {"ok": True})
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells, 10))
+        with open(pidfile) as f:
+            job = int(f.read())
+        self.pids.append(job)
+        group = d.shells_left[0][0]
+        os.kill(job, signal.SIGTERM)
+        self.assertTrue(tb.until(lambda: not bridge.group_there(group), 5))
+        d.tend_left()
+        kept = bridge.read_json(os.path.join(d.dir, "meta.json"), {})
+        self.assertEqual((kept["shells"], kept["jobs"], d.meta()["jobs"]), (0, [], []))
+        d.lock.close()
+        after = tb.a_daemon("d20r2f", cwd=d.cwd)
+        self.assertTrue(after.spawn(after.session_id))
+        self.assertEqual(self.orphaned(after), [])
 
 
 if __name__ == "__main__":

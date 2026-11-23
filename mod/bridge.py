@@ -4960,17 +4960,52 @@ def left_runs(left):
     return reader.is_alive() and group_there(group)
 
 
-def left_ended(lines):
-    """The row for what "!" lines left running and the daemon's end ended: each line by
-    its words, the first 200 of them, and five lines at most (the rest by their number,
-    as a line whose words are not known)."""
+def left_named(lines):
+    """What "!" lines left running, as a row begins that says what became of it: each
+    line by its words, the first 200 of them, and five lines at most (the rest by
+    their number, as a line whose words are not known)."""
     named = ["`!%s`" % (line if len(line) <= 200 else line[:200] + "…") for line in lines if line]
     if not named:
-        return "%s left running by a \"!\" line ended with Claude Code." % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
+        return "%s left running by a \"!\" line" % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
     rest = len(lines) - len(named)
     if len(named) > 5:
         named, rest = named[:5], rest + len(named) - 5
-    return "What %s%s left running ended with Claude Code." % (", ".join(named), " and %d more" % rest if rest else "")
+    return "What %s%s left running" % (", ".join(named), " and %d more" % rest if rest else "")
+
+
+def left_ended(lines):
+    """The row for what "!" lines left running and the daemon's end ended."""
+    return "%s ended with Claude Code." % left_named(lines)
+
+
+def left_orphaned(lines):
+    """…and for what the daemon before this one held when it was ended from outside:
+    nothing ran at its end, so the job may run on, and nobody here can say (see
+    jobs_orphaned)."""
+    return ("%s may still be running on Claude's machine, or ended with the helper that held it: "
+            "that helper was ended from outside, and nothing here ends the command now." % left_named(lines))
+
+
+JOBS_SAID = 100  # of the jobs a state file says a daemon held, so many are believed (a file's number)
+
+
+def jobs_orphaned(left):
+    """What "!" lines had left running under the daemon whose state file says `left`,
+    where that daemon did not end by its own doing: the line of each as the file has
+    it (`jobs`), None for one it does not name; or None where there is nothing to
+    say. A daemon that ends says first that it is ending (`stopping`), and its end
+    ends its jobs and says so (Daemon.end_shells). One that is killed outright says
+    nothing and ends nothing: each job is in a group of its own and runs on, held by
+    nobody (its output goes nowhere: it ends at its next word, or never). The next
+    daemon said `shells: 0` over it with no word. It ends none of them: all it has
+    is a count and the lines, and a group's number, had the file one, may be
+    another's by now. A file's words: a count that is no count says nothing."""
+    count = left.get("shells")
+    if left.get("stopping") or not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        return None
+    jobs = left.get("jobs")
+    lines = [job for job in jobs if isinstance(job, str) and job][:JOBS_SAID] if isinstance(jobs, list) else []
+    return lines + [None] * (min(count, JOBS_SAID) - len(lines))
 
 
 SHELL_KEEPS = 1 << 20  # of what a "!" command wrote, so much of its start and so much of its end are kept (see Most)
@@ -5269,6 +5304,7 @@ class Daemon:
         self.unread = None  # what a reader of the session's file last raised, until a reading says it (see reads)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
+        self.orphaned = None  # …and the "!" lines' jobs it held when it was ended from outside, until that is said (see say_orphaned)
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
         self.said_unread = False  # …that it did not read it (again after a /restart: `unkept`)
         self.vouched = set()  # the folders whose trust this daemon told Claude Code in a start for that alone (see vouch)
@@ -5458,6 +5494,9 @@ class Daemon:
             # The person's "!" commands that run right now, and what one left running
             # (`!server &`): they end with this process.
             "shells": self.shells_held(),
+            # …and the line of each job, for the daemon after one that is ended from
+            # outside to name (see jobs_orphaned).
+            "jobs": self.jobs_held(),
             # Where the conversation is instead of here: "terminal" is the pane's word for
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
@@ -5487,6 +5526,12 @@ class Daemon:
         job ended without a word at every install, and half an hour after its tab was
         last shown."""
         return len(self.shells) + len(self.left_running())
+
+    def jobs_held(self):
+        """The "!" lines whose jobs still run (see left_running), as they were typed, the
+        first 400 characters of each."""
+        by = dict(self.left_by)
+        return [by[group][:400] for group, _reader in self.left_running() if by.get(group)]
 
     def rests(self):
         """Whether nothing is under way that would end with this daemon (see `rests`):
@@ -5703,6 +5748,7 @@ class Daemon:
             self.replay_history(resume, self.cut.at, after=self.behind())
             if undone:
                 self.note("error", text=undone)
+            self.say_orphaned()
             held = None if copy else holder_of(resume)
             if held:
                 # Nothing is started beside it. A terminal's (/terminal, or the person's
@@ -5726,6 +5772,7 @@ class Daemon:
             self.end_cut()
             self.keep_cut(copy=False)
             self.last_said = None  # a conversation that begins: nothing the log has is a message of it
+            self.say_orphaned()
         own, self.layered = with_denial(self.opts.get("args") or [])
         argv = self.argv(resume) + own
         env = self.ran_in()
@@ -5881,12 +5928,22 @@ class Daemon:
                 self.note("error", text="Claude Code did not read that this folder is trusted: %s in this conversation. "
                                         "/restart tells it again." % off)
 
+    def say_orphaned(self):
+        """Says once what the daemon before this one left to nobody: the jobs of "!"
+        lines it held when it was ended from outside (see jobs_orphaned). An error of
+        the daemon's own, behind the conversation that was read back: a row that
+        stays. Nothing is ended."""
+        lines, self.orphaned = self.orphaned, None
+        if lines:
+            self.note("error", text=left_orphaned(lines), orphaned=len(lines))
+
     def end_leftover(self):
         """The Claude Code of the daemon that held this slot before, when it still runs: a
         daemon that was killed, not stopped, leaves it working with nobody to read it,
         and the next one would write the same session file beside it. Known by its
         arguments and not by its number alone, which may be another process's by now."""
         left, self.left = self.left, {}
+        self.orphaned = jobs_orphaned(left) or self.orphaned
         pid = left.get("claude_pid")
         if not isinstance(pid, int) or pid <= 1:
             return
@@ -7962,6 +8019,7 @@ class Daemon:
                 # until the next wake.)
                 path = self.transcript(self.session_id)
                 self.replay_history(self.session_id, self.read_from(path) if path else None, after=self.behind())
+            self.say_orphaned()
             if to_terminal and not self.handed_off:
                 self.handed_off = "terminal"
                 self.note("handed_off", to="terminal", session_id=self.session_id)

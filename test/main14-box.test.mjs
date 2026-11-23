@@ -87,7 +87,7 @@ for (const second of ['!touch /tmp/ran-by-send', '/mode bypass'])
     // command waited for it too, read the box anew and refused it as a command.)
     assert.equal(
       v.error,
-      'Not sent: the paste was still being read. Press Enter again.'
+      'Not sent: the paste was still being read. Look at the box, then press Enter again.'
     );
   });
 

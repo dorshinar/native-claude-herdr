@@ -64,19 +64,30 @@ function again(cx) {
 // bound once now and once more a moment later, should the app's turn come second.
 const AFTER_MS = 1200;
 const FILE = /(^|[\\/])keys\.json$/;
+const SAME_MS = 200;
 let boundAt = 0;
+let lateAt = 0;
 function written(cx) {
-  // (Every pane hears the same write: bound again once for all of them.)
-  if (Date.now() - boundAt < 200) return;
-  boundAt = Date.now();
-  again(cx);
-  cx.timer.after(AFTER_MS, cx => again(cx));
+  // (Every pane hears the same write: bound again once for all of them, now and at the
+  // later time. Each pane waits for the later one by a timer of its own: the one pane
+  // that held it for all closed, its timer went with it, and where the app's build had
+  // come second every pane's keys were gone until the next write.)
+  if (Date.now() - boundAt >= SAME_MS) {
+    boundAt = Date.now();
+    again(cx);
+  }
+  cx.timer.after(AFTER_MS, cx => {
+    if (Date.now() - lateAt < SAME_MS) return;
+    lateAt = Date.now();
+    again(cx);
+  });
 }
 
 // One pane's wait for a write of keys.json, for as long as the pane lives (the app ends
 // a copy's pending calls with the copy). A watch that is refused or fails is not asked
 // for again at once: the look at `keys()` stands in.
 const REFUSED_MS = 30000;
+const rooted = path => String(path).replace(/[\\/]+$/, '');
 export async function keysWatched(cx) {
   const home = appHome();
   for (;;) {
@@ -86,14 +97,16 @@ export async function keysWatched(cx) {
     } catch {
       paths = null;
     }
-    if (!paths) {
+    // (No paths: the watch was let go without a write. Asked for again like one that
+    // was refused, not given up: a later write of keys.json found no pane watching, and
+    // `keysLooked` cannot see one that changes no key. A pane that closed waits on a
+    // timer that never fires.)
+    if (!paths?.length) {
       await new Promise(resolve => cx.timer.after(REFUSED_MS, () => resolve()));
       continue;
     }
-    // (No paths: the watch was let go, with this copy. The folder itself among them:
-    // more changed than was told, keys.json maybe too.)
-    if (!paths.length) return;
-    if (paths.some(path => path === home || FILE.test(String(path)))) written(cx);
+    // (The folder itself among them: more changed than was told, keys.json maybe too.)
+    if (paths.some(path => rooted(path) === rooted(home) || FILE.test(String(path)))) written(cx);
   }
 }
 
@@ -102,4 +115,5 @@ export function keysForgotten() {
   SETS.clear();
   seen = null;
   boundAt = 0;
+  lateAt = 0;
 }

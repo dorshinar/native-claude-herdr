@@ -301,13 +301,17 @@ export class BoxMarks {
     if (!this.landing.length) this.spans = null;
   }
 
-  // A paste went in at `start` and the text grew by `grew` (`Composer.land`): a later
-  // paste that goes in at that very place goes in behind it.
-  behind(mark, start, grew) {
+  // A paste went in at `start`, `put` characters of it (`Composer.land`): a later paste
+  // that goes in at that very place goes in behind it. Its end is where the edit left it
+  // (`across`): behind what was put for what he had selected from there on, and no
+  // further than the start for a bare cursor or for the selection this paste took the
+  // place of. (Both moved by how much the text grew: two pastes keyed over one
+  // selection, and the second landed inside the first, or before the text's start.)
+  behind(mark, start, put) {
     for (const later of this.landing)
       if (later !== mark && later.start === start) {
-        later.start += grew;
-        later.end += grew;
+        later.start = start + put;
+        later.end = Math.max(later.end, later.start);
       }
   }
 }

@@ -96,7 +96,7 @@ const ENTER_WAITS = 1500;
 // (Each is said over words, a "/" line and a shell line alike: the next Enter sends the
 // one and runs the others, so none of them says which.)
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
-const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
+const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
 const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
 // Whether a paste only added to a "/" line or a shell line (`pressedOn`): nothing of the
 // text it found is gone, and what it brought stands behind the first character he typed
@@ -212,6 +212,7 @@ export class Composer {
     this.v = view; // the pane
     this.input = null; // the field itself (made in `init`, with the draft)
     this.typed = ['', '']; // the box's text before the last change, and after it
+    this.rewrote = false; // the last change of his left the text as it was (`changed`)
     this.mode = null; // what the text is: "slash" (a command's name is being typed), "bash" (a "!" line) or null
     this.sign = null; // what of the text the frame shows beside the field: a change of it is a frame
     this.tall = null; // how tall the box was drawn: a card over it is drawn again when that changes
@@ -1183,7 +1184,9 @@ export class Composer {
   changed(cx, { person = false } = {}) {
     this.swallow();
     const text = this.text();
+    const rewritten = person && text === this.typed[1];
     if (text !== this.typed[1]) {
+      this.rewrote = false;
       // The repeat of a digit that is still down since it answered a card writes nothing
       // (asks.js `heldDigit`): the box is as it was before it.
       const one = insertedChunk(this.typed[1], text);
@@ -1212,6 +1215,15 @@ export class Composer {
       if (held !== text)
         return this.place(held, cx, shifted(text, held, this.range()?.start));
       this.typed = [this.typed[1], text];
+    }
+    // His key wrote what stood there already (Enter over a selected line break; seen
+    // live: the field says "change" of it too, before its "submit"). The text before
+    // this change is this text, not the one before his last edit: Enter then took
+    // `typed[0]` for the box before its break and sent the words that edit had taken
+    // out ("x [y] z", Shift+Enter over "y", the break selected, Enter: "x y z" ran).
+    if (rewritten) {
+      this.typed = [text, text];
+      this.rewrote = true;
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
     // (Not within this change: it may be the clearing of a message that is being sent.)
@@ -1492,9 +1504,20 @@ export class Composer {
   unbroken(cx) {
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
-    const span = enterSpan(now, before, this.range().start);
-    if (!span) return;
-    this.setText(before, cx, span.at);
+    const caret = this.range().start;
+    const span = enterSpan(now, before, caret);
+    if (!span) {
+      // The break was written over a line break, the one thing selected (`rewrote`: the
+      // text is as it was): that break is selected again.
+      if (this.rewrote && now[caret - 1] === '\n') this.setRange({ start: caret - 1, end: caret });
+      return;
+    }
+    // (The break is no deletion: a token it fell inside, or stood in place of, is whole
+    // again with its paste, as where Enter sends: `submitText`. Counted as a text put in
+    // the box's place, the paste was dropped: the token read the same and was "only
+    // these words" at the next Enter.)
+    const held = this.pastesNow(before, true);
+    this.place(held, cx, shifted(before, held, span.at));
     if (span.over)
       this.setRange({
         start: this.range().start,
@@ -2192,8 +2215,10 @@ export class Composer {
       this.setRange({ start: back, end: back });
     }
     // (A paste that lands later moves on with the text, as every place in it does:
-    // `pastesNow`. One keyed at this very place goes in behind this one.)
-    this.marks.behind(mark, start, grew);
+    // `pastesNow`. One keyed at this very place goes in behind this one: behind all that
+    // went in, which is more than the text grew by where it took the place of what was
+    // selected.)
+    this.marks.behind(mark, start, grew + (same ? now.end - now.start : 0));
   }
 
   dropped(paths, cx) {
@@ -2227,15 +2252,16 @@ export class Composer {
   }
 
   // An Enter that waited for a paste is for the box of the moment it was pressed, and
-  // that paste: asked when the wait is over. `press`: the box then, when, and the pastes
+  // that paste: asked when the wait is over. `press`: the box then and the pastes
   // that were under way; `over`: all of them have landed. Answers null where the box is
   // exactly that now: each of those pastes found the box as the one before left it (the
   // first: as it was at the press), all it brought is in the box, and nothing else has
-  // changed it since; the box is the kind of thing it was at the press (below), and the
-  // wait was short. Else the line to say: NOT_READ where a paste brought nothing (the
+  // changed it since; the box is the kind of thing it was at the press (below). (How
+  // long the wait may be is `asPressed`'s: a read that goes on past it is STILL_READ.)
+  // Else the line to say: NOT_READ where a paste brought nothing (the
   // clipboard could not be read, or held nothing), STILL_READ where the read goes on,
   // WAS_READ for everything else (he typed on, emptied the box, made it a shell line,
-  // pasted again, took a file off; the read took seconds; what was read is not in the
+  // pasted again, took a file off; what was read is not in the
   // box: a file that was refused, a text that went into the search's field).
   // The kind (commands.js `boxKind`: words, a "/" line, a shell line): a paste adds to
   // what he pressed Enter on, and never makes another act of that Enter. He has not
@@ -2263,6 +2289,9 @@ export class Composer {
       else {
         if (!sameBox(job.before, at) || !(job.none || job.into)) changed = true;
         if (was !== 'words' && !addedTo(job.before.text, job.after.text)) changed = true;
+        // (A file makes words for Claude of a "/" line or a shell line, `reads`: another
+        // act than the one he pressed Enter on, with a file he has not seen attached.)
+        if (was !== 'words' && job.before.files !== job.after.files) changed = true;
         if (job.none) unread = true;
         at = job.after;
       }
@@ -2270,9 +2299,8 @@ export class Composer {
     if (unread) return NOT_READ;
     if (!over) return STILL_READ;
     const now = this.boxNow();
-    const late = Date.now() - press.at > ENTER_WAITS;
     const kind = boxKind(now.text) !== was;
-    return changed || late || kind || !sameBox(now, at) ? WAS_READ : null;
+    return changed || kind || !sameBox(now, at) ? WAS_READ : null;
   }
 
   // The line of an Enter that waited and sent nothing: it stands while the box is as it
@@ -2306,7 +2334,7 @@ export class Composer {
   // file that stayed, alone, as a message.)
   async asPressed(cx, act) {
     if (this.pasting) {
-      const press = { box: this.boxNow(), at: Date.now(), pastes: [...this.underWay] };
+      const press = { box: this.boxNow(), pastes: [...this.underWay] };
       let over = false;
       const landed = (async () => {
         while (this.pasting) await this.pasting;

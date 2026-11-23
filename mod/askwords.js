@@ -493,34 +493,51 @@ export const skillAsked = req => req?.tool_kind === 'mcp_skill' || Boolean(req?.
 
 // What the card of such a skill says under its box: [{ text, warn }]. The skill's name
 // and the server's are that server's own text, so the heading has neither, each line
-// here is the pane's own words around one of them, written out, quoted and cut, and
-// the name stands in the box alone (a name could end the sentence it stood in and go on
-// as the card's own words, or be long enough to push the rest out of sight).
+// here is the pane's own words around one of them, quoted, cut and written out, and
+// the name asked for stands in the box alone (a name could end the sentence it stood
+// in and go on as the card's own words, or be long enough to push the rest out of
+// sight).
 //   - "Skill changed." where Claude Code begins what it says with that (a saved
 //     approval names another version): under an organization's sentence for a reason
 //     nothing else said so;
-//   - the server and the version, from the request's own fields;
+//   - the skill Claude Code loads, where that is not the name the call asked for (it
+//     finds a skill by its name, the name shown for it, or an alias);
+//   - the server and the version, from the request's own fields, where what Claude
+//     Code says does not hold them already;
 //   - what Claude Code says of the skill (`description`), where the reason under the
-//     card (`why`) is not the same sentence.
+//     card (`why`) is not the same sentence;
+//   - what the server says of the skill, as its own text.
 const CHANGED = 'Skill changed.';
 const SKILL_SAID = 400;
 const SKILL_NAMED = 80;
 const SKILL_VERSION = 16;
 export function skillSays(req, why) {
   if (!skillAsked(req)) return [];
-  const text = value => (typeof value === 'string' ? oneLine(seen(stripAnsi(value)), SKILL_SAID) : '');
-  const said = text(req.description);
+  const raw = value => (typeof value === 'string' ? oneLine(stripAnsi(value), SKILL_SAID) : '');
+  // (Quoted, then written out: the other way round the quotes wrote "\\u{202E}".)
+  const quoted = (text, max) => seen(JSON.stringify(shortened(text, max)));
+  const said = seen(raw(req.description));
+  const reason = seen(raw(why));
   const rest = line => (line.startsWith(CHANGED) ? line.slice(CHANGED.length).trim() : line);
-  const server = text(req.mcp_server?.name);
-  const version = text(req.mcp_skill?.version);
+  const holds = part => rest(said).includes(part) || reason.includes(part);
+  const server = raw(req.mcp_server?.name);
+  const version = raw(req.mcp_skill?.version);
   const from = [
-    server ? `the MCP server ${JSON.stringify(shortened(server, SKILL_NAMED))}` : '',
-    version ? `version ${shortened(version, SKILL_VERSION)}` : '',
+    server && !holds(`"${seen(server)}"`) ? `the server ${quoted(server, SKILL_NAMED)}` : '',
+    // (Claude Code cuts the version as this does: the first 15 characters.)
+    version && !holds(seen(version.slice(0, SKILL_VERSION - 1))) ? `version ${seen(shortened(version, SKILL_VERSION))}` : '',
   ].filter(Boolean);
+  const named = text => text.trim().replace(/^\//, '');
+  const loads = raw(req.mcp_skill?.name);
+  const told = raw(req.mcp_skill?.server_description);
   return [
-    said.startsWith(CHANGED) || text(why).startsWith(CHANGED) ? { text: CHANGED, warn: true } : null,
+    said.startsWith(CHANGED) || reason.startsWith(CHANGED) ? { text: CHANGED, warn: true } : null,
+    loads && named(loads) !== named(raw(req.input?.skill))
+      ? { text: `Loads ${quoted(loads, SKILL_NAMED)}.`, warn: true }
+      : null,
     from.length ? { text: `From ${from.join(', ')}.`, warn: false } : null,
-    rest(said) && rest(said) !== rest(text(why)) ? { text: rest(said), warn: false } : null,
+    rest(said) && rest(said) !== rest(reason) ? { text: rest(said), warn: false } : null,
+    told ? { text: `Text from the server: ${quoted(told, SKILL_SAID)}`, warn: false } : null,
   ].filter(Boolean);
 }
 

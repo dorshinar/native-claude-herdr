@@ -349,7 +349,7 @@ test('17H7: a "!" line pressed under a card that goes in the wait still runs: it
 // for the box of the moment it was pressed, plus the paste; else nothing goes.
 
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
-const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
+const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
 // (18W2: "to go on without it": the next Enter runs a shell line or a "/" line, and sends words.)
 const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
 const NOT_PASTED = 'Not pasted: the clipboard could not be read. Paste again.';
@@ -630,13 +630,15 @@ for (const seed of SEEDS)
       const came = act === 'card' && !card;
       const went17H7 = act === 'gone' && Boolean(card);
       const stands = (Boolean(card) && act !== 'gone') || act === 'card';
+      // (20S3: a file pasted into a shell line makes words for Claude of it: another act
+      // than the one of the press, and nothing goes.)
       const may =
         !dirty &&
         soon &&
         (brings === 'text' || file) &&
         text !== '!' &&
         !(words && (came || went17H7)) &&
-        !(shell && file && stands);
+        !(shell && file);
       const told = `seed ${seed} round ${round}: ${JSON.stringify({ before, brings, more, act, after, card: Boolean(card) })} → ${JSON.stringify(went.map(a => [a.op, a.text ?? a.command ?? a.response?.message]))}`;
       if (!may) assert.equal(went.length, 0, told);
       assert.ok(went.length <= 1, told);

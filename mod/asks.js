@@ -592,7 +592,7 @@ function permissionBody(v, ask) {
   } else if (name === 'Read') {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (skill) {
-    title = 'Load this skill from an MCP server?';
+    title = 'Load this skill?';
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;

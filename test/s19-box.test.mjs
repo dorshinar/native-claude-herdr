@@ -20,7 +20,7 @@ const { enterAt, enterSpan, withoutEnter } = await import('../mod/input.js');
 
 holdClock();
 
-const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
+const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
 const turns = async () => {
   for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
 };

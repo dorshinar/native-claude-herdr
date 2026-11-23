@@ -120,10 +120,22 @@ test('19H1: a write of keys.json binds every set again, at once and a moment lat
   waits.shift().resolve(['/app']);
   await turn();
   assert.deepEqual(cx.asked, [['tab'], ['shift-tab']]);
-  // The watch let go with the copy: the pane's wait ends.
+  // 20H6: the watch let go with no write told: asked for again half a minute later,
+  // not given up (a later write found no pane watching).
+  cx.timers.length = 0;
   waits.shift().resolve([]);
-  await watch;
-  assert.equal(waits.length, 0);
+  await turn();
+  assert.deepEqual([waits.length, cx.timers.map(t => t.ms)], [0, [30000]]);
+  cx.timers.shift().fn();
+  await turn();
+  assert.equal(waits.length, 1);
+  // The folder named with a slash at its end is the folder.
+  cx.asked.length = 0;
+  await new Promise(resolve => setTimeout(resolve, 210));
+  waits.shift().resolve(['/app/']);
+  await turn();
+  assert.deepEqual(cx.asked, [['tab'], ['shift-tab']]);
+  assert.equal(typeof watch.then, 'function');
   delete globalThis.__watchFolder;
 });
 
@@ -141,8 +153,14 @@ test('19H1: several panes hear one write: the sets are bound again once for all 
   for (const wait of waits.splice(0)) wait.resolve(['/app/keys.json']);
   await turn();
   assert.deepEqual(cx.asked, [['tab']]);
-  assert.equal(cx.timers.length, 1);
-  for (const wait of waits.splice(0)) wait.resolve([]);
+  // 20H5: each pane waits for the later binding by a timer of its own (the one pane
+  // that held it for all closed, and nobody bound again), and it is made once.
+  assert.deepEqual(cx.timers.map(t => t.ms), [1200, 1200, 1200]);
+  cx.asked.length = 0;
+  const [closed, ...others] = cx.timers.splice(0);
+  assert.equal(typeof closed.fn, 'function'); // (never fires: its pane closed)
+  for (const timer of others) timer.fn(cx);
+  assert.deepEqual(cx.asked, [['tab']]);
   delete globalThis.__watchFolder;
 });
 
@@ -159,8 +177,7 @@ test('19H1: a watch the app refuses is asked for again half a minute later, not 
   cx.timers.shift().fn();
   await turn();
   assert.equal(waits.length, 1);
-  waits.shift().resolve([]);
-  await watch;
+  assert.equal(typeof watch.then, 'function');
   delete globalThis.__watchFolder;
 });
 

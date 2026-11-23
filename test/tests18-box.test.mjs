@@ -28,7 +28,7 @@ const { keysOn } = await import('../mod/commands.js');
 holdClock();
 
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
-const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
+const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
 const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
 const ENTER_WAITS = 1500;
 const copied = (...paths) => paths.map(path => `file\t${path}\n`).join('');

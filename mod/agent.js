@@ -46,6 +46,8 @@ import {
   leftLooks,
   makeOf,
   orderOf,
+  readAgain,
+  rewritten,
   standIns,
 } from './agentlists.js';
 import {
@@ -991,7 +993,7 @@ export class Agent {
     if (!found) throw new Error('the pane is not in a layout document');
     this.at = found.at;
     const { machine, tab } = this.at;
-    let doc = found.doc;
+    const doc = found.doc;
     const listed = await this.standIn(doc.value);
     let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
@@ -1053,40 +1055,53 @@ export class Agent {
       if (!this.wanted) return this.unwanted(address);
     }
     // Its block, written into the tab unless it is there. Another writer (the app, at
-    // any change of a space or tab) makes the version stale: read again, then.
+    // any change of a space or tab) makes the version stale: read again, then, a few
+    // times (agentlists.js `rewritten`).
     const terminal = bare(address);
-    for (let attempt = 0; ; attempt += 1) {
-      const place = placeOf(doc.value, terminal);
-      if (place?.tab === tab) {
-        this.front = isFirst(doc.value, tab, place.block.id);
-        break;
-      }
-      if (place) {
-        // A block in another tab names this address (an address given again after the
-        // core started anew, or the pane was moved): the agent would be listed there.
-        // This stand-in ends, the app takes that block out, and the next one is put here.
-        await this.end(address);
-        throw new Error(`${ITS_TERMINAL} was shown in another tab`);
-      }
-      try {
-        const placed = await this.placeBlock(doc, this.at, terminal);
-        this.wrote(machine, tab, placed.id);
-        this.front = placed.first;
-        break;
-      } catch (error) {
-        if (this.closed) return this.leave(address);
-        // (Not written, and the switch is off: there is no next look to place it.)
-        if (!this.wanted) return this.unwanted(address);
-        if (error.kind !== 'conflict' || attempt >= 3) throw error;
-        // The other writer may be tools/standin-clean.py, which sets the machine's
-        // switch before it takes blocks out: then this one is not put back.
-        if (await this.switchedOff(machine)) return this.end(address);
-        doc = await this.core('doc.get', { name: DOC, on: machine });
-      }
-      if (this.closed) return this.leave(address);
-      // (Before the next write, where another writer came first.)
-      if (!this.wanted) return this.unwanted(address);
-    }
+    // (The pane closed or the switch went off under this look: what stands for the pane
+    // is let go of or ended, and nothing more is done here.)
+    const gone = ending => ending.then(() => false);
+    const placed = await rewritten(
+      (method, params) => this.core(method, params),
+      DOC,
+      machine,
+      async (doc, met) => {
+        if (met) {
+          if (this.closed) return gone(this.leave(address));
+          // (Before the next write, where another writer came first.)
+          if (!this.wanted) return gone(this.unwanted(address));
+        }
+        const place = placeOf(doc.value, terminal);
+        if (place?.tab === tab) {
+          this.front = isFirst(doc.value, tab, place.block.id);
+          return true;
+        }
+        if (place) {
+          // A block in another tab names this address (an address given again after the
+          // core started anew, or the pane was moved): the agent would be listed there.
+          // This stand-in ends, the app takes that block out, and the next one is put here.
+          await this.end(address);
+          throw new Error(`${ITS_TERMINAL} was shown in another tab`);
+        }
+        try {
+          const written = await this.placeBlock(doc, this.at, terminal);
+          this.wrote(machine, tab, written.id);
+          this.front = written.first;
+          return true;
+        } catch (error) {
+          if (this.closed) return gone(this.leave(address));
+          // (Not written, and the switch is off: there is no next look to place it.)
+          if (!this.wanted) return gone(this.unwanted(address));
+          // The other writer may be tools/standin-clean.py, which sets the machine's
+          // switch before it takes blocks out: then this one is not put back.
+          if (readAgain(error, met) && (await this.switchedOff(machine)))
+            return gone(this.end(address));
+          throw error;
+        }
+      },
+      doc
+    );
+    if (!placed) return;
     if (this.closed) return this.leave(address);
     // (Its block was being written as the switch went off: not left for the next tick.)
     if (!this.wanted) return this.unwanted(address);
@@ -1216,8 +1231,14 @@ export class Agent {
       });
     } catch (error) {
       // Another writer came first: the machine answers, and the next look reads its
-      // document again. No failure of the pane's own doing either.
-      if (error.kind !== 'conflict') throw error;
+      // document again. No failure of the pane's own doing either, a few times in a
+      // row: a document that keeps changing counts as any other failure, as in attach,
+      // and the count begins again.
+      if (!readAgain(error, w.met ?? 0)) {
+        w.met = 0;
+        throw error;
+      }
+      w.met = (w.met ?? 0) + 1;
       return;
     }
     w.removed = Date.now();
@@ -1447,7 +1468,7 @@ export class Agent {
         // (see speaks), and the pane rang for itself. Read again at the next tick. A
         // few times in a row: a document that keeps changing is left for later, as in
         // attach.
-        if (error.kind !== 'conflict' || this.met >= 3) {
+        if (!readAgain(error, this.met)) {
           this.met = 0;
           throw error;
         }

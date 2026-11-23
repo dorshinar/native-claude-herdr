@@ -18,6 +18,7 @@ import {
   byAge,
   daemonsSay,
   layoutOf,
+  readAgain,
   standIns,
 } from './agentlists.js';
 import { agentSwitch } from './agentswitch.js';
@@ -512,7 +513,7 @@ async function standFor(agent, { pane: name, tab }, record) {
   // Another writer came first (the app, at any change of a tab): the document's way of
   // saying "read again", and no try that failed. Read again at the next look, a few
   // times in a row; a document that keeps changing waits as any other failure does.
-  if (failed?.kind === 'conflict' && (was.met ?? 0) < 3)
+  if (readAgain(failed, was.met ?? 0))
     tried.set(name, { ...was, met: (was.met ?? 0) + 1 });
   if (failed) throw failed;
   // Watched by this pane; should it have closed meanwhile, by another that runs.

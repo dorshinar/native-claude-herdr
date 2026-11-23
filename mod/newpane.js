@@ -189,8 +189,10 @@ function wantFor(tab, props) {
 // A job goes on, by the document.
 // No pane in its place yet: one is asked for, split off it, with a made-up slot and the
 // id of the pane it replaces (`from`). The folder and the machine: its own props' first,
-// then as the copy made for it said (`comesFrom`), then as a tab's first pane starts;
-// asked again, it is for the same folder and machine, under another slot.
+// then as the copy made for it said (`comesFrom`), then as a tab's first pane starts,
+// in the space that has its tab (a pane left over in a tab of another space than the
+// one in front started in the folder of the one in front); asked again, it is for the
+// same folder and machine, under another slot.
 // (Right after the module was loaded a split of the module before it may be on its
 // way, and not in the document yet: such a pane waits for one more document.)
 // The document has no pane in its place a second after the ask, or the app refused:
@@ -229,7 +231,7 @@ function carryOn(job, block, all, now) {
   if (!job.props) {
     const { new: _new, ...rest } = block.props;
     const want = wantFor(job.tab, block.props);
-    const space = spaces().find(s => s.active) ?? null;
+    const space = spaces().find(s => s.tabs?.some(t => t.id === job.tab)) ?? null;
     const cwd = rest.cwd ?? want?.from.cwd ?? startFolder(space, job.tab, panes());
     const where = rest.machine ?? (want ? want.from.machine : (space?.machine ?? null));
     job.props = { ...rest, cwd, machine: where, from: block.id };

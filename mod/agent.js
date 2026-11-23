@@ -228,8 +228,9 @@ export async function whichPanes(view) {
     read += 1;
     // (By its slot anywhere in the document: the tab such a copy goes by is the app's
     // word on the tab being shown, and may be another pane's. See `locate`.)
+    // (Each pane once: a pane's block may stand twice in a document for a moment.)
     const mine = ownPanes(doc.value, slot, slot ? null : tab);
-    if (mine.length) return mine.map(p => named(machine, p.pane));
+    if (mine.length) return [...new Set(mine.map(p => named(machine, p.pane)))];
   }
   if (!read && failed) throw failed;
   return [];
@@ -841,8 +842,12 @@ export class Agent {
     // name (`findIn` shares such panes out among the copies). (One read made the name
     // for good: a second pane opened with a slot another pane has read the document
     // before its own block was in it, and went by the other pane's name from then on.)
-    const alike = ownPanes(doc.value, slot, slot ? null : found.tab);
-    if (alike.length > 1 && this.view.keyboard?.sure) {
+    // Panes, not blocks: this pane's own block twice (in two tabs, as a move may show
+    // it for a moment) is one pane, and its name stands.
+    const alike = new Set(
+      ownPanes(doc.value, slot, slot ? null : found.tab).map(p => p.pane)
+    );
+    if (alike.size > 1 && this.view.keyboard?.sure) {
       this.view.keyboard.unsure();
       return false;
     }

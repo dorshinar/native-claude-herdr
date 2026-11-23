@@ -55,7 +55,8 @@ const heard = new Map();
 let making = null; // the Agent that is making a stand-in for a pane that does not run: one at a time
 let makingFor = null; // and the pane it is for, as the app names it
 // Such a pane, by its name → { n: how often one was tried for it, at: not again before,
-// not: the Agents that cannot know its conversation, for as long as each is there }.
+// not: the Agents that cannot know its conversation, for as long as each is there, met:
+// how often in a row its block met another writer's change (see standFor) }.
 const tried = new Map();
 
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
@@ -509,6 +510,11 @@ async function standFor(agent, { pane: name, tab }, record) {
     await agent.end(address);
     return;
   }
+  // Another writer came first (the app, at any change of a tab): the document's way of
+  // saying "read again", and no try that failed. Read again at the next look, a few
+  // times in a row; a document that keeps changing waits as any other failure does.
+  if (failed?.kind === 'conflict' && (was.met ?? 0) < 3)
+    tried.set(name, { ...was, met: (was.met ?? 0) + 1 });
   if (failed) throw failed;
   // Watched by this pane; should it have closed meanwhile, by another that runs.
   const watcher = agent.closed

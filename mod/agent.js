@@ -244,6 +244,7 @@ export class Agent {
     this.order = null; // the tab's panes in order, when their order was last looked into
     this.front = false; // the stand-in's block was put first in its tab, not last
     this.movedAt = 0; // when its block was last moved to the tab's other end (see settle)
+    this.met = 0; // how often in a row that move met another writer's change of the document
     this.settles = 0; // looks into the order it has now (see settle)
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
@@ -1206,12 +1207,19 @@ export class Agent {
     const now = Date.now();
     if (!w.reached) w.reached = now;
     if (now - w.reached < SURE) return;
-    await this.core('doc.set', {
-      name: DOC,
-      on: w.machine,
-      value: next,
-      version: doc.version,
-    });
+    try {
+      await this.core('doc.set', {
+        name: DOC,
+        on: w.machine,
+        value: next,
+        version: doc.version,
+      });
+    } catch (error) {
+      // Another writer came first: the machine answers, and the next look reads its
+      // document again. No failure of the pane's own doing either.
+      if (error.kind !== 'conflict') throw error;
+      return;
+    }
     w.removed = Date.now();
   }
 
@@ -1422,7 +1430,6 @@ export class Agent {
         this.settleAt = Date.now() + Math.max(wait, 2000);
         return;
       }
-      this.movedAt = Date.now();
       try {
         await this.core('doc.set', {
           name: DOC,
@@ -1431,9 +1438,24 @@ export class Agent {
           version: doc.version,
         });
       } catch (error) {
+        // Nothing was moved (the minute is counted from a move, below): this order is
+        // looked into again.
         this.order = null;
-        throw error;
+        // Another writer came first (the app, at any change of the tab: a pane closed
+        // beside this one), which is the document's way of saying "read again", and no
+        // failure of the pane's: as one it kept Herdr from hearing the pane for seconds
+        // (see speaks), and the pane rang for itself. Read again at the next tick. A
+        // few times in a row: a document that keeps changing is left for later, as in
+        // attach.
+        if (error.kind !== 'conflict' || this.met >= 3) {
+          this.met = 0;
+          throw error;
+        }
+        this.met += 1;
+        return;
       }
+      this.met = 0;
+      this.movedAt = Date.now();
       this.wrote(machine, tab, moved.block);
       this.front = moved.first;
       return;

@@ -112,8 +112,9 @@ export const tabsOwn = props => !props.slot && !props.new;
 // one tab apart before a press in either. More where two panes were opened alike (two
 // with one slot, two without props in one tab): nothing in a document tells those
 // apart. Every rule that asks which pane a copy is goes by this: its Agent (agent.js
-// `locate`, which shares such panes out among the copies) and the keyboard (agent.js
-// `whichPanes`: only where there is one).
+// `locate`, which shares such panes out among the copies), the keyboard (agent.js
+// `whichPanes`: only where there is one), and what stands for the tab's pane where the
+// tab's record is gone (main.js `standsFor`).
 export const ownPanes = (doc, slot, tab = null) =>
   slot
     ? findPanes(doc, MOD, { tab, match: p => Boolean(p.slot) && slotName(p.slot) === slot })

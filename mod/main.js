@@ -38,7 +38,8 @@ import {
 } from 'herdr';
 
 import { Agent, Caretaker, whichPanes } from './agent.js';
-import { byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
+import { ownPanes } from './agentabsent.js';
+import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
@@ -82,7 +83,7 @@ import { Quote, quoteChip } from './quote.js';
 import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
-import { bare, machineOf } from './standin.js';
+import { bare, machineOf, named } from './standin.js';
 import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
@@ -211,6 +212,7 @@ export default class MyClaude extends View {
     this.askDue = null; // the frame it will ask for later, while the app names no tab (`lookNow`)
     this.unnamedAt = 0; // since when its looks find no tab named (0: the last one found one)
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
+    this.tabsOwn = null; // the panes that go by a tab, as its machine's layout document was asked for them: { tab, since, out, panes } (`awaitsOwn`)
     this.copies = null; // how many panes of the mod the app had at the clock's last look
     this.selfAsk = { at: 0, out: false, none: false, tries: 0, over: false }; // its machine's layout document, as it is asked which pane this is (`whoAmI`)
     // -- how the conversation is drawn
@@ -731,8 +733,10 @@ export default class MyClaude extends View {
   // (a terminal that ended, a machine that is away): LISTS_MS into this copy's life one
   // is made up all the same. A new tab does not wait: its machine's lists are in.
   early(tab) {
+    if (tabRecord(tab)?.slot) return false;
+    if (this.awaitsOwn(tab)) return true;
     if (Date.now() - this.madeAt >= LISTS_MS) return false;
-    if (tabRecord(tab)?.slot || this.standsFor(tab, null)) return false;
+    if (this.standsFor(tab, null)) return false;
     const machine = machineOf(tab);
     if (layoutOf(machine) === 'loading') return true;
     const listed = new Set(terminals().map(t => t.address));
@@ -744,13 +748,22 @@ export default class MyClaude extends View {
   // that outlives the app: it carries its pane's id and the conversation's name
   // (agentlists.js), and it was started in the conversation's folder. Only a name of
   // identity's own make is taken: a pane with props goes by its own.
+  // And only what stands for a pane that goes by the tab: a pane a split key made has a
+  // slot of its own, a name of the same make and a stand-in in the same tab. (The oldest
+  // such stand-in of the tab was taken: the tab's pane opened the split pane's
+  // conversation, and kept it for the tab.) The app's list of panes says nothing of
+  // props; the layout document does (`awaitsOwn`). Where the tab has one native pane,
+  // that is this one, and goes by the tab. Where it has more and no document was read,
+  // none is taken: a conversation is made up before another pane's is shown twice.
   standsFor(tab, space) {
     const all = panes();
-    const mine = new Set(
-      all.filter(x => x.mod === MOD && x.tab === tab).map(x => bare(x.pane))
-    );
-    const found = standIns({ machine: machineOf(tab) })
-      .filter(s => mine.has(s.pane) && /^p[0-9a-f]{12}$/.test(s.slot ?? ''))
+    const native = all.filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
+    const read = this.tabsOwn?.tab === tab ? this.tabsOwn.panes : null;
+    const lone = native.length === 1 ? native : [];
+    const own = read ? native.filter(pane => read.includes(pane)) : lone;
+    const mine = new Set(own.map(bare));
+    const found = this.standInsIn(tab, native)
+      .filter(s => mine.has(s.pane))
       .sort(byAge)[0];
     if (!found) return null;
     return {
@@ -758,6 +771,41 @@ export default class MyClaude extends View {
       cwd: all.find(x => x.terminal === found.address)?.cwd ?? null,
       machine: space?.machine ?? null,
     };
+  }
+
+  // The stand-ins of a tab's native panes (`native`: their names) that carry a name of
+  // identity's own make.
+  standInsIn(tab, native) {
+    const there = new Set(native.map(bare));
+    return standIns({ machine: machineOf(tab) }).filter(
+      s => there.has(s.pane) && /^p[0-9a-f]{12}$/.test(s.slot ?? '')
+    );
+  }
+
+  // True while the layout document is awaited that says which panes of the tab go by
+  // the tab (agentabsent.js `ownPanes`): asked for by a look at a tab nothing is kept
+  // of, where more than one native pane is listed and something stands for one of them
+  // (`standsFor`). The pane begins at the look after the answer. Asked again at a look
+  // while herdr-core says no, and waited for LISTS_MS from the first ask at most.
+  awaitsOwn(tab) {
+    const native = panes().filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
+    if (native.length < 2 || !this.standInsIn(tab, native).length) return false;
+    if (this.tabsOwn?.tab !== tab) this.tabsOwn = { tab, since: Date.now(), out: false, panes: null };
+    const ask = this.tabsOwn;
+    if (ask.panes || Date.now() - ask.since >= LISTS_MS) return false;
+    if (ask.out || !this.care) return true;
+    ask.out = true;
+    const machine = machineOf(tab);
+    this.care.core('doc.get', { name: DOC, on: machine }).then(
+      doc => {
+        ask.out = false;
+        ask.panes = ownPanes(doc.value, null, tab).map(p => named(machine, p.pane));
+      },
+      () => {
+        ask.out = false;
+      }
+    );
+    return true;
   }
 
   async close(cx) {

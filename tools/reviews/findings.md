@@ -3162,3 +3162,28 @@ writes (a damaged or a hostile one):
 - Not got to: the whole python suite; `agent_step` / `step_shown` beyond d17's test;
   `log_over` end to end; macOS (`watch_file`'s plain open on a pipe; python 3.9's json
   depth).
+
+## 18W: words-and-docs (at feff80f; probes in /tmp/p18-words/probes/)
+
+Pass 17's fixes in this lens hold (17W1 to 17W6); the documents' checkable claims were
+checked (keys table against `KEYS`: 0 differences; 42 commands; FEATURES 109 / 7 / 4;
+every quoted on-screen string is in the code; every file PLAN names exists).
+
+- 18W1 = 18H2 (confirmed apart, in the real pane: the empty box's Enter is dropped with
+  no line; MORNING.md and FEATURES.md B2 promise the line: the fix makes them true).
+- [ ] **18W2 (low)**: `mod/composer.js` `NOT_READ`: "…Press Enter again to send without
+  it." is also said over a "!" line and a "/" command, where the next Enter runs the
+  line. (Given to box18.)
+- [ ] **18W3 (low)**: `mod/sheets.js` `standing` with `mod/workflow.js` `waitStands`: a
+  run held because the login changed reads only "waiting" in "Background work"; no
+  reset brings it back, and the row itself says "the login changed: continue it from
+  the terminal". Fix named: for `wait.login`, "waiting · login changed".
+- [x] **18W4 (low)**: `tools/reviews/pass18.md` put `claudeSays` and `fieldName` among
+  `askwords.js`'s "17 exports" (20 exports; `claudeSays` is in `asks.js`). Corrected.
+- [x] **18W5 (low)**: no lens's file list nor the brief's named `mod/newpane.js`,
+  `mod/askwords.js`, `mod/workflow.js`, `mod/tasks.js`. Added (bugs-pane, agent,
+  bugs-rows, the brief).
+- [ ] **18W6 (low, older)**: `mod/sheets.js` (/help's text) and `MORNING.md`:
+  "Everything else that starts with `/` goes to Claude Code as typed": the names in
+  `TERMINAL_ONLY` do not; the pane answers them itself.
+- Not got to: LOG.md before line 1079; MORNING.md 477 to 795 beyond spot checks.

@@ -23,7 +23,9 @@ reached over ssh (or on the Mac itself).
     logged events to view state, `sheet.js` the registry of what covers the transcript
     with `sheets.js` / `screens.js` / `screens-text.js` / `steps.js` (an agent's earlier
     steps, by pages) adding to it, `asks.js` permission
-    and question cards, `find.js` / `findbar.js`, `format.js` every formatter,
+    and question cards (`askwords.js`: their words; pure), `tasks.js` + `workflow.js` the rules of background work and of a
+    workflow's rows (pure), `newpane.js` a pane made by a split key (found in the layout
+    document, replaced by one with a conversation of its own), `find.js` / `findbar.js`, `format.js` every formatter,
     `markdown.js`, `highlight.js`, `mermaid*.js`, `states.js`, `notes.js`, `ui.js`, `verbs.js`,
     `transport.js` (talking to the daemon: `Session.ask` / `Session.far`), `keyboard.js`
     (where the keyboard is, for one pane: the one place every key rule asks), `quote.js`

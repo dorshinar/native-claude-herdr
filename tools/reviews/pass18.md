@@ -72,9 +72,9 @@
     asks for a frame, at two places), `mod/composer.js` `byText`; `mod/asks.js`
     `cardSays`, `backSays`.
   - **cards** ("Left by h17", "Left by q17", "Left by c17"; 17H5, 17H8, 17S4, 17P2):
-    NEW FILE `mod/askwords.js` (the pure words of cards, cut from `asks.js`: 17 exports
-    from `saidSuggestions` to `unseen`, `fieldName`, `claudeSays`: "Claude:" before the
-    model's description, one line); `mod/format.js` `walked`, `depthOf`, `asJson`,
+    NEW FILE `mod/askwords.js` (the pure words of cards, cut from `asks.js`: 20 exports
+    from `saidSuggestions` to `seen`; `fieldName` is inside it); `mod/asks.js`
+    `claudeSays` ("Claude:" before the model's description, one line); `mod/format.js` `walked`, `depthOf`, `asJson`,
     `flatJson` (a call nested past 64 levels is written on one line and says so);
     `workflowAsk` kept per card.
   - **the workflow, the pane's side** ("Left by q17", "Left by h17", "Left by c17";

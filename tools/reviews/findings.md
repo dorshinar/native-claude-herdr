@@ -3673,3 +3673,19 @@ fixers and the main session; FB7 and FB8 from Dor on the way; the thirteenth ins
 Main: lint 0, node 3998, python 1282.
 
 # Pass 19 (2026-11-23; over pass 18's fixes: box18, new18 (split18 and a18's 18A2 are its history), d18, a18, tidy18, tests18, testsd18, the main session's 18Q1 / 18S2 / 18P1 / FB7 / FB8; the brief: `tools/reviews/pass19.md`; main at e1272c7 and after: node 3998, python 1282, lint 0)
+
+## The fourteenth install (2026-11-23 14:46 UTC, commit 234e0e5)
+
+Made by the session at Dor's standing word of that day, once his two live conversations
+(`p1c7144838d83`, `p5852f7bf9b04`) were idle with nothing pending (the first had run one
+turn for over half an hour: the install waited for it). Before: the tree's `mod/` clean,
+a backup on the Mac (`~/.cache/my-claude-backups/before-install-1123b.*`). After: `check
+passed`, `errors: []`, every installed file equal to `mod/`'s, both conversations alive
+and idle. It brings what the thirteenth lacked: new18 (a pane by a split key never holds
+a conversation), tidy18, tests18's and testsd18's fixes (the cost that is no number),
+18Q1 / 18S2 / 18P1 as merged, and FB8's fix (`mod/keymap.js`: the mod's keys are bound
+again when the app builds its keymap anew).
+Seen on the way (by design): after the thirteenth install's reload, his two conversations
+whose tabs were not shown had no copy looking at them, and their resting daemons ended
+themselves half an hour later ("reaped", exit 0); they start again with the same
+conversation when their tabs are shown.

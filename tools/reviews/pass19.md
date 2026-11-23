@@ -142,11 +142,9 @@
     Mac's clipboard script), `test/stubs/splits.mjs` (rooms), `test/stubs/herdr.mjs`,
     `core.mjs`, `a16-world.mjs` (props null); the tables
     `tools/reviews/mutations-pass18.tsv` and `mutations-pass18-daemon.tsv`.
-  - **installed**: the person's Mac has the thirteenth install (2026-11-23 13:18 UTC,
-    commit 6c2235f: pass 18's first five merges, FB5, FB6, FB7; NOT new18, tidy18,
-    tests18, testsd18 nor FB8's fix); the next install follows as soon as his
-    conversations rest. His keys file has two rows for a pane by a split key
-    (`cmd-alt-j`, `cmd-alt-shift-j`).
+  - **installed**: the person's Mac has the FOURTEENTH install (2026-11-23 14:46 UTC,
+    commit 234e0e5: everything named above, FB8's fix with it). His keys file has two
+    rows for a pane by a split key (`cmd-alt-j`, `cmd-alt-shift-j`).
   A REAL run's events and files are in the repo: `fixtures/workflow.jsonl`,
   `fixtures/workflow-run/`. Earlier passes' probes are under `/tmp/p17-*/` and
   `/tmp/p18-*/` (each lens' folder): reuse them.

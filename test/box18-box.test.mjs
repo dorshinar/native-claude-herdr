@@ -15,8 +15,8 @@
 //   words went without it, and the paste landed alone in the emptied box.
 // 18S1: a paste read after the Enter made a "/" line of a box that showed none, and the
 //   Enter carried it out: "/mode bypass" from a clipboard he had not seen.
-// And two keys that waited for one paste are asked one after the other, each of the
-// box as the one before left it.
+// And Ctrl+Enter over an empty box with a paste on its way did nothing with the paste;
+// two keys that waited for one paste were both asked before either acted.
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -550,6 +550,28 @@ test('18R2: two scripted sends behind one paste: the words go once', async t => 
   assert.deepEqual(mac.went(), [`user (nobody’s): fix this error: ${ERROR}`]);
 });
 
+// -- Ctrl+Enter over an empty box ------------------------------------------------------------------
+
+test('Ctrl+Enter with a paste keyed into the empty box: the paste is that key’s, and goes when it has been read', async t => {
+  const mac = await onMac(t);
+  await mac.paste(ERROR);
+  await mac.ctrlEnter();
+  assert.deepEqual(mac.went(), []);
+  await mac.lands();
+  assert.deepEqual(mac.went(), [`user: ${ERROR}`]);
+  assert.equal(mac.c.text(), '');
+});
+
+test('Ctrl+Enter with a paste keyed into the empty box, and the read hangs: it says so', async t => {
+  const mac = await onMac(t);
+  await mac.paste(ERROR);
+  await mac.ctrlEnter();
+  await mac.passes(1600);
+  assert.equal(mac.v.error, STILL_READ);
+  await mac.passes(HANGS);
+  assert.deepEqual(mac.went(), []);
+});
+
 // -- 18R3 -----------------------------------------------------------------------------------------
 
 const WORDS = 'no, fix this first: ';
@@ -834,6 +856,7 @@ const UNSEEN = [
 const DOORS = {
   Enter: mac => mac.enter(),
   'the send button': mac => mac.button(),
+  'Ctrl+Enter': mac => mac.ctrlEnter(),
   'a scripted send': mac => mac.scripted('send'),
   'a scripted sendnow': mac => mac.scripted('sendnow'),
 };
@@ -1002,6 +1025,7 @@ const STATES = {
 const SENDS = {
   Enter: mac => mac.enter(),
   'the send button': mac => mac.button(),
+  'Ctrl+Enter': mac => mac.ctrlEnter(),
   'scripted send': mac => mac.scripted('send'),
   'scripted sendnow': mac => mac.scripted('sendnow'),
 };

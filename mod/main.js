@@ -2344,7 +2344,9 @@ export default class MyClaude extends View {
     // While earlier prompts are looked through it is the search's Enter: the draft under
     // it is not what the person sees, and neither it nor what waits is sent.
     if (this.composer.search) return this.composer.submit(cx);
-    if (this.composer.empty()) {
+    // (Empty, and no paste on its way into it: that one is this key's, as it is Enter's:
+    // composer.js `asPressed`. It landed in the box and sat there unsent.)
+    if (this.composer.free()) {
       if (isBusy(this.session.state)) await this.sendNow(null, cx);
       return;
     }

@@ -446,16 +446,29 @@ class TheMembersAtAStart(Conversations):
                 os.unlink(path)
 
     def test_schedules_whose_numbers_and_times_are_none(self):
-        for n, at, odd in ((18, ("toolUseResult", "nextFireAt"), "soon"), (18, ("toolUseResult", "id"), ["x"]), (16, ("toolUseResult", "id"), {"a": 1}),
-                           (20, ("toolUseResult", "jobs", 0, "id"), ["x"]), (20, ("toolUseResult", "jobs", 1, "nextFireAt"), "x"),
-                           (22, ("toolUseResult", "id"), ["x"]), (20, ("toolUseResult", "jobs", 0, "nextFireAt"), NAN)):
-            d, log = self.started(self.with_at(n, at, odd))
+        # Each as the file's last word on the schedules (the file up to its line): what
+        # the word left is what is asked. Read to the file's end the list that follows
+        # wrote every time anew and the last call cancelled the schedule, so nothing of
+        # the word was left when this asked, and it held with the word taken as it was.
+        both, forgotten = ["047932ed", "0a0a0a0a"], bridge.FORGOTTEN_S * 1000
+        for n, at, odd, stands in ((18, ("toolUseResult", "nextFireAt"), "soon", both), (18, ("toolUseResult", "nextFireAt"), NAN, both),
+                                   (18, ("toolUseResult", "nextFireAt"), True, both), (18, ("toolUseResult", "id"), ["x"], both[:1]),
+                                   (16, ("toolUseResult", "id"), {"a": 1}, []), (20, ("toolUseResult", "jobs", 0, "id"), ["x"], both[1:]),
+                                   (20, ("toolUseResult", "jobs", 1, "nextFireAt"), "x", both), (20, ("toolUseResult", "jobs", 1, "nextFireAt"), NAN, both),
+                                   (22, ("toolUseResult", "id"), ["x"], both), (20, ("toolUseResult", "jobs", 0, "nextFireAt"), NAN, both)):
+            d, log = self.started(self.with_at(n, at, odd)[:n + 1])
             where = "%r = %r" % (at, odd)
-            self.assertEqual((shown(log)[:len(SHOWN)], brackets(log)), (SHOWN, ["history_begin", "history_end"]), where)
+            # No line says that a part was not read: the word is passed over by its kind,
+            # not by the guard around each word (which costs the pane a line).
+            self.assertEqual((shown(log), not_read(log), brackets(log)), (SHOWN[:SHOWN.index(LINES[n]["uuid"]) + 1], [], ["history_begin", "history_end"]), where)
             # What the session wakes for can be asked, and the slot's state said.
             self.assertIn(d.wakes.scheduled, (True, False), where)
-            self.assertTrue(all(isinstance(until, (int, float)) for until in d.wakes.until.values()), where)
-            json.dumps(d.meta())
+            self.assertEqual(list(d.wakes.until), stands, where)
+            self.assertEqual([until for until in d.wakes.until.values() if isinstance(until, bool) or not isinstance(until, (int, float)) or until != until], [], where)
+            if n == 18 and at[-1] == "nextFireAt" or at[-2:] == (1, "nextFireAt"):
+                # A time that is none: the schedule for one time is waited for as one that names none (a day from its answer).
+                self.assertEqual(d.wakes.until["0a0a0a0a"], bridge.when_ms(LINES[n]["timestamp"]) + forgotten, where)
+            strict(json.dumps(d.meta()))
             self.gone(d)
         # As the file has them: the one that comes again stands.
         d, _log = self.started(LINES)

@@ -1416,7 +1416,11 @@ export class Agent {
     const others = inTab.filter(p => !isStandIn(p));
     const first = others.length > 1 && others[0].pane === this.paneId;
     const beyond = this.front ? inTab.slice(0, Math.max(at, 0)) : inTab.slice(at + 1);
-    return first !== this.front || !beyond.every(isStandIn);
+    const moved = first !== this.front || !beyond.every(isStandIn);
+    // (Nothing to move in this order: a row of writes that met another writer's change
+    // is over, see settle.)
+    if (!moved) this.met = 0;
+    return moved;
   }
 
   // A pane traded places with the stand-in (pane.swap toward the tab's edge): it has no
@@ -1425,6 +1429,11 @@ export class Agent {
   // its end of the tab: then its block is written to that end, once a minute at most.
   async settle() {
     const { machine, tab } = this.at;
+    // The writes that met another writer's change are counted in a row: a look that
+    // writes nothing ends the row, as a move that was made does. (One old conflict
+    // stayed counted through such looks, and a later row gave up a write early.)
+    const met = this.met;
+    this.met = 0;
     let doc;
     try {
       doc = await this.core('doc.get', { name: DOC, on: machine });
@@ -1463,14 +1472,10 @@ export class Agent {
         // (see speaks), and the pane rang for itself. Read again at the next tick. A
         // few times in a row: a document that keeps changing is left for later, as in
         // attach.
-        if (!readAgain(error, this.met)) {
-          this.met = 0;
-          throw error;
-        }
-        this.met += 1;
+        if (!readAgain(error, met)) throw error;
+        this.met = met + 1;
         return;
       }
-      this.met = 0;
       this.movedAt = Date.now();
       this.wrote(machine, tab, moved.block);
       this.front = moved.first;

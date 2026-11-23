@@ -98,13 +98,13 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 |---|---|
 | `mod/main.js` | the pane: wiring, render |
 | `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`: where each key is taken, what it runs there, and what it is `instead` where its place does not take it), the names that need a terminal (`TERMINAL_ONLY`) |
-| `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks; and what a key of the table does in its place now (`does`), by whichever door it comes: its bound action (`act`) or the key going down (`down`). A bound key ends in the mod: nothing is handed on to the app. Also what a copy knows of its own pane (`known`, `own`, `inFront`: the name the layout document gave it, else the pane its Agent holds, else the only native pane of its tab): `named()` goes by it |
+| `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks; and what a key of the table does in its place now (`does`), by whichever door it comes: its bound action (`act`) or the key going down (`down`). A bound key ends in the mod: nothing is handed on to the app. Also what a copy knows of its own pane (`known`, `own`, `inFront`: the name the layout document gave it, else the pane its Agent holds, else the only native pane of its tab): `named()` goes by it; a name the document gave is taken back (`unsure`) when the Agent's later read has more than one pane the copy can be |
 | `mod/keymap.js` | the one place that binds the mod's keys (`bound`: the box's set, the find bar's, the pane's and the card's, the agent's), and binds them again: at a write of keys.json (`keysWatched`: each pane's wait on the app's `watchFolder(appHome())`; every set again at once and 1.2 s later, each set by itself) and when the app's own keys are others than at the last look (`keysLooked`, asked by the pane's one-second loop). The app builds its keymap anew at every write of keys.json, one that changes no key too, and drops a mod's bindings |
 | `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a conversation's draft, pastes and unsent messages in files of their own (one writer for all its panes: `sendingOf`); never `localStorage` (each pane has a stale view of it and writes the whole file) |
 | `mod/quote.js` | quote into the box: part of a message once copied (the pane has the system press the copy key when a selection ends; else the person's own copy), a whole message by its icon; where the Quote button comes up (after a double click: at the word) |
-| `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts); a slot's own files and the cache are opened as files of its own, never through a link, a pipe or a second name of another file; one writer of JSON for everything the pane reads (`as_json`: a number JSON has no word for is null); what counts as the person's work that would end with the daemon (`shells_held`: a "!" line that runs, and a job one left running) |
+| `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts); a slot's own files and the cache are opened as files of its own, never through a link, a pipe or a second name of another file; one writer of JSON for everything the pane reads (`as_json`: a number JSON has no word for is null); what counts as the person's work that would end with the daemon (`shells_held`: a "!" line that runs, and a job one left running); what holds a daemon that an install leaves in place (`holds`: a turn, a question, shells, background work, a schedule; `ensure` answers it with `stale`, and `meta` names each held job's line in `jobs`); how long a schedule that comes again stands (`schedule_age`) |
 | `mod/tail.py`, `mod/send.py` | the log reader and the sender the pane runs all the time (kept tiny: python's start-up is their cost) |
-| `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads; the one ledger of a message's way out and back (`Out`) |
+| `mod/transport.js` | bridge install, daemon start through `hc run`, the pool of waiting tails, uploads; the one ledger of a message's way out and back (`Out`); what holds an older daemon behind an updated pane, and the pane's words for it (`heldBy`, `heldNotice`, `sendNowLater`, one table: `HELD`) |
 | `mod/store.js` | pure reducer: protocol events → view state |
 | `mod/transcript.js` | transcript rows: markdown, code, thinking, tools, diffs, notices |
 | `mod/tools.js` | what each tool call says on its row (pure) |
@@ -128,8 +128,8 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/states.js`, `mod/notes.js` | limits, logins and what a stopped session says (pure), the login card |
 | `mod/clipboard.jxa`, `mod/mod.json` | reading copied files or a picture from the Mac's clipboard; the mod's manifest |
 | `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
-| `mod/agent.js`, `mod/standin.js` | the pane as one of Herdr's agents: the stand-in terminal and its block in the layout document; the script and the document's shapes (pure) |
-| `mod/agentkeys.js`, `mod/agentswitch.js`, `mod/agentlists.js`, `mod/agentabsent.js` | the agent's parts: the keyboard handed over at an agent jump, the on/off switch (`/agent`), the app's lists as the agent reads them, panes that do not run. `agentlists.js` also holds the one rule for a write of the layout document that met another writer's change: read again, `WRITES` (4) writes in a row at most (`readAgain`, `rewritten`); every writer of the agent code asks it. `agentabsent.js` `tabsOwn` says which panes a tab's conversation has: those with no slot and no `new`; `ownPanes(doc, slot, tab)` beside it is the one answer to "which pane am I", by the props each block of the layout document was made with. Three ask it and no second rule stands anywhere: the Agent (`agent.js` `locate`), the keyboard (`agent.js` `whichPanes`, `main.js` `whoAmI`: only where the answer is one pane), and what stands for a tab's pane where the tab's record is gone (`main.js` `standsFor`) |
+| `mod/agent.js`, `mod/standin.js` | the pane as one of Herdr's agents: the stand-in terminal and its block in the layout document; the script and the document's shapes (pure). `standin.js` `modPanes(doc, mod)` is the one walk over a machine's document for the mod's panes (`paneAt` is its first with that id). `agent.js` `docsFor` says which machines' documents a copy that does not know its tab asks, in order: those the app lists a pane of the mod on, the machine of the tab in front, then Claude's machine, this computer, the others |
+| `mod/agentkeys.js`, `mod/agentswitch.js`, `mod/agentlists.js`, `mod/agentabsent.js` | the agent's parts: the keyboard handed over at an agent jump, the on/off switch (`/agent`), the app's lists as the agent reads them, panes that do not run. `agentlists.js` also holds the one rule for a write of the layout document that met another writer's change: read again, `WRITES` (4) writes in a row at most (`readAgain`, `rewritten`); every writer of the agent code asks it. `agentabsent.js` `tabsOwn` says which panes a tab's conversation has: those with no slot and no `new`; `ownPanes(doc, slot, tab)` beside it is the one answer to "which pane am I", by the props each block of the layout document was made with. Three ask it and no second rule stands anywhere: the Agent (`agent.js` `locate`), the keyboard (`agent.js` `whichPanes`, `main.js` `whoAmI`: only where the answer is one pane), and what stands for a tab's pane where the tab's record is gone (`main.js` `standsFor`). While herdr-core says no, `main.js` `awaitsOwn` asks for the tab's own panes further apart (`OWN_AGAIN_MS`: five asks in its five seconds) |
 | `mod/newpane.js` | a pane made by a split key (`new` in its props) is replaced by a pane with a conversation of its own, and never holds one itself. The panes to replace are the layout document's blocks of this mod with `new` and no slot. Each gets a pane split off it with a made-up slot, the folder and machine of the pane the person was in, and the id of the pane it replaces (`from`); the two trade places and the old one is closed. Every command is given from a fresh reading of the document; nothing is guessed by time or order. A job has one state (`found`, `asked`, `failed`, `closing`, `left`); a failed or left one is tried again at the next document (`renew`): five times in a copy's first minute, then at a later key, a reload, the app's start. Meanwhile the pane says why it has no conversation. A pane is asked for only by a document that was asked for a full second (`LAND_MS`) after the module was loaded: what the module before it asked for is in the document by then, so a key just before a reload gives one conversation. A pane left over in a tab of another space is replaced in that space's folder and on its machine (`carryOn`). Nothing is kept outside the module (until 2026-11-23 such a pane could "go on by its tab", and the tab's record had to remember it: deleted) |
 | `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
 | `test/store.test.mjs`, `rows.test.mjs`, `screens.test.mjs`, `format.test.mjs`, `input.test.mjs`, `mermaid.test.mjs`, `standin.test.mjs` | the pure modules alone, on `fixtures/` |
@@ -138,9 +138,9 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane. Among them: `mac.mjs` (the Mac and its clipboard script, one stand-in for the eight test files that pasted there), `splits.mjs` (the app's split, swap and close, with each pane's room), `core.mjs` and `a18-both.mjs` (a fake core; both writers of the layout document in one world), `herdr.mjs` (the app: `props()` of a pane made without props is null, as live) |
 | `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
 | `test/views.test.mjs`, `viewpane.test.mjs`, `viewtell.test.mjs`, `frames.test.mjs`, `pages.test.mjs`, `cardview.test.mjs` | rows as views, what a frame costs, paging in rows and cards |
-| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, `wf17-`, `r16-`, `t16-`, `a16-`, `d16-`, `split16-`, `split17-`, `h17-`, `q17-`, `a17-`, `d17-`, `c17-`, `sl17-`, `box18-`, `a18-`, `new18-`, `tidy18-`, `tests18-`, `pane19-`, `s19-`, `b19-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs`, `test/keymap.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's; the mod's keys bound again after the app's keys changed and after any write of keys.json. Of pass 19: `pane19-keys` (88: the keyboard with two native panes in a tab, panes × who he is in × moments, in the two-writers world of `a18-both.mjs`), `pane19-tab`, `pane19-split`, `pane19-settle`, `s19-box` (60: a paste over a selection with Enter inside the read, by three doors; lines refused and lines added to; `enterSpan` over every span of a text), `b19-skill` (a served skill's card). Of 2026-11-23: `box18-box` (every door that sends × every state of a paste, as a table), `new18-doors`, `new18-reads`, `new18-agent`, `new18-record` (a pane by a split key), `a18-absent`, `a18-conflict`, `a18-split`, `tidy18-conflict` (the agent beside it, a write that met another's), `tests18-*` (nine files: what the tests lens' breaks asked for) |
+| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, `wf17-`, `r16-`, `t16-`, `a16-`, `d16-`, `split16-`, `split17-`, `h17-`, `q17-`, `a17-`, `d17-`, `c17-`, `sl17-`, `box18-`, `a18-`, `new18-`, `tidy18-`, `tests18-`, `pane19-`, `s19-`, `b19-`, `s20-`, `b20-`, `p20-`, `a20-`, `d20-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs`, `test/keymap.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's; the mod's keys bound again after the app's keys changed and after any write of keys.json. Of pass 20: `s20-box` (the box: Enter over a selected line break, two pastes over one selection, a file pasted into a "/" or a shell line), `b20-rows` (a diagram's statements on one line, a served skill's row, a task that starts again), `p20-perf` (what a key put in, every edge of a slice against the old loop), `a20-far` (16: a far machine's document that answers late or never), `a20-order`, `a20-twins` (two panes on one slot), `a20-walk` (a split key in a tab of another machine), `d20-held` (6: what the pane says of an older daemon that is held). Of pass 19: `pane19-keys` (88: the keyboard with two native panes in a tab, panes × who he is in × moments, in the two-writers world of `a18-both.mjs`), `pane19-tab`, `pane19-split`, `pane19-settle`, `s19-box` (60: a paste over a selection with Enter inside the read, by three doors; lines refused and lines added to; `enterSpan` over every span of a text), `b19-skill` (a served skill's card). Of 2026-11-23: `box18-box` (every door that sends × every state of a paste, as a table), `new18-doors`, `new18-reads`, `new18-agent`, `new18-record` (a pane by a split key), `a18-absent`, `a18-conflict`, `a18-split`, `tidy18-conflict` (the agent beside it, a write that met another's), `tests18-*` (nine files: what the tests lens' breaks asked for) |
 | `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
-| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, `test_q16.py`, `test_d16.py`, `test_d17.py`, `test_c17.py`, `test_sl17.py`, `test_d18.py`, `test_tests18.py`, `test_d19.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader. `test_d18.py` walks every place of a conversation's file with odd values through every door of a start, and asserts which of the daemon's 35 guards the walk reaches (21) and which test holds each of the rest (14). `test_d19.py` (47): a job a "!" line left running as a table through the real daemon, the one writer of JSON, a schedule's age |
+| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, `test_q16.py`, `test_d16.py`, `test_d17.py`, `test_c17.py`, `test_sl17.py`, `test_d18.py`, `test_tests18.py`, `test_d19.py`, `test_d20.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader. `test_d18.py` walks every place of a conversation's file with odd values through every door of a start, and asserts which of the daemon's 35 guards the walk reaches (21) and which test holds each of the rest (14); since pass 20 by the guards' names, not by how many cases reach each. `test_d19.py` (47): a job a "!" line left running as a table through the real daemon, the one writer of JSON, a schedule's age. `test_d20.py` (39): what holds a daemon that an install leaves, the daemon's end with a job that ignores its signal, a job left without an owner, a schedule's seven days, thirty days and year, the flusher |
 | `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (two to four minutes alone; the suite ends itself at 480 s) |
 | `tools/reviews/` | the review loop: the reviewers' brief (`brief.md`), the lenses (`lenses.md`), the fixers' brief (`fixer.md`), what each pass's reviewers are told (`pass<N>.md`), the ledger of findings (`findings.md`), the tests lens's breaks (`mutations-pass<N>.tsv`; pass 18's in two tables, the second `mutations-pass18-daemon.tsv`) |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
@@ -195,27 +195,47 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 
 Read MORNING.md first for the state, LOG.md for the findings that cost time to learn.
 
-**Where the loop stands (2026-11-23, late evening, after 21:00 UTC):**
+**Where the loop stands (2026-11-23, about 22:00 UTC):**
 
 - Pass 18 is closed and installed (its row in the table of passes; the thirteenth and
   the fourteenth install).
-- Pass 19 is closed (20:50 UTC; the ledger: "Pass 19 closed"). It was NOT clean. Seven
-  lenses ran over pass 18's fixes: pane, robustness, daemon, agent, protocol, rows,
-  security. Thermo, performance, words-and-docs and tests did not: they would have
-  looked at the tree pass 20 looks at, and run there. One high (19H1 = 19R1: the mod's
-  bound keys died at ANY write of keys.json, a blank or a `touch` too). Mediums: 19A1
-  (with two native panes in a tab the keyboard ended in the other pane's box after a
-  reload), 19S1 (a paste over a selection landed in front of it when Enter came inside
-  the clipboard's read, and that was sent or run), 19Q1 (Claude Code 2.1.330 keeps a
-  recurring schedule 30 days, the daemon held it 7), 19D1 (old: a job a "!" line left
-  running counted for nothing and ended with the daemon, unsaid). The rest low; the
-  rows lens clean by the pass's bar. Every 19 item is `[x]` in the ledger.
-- Two fixers, each with a "Left by …" section in the ledger: pane19 (19A1, 19A2, 19A4,
-  19H2, 19H4: one answer to "which pane am I", `ownPanes`, asked by the keyboard, the
-  Agent and `standsFor`) and d19 (19D1 to 19D6, 19Q1, 19S5: `mod/bridge.py` only). And
-  the main session's own fixes: 19H1 and 19H3 (`mod/keymap.js`, 28dc13d), 19B1 (the
-  card of a skill an MCP server serves), 19S1 to 19S4 (322ee34: `enterSpan`, `spans`,
-  `addedTo`; the skill card's heading).
+- Pass 19 is closed (about 20:45 UTC; the ledger: "Pass 19 closed"). It was NOT clean:
+  one high (19H1), three mediums (19A1, 19S1, 19Q1), one medium-low (19D1), lows. Seven
+  lenses ran. Every 19 item is `[x]` in the ledger; its row in the table of passes has
+  the rest. Fixed by pane19, d19 and the main session. None of it is installed.
+- Pass 20 is closed (about 22:00 UTC; the ledger: "Pass 20 closed"). It was NOT clean.
+  Ten lenses ran over pass 19's fixes: pane, security, agent, daemon, robustness,
+  words-and-docs, protocol, thermo, performance, rows. The tests lens did not: it would
+  have looked at the tree pass 21 looks at, and runs there. No high. Mediums: 20S1 =
+  20H4 (by class, narrow, SEEN LIVE: Enter over a selection that is exactly one line
+  break sent or ran the text from before his last edit: "!echo x [y] z", Shift+Enter
+  over "y", the break selected, Enter: `echo x y z` ran), 20H2 (narrow, older than
+  19S1: the box put back after an Enter that was not to send counted as a text put in
+  its place, and a token the break had touched lost its paste), 20D1 (a knock-on of
+  19D1: an install leaves a pane whose daemon holds a "!" line's job on the older
+  helper for as long as the job lives, and nothing said so), 20B1 (old, not seen in
+  the app: a flowchart of 3,000 statements on one line was under the bar for "large"
+  and was laid out inside the row's drawing). The rest low; the thermo lens clean by
+  the pass's bar; the agent and performance lenses with lows only.
+- Fixed the same evening. The main session: 20S1 to 20S4, 20H2, 20H5, 20H6, 20W1 to
+  20W4, 20C4 (df01b01), 20P2, 20P3 (7ff6bd6), 20B1 to 20B4 (ab695a3). Two fixers, each
+  with a "Left by …" section in the ledger: d20 (`mod/bridge.py`, and for 20D1
+  `mod/transport.js` and `mod/main.js`: 20D1, 20D2, 20D3, 20R2, 20Q1, 20S5, 20C5's
+  daemon half, 20P4) and a20 (20A1, 20A2, the part of 20C2 for now, 20C5's pane half;
+  by tests, no live session). Declined, each with its reason in the ledger: 20H1 =
+  20R1 (by the live log: no defect), 20P1, 20C1, 20C3, 20C6, the rest of 20C2 and
+  20C4. Open and known: 20A3 (below). 20W5 to 20W10 were the four root documents' own
+  and are mended in them (this refresh).
+- 20H1, for the record: "the context meter after a restart takes a lower count" was
+  two lenses' reading of their stand-in. The test slot's own log says the count was
+  the same (56,953) and the WINDOW changed: the session is haiku in plan mode, this
+  Claude Code answers such a turn with `claude-sonnet-5-5`, and the window is that
+  model's (1,000,000, where the process before it said 200,000). The meter shows what
+  Claude Code says. (It explains the "6% where it had read 28%" that this list
+  carried as seen and not checked: 56,953 is 28% of 200,000 and 6% of 1,000,000.)
+- The rows lens of pass 20 stood still for twenty minutes on a tool call and was
+  caught by the watcher (an agent's file not written for fifteen minutes), stopped
+  and resumed. ("Rules of the loop" has the watcher.)
 - 17A3 is closed by a live look (`[-]`): the app's list of agents draws "space · tab"
   only, and `pane.rename` sets the head the app draws over a pane when a tab holds
   two, nothing in the list. Nothing was built.
@@ -233,12 +253,15 @@ Read MORNING.md first for the state, LOG.md for the findings that cost time to l
   stay open.
 - Installed: still THE FOURTEENTH install (2026-11-23 14:46 UTC, commit 234e0e5, by the
   session once his two live conversations were idle: `check passed`, `errors: []`,
-  every installed file equal to `mod/`). The Mac has all of pass 18 and nothing of pass
-  19's fixes (of the keys, only FB8's first half, `keysLooked`). The Mac stopped
-  answering at about 15:00 UTC and has not answered since (asked every two minutes;
-  the last look was after 21:00 UTC). THE FIFTEENTH INSTALL waits for it alone: the
-  session makes it as soon as the Mac answers and his conversations rest, without
-  asking, a backup first. Until then, on the Mac: a save or a `touch` of keys.json
+  every installed file equal to `mod/`). The Mac has all of pass 18 and nothing of the
+  fixes of passes 19 and 20 (of the keys, only FB8's first half, `keysLooked`). The Mac
+  stopped answering at about 15:00 UTC and has not answered since (asked every two
+  minutes; it still did not answer when pass 20 closed, at about 22:00 UTC). His panes
+  run on the Mac and keep working: only the session's link to it (`hc` over ssh) is
+  down. THE FIFTEENTH INSTALL waits for it alone: the session makes it as soon as the
+  Mac answers and his conversations rest, without asking, a backup first. MORNING.md's
+  top says what he can do: the one command on the Mac that brings the link back, or
+  `tools/install.sh` by himself. Until then, on the Mac: a save or a `touch` of keys.json
   that changes nothing still kills the pane's bound keys (Tab, ↑, Esc) until a key
   changes or the mod is loaded again; with two native panes in a tab the keyboard can
   land in the other pane's box after an install or a reload; 19S1's paste race is
@@ -255,28 +278,39 @@ Read MORNING.md first for the state, LOG.md for the findings that cost time to l
   ended (19D1); Enter over a selection in a shell line ran the whole line (19S1's
   Enter alone); `errors` stayed `[]`. The Mac's second Herdr ended with the update and
   was not started again.
-- Pass 20 is running (`tools/reviews/pass20.md`): all eleven lenses over pass 19's
-  fixes, none of which a reviewer has seen. Pass 19's other four lenses (thermo,
-  performance, words-and-docs, tests) run as part of it.
-- Main: lint 0, node 4190, python 1329 (at 0365371 and after; b57c960 is the ledger's
-  and pass 20's brief).
-- Next, in this order: (1) pass 20's findings, fixed, each merge looked at live;
-  (2) pass 21 if pass 20 is not clean; (3) the fifteenth install when the Mac answers;
+- Seen live there with pass 20's fixes: "!echo x [y] z", Shift+Enter over "y", the
+  break selected, Enter: `echo x ⏎ z` ran, the word taken out stays out (20S1); a
+  short turn streams and ends as before (20P4's flusher); `!sleep 100 &`, then the
+  helper's file changed under the pane: the daemon is not replaced (`shells: 1`,
+  `jobs: ["sleep 100 &"]`, the same start) and the line over the box says "The pane
+  was updated. This conversation is updated too once the "!" command that still runs
+  has ended, or after /exit (which ends that command)." (20D1; drawn in the error
+  line's red); a change of the pane's files alone says nothing; a split key's pane,
+  the files saved, typing without a click: the letters land in that pane (a20,
+  pane19); the box's Tab completes; `errors` `[]`.
+- Pass 21 is running (`tools/reviews/pass21.md`): all eleven lenses over pass 20's
+  fixes, none of which a reviewer has seen. The tests lens, which pass 20 did not run, runs as part of it.
+- Main: lint 0, node 4241, python 1368 (after the merges of d20 and a20, at 328d9ea
+  and after).
+- Next, in this order: (1) pass 21's findings, fixed, each merge looked at live;
+  (2) pass 22 if pass 21 is not clean; (3) the fifteenth install when the Mac answers;
   (4) the backup script again (`tools/backup.sh`) after a clean state.
-- Unseen live, for a reviewer or for Dor: 19S1's race itself (a Mac's clipboard read;
-  the test app is Linux); pane19's steps 4 to 6 (a jump from Herdr's list to each of
-  two panes' agents, the same with `/agent off`, the app's restart with the split pane
-  focused); d19's error row after `/exit` with a job left running; an install over a
-  pane that holds such a job; a served skill's card; a recurring schedule past day 7.
+- Unseen live, for a reviewer or for Dor. Of pass 20: a20's steps with a far machine
+  and with two panes on one slot; `/exit` with a job that ignores SIGTERM; `kill -9`
+  of a daemon that holds a job, then a start (the row, the job still there); the two
+  other lines of a held daemon (background work, a loop or schedule) and Send now's
+  line during a turn; a served skill's card and row; a diagram of 3,000 statements on
+  one line; the Mac's clipboard race. Of pass 19: 19S1's race itself (a Mac's
+  clipboard read; the test app is Linux); pane19's steps 4 to 6 (a jump from Herdr's
+  list to each of two panes' agents, the same with `/agent off`, the app's restart
+  with the split pane focused); d19's error row after `/exit` with a job left
+  running; a recurring schedule past day 7.
   From before: a split key while the layout document cannot be read (the two lines of
   a pane that waits, the line of one that gave up, the replacement at the next try:
   new18's "Only live" list, by tests only); a split in a remote space; Dor's own key,
   pressed and held; every state of a paste still being read (Mac only: on Linux a
   paste is in the box before its key returns); a damaged conversation file's three
   error rows in the pane; the agent keys followed after a change of keys.json.
-- Seen, not checked: after a sync the test pane's context meter read 6% where it had
-  read 28% before (the daemon restarted into the new helper and resumed the session;
-  no turn since).
 
 **The review loop is the work now** (Dor, 2026-11-18: "run all the reviews again and again
 until they are all clean"; subagents may be used to keep the main session's context small).
@@ -315,21 +349,76 @@ lost, something sent or run that the person did not ask for, a crash or a stuck 
 | 16 | 2026-11-22 | not clean. 1 high by the definition, narrow and older than pass 15 (16R1: typed words lost when a server's request that takes no words was declined); medium: 16H1 (a Workflow card cut the args at 200 characters), 16Q1 (a run started again was told from the other run's file), and two narrow ones in the rows (16B1, 16B2); low-medium: 16A1 (Herdr rang over a zoomed pane in view), 16R2, 16H2; the rest low; 32 entries. Nine lenses ran: rows, pane, daemon, security, protocol, thermo, performance, robustness, agent. The words lens and the tests lens did not run: folded into pass 17 | wf17 (the card, the agent's sheet), q16 (a resumed run), t16 (`mod/workflow.js`, `mod/tasks.js`, "paused"), r16 (words at cards), d16 (a workflow's list logged as changed rows), a16 (the agent), the main session. All fixed. Beside it: split16 (FB5, a pane by a split key: `mod/newpane.js`, its first build, rebuilt in pass 17). Declined: 16B5 (low). Installed with the thirteenth install |
 | 17 | 2026-11-22 to 23 | not clean. Ten lenses ran: words, pane, daemon, rows, robustness, agent, protocol, security, thermo, performance; the tests lens did not. 2 high by the definition, both narrow (17R1: an Enter pressed while a paste was still being read sent or ran what the box held later; 17S1: a folder whose `.git` is a pipe hung the start). 1 high by consequence in the split code of the day before, its condition not met in the live look (17R2, the same as 17H3: a leftover split pane at the app's start could close another conversation's pane). Medium: 17H2 (two split keys close together crossed), 17Q1 (an opened agent's sheet lost when the agent was retried). Low-medium: 17H1 (a "/" line in the box taken as the words of a "no"), 17H4, 17R3, 17S2, 17C1. The rest low; 46 entries, three of them a finding two lenses made. Rows, agent and performance came back clean by the pass's bar | split17 (`mod/newpane.js` rebuilt on the layout document: 17H2 to 17H4, 17R2 to 17R4), h17 (the Enter after a paste, what a "no" takes from the box, the usage-limit wait), q17 ("paused" is ended, an earlier try, "Claude:" on cards), a17 (the agent), d17 (the daemon: files opened only where they are files, a workflow's lists, its end line), c17 (a line above the box asks its own reason; `mod/askwords.js`; performance), the main session (17W3 to 17W6). All fixed but 17A3 (two native panes in one tab under one name in Herdr's list: closed by a live look on 2026-11-23, nothing built: pass 19's row). Beside it: sl17 (FB6: the status line under the box removed). Installed with the thirteenth install |
 | 18 | 2026-11-23 | not clean. All eleven lenses, over pass 17's fixes, FB5 as rebuilt and FB6 (`tools/reviews/pass18.md`); the app moved to 0.1.17 under it. 1 of the "run unasked" class, narrow (18S1: an Enter in one motion with a paste carried out a "/" line the paste alone made); mediums 18H1 (a split-key pane that stayed was replaced at the next reload), 18R2 (the scripted send beside the Enter's rule), 18P1 (old: a card's rows of a blankless line, quadratic), 18C1 (a count kept in a tab's record never ended); high by the letter only through a damaged file: 18D1 (a resume that raised on an odd line: nothing started); the rows lens clean; 18A1 seen live not to happen. The tests lens in two halves: 288 single breaks, 65 that no test noticed, 46 of them real gaps | box18, split18, d18, a18, new18 (the split pane by deleting the choice split18 and a18 had mended), tidy18, tests18, testsd18, the main session (18Q1, 18Q2, 18W3 to 18W6, 18S2, 18P1). All fixed; 18A1 declined. Beside it, from Dor: FB7 (the Quote button's background), FB8 (the mod's keys after a change of keys.json: `mod/keymap.js`). All of it is installed (the thirteenth and the fourteenth install) |
-| 19 | 2026-11-23 | not clean. Seven lenses ran, over pass 18's fixes (`tools/reviews/pass19.md`): pane, robustness, daemon, agent, protocol, rows, security; thermo, performance, words and tests did not and run in pass 20. 1 high, by FB8's own weight (19H1 = 19R1: the mod's bound keys died at any write of keys.json, a blank or a `touch` too; FB8's fix looked at the app's keys, which read the same after such a write); mediums 19A1 (with two native panes in a tab the keyboard ended in the other pane's box after a reload), 19S1 (the "run unasked" class, narrow: a paste over a selection landed in front of it when Enter came inside the clipboard's read), 19Q1 (Claude Code 2.1.330 keeps a recurring schedule 30 days, the daemon held it 7), 19D1 (old: a job a "!" line left running counted for nothing); the rest low; the rows lens clean by the pass's bar (one low, 19B1: the card of a skill an MCP server serves) | pane19 (the keyboard with two native panes in a tab: `ownPanes`, one answer to "which pane am I"; 19A1, 19A2, 19A4, 19H2, 19H4), d19 (`mod/bridge.py`: 19D1 to 19D6, 19Q1, 19S5), the main session (19H1, 19H3, 19B1, 19S1 to 19S4). All fixed, every item `[x]`. Beside it: 17A3 closed by a live look (the app's list of agents draws "space · tab" only). Three agents stood still for four and a half hours on a tool call that never answered; nothing lost. None of it is installed: the Mac has not answered since about 15:00 UTC, and the fifteenth install waits for it |
-| 20 | 2026-11-23 | running. All eleven lenses, over pass 19's fixes (`tools/reviews/pass20.md`); pass 19's other four lenses (thermo, performance, words-and-docs, tests) run as part of it; the goal is a clean pass | |
+| 19 | 2026-11-23 | not clean. Seven lenses ran, over pass 18's fixes (`tools/reviews/pass19.md`): pane, robustness, daemon, agent, protocol, rows, security; thermo, performance, words and tests did not and run in pass 20. 1 high, by FB8's own weight (19H1 = 19R1: the mod's bound keys died at any write of keys.json, a blank or a `touch` too; FB8's fix looked at the app's keys, which read the same after such a write); mediums 19A1 (with two native panes in a tab the keyboard ended in the other pane's box after a reload), 19S1 (the "run unasked" class, narrow: a paste over a selection landed in front of it when Enter came inside the clipboard's read), 19Q1 (Claude Code 2.1.330 keeps a recurring schedule 30 days, the daemon held it 7); medium-low 19D1 (old: a job a "!" line left running counted for nothing); the rest low; the rows lens clean by the pass's bar (one low, 19B1: the card of a skill an MCP server serves) | pane19 (the keyboard with two native panes in a tab: `ownPanes`, one answer to "which pane am I"; 19A1, 19A2, 19A4, 19H2, 19H4), d19 (`mod/bridge.py`: 19D1 to 19D6, 19Q1, 19S5), the main session (19H1, 19H3, 19B1, 19S1 to 19S4). All fixed, every item `[x]`. Beside it: 17A3 closed by a live look (the app's list of agents draws "space · tab" only). Three agents stood still for four and a half hours on a tool call that never answered; nothing lost. None of it is installed: the Mac has not answered since about 15:00 UTC, and the fifteenth install waits for it |
+| 20 | 2026-11-23 | not clean. Ten lenses ran, over pass 19's fixes (`tools/reviews/pass20.md`): pane, security, agent, daemon, robustness, words-and-docs, protocol, thermo, performance, rows; the tests lens did not and runs in pass 21. No high. Mediums 20S1 = 20H4 (the "run unasked" class, narrow, seen live: Enter over a selection that is exactly one line break sent or ran the text from before his last edit; a door 19S1's fix left), 20H2 (narrow, older than 19S1: the box put back after an Enter that was not to send cost a touched token its paste), 20D1 (a knock-on of 19D1: an install left a pane whose daemon holds a "!" line's job on the older helper, unsaid), 20B1 (old: a diagram of 3,000 statements on one line laid out inside a frame); the rest low; thermo clean by the pass's bar; 20Q1 corrected a claim pass 19's fix rested on (an answer that names no age lives 7 days in 2.1.330 too, not 30) | the main session (20S1 to 20S4, 20H2, 20H5, 20H6, 20W1 to 20W4, 20C4, 20P2, 20P3, 20B1 to 20B4), d20 (`mod/bridge.py`, and the pane's words for 20D1: 20D1 to 20D3, 20R2, 20Q1, 20S5, 20P4, 20C5's daemon half), a20 (the keyboard with a far machine and with twins, one walk of the document's panes: 20A1, 20A2, 20C2's part for now, 20C5's pane half). All fixed the same evening, or declined with its reason: 20H1 = 20R1 (by the live log: haiku in plan mode is answered by sonnet, and the window is that model's), 20P1, 20C1, 20C3, 20C6, the rest of 20C2 and 20C4. Open and known: 20A3 (low: `LAND_MS`, a full second after the module loaded; the fact that would make it exact is missing). 20W5 to 20W10 (the four root documents) mended in them. One lens stood still for twenty minutes and was caught by the watcher. None of it is installed: the Mac has not answered since about 15:00 UTC, and the fifteenth install waits for it |
+| 21 | 2026-11-23 | running. All eleven lenses, over pass 20's fixes (`tools/reviews/pass21.md`); the tests lens, which pass 20 did not run, runs as part of it; the goal is a clean pass | |
 
 Highs per pass from the fifth on: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4,
-5, 0, 1, 2, 1, 1 (pass 18: 18S1; 18D1 and 18P1 are high by the letter in a state only a
-damaged file or a megabyte line with no blank makes; pass 19: 19H1). Open items of a pass:
+5, 0, 1, 2, 1, 1, 0 (pass 18: 18S1; 18D1 and 18P1 are high by the letter in a state only a
+damaged file or a megabyte line with no blank makes; pass 19: 19H1; pass 20: none).
+Open items of a pass:
 `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
-pass 9; the same for the others). Open on purpose and low, as pass 20's reviewers are
-told: 18A1 (seen live not to happen on 0.1.17), 17A3 (closed by a live look: the app's
+pass 9; the same for the others). Open on purpose and low, as pass 21's reviewers are
+told (`tools/reviews/pass21.md`): 18A1 (seen live not to happen on 0.1.17), 17A3 (closed by a live look: the app's
 list draws "space · tab" only), 15P2, 15Q2
 (the session's call), 16B5, 14P3, 14A2, 14H5's bound and
 chord, 13C4, 13H6, 12H1b, 11P6, 10H3, 10P3, 11H9's `shellLine`, 11R3 / 11C4's shared
 draft, 11C8's write order, Esc held, 14B1's same-length files behind the log's cut, and
-what each "Left by" section of passes 16 to 19 lists as seen and not fixed. Of pass
-19's, in short:
+what each "Left by" section of passes 16 to 20 lists as seen and not fixed. Since pass
+20 also: 20A3 (open, its fact missing) and 20P1, 20C1, 20C3, 20C6 (declined). Of pass
+20's, in short:
+
+- 20A3, open (a20): a pane is asked for only by a document that was asked for a full
+  second after the module loaded (`mod/newpane.js` `LAND_MS`), where the lens named a
+  fact in its place: a key's pane is not in `panes()` while its `init` runs, a pane
+  from before the load is listed at every `init`. The second half was seen only for
+  panes older than the 65 to 85 ms the app takes to list a pane. MISSING: whether a
+  pane made less than 85 ms before a hot reload is in `panes()` when its new copy's
+  `init` runs (and whether a `pane.split` the old module asked for in its last
+  milliseconds is still carried out). If it is not, the rule would take it for a pane
+  of this module's life and ask at once: one key, two conversations (19H2 again).
+  Until that is seen the second stays: it costs a blank pane for up to a second where
+  a split key is pressed within a second of a save. (a20's step 9 would decide it.)
+- Declined, each a change of its own and not one beside a pass's fixes:
+  - 20P1 (low): `mod/markdown.js` `segments` cuts the answer being written up whole at
+    every frame; it grows with the ONE answer (300 KB: up to 9.75 ms, worst 41; a
+    usual 10 to 30 KB answer: 0.4 to 1.4 ms). The tried fix keeps a state per
+    streaming row and has a trap the lens itself met (a fence line that stops being
+    one). Taken up again if a frame is seen to drag while an answer streams.
+  - 20C1: Enter's break is taken out in two ways (`unbroken`, `submitText`). Every
+    Enter through `unbroken` ran as a mutant with two real reds.
+  - 20C3: `mod/keymap.js` has two mechanisms and four timing numbers for one fact; its
+    two narrow holes are fixed (20H5, 20H6). The smaller true thing (keys.json's
+    mtime) needs `fs.stat` in the kit's runtime and a live look: after a clean pass.
+  - 20C6: the card's chain of nine arms beside `DRAWN`: a table when the next arm
+    comes.
+  - The rest of 20C2 (one reader per machine for "which pane am I": pane19's 82 cells
+    are the net) and of 20C4 (one predicate per paste; `were` and `spans` as one
+    memory): not now.
+- The keyboard (a20). A pane JUST MADE whose first read comes before its block is in
+  its document still goes on to Claude's machine: with that link hanging, 20 s (in
+  the model, a document 40 ms or more behind the pane's making; 14 ms was seen live).
+  With `/agent off` nothing reads the document a second time, so a second pane given
+  a slot another pane has keeps the other's name, and a press does not mend it. With
+  the Agent on, the first pane's sure name is lost at its Agent's next look once a
+  pane like it is in the document: it goes by its Agent's pane from then on. After a
+  "no" from herdr-core a pane begins up to 250 ms later than it did.
+- The daemon (d20). A schedule for one time is held until its `nextFireAt`, whatever
+  that is. The pane's clock asks `ensure --replace` up to every 15 minutes over a
+  daemon that holds a job. `store.js` draws the two job rows (`left`, `orphaned`) as
+  errors. A running "!" line whose shell leaves at SIGTERM and whose children do not
+  is not made to end. `maxAgeMs: null` is named and no age: 30 days. The pane says
+  "the "!" command that still runs" and does not name the line, which `meta.jobs`
+  has.
+- The box (20S, 20P2). "/m" typed and "ode bypass" pasted with Enter in one motion
+  goes, as pass 18 left "/mode " + "bypass". A line break in a paste behind a shell
+  line runs the second line. `mentionAt`'s pattern runs over the text before the
+  cursor at every key.
+- Seen by the rows lens, no reach (Claude Code's own integers as null): "for 0ms", a
+  patch's line "0", "0 minutes", a goal's notice dropped. A "!" command with a line
+  break makes its "left running" note draw as markdown.
+
+Of pass 19's, in short:
 
 - The keys (19H1): a keymap the app builds anew with no write of keys.json at all is
   not covered (none is known).
@@ -342,7 +431,8 @@ what each "Left by" section of passes 16 to 19 lists as seen and not fixed. Of p
   first moments of a split go nowhere (seen live). A recording without a slot beside
   the tab's pane is still one of "the tab's own": neither is sure of its pane then.
 - A pane by a split key (pane19): a key within a second of a save waits the second
-  out; a document more than a second behind still gives two panes (never seen: 14 ms).
+  out (20A3, above: still open); a document more than a second behind still gives two
+  panes (never seen: 14 ms).
 - The box (19S1, 19S4): assumed, not seen on a Mac: the kit's Enter writes its break
   over what is selected and leaves the cursor behind it (the stub does).
 - The skill card (19B1, 19S2): whether such an ask reaches him at all is unverified
@@ -352,14 +442,15 @@ what each "Left by" section of passes 16 to 19 lists as seen and not fixed. Of p
   the daemon, as before. Closing the pane is not a word to end a job: a daemon that
   holds one stays a day unread, its pane closed or not (decided by d19; five minutes
   for a closed pane is one word in `should_reap`). A schedule that says "0 = never" is
-  given 30 days. With Claude Code 2.1.328 (no `maxAgeMs`) a recurring schedule is held
-  30 days though that build ends it after 7. Unverified: the server config
+  given 30 days. (Mended in pass 20, and no longer open: an answer with no `maxAgeMs`,
+  as 2.1.328 writes it, was held 30 days though Claude Code ends it after 7; it is 7
+  now, and an age named is a year at most: 20Q1, 20D3. `test_d18`'s header reads 580
+  starts.) Unverified: the server config
   `tengu_kairos_cron_config` may override the 30 days. `Cut.flags()` passes no `at`
   that begins with a dash, silently: the cut is then not told to Claude Code. The
   values of `--model`, `--name`, `--permission-mode`, `--effort` are unchecked for a
   leading dash (each takes a value). `store.js` "reaped" says "Its schedule ended with
-  it" and nothing of a job (the daemon's own line does). `test_d18`'s header still
-  says "some 560 starts" (577 now).
+  it" and nothing of a job (the daemon's own line does).
 
 Of pass 18's, in short:
 
@@ -414,8 +505,8 @@ Of pass 17's, in short:
 - The status line's leftovers (sl17): fields of the store with no reader left,
   `tools/trimfixture.py` still names `statusline`.
 
-The tests on main, 2026-11-23, after pass 19's last merge (d19, at 0365371): lint clean,
-node 4190, python 1329, all green (python two to four minutes alone; beside other agents'
+The tests on main, 2026-11-23, after pass 20's last merge (a20, at 328d9ea): lint clean,
+node 4241, python 1368, all green (python two to four minutes alone; beside other agents'
 work a run reached the suite's old limit of 300 s, which is 480 s now).
 
 ### Rules of the loop
@@ -440,7 +531,10 @@ work a run reached the suite's old limit of 300 s, which is 480 s now).
   answered (from 15:22 to 15:46 UTC until 20:11 UTC); they were stopped and resumed,
   and nothing was lost but the time. Since then the main session keeps a check in the
   background of how long ago each agent last wrote, every twenty to forty minutes,
-  and the briefs say "one step per command".
+  and the briefs say "one step per command". Since pass 20 a watcher exits when an
+  agent's transcript has not been written for fifteen minutes: it caught the fourth
+  stalled agent (pass 20's rows lens) in twenty minutes, where the first three cost
+  four and a half hours.
 - Fixers are merged into `main` one by one, each merge a command of its own or chained
   with `&&`: a `git merge … ; next` went on after a conflict and committed the
   conflict marks (LOG.md, 2026-11-22, second half). The backup (`tools/backup.sh`) is
@@ -449,9 +543,10 @@ work a run reached the suite's old limit of 300 s, which is 480 s now).
   fourteenth install; the thirteenth, at 13:18 UTC, was made at Dor's word before a
   pass came back clean). What is fixed after it goes in with the next install, which
   the session makes without asking after each clean state: the tests green, a clean
-  tree, his conversations at rest. The fifteenth (all of pass 19's fixes) waits for
-  the Mac alone, which has not answered since about 15:00 UTC on 2026-11-23: it is
-  made as soon as the Mac answers and his conversations rest, a backup first.
+  tree, his conversations at rest. The fifteenth (all of the fixes of passes 19 and
+  20) waits for the Mac alone, which has not answered since about 15:00 UTC on
+  2026-11-23: it is made as soon as the Mac answers and his conversations rest, a
+  backup first.
 - Dor's word of 2026-11-23 ("dude just do whatever. don't ask for my approval"): a call
   that was listed as his is made by the main session and said afterwards, in
   MORNING.md's "Decided for you, say if you want otherwise". Whatever is overwritten
@@ -515,17 +610,34 @@ work a run reached the suite's old limit of 300 s, which is 480 s now).
   - State kept to make a choice safe is a cost, and pass 19 added some: `boxmarks.js`
     `spans`, what a copy knows of its own pane (`keyboard.js`), the daemon's
     `shells_held`. Pass 20 is told to ask of each what would break if it were not kept.
+- What pass 20 taught (the ledger, "# Pass 20"; LOG.md, the evening of 2026-11-23):
+  - **The fix before it, again.** 20S1 was a door in 19S1's own fix (the one selection
+    it did not hold: exactly one line break), and 20D1 followed from 19D1: once a job
+    counts as work, an install leaves its pane on the older helper, and nothing said
+    so.
+  - **A reviewer's smallest fix can break what an earlier pass pinned as right.** The
+    lens' fix for 19S4 broke a case 17R1's walk has going. And 20S3 turned that walk's
+    oracle on purpose (a file pasted into a shell line stops the Enter).
+  - **The session's own claim, unchecked.** "30 days when no age is named" was the
+    main session's reading in pass 19, and false: the protocol lens read in the
+    binary's text that an absent `maxAgeMs` is seven days in 2.1.330 too (20Q1).
+  - **A stand-in's number is not the live number.** Two lenses called the context
+    meter wrong from their stand-in (20H1); the live log settled it.
+  - **What the field says, and in what order**, was found by writing it down: an
+    event log from the test app's copy of the mod (20S1; LOG.md has the facts).
 
 ### The list
 
-Done since this list was last written: pass 19 and its fixes (two fixers and the main
-session), 17A3 closed by a live look. They are in the table of passes and in "Where
-the loop stands". Not done: the fifteenth install (the Mac does not answer).
+Done since this list was last written: pass 20 and its fixes (the main session and two
+fixers, d20 and a20), the four root documents mended for 20W5 to 20W10. They are in
+the table of passes and in "Where the loop stands". Not done: the fifteenth install
+(the Mac does not answer).
 
-1. Pass 20 (`tools/reviews/pass20.md` is what its reviewers are told besides the
-   brief): all eleven lenses, the tests lens last and alone. It is running. Record it
-   in the ledger, fix what it shows, look at each merge live. Pass 21 if it is not
-   clean, and again until a pass is. 15P2 stays queued (low, behind a server flag).
+1. Pass 21 (`tools/reviews/pass21.md` is what its reviewers are told besides the
+   brief): all eleven lenses over pass 20's fixes, the tests lens last and alone. It
+   is running. Record it in the ledger, fix what it shows, look at each merge live.
+   Pass 22 if it is not clean, and again until a pass is. 15P2 stays queued (low,
+   behind a server flag). 20A3 stays open until its fact is seen.
 2. The calls that were Dor's and are the session's since his word of 2026-11-23, said
    afterwards in MORNING.md ("Decided for you, say if you want otherwise"): 17A3 is
    closed (looked at live: `pane.rename` changes nothing in Herdr's list; nothing
@@ -536,18 +648,26 @@ the loop stands". Not done: the fifteenth install (the Mac does not answer).
    the last line after a minute); a resume of a conversation with one line damaged by
    hand (d18: how the three lines read as rows); a line above the box leaving with its
    file; a failed "Read again"; Esc in a form's field under a sheet; the lines of r16
-   other than the form's. Of pass 19: the row "What `!sleep 300 &` left running ended
+   other than the form's. Of pass 20 (d20's and a20's lists in the ledger): an install
+   over a pane with a loop set, and Send now's line during a turn over a held daemon
+   (the line for `!sleep 100 &` was seen); `/exit` with `!sh -c "trap '' TERM; sleep
+   600" &`: the row, and the job gone; `kill -9` of a daemon that holds `!sleep 600
+   &`, then a message: the row behind the conversation, the sleep still there; with a
+   second machine the app knows: a pane in a tab of this computer whose Claude runs
+   far off takes typed letters at once after a `sync` (a20's steps 1 to 3); two panes
+   on one slot with the Agent on: `stats` in the second names its own pane (step 4);
+   20A3's fact (step 9). Of pass 19: the row "What `!sleep 300 &` left running ended
    with Claude Code." after `/exit` (an error row, and again behind its message after
-   the next wake); an install over a pane that holds such a job (the pane stays on the
-   older daemon until the job is over); a recurring CronCreate under 2.1.330 (`status`
+   the next wake); a recurring CronCreate under 2.1.330 (`status`
    says `scheduled` on day 8); pane19's steps 4 to 6 (a jump from Herdr's list to each
    of two panes' agents, `/agent off`, the app's restart with the split pane focused)
    and its step 10 (the tab's entry removed from `shared("my-claude.tabs")`: the tab's
    pane shows its own conversation). Not makeable at will: "paused", an amber "blocked", an
    "earlier try", "waiting · resets in …". Not makeable on Linux at all: the states of
    a paste still being read (the three "Not sent: the paste …" lines, "Not answered: the
-   paste is still being read …"), 19S1's race, a served skill's card (it needs an MCP
-   server that serves skills). The Mac's own, for Dor (MORNING.md, "Only you can do
+   paste is still being read …"), 19S1's race, two pastes over one selection inside a
+   read (20S2), a served skill's card and row (they need an MCP server that serves
+   skills). The Mac's own, for Dor (MORNING.md, "Only you can do
    or see"): the split keys pressed and held, a split in a remote space, Cmd+V of a
    large screenshot then Enter, the same file pasted twice, "/mode bypass" pasted with
    Enter in one motion, a zoomed pane and Herdr's ring; and after the fifteenth
@@ -560,7 +680,9 @@ the loop stands". Not done: the fifteenth install (the Mac does not answer).
    2026-11-23); of the remote helper's trial what was not tried on 2026-11-21: a paste,
    a picture, a "!" line, a dropped link.
 5. The fifteenth install (`tools/install.sh`) as soon as the Mac answers: it has not
-   since about 15:00 UTC on 2026-11-23. It brings all of pass 19's fixes. After it, an
+   since about 15:00 UTC on 2026-11-23 (the link is down, not his panes: MORNING.md's
+   top has the command for the Mac that brings it back). It brings all of the fixes of
+   passes 19 and 20. After it, an
    install after each clean state: the tests green, the tree
    clean (never while a fixer's branch is half merged: the install takes whatever
    `mod/` holds) and Dor's running conversations at rest by Claude Code's own word.
@@ -568,7 +690,9 @@ the loop stands". Not done: the fifteenth install (the Mac does not answer).
    mod on the Mac first (`~/.cache/my-claude-backups/before-install-<date>*`). The
    daemons behind his panes are the fourteenth install's until it: they count no job
    a "!" line left running, so the fifteenth install's reload still ends such a job
-   unsaid (19D1 as it was). After an
+   unsaid (19D1 as it was). From the fifteenth on, an install leaves a pane whose
+   daemon holds such a job on the older helper until the job ends, and the pane says
+   so over the box (20D1). After an
    install's reload a conversation whose tab is not shown has no pane looking at it,
    and its resting daemon ends itself after half an hour: by design, it starts again
    with the same conversation when the tab is shown. Still owed after a restart of the

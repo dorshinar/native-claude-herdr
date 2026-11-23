@@ -1108,7 +1108,9 @@ then with the pane itself (the ledger: "From Dor: FB5", "Left by split16"):
   time and order, and pass 17 broke it three ways. It is gone: the pane is found in the
   layout document now (2026-11-23, below).
 - Seen beside it, older: with two native panes in one tab, both boxes look focused
-  after a reload.
+  after a reload. (Of the builds up to the fourteenth install. Since pass 19's mend
+  only one copy takes the keyboard; seen live on 2026-11-23 with two panes: the
+  keyboard stays in the pane it was in.)
 
 A workflow on the wire, Claude Code 2.1.328's text against the real run of 2.1.330 (the
 protocol lens of pass 16 found these sound: "16Q" in the ledger):
@@ -1513,8 +1515,8 @@ Working:
 
 ## 2026-11-23, evening: any write of keys.json, a schedule's thirty days, where Enter's line break went, agents that stood still (pass 19, 17A3)
 
-Pass 19 closed at 20:50 UTC, not clean, every item fixed (the ledger: from "# Pass 19"
-to "Pass 19 closed"). None of it is on Dor's Mac, which has not answered since about
+Pass 19 closed at about 20:45 UTC, not clean, every item fixed (the ledger: from "# Pass
+19" to "Pass 19 closed"). None of it is on Dor's Mac, which has not answered since about
 15:00 UTC. Seen live means the test app on 0.1.17; the Mac's own states are by tests.
 
 The app:
@@ -1551,7 +1553,9 @@ Claude Code:
   carries `maxAgeMs` ("0 = never"); a resume arms the job again by its own. The
   daemon's seven days were true of the build they were read from and false two days
   later: a claim about Claude Code is a claim about one build. Now `schedule_age`:
-  `maxAgeMs` where it is a number above 0, else 30 days ("never" too).
+  `maxAgeMs` where it is a number above 0, else 30 days ("never" too). (The "else"
+  was wrong for an answer that names no age, and was corrected the same evening:
+  seven days there. The next section, 20Q1.)
 - **2.1.330 asks before it loads a skill an MCP server serves** (19B1, 19S2, 19S3): an
   ordinary `can_use_tool` with `tool_kind:"mcp_skill"`. Of Claude Code's two sentences,
   the description (built by `$co`) holds no skill name: the version, the server, and
@@ -1595,3 +1599,153 @@ Working:
   four and a half hours. Now a check runs in the background, every twenty to forty
   minutes, of how long ago each agent last wrote, and the briefs say "one step per
   command".
+
+## 2026-11-23, evening, later: what the field says at an Enter, whose window the meter shows, a schedule's seven days, a held daemon says so (pass 20)
+
+Pass 20 closed at about 22:00 UTC, not clean: no high, four mediums (20S1, 20H2, 20D1,
+20B1), lows. Everything was fixed the same evening or declined with its reason; 20A3 is
+open (the ledger: from "# Pass 20" to "Pass 20 closed"). None of it is on Dor's Mac,
+which has not answered since about 15:00 UTC. Seen live means the test app on 0.1.17.
+
+The app:
+
+- **For every Enter the field says "change" before "submit", in the same millisecond,
+  and it says "change" also where the text is as it was** (20S1; 0.1.17). Enter over a
+  selection that is exactly one line break writes a break over a break: the text does
+  not move, so `typed` did not move, and `typed[0]`, the text before his LAST edit,
+  was taken for the box before the Enter. "!echo x [y] z", Shift+Enter over "y", the
+  break selected, Enter: `echo x y z` ran (seen live). Now a change of his that
+  leaves the text as it is makes `typed` that text twice (`composer.js` `rewrote`),
+  and `unbroken` selects the rewritten break again. Seen live after it: `echo x ⏎ z`
+  ran, the word taken out stays out.
+  - How it was found: an event log written from the test app's copy of the mod, under
+    the app's home. Writing under /tmp from the mod gave nothing.
+- **Which machines' documents a copy asks, beside "Which pane a copy is" above** (20A1,
+  20A2, 20C2). The app's `panes()` names every native pane with its machine prefix. A
+  copy that does not know its tab asks, in order: the machines the app lists a pane
+  of the mod on, the machine of the tab in front (a pane just made is in that tab and
+  listed some 80 ms later), then Claude's machine, this computer, the others
+  (`agent.js` `docsFor`). Before, Claude's machine came first, and with a far link
+  hanging no box had the keyboard for 20 s. A name the document gave is taken back
+  (`keyboard.js` `unsure`) when the Agent's later read has more than one pane the copy
+  can be: a second pane opened with a slot another pane has read the document before
+  its own block was in it. While herdr-core says no, the tab's own panes are asked for
+  five times in its five seconds (every look asked: 42 processes).
+- **Not known, and 20A3 waits for it:** whether a pane made less than 85 ms before a
+  hot reload is in `panes()` when its new copy's `init` runs. "A pane from before the
+  load is listed at every `init`" (2026-11-22) was seen for panes older than the 65 to
+  85 ms the app takes to list one. Until it is seen, `newpane.js` keeps its full
+  second after the load (`LAND_MS`).
+- For the Mac, seen by the performance lens: the mod's own draft is written under the
+  folder the keys' watch looks at (59 writes a minute while he types). Where the
+  watch is recursive, every copy's loop wakes about once a second while he types, and
+  binds nothing.
+
+Claude Code:
+
+- **haiku in plan mode is answered by `claude-sonnet-5-5`, and the context window is
+  then that model's** (20H1; seen in the test slot's own log; "Plan mode on haiku ran
+  on Sonnet 5.5", 2026-11-18, is the same fact). The turn's `message.model` says so;
+  `init` still says haiku. The new process says `maxTokens` 1,000,000 where the one
+  before it said 200,000, with the same count (56,953: 28% of the one, 6% of the
+  other), and the pane's model chip says sonnet-5-5 after the turn. Two lenses called the meter wrong
+  ("takes a lower count after a restart") from their stand-in; the live log settled
+  it. The meter shows what Claude Code says.
+- **An answer that names no `maxAgeMs` lives SEVEN days in 2.1.330 too** (20Q1):
+  `let{maxAgeMs:s=B}=e`, B 604800000. 2.1.330 always names the age for a recurring
+  job, so the default is reached only by an answer 2.1.328 wrote. "30 days when no
+  age is named" was the main session's own claim in pass 19, and false: the protocol
+  lens corrected it from the binary's text. A job of 2.1.328's was held 30 days where
+  Claude Code arms it for 7.
+- The rule now (`bridge.py` `schedule_age(said, listed)`; 20Q1, 20D3): no `maxAgeMs` in
+  the answer: 7 days (30 for a job first heard of in a CronList, which names none); a
+  number above 0: that, 365 days at most (`maxAgeMs` 1e18 held the daemon for ever);
+  named and 0 ("never"), `null` or a word: 30 days. "Absent" is the key not being
+  there: JavaScript's default applies to an absent value only.
+- A skill an MCP server serves, more (20S4 = 20Q2, 20B2, 20B4; from the binary's text,
+  no such ask seen): Claude Code finds a skill by its name, its shown name or an
+  alias, so the skill that loads (`mcp_skill.name`) need not be the name the call
+  asked for; `server_description` is the server's own text; in its sentence it writes
+  the version's first 15 characters and "…"; the suggestion is one rule
+  `Skill(<name>@sha256:<64 hex>)` to `userSettings`. Such a skill tells Claude its
+  words behind another first line than a folder skill's ("This skill is served by MCP
+  server "…" at <uri>. …"; `tools.js` `SKILL_SAYS`).
+- Also read from 2.1.330's text (the ledger, "20Q"): CronCreate's structured result is
+  `{id, humanSchedule, recurring, durable, nextFireAt?, maxAgeMs?, otherOneShots?}`;
+  `--resume [value]` takes the next word only if it is no dash-word; the two "new
+  error values" are `api_error` values (`named_profile_unusable`,
+  `oauth_refresh_store_refused`), the `error` enum is the same 13.
+
+The pane:
+
+- **A reviewer's smallest fix can break what an earlier pass pinned as right.** Pass
+  19 met it once (the lens' fix for 19S4 against 17R1's walk, above). Pass 20 turned
+  that walk's oracle on purpose (20S3): a file pasted into a "/" line or a shell line
+  now stops the Enter, where the walk had the line going ("!cat" went to Claude as
+  words, with the file).
+- **The box put back is his own undo, not a text put in its place** (20H2).
+  `unbroken` counted it as `setText`, and a token the break had touched lost its
+  paste ("could not be read", then "is only these words"). `submitText` already
+  counted it rightly.
+- **A pattern that reads on to the line's end at each ";" costs the square of the
+  line** (20B1; `mermaid-layout.js`). And a bound by lines and characters let one line
+  of 3,000 statements through as small: it was laid out inside the row's drawing (73
+  ms in node, where 27 ms "never drew" in the app). `statements(line)` cuts in one
+  pass; `sourceSize` counts a ";" as a line's end and calls a source with a line over
+  500 characters large.
+- A loop over characters at every key is 2.6 ms at 200 KB (20P2: `input.js`
+  `insertedChunk`, by 2,048-character slices now, 0.40 ms). A text written out at
+  every frame is paid behind every key typed under it (20P3: a card's reason of
+  60,000 hidden characters, 20 ms a frame; kept once per card now).
+- A substring is no test of "the sentence holds the version": version "1" was held by
+  "(12 files)" (20B4).
+
+The daemon:
+
+- **Once a job counts as work, an install leaves its pane on the older helper, and
+  that has to be said** (20D1, a knock-on of 19D1). `ensure` answered `stale: True,
+  shells: 1` and no `mod/*.js` read `shells`. Now `holds(meta)` names what would end
+  with a daemon, in order: `turn`, `question`, `shells`, `background`, `scheduled`
+  (`rests` is `not holds`), `ensure` answers it with every `stale: True` where the
+  daemon stays, and the pane says one line for the first of shells, background,
+  scheduled, once (`transport.js` `heldNotice`, `main.js` `heldSaid`). Seen live:
+  `!sleep 100 &`, the helper's file changed under the pane: not replaced, and the line
+  stands over the box. An older daemon says only the number of its shells; this
+  build's `meta.jobs` has each job's line.
+- **What the daemon's end says ended has ended** (20D2). `end_shells` wrote "ended"
+  and sent one SIGTERM: a job that ignores it, or is stopped, ran on under the row.
+  Now it waits while something is still there, SHELL_ENDS_S (1 s) at most, and
+  SIGKILLs each group still there. Not made to end: a running line whose shell leaves
+  at SIGTERM and whose children do not.
+- **A daemon ended by SIGKILL leaves its job owned by nobody** (20R2). The next daemon
+  on the slot said `shells: 0` and no word of it. Now the slot's state file has the
+  line of each job (`meta()` `jobs`), and a start over a state that says a job was
+  held, with no end of the daemon's own, says one `error` note: "What `!npm run dev
+  &` left running may still be running on Claude's machine, or ended with the helper
+  that held it: that helper was ended from outside, and nothing here ends the command
+  now." Nothing is signalled at that start.
+- **A thread that wakes on a clock for the daemon's whole life** (20P4). The flusher
+  woke every 35 ms: 83% of a resting daemon's CPU (2.3 ms a second, 0.39 now). It
+  waits on an Event set behind each piece that is queued, then sleeps DELTA_MS and
+  writes. The word is taken back BEFORE the queue is taken: the other way round, a
+  piece held between the two waited for the next piece. A first piece is now written
+  35 ms after it is held (it was 0 to 35).
+- What a guard writes to the daemon's terminal goes through `printable` (20S5): each
+  control character but a tab and a line's end by its number. An exception's own
+  words passed an ESC of a file's raw.
+
+Working:
+
+- **A watcher that exits when an agent's transcript has not been written for fifteen
+  minutes** caught the fourth stalled agent (pass 20's rows lens) in twenty minutes.
+  The first three cost four and a half hours (the section above).
+- **A test that counts how many cases reach a guard is turned at every change beside
+  it** (20C5: `test_d18`'s exact counts were turned five times for two guards). It
+  holds the guards by name now. What that gives up: a guard that fewer cases reach
+  than before, and at least one still, says nothing.
+- **A time in a document is not later than the commit that says it** (20W7). "After
+  21:00 UTC" stood in a commit of 20:58, "pass 19 closed at 20:50" for a commit of
+  20:45. Times are written as "about HH:MM UTC", from `git log --format='%h %ci'`.
+- A lens' probe can leave its own folder: the security lens' daemon probe ended a
+  process by a pid from `pgrep` (its own `setsid sleep 41`), and a rerun of pass 19's
+  probe rewrote a file under `/tmp/p19-sec/`.

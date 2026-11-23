@@ -19,6 +19,7 @@ import {
   appHome,
   checking,
   exec,
+  focused,
   hc,
   machines,
   panes,
@@ -168,13 +169,23 @@ export async function core(guard, method, params) {
 }
 
 // The machines whose document may have a copy's pane: its tab's; for a copy that does
-// not know its tab (opened with a slot of its own, and not drawn yet) Claude's machine
-// first, then this computer, then the others.
+// not know its tab (opened with a slot of its own, and not drawn yet) first those the
+// app lists a pane of the mod on (it names every native pane with its machine, and a
+// copy's own pane is one of them), then the machine of the tab the app has in front (a
+// pane just made is in that tab, and listed only some 80 ms later); then, as before,
+// Claude's machine, this computer, the others.
+// (Claude's machine came first, and a pane's document is its tab's machine's: a pane in
+// a tab of this computer whose Claude runs far off knew its name, and had the keyboard,
+// only after the far core's answer; with that link hanging, not for 20 s.)
 const docsFor = (view, tab) =>
   tab
     ? [machineOf(tab)]
     : [
         ...new Set([
+          ...panes()
+            .filter(x => x.mod === MOD)
+            .map(x => machineOf(x.pane)),
+          ...[focused()?.tab].filter(Boolean).map(machineOf),
           view.p.machine ?? null,
           null,
           ...machines().map(m => m.name ?? null),

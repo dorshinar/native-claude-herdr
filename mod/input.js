@@ -522,17 +522,25 @@ const PASTE_MARK = '[Pasted text #'; // what every token begins with
 
 // What was put into `now` in one step, seen against `before`: { at, text }, or null when
 // nothing was added.
+// (Asked at every key: by slices first, then by characters. Character by character it
+// was two thirds of a key in a large box: 2.6 ms at 200 KB, 13 ms at 1 MB.)
+const SLICE = 2048;
 export function insertedChunk(before, now) {
   if (now.length <= before.length) return null;
+  const [n, w] = [before.length, now.length];
   let head = 0;
-  while (head < before.length && before[head] === now[head]) head += 1;
+  while (head + SLICE <= n && before.slice(head, head + SLICE) === now.slice(head, head + SLICE))
+    head += SLICE;
+  while (head < n && before.charCodeAt(head) === now.charCodeAt(head)) head += 1;
+  const most = n - head;
   let tail = 0;
   while (
-    tail < before.length - head &&
-    before[before.length - 1 - tail] === now[now.length - 1 - tail]
+    tail + SLICE <= most &&
+    before.slice(n - tail - SLICE, n - tail) === now.slice(w - tail - SLICE, w - tail)
   )
-    tail += 1;
-  return { at: head, text: now.slice(head, now.length - tail) };
+    tail += SLICE;
+  while (tail < most && before.charCodeAt(n - 1 - tail) === now.charCodeAt(w - 1 - tail)) tail += 1;
+  return { at: head, text: now.slice(head, w - tail) };
 }
 
 // The number of lines of a chunk worth folding, 0 for one that stays as typed.

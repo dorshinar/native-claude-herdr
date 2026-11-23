@@ -4169,3 +4169,38 @@ Clean by the pass's bar (no wrong behaviour a person meets); six places one woul
   twice; `test_d18.py`'s exact guard counts. → a20, d20.
 - [-] **20C6**: the card's chain of nine arms beside `DRAWN`: a table when the next
   arm comes.
+
+## 20P: performance (at 78042b1; measured, node on this machine; probes in /tmp/p20-perf/probes/, the tried fixes in /tmp/p20-perf/tried.diff)
+
+No high, no medium; four lows.
+
+- [-] **20P1 (low; ran)**: `mod/markdown.js` `segments` cuts the answer being written
+  up whole at every frame: flat in the conversation's length (1.46 ms a frame at 5,000
+  rows), growing with the ONE answer (300 KB of prose and code: 1.4 → 9.75 ms, worst
+  41 ms; a usual 10 to 30 KB answer: 0.4 to 1.4 ms). The tried fix reads again from
+  where the last part began and keeps the parts before it: a memory per streaming row,
+  with a trap the lens itself met (a fence line that stops being one joins the prose
+  before it: restarting at the last part alone was wrong at 5,796 of 126,593 steps).
+  Not taken: a state kept for a single answer of a size Claude seldom writes in one
+  block; taken up again if a frame is seen to drag while one streams.
+- [x] **20P2 (low; ran; where 14P3's "11 ms a key" goes)**: `mod/input.js`
+  `insertedChunk` compared character by character at every key (2.6 ms at 200 KB, 13 ms
+  at 1 MB): by 2,048-character slices first (0.40 ms at 200 KB), the same answers
+  (`test/p20-perf.test.mjs`: every edge of a slice against the old loop). Left:
+  `mentionAt`'s regex over the text before the cursor at every key; `enterSpan`'s
+  loops, per Enter only.
+- [x] **20P3 (low; ran; reach contrived)**: `mod/asks.js`: a card's reason and Claude's
+  line of a command were written out at every frame (60,000 hidden characters: 20 ms a
+  frame, behind every key typed under the card): kept once per card, as its other
+  texts are.
+- [ ] **20P4 (low; ran)**: `mod/bridge.py` `flusher` wakes every 35 ms for the daemon's
+  whole life: 83% of a resting daemon's 2.3 ms of CPU a second. → d20.
+- Sound (measured): `as_json` walks no line twice (a 10 MB value 58.0 ms against
+  `json.dumps` 59.4); `meta` with `shells_held` 8 µs, 0.47 ms at 50 groups; the daemon
+  at rest 6 threads; `keysLooked` 13 to 108 µs per copy per second; the layout document:
+  0 asks a minute at rest and while typing, 1 to 4 in the 2 s after a save, none after
+  10 s; Enter on a 200 KB box 18.6 ms; `cardRows` at 2 MB 4.4 to 12.4 ms; an idle pane
+  0.09 to 0.14 ms a second, no frame in 60 s; `tail.py` 25 ms for nothing new.
+- Seen, for the Mac: the mod's own draft is written under the watched folder (59
+  writes a minute while he types): where the watch is recursive every copy's loop wakes
+  about once a second while he types, and binds nothing (0.6 µs a batch).

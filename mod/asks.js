@@ -539,7 +539,7 @@ function claudeSays(v, said) {
     .text_size(SIZE.small)
     .child(div().flex_none().text_color(t.dim).child('Claude:'))
     .child(
-      div().flex_1().min_w(0).truncate().text_color(t.foreground).child(oneLine(seen(said), 200))
+      div().flex_1().min_w(0).truncate().text_color(t.foreground).child(said)
     );
 }
 
@@ -604,7 +604,10 @@ function permissionBody(v, ask) {
       ? codeBox(v, () => asJson(input, 2), 'json', boxId)
       : null;
   }
-  const why = seen(stripAnsi(req.decision_reason));
+  // (Worked out once for the card, as its other texts are: written out at every frame,
+  // and behind every key typed under the card, a reason of the log's 60,000 characters,
+  // all of them hidden ones, took 20 ms a frame.)
+  const why = kept(v, `${boxId}|why`, () => seen(stripAnsi(req.decision_reason)));
   const described = name === 'Bash' ? input.description : (flow?.line ?? null);
   // The path the call asks about. "Outside" only where that is known: it is not in the
   // folder Claude works in nor in one added to it (for a command, Claude Code names the
@@ -632,7 +635,9 @@ function permissionBody(v, ask) {
     parts: [
       // Claude's words for the command, not what runs: one line of them, said to be
       // Claude's (`claudeSays`), and none in a pane too short for the card.
-      described && !v.asks.snug ? claudeSays(v, described) : null,
+      described && !v.asks.snug
+        ? claudeSays(v, kept(v, `${boxId}|says`, () => oneLine(seen(described), 200)))
+        : null,
 
 
       body,

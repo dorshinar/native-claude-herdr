@@ -12,7 +12,8 @@ import { askingPane, holdClock, realPane } from './stubs/pane.mjs';
 import { click, elements, given, ids, texts, theme } from './stubs/tree.mjs';
 
 const { CAPS } = await import('../mod/rowparts.js');
-const { askCard, cardRows, unseen } = await import('../mod/asks.js');
+const { askCard, cardRows } = await import('../mod/asks.js');
+const { unseen } = await import('../mod/askwords.js');
 
 holdClock();
 

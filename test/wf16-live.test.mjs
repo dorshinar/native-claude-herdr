@@ -27,7 +27,8 @@ holdClock();
 const { apply, createState, tasksShown } = await import('../mod/store.js');
 const { describe } = await import('../mod/tools.js');
 const { CAPS, bodyParts, rowTexts } = await import('../mod/rowparts.js');
-const { askCard, unseen, workflowAsk } = await import('../mod/asks.js');
+const { askCard } = await import('../mod/asks.js');
+const { unseen, workflowAsk } = await import('../mod/askwords.js');
 
 const FIXTURES = new URL('../fixtures/', import.meta.url);
 const jsonl = name =>

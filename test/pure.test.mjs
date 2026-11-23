@@ -294,7 +294,7 @@ test('large pastes fold into a token and come back on send', async () => {
 });
 
 test('elicitation: fields of a requested schema and the answer they make', async () => {
-  const asks = await import('../mod/asks.js');
+  const asks = await import('../mod/askwords.js');
   const req = {
     requested_schema: {
       properties: {

@@ -17,11 +17,11 @@ import { askingPane, holdClock, letGo, released } from './stubs/pane.mjs';
 import { click, given, texts } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
-const { belowSays, boxRows, choicesOf, responseFor, unseen, workflowAsk } =
-  await import('../mod/asks.js');
+const { boxRows } = await import('../mod/asks.js');
+const { belowSays, choicesOf, responseFor, unseen, workflowAsk } = await import('../mod/askwords.js');
 const { cardTakes } = await import('../mod/commands.js');
 const { DEEP, asJson, depthOf, flatJson, hiddenIn, walked } = await import('../mod/format.js');
-const { cutChars, cutItems, deepSays } = await import('../mod/asks.js');
+const { cutChars, cutItems, deepSays } = await import('../mod/askwords.js');
 const { ITEMS_CUT, cutMarks, describe } = await import('../mod/tools.js');
 
 holdClock();

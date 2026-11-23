@@ -30,7 +30,7 @@ import {
 import { click, given, ids } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
-const { isForm, noSays, responseFor } = await import('../mod/asks.js');
+const { isForm, noSays, responseFor } = await import('../mod/askwords.js');
 
 holdClock();
 

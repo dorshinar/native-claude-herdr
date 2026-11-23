@@ -10,7 +10,7 @@ import { holdClock, realPane } from './stubs/pane.mjs';
 import { given } from './stubs/tree.mjs';
 
 const { apply } = await import('../mod/store.js');
-const { cutChars } = await import('../mod/asks.js');
+const { cutChars } = await import('../mod/askwords.js');
 
 holdClock();
 

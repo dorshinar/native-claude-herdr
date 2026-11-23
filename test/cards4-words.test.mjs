@@ -12,7 +12,7 @@ import { texts, theme } from './stubs/tree.mjs';
 
 holdClock();
 
-const { choicesOf } = await import('../mod/asks.js');
+const { choicesOf } = await import('../mod/askwords.js');
 const { COMMANDS, TERMINAL_ONLY, terminalOnly } =
   await import('../mod/commands.js');
 const { sheetView } = await import('../mod/sheet.js');

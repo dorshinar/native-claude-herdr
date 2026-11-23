@@ -17,7 +17,7 @@ import test from 'node:test';
 import { apply, createState, cutOut } from '../mod/store.js';
 
 const { cutMarks } = await import('../mod/tools.js');
-const { cutChars, cutSays } = await import('../mod/asks.js');
+const { cutChars, cutSays } = await import('../mod/askwords.js');
 
 const LIMITS = [16000, 60000, 500000];
 const line = n => `\n… [${n} characters cut] …\n`;

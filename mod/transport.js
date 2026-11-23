@@ -645,6 +645,35 @@ export async function fetchBlob(machine, remotePath) {
 const QUIT_THERE = 'quit Claude Code there first';
 export const BACK_BY_MESSAGE = `A message here brings it back: ${QUIT_THERE}.`;
 
+// What keeps the daemon of an earlier build in its place that is no turn, as the far
+// side names it (bridge.py `holds`: what would end with the daemon): a "!" command of
+// the person's, one that runs or what one left running (`!npm run dev &`); Claude's work
+// in the background; a loop or a schedule. Each in the pane's words: when it lets go,
+// and what /exit does to it. In the order the pane names one where several hold: the
+// person's own first. (A turn or a question holds it too, and is over by itself.)
+const HELD = {
+  shells: ['the "!" command that still runs has ended', 'which ends that command'],
+  background: ["Claude's work in the background has ended", 'which ends that work'],
+  scheduled: ['no loop or schedule is left', 'a loop ends with it'],
+};
+
+// Which of those the far side's answer names (`ensure`: `holds`), or null.
+export function heldBy(holds) {
+  if (!Array.isArray(holds)) return null;
+  return Object.keys(HELD).find(name => holds.includes(name)) ?? null;
+}
+
+// The pane's one word on it (main.js `heldSaid`): the conversation stays as it was
+// started for as long as that lives, days for a server, and nothing said so.
+export const heldNotice = held =>
+  `The pane was updated. This conversation is updated too once ${HELD[held][0]}, or after /exit (${HELD[held][1]}).`;
+
+// Why Send now is not there over such a daemon (main.js `askNow`), and when it comes:
+// with the turn's end where the turn alone holds the daemon, and where something else
+// does, by its name ("when this turn ends" was said of a job that runs for days).
+export const sendNowLater = held =>
+  `Send now comes ${held ? `once ${HELD[held][0]} (or after /exit)` : 'when this turn ends'}: the conversation was started before the pane was updated`;
+
 // What to say when a question got no answer (see Session.ask).
 export function whyNot(got) {
   if (got.error) return got.error;
@@ -1019,6 +1048,7 @@ export class Session extends Deadlines {
     this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
+    this.held = null; // …for something that is no turn: which, of HELD's names (`heldBy`), for the pane to say
     this.unwoken = false; // …and its Claude Code does not run: the far side left it so (`ensure`; `send` has it replaced)
     this.renewAt = null; // when the far side is next asked to replace such a daemon
     this.renewEvery = 0; // …and how long that was after the asking before it, ms
@@ -1285,6 +1315,7 @@ export class Session extends Deadlines {
   // end (`sleepUntilWoken`).
   daemonGone() {
     this.stale = false;
+    this.held = null;
     this.renewAt = null;
   }
 
@@ -1478,6 +1509,7 @@ export class Session extends Deadlines {
       // at work, or holds something that would end with it) knows only what that build
       // knew: Send now, asked of it, would stop the turn. `renew` asks again at rest.
       this.stale = Boolean(reply.stale) && !reply.start;
+      this.held = this.stale ? heldBy(reply.holds) : null;
       this.unwoken = this.stale && Boolean(reply.asleep);
       if (this.stale) this.renewAt ??= Date.now() + RENEW_MS;
       if (reply.gone) this.daemonGone();

@@ -4336,16 +4336,26 @@ def cmd_steps(args):
 # The daemon
 
 
+def holds(meta):
+    """What is under way that would end with the daemon that says `meta` of itself
+    (Daemon.meta: a daemon's answer to `status`, the slot's state file), each by its
+    name: a turn, or a message that waits for one ("turn"), a question ("question"),
+    a "!" command, one that runs or what one left running ("shells": see
+    Daemon.shells_held), work in the background ("background"), something the session
+    wakes for by itself ("scheduled"). The one place that says it: the daemon asked to
+    stop if it rests, `ensure` before it replaces a daemon or tells one to end that
+    gives no answer, and what `ensure` tells the pane of a daemon it leaves (`holds`:
+    the pane says which, where it is no turn. A job a "!" line left keeps a pane on
+    the older build for as long as it lives, and nothing said so)."""
+    return [name for name, held in (("turn", meta.get("state") not in ("idle", "exited", "stopped", "starting")), ("question", meta.get("pending")),
+                                    ("shells", meta.get("shells")), ("background", meta.get("background")),
+                                    ("scheduled", meta.get("scheduled"))) if held]
+
+
 def rests(meta):
     """Whether nothing is under way that would end with the daemon that says `meta` of
-    itself (Daemon.meta: a daemon's answer to `status`, the slot's state file): no turn
-    and no message that waits for one, no question, no "!" command (one that runs, or
-    what one left running: see Daemon.shells_held), no work in the background, nothing
-    the session wakes for by itself. The one place that says it:
-    the daemon asked to stop if it rests, and `ensure` before it replaces a daemon or
-    tells one to end that gives no answer."""
-    return (meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending") and not meta.get("shells")
-            and not meta.get("background") and not meta.get("scheduled"))
+    itself: see `holds`."""
+    return not holds(meta)
 
 
 def should_reap(quiet, state, pending=None, background=0, scheduled=False, detached=None, shells=0):
@@ -9145,13 +9155,17 @@ def cmd_ensure(slot, args):
             # Background commands, watches and schedules end with the process, and so
             # does a "!" command of the person, with what it left running (`!server &`):
             # a daemon that holds any is not replaced under them.
-            resting = rests(meta)
+            held = holds(meta)
             # An older daemon's "idle" is not believed against Claude Code's own word: it
             # said so through a turn that waited behind another, and that turn would be cut.
-            if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
-                resting = False
-            if not (stale and resting):
+            if stale and not held and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
+                held = ["turn"]
+            if not stale:
                 print(as_json({"started": False, "meta": meta, "stale": stale}))
+                return
+            if held:
+                # (`holds`: for the pane to say what keeps it on the older build.)
+                print(as_json({"started": False, "meta": meta, "stale": stale, "holds": held}))
                 return
             # One whose Claude Code does not run (it left, or the conversation is held
             # elsewhere) stays as it is: the daemon that replaces it starts Claude
@@ -9169,7 +9183,9 @@ def cmd_ensure(slot, args):
             # stops all the same.)
             told = heard(slot, {"op": "stop", "resting": True}, waits.take(ASKED_S, ASKED_S))
             if not told.get("ok") and daemon_pid(slot):
-                print(as_json({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
+                # (How it stands now, where it says: what came since the look holds it.)
+                meta = told.get("meta") or meta
+                print(as_json({"started": False, "meta": meta, "stale": stale, "holds": holds(meta) if isinstance(meta, dict) else []}))
                 return
             if not daemon_ended(slot, waits.take(ENDS_S)):
                 print(as_json({"started": False, "ending": True, "meta": told.get("meta") or meta}))

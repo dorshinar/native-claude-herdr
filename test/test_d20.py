@@ -18,6 +18,12 @@ one SIGTERM with no look after it: a job that ignores the signal, or is stopped,
 on under a row that said it had ended. After the word each group has a moment to leave
 (SHELL_ENDS_S, as a "!" line at its limit) and is then made to.
 
+20D1: an install left a pane whose daemon holds a job a "!" line left running on the
+older helper for as long as the job lives, and nothing said so: `ensure` answered
+`stale` and the pane read no more. `ensure` now names what holds the daemon it leaves
+(`holds`, by the one reading of what would end with it: `holds(meta)`, of which
+`rests` is the "nothing"); the pane says it (test/d20-held.test.mjs).
+
 20R2: a daemon that held such a job and was ended from outside (SIGKILL: nothing ran at
 its end) left the job running, owned by nobody, and the next daemon on the slot said
 `shells: 0` and no word, though the slot's state file said 1 and no `stopping`. The
@@ -44,6 +50,7 @@ from unittest import mock
 
 import test_bridge as tb
 import test_daemon8 as t8
+from test_daemon9a import OLD, a_command_that_waits, ensure, let_go
 
 bridge = tb.bridge
 
@@ -481,6 +488,143 @@ class AJobTheDaemonBeforeLeftToNobody(unittest.TestCase):
         after = tb.a_daemon("d20r2f", cwd=d.cwd)
         self.assertTrue(after.spawn(after.session_id))
         self.assertEqual(self.orphaned(after), [])
+
+
+class WhatHoldsADaemonThatIsLeft(unittest.TestCase):
+    """20D1, the far side's half."""
+
+    def setUp(self):
+        self.pids = []
+        self.addCleanup(self.end_mine)
+
+    def end_mine(self):
+        for pid in self.pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def test_each_thing_by_its_name(self):
+        says = bridge.holds
+        for state in ("idle", "exited", "stopped", "starting"):
+            self.assertEqual(says({"state": state, "pending": [], "shells": 0, "background": 0, "scheduled": False}), [], state)
+        for state in ("running", "requires_action", None, "something new"):
+            self.assertEqual(says({"state": state}), ["turn"], state)
+        self.assertEqual(says({}), ["turn"])
+        self.assertEqual(says({"state": "idle", "pending": ["r1"]}), ["question"])
+        self.assertEqual(says({"state": "idle", "shells": 1}), ["shells"])
+        self.assertEqual(says({"state": "idle", "background": 2}), ["background"])
+        self.assertEqual(says({"state": "idle", "scheduled": True}), ["scheduled"])
+        self.assertEqual(says({"state": "running", "pending": ["r1"], "shells": 2, "background": 1, "scheduled": True}),
+                         ["turn", "question", "shells", "background", "scheduled"])
+
+    def test_resting_is_holding_nothing(self):
+        # Every meta of these values at these places: `rests` as it was written before.
+        was = lambda meta: bool(meta.get("state") in ("idle", "exited", "stopped", "starting") and not meta.get("pending")  # noqa: E731
+                                and not meta.get("shells") and not meta.get("background") and not meta.get("scheduled"))
+        n = 0
+        for state in ("idle", "exited", "stopped", "starting", "running", "requires_action", None):
+            for pending in ([], ["r1"], None):
+                for shells in (0, 1, None):
+                    for background in (0, 3, None):
+                        for scheduled in (False, True, None):
+                            meta = {"state": state, "pending": pending, "shells": shells, "background": background, "scheduled": scheduled}
+                            self.assertIs(bridge.rests(meta), was(meta), meta)
+                            self.assertEqual(bridge.rests(meta), not bridge.holds(meta), meta)
+                            n += 1
+        self.assertEqual(n, 7 * 81)
+
+    def test_ensure_names_it_of_a_daemon_it_leaves(self):
+        for n, (meta, held) in enumerate((
+                ({"file": OLD, "state": "idle", "shells": 1}, ["shells"]),
+                ({"file": OLD, "state": "running", "shells": 1}, ["turn", "shells"]),
+                ({"file": OLD, "state": "idle", "background": 1}, ["background"]),
+                ({"file": OLD, "state": "idle", "scheduled": True}, ["scheduled"]),
+                ({"file": OLD, "state": "requires_action", "pending": ["r1"]}, ["turn", "question"]))):
+            for how in ({}, {"replace": True}, {"wake": True}):
+                reply, told, signals = ensure("d20d1a%d" % n, meta, **how)
+                self.assertEqual((reply, [cmd["op"] for cmd in told], signals), ({"started": False, "meta": meta, "stale": True, "holds": held}, ["status"], []), (meta, how))
+
+    def test_only_of_an_older_daemon_that_stays(self):
+        this = bridge.os.path.abspath(bridge.__file__)
+        # This build's daemon: nothing is to be replaced, and nothing is named.
+        reply, _told, _ = ensure("d20d1b0", {"file": this, "state": "idle", "shells": 1})
+        self.assertEqual(reply, {"started": False, "meta": {"file": this, "state": "idle", "shells": 1}, "stale": False})
+        # An older one that rests is replaced: a start, and no word of anything held.
+        reply, told, _ = ensure("d20d1b1", {"file": OLD, "state": "idle", "shells": 0})
+        self.assertEqual(([cmd["op"] for cmd in told], "start" in reply, "holds" in reply), (["status", "stop"], True, False))
+        # One whose Claude Code does not run is left asleep: it holds nothing.
+        reply, _told, _ = ensure("d20d1b2", {"file": OLD, "state": "exited"}, replace=True)
+        self.assertEqual(reply, {"started": False, "meta": {"file": OLD, "state": "exited"}, "stale": True, "asleep": True})
+
+    def test_a_daemon_that_says_no_to_the_stop_is_named_by_how_it_stands_now(self):
+        meta = {"file": OLD, "state": "idle"}
+        now = dict(meta, shells=1)
+        reply, _told, _ = ensure("d20d1c0", meta, stops={"ok": False, "busy": True, "meta": now})
+        self.assertEqual(reply, {"started": False, "meta": now, "stale": True, "holds": ["shells"]})
+        reply, _told, _ = ensure("d20d1c1", meta, stops={"ok": False, "error": "refused: …"})
+        self.assertEqual(reply, {"started": False, "meta": meta, "stale": True, "holds": []})
+        reply, _told, _ = ensure("d20d1c2", meta, stops={"ok": False, "busy": True, "meta": ["no object"]})
+        self.assertEqual(reply, {"started": False, "meta": ["no object"], "stale": True, "holds": []})
+
+    def test_an_older_idle_that_claude_code_does_not_say_is_a_turn(self):
+        d, _claude = tb.running("d20d1d")
+        d.on_message({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        meta = {"file": OLD, "state": "idle"}
+        reply, told, _ = ensure("d20d1d", meta, replace=True)
+        self.assertEqual((reply, [cmd["op"] for cmd in told]), ({"started": False, "meta": meta, "stale": True, "holds": ["turn"]}, ["status"]))
+
+    def asked(self, d, **how):
+        """`ensure` of a newer build's helper over the real daemon `d`, every answer the
+        daemon's own (of an older build's file): the answer, and what the daemon was told."""
+        told = []
+
+        def talk(_slot, cmd, timeout=130):
+            told.append(cmd["op"])
+            reply = d.handle(dict(cmd))
+            return dict(reply, meta=dict(reply["meta"], file=OLD)) if isinstance(reply.get("meta"), dict) else reply
+
+        with mock.patch.object(bridge, "daemon_pid", lambda _slot: None if d.stopping else 4242), mock.patch.object(bridge, "talk", talk), \
+                mock.patch.object(bridge, "is_daemon", lambda pid, _slot: pid == 4242), \
+                mock.patch.object(bridge, "is_stopped", lambda pid: False), mock.patch.object(bridge.os, "kill", lambda pid, sig: told.append(("signal", pid))):
+            reply = tb.said(bridge.cmd_ensure, d.slot, dict({"cwd": d.cwd}, **how))
+        return reply, told
+
+    def test_a_real_job_a_line_left_running(self):
+        d, claude = tb.running("d20d1e")
+        d.env["SHELL"] = "/bin/sh"
+        tb.answer_to(d, claude, "initialize", {})
+        d.state, d.at_rest = "idle", True
+        pidfile = os.path.join(d.cwd, "pid")
+        line = "sleep 25 & echo $! > %s; echo started" % pidfile
+        self.assertEqual(d.handle({"op": "bash", "command": line, "uuid": "b1", "timeout": 15}), {"ok": True})
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells, 10))
+        with open(pidfile) as f:
+            job = int(f.read())
+        self.pids.append(job)
+        group = d.shells_left[0][0]
+        for how in ({}, {"wake": True}, {"replace": True}):
+            reply, told = self.asked(d, **how)
+            self.assertEqual((reply["started"], reply["stale"], reply["holds"], reply["meta"]["shells"], reply["meta"]["jobs"], "start" in reply, told, d.stopping),
+                             (False, True, ["shells"], 1, [line], False, ["status"], False), how)
+        # The job over: nothing holds it, and the clock's asking replaces it.
+        os.kill(job, signal.SIGTERM)
+        self.assertTrue(tb.until(lambda: not bridge.group_there(group), 5))
+        reply, told = self.asked(d, replace=True)
+        self.assertEqual((told, "holds" in reply, d.stopping, d.replaced), (["status", "stop"], False, True, True))
+        self.assertIn("serve", reply["start"]["argv"])
+
+    def test_a_line_that_runs(self):
+        d, claude = tb.running("d20d1f")
+        tb.answer_to(d, claude, "initialize", {})
+        d.state, d.at_rest = "idle", True
+        line, gate = a_command_that_waits(self)
+        self.assertEqual(d.handle(line), {"ok": True})
+        self.assertTrue(tb.until(lambda: d.shell_procs))
+        reply, told = self.asked(d, replace=True)
+        self.assertEqual((reply["stale"], reply["holds"], reply["meta"]["jobs"], told), (True, ["shells"], [], ["status"]))
+        let_go(gate)
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells))
 
 
 if __name__ == "__main__":

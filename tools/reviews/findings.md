@@ -3672,4 +3672,4 @@ single breaks); every item is `[x]` or `[-]` (18A1, seen live not to happen); ei
 fixers and the main session; FB7 and FB8 from Dor on the way; the thirteenth install.
 Main: lint 0, node 3998, python 1282.
 
-# Pass 19 (2026-11-23; over pass 18's fixes: box18, new18 (split18 and a18's 18A2 are its history), d18, a18, tidy18, tests18, testsd18, the main session's 18Q1 / 18S2 / 18P1 / FB7 / FB8; the brief: `tools/reviews/pass19.md`; main at HEAD_AT and after: node 3998, python 1282, lint 0)
+# Pass 19 (2026-11-23; over pass 18's fixes: box18, new18 (split18 and a18's 18A2 are its history), d18, a18, tidy18, tests18, testsd18, the main session's 18Q1 / 18S2 / 18P1 / FB7 / FB8; the brief: `tools/reviews/pass19.md`; main at e1272c7 and after: node 3998, python 1282, lint 0)

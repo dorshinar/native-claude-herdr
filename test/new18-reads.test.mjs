@@ -158,15 +158,16 @@ test('18A4: the document is two and a half seconds behind all along: the pane be
 // to its last (in its first two seconds every 60 ms where the core answers, every half
 // second where it does not; at each later try once, and every 60 ms for the second in
 // which a pane asked for is awaited).
+// (Counted for one copy: 39, 9, 39, 39, 124, 39, 39.)
 const STAYS = {
   'the document unread (herdr-core says no)': [{ unread: [0, 1e9, 'throw'] }, 40],
   'the document unread (no answer)': [{ unread: [0, 1e9, 'deaf'] }, 10],
   'the document with nothing in it': [{ unread: [0, 1e9, 'empty'] }, 40],
-  'the split refused': [{ fail: { split: 'throw' } }, 50],
-  'the split making no pane': [{ fail: { split: 'deaf' } }, 140],
-  'the close doing nothing': [{ fail: { close: 'deaf' } }, 60],
+  'the split refused': [{ fail: { split: 'throw' } }, 40],
+  'the split making no pane': [{ fail: { split: 'deaf' } }, 125],
+  'the close doing nothing': [{ fail: { close: 'deaf' } }, 40],
   // (A pane was asked for, and is awaited for as long as no document says more.)
-  'the core away once the split is asked': [{ unread: [1535, 1e9, 'throw'] }, 60],
+  'the core away once the split is asked': [{ unread: [1535, 1e9, 'throw'] }, 40],
 };
 // What follows the key at 1500, with when the last copy is made.
 const AFTER = {

@@ -4,6 +4,13 @@
 // - the layout: what each tab holds, in order. A key's pane and a pane the mod asks for
 //   are in it at once, behind the pane they were split off; a swap trades two places; a
 //   close lands `closeMs` later and stops the copy's clock;
+// - the room each pane has, as a part of its tab's width: a pane split off another has
+//   half of that one's, and leaves it the other half; a swap trades two places, and the
+//   room stays with the place (as core.mjs has the size); the room of a pane that
+//   closes goes to the pane BEFORE it (seen live: a pane asked for behind the key's
+//   pane, which then closed, was left a quarter of the tab wide). The app carries out
+//   what it is asked in the order it was asked: a pane it was asked to close is traded
+//   with nothing;
 // - the machine's document of that layout (`doc.get` of "herdr-app" through `hc
 //   connect`): every block with its id and the props it was made with. It is behind the
 //   layout by `docLag` ms, and a read of it answers `readMs` later;
@@ -19,7 +26,10 @@
 //  (b) no conversation is shown twice in a tab;
 //  (c) no pane on screen is blank for more than two seconds;
 //  (d) no copy of a pane made with `new` ever begins a conversation, has a session or
-//      shows a box.
+//      shows a box;
+//  (e) the room of a pane the mod asks to be closed goes to a pane asked for in its
+//      place, as the layout stands at the ask (where the app does the trades it is
+//      asked for).
 import { farSide } from './far.mjs';
 import { appKeeps } from './keeps.mjs';
 import { context, elsewhere } from './pane.mjs';
@@ -88,8 +98,9 @@ const copied = value => JSON.parse(JSON.stringify(value));
 //   held: the test's clock (stubs/pane.mjs `holdClock`).
 // → { P: every pane of the mod, open: the ones still there, asks: what the mod asked the
 //     app, problems, reads: how often the document was read, got: the panes asked for
-//     that are there, stayed: the keys' own panes that are, … }
-// The world a function of `does` is given: { P, asks, alive(), closes(id), reads(), sc
+//     that are there, stayed: the keys' own panes that are, room: how wide each pane
+//     that is there is, … }
+// The world a function of `does` is given: { P, asks, alive(), closes(id), goes(id), reads(), sc
 //   (the scenario, which it may change from then on: `fail`, `unread`), … }.
 export async function play(sc) {
   const { held } = sc;
@@ -114,6 +125,11 @@ export async function play(sc) {
     ['pT', { terminal: 't1' }],
     ['pU', { terminal: 't2' }],
   ]);
+  const room = new Map([
+    ['pT', 1],
+    ['pU', 1],
+  ]);
+  const closing = new Set(); // the panes the app was asked to close
   let document = null;
   let reads = 0;
   let count = 0;
@@ -272,7 +288,10 @@ export async function play(sc) {
     P.push(p);
     blocks.set(p.id, { mod: 'my-claude', ...(props ? { props } : {}) });
     const row = layout[tab];
+    const off = beside ?? row.at(-1);
     row.splice(beside ? row.indexOf(beside) + 1 : row.length, 0, p.id);
+    room.set(p.id, room.get(off) / 2);
+    room.set(off, room.get(off) / 2);
     changed();
     return p;
   };
@@ -291,9 +310,11 @@ export async function play(sc) {
     const tab = tabOf(name);
     if (!tab) return;
     const row = layout[tab];
-    if (at === name)
-      at = row[row.indexOf(name) - 1] ?? row[row.indexOf(name) + 1];
+    const heir = row[row.indexOf(name) - 1] ?? row[row.indexOf(name) + 1];
+    if (at === name) at = heir;
     row.splice(row.indexOf(name), 1);
+    if (heir) room.set(heir, room.get(heir) + room.get(name));
+    room.delete(name);
     changed();
     const listed = globalThis.__panes.find(x => x.pane === name);
     globalThis.__panes = globalThis.__panes.filter(x => x.pane !== name);
@@ -350,21 +371,35 @@ export async function play(sc) {
           problems.push(
             `(a) ${args.pane} trades places with ${args.target}, not the pane in its place`
           );
-        else {
+        else if (!closing.has(args.pane) && !closing.has(args.target)) {
           const row = layout[tabOf(args.pane)];
           const [one, other] = [
             row.indexOf(args.pane),
             row.indexOf(args.target),
           ];
           [row[one], row[other]] = [row[other], row[one]];
+          const [mine, theirs] = [room.get(args.pane), room.get(args.target)];
+          room.set(args.pane, theirs);
+          room.set(args.target, mine);
           changed();
         }
       }
-      if (name === 'pane.close')
+      if (name === 'pane.close') {
+        // (e) as the layout stands when the mod asks. (A key pressed before the close
+        // lands puts its pane in between: that is his doing, and the app's.)
+        const row = layout[tabOf(args.pane)];
+        const heir = row[row.indexOf(args.pane) - 1] ?? row[row.indexOf(args.pane) + 1];
+        const places = P.filter(x => x.props?.from === args.pane && x.gone === null);
+        if (!sc.fail?.swap && !closing.has(args.pane) && places.length && !places.some(x => x.id === heir))
+          problems.push(
+            `(e) the room of ${args.pane} would go to ${heir}, not to ${places[0].id}, the pane in its place`
+          );
+        closing.add(args.pane);
         due.push({
           at: held.now + closeMs,
           f: () => close(args.pane, 'the mod'),
         });
+      }
     },
   };
   // -- what is there before the keys: in the layout, the document and the app's list,
@@ -403,6 +438,11 @@ export async function play(sc) {
     layout,
     alive,
     closes: name => close(name, 'him'),
+    // He goes to that pane: the next key's pane is split off it.
+    goes: name => {
+      at = name;
+      focus(name);
+    },
     reads: () => reads,
     sc,
   };
@@ -556,6 +596,8 @@ export async function play(sc) {
     problems,
     reads,
     layout,
+    // How wide each pane that is there is, as a part of its tab.
+    room: Object.fromEntries(room),
     asked: far.asked,
     // The keys' panes that are still there (no conversation of their own), the panes
     // asked for that are, and for each pane made with `new` how many were asked for in

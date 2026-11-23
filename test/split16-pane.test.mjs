@@ -48,6 +48,25 @@ test('a pane born of a split key is replaced once: a pane with a made-up slot, t
   assert.equal(out.P[0].began, false);
 });
 
+// 18T14: why the two trade places before the key's pane is closed. The room of a pane
+// that closes goes to the pane before it: closed without the trade, the key's pane
+// would leave its half to the pane he was in, and the pane asked for a quarter.
+test('the pane in its place ends with the room the key’s pane had: half of the pane he was in, wherever in the tab that pane stands; without the trade it would be left a quarter', async () => {
+  const beside = await run({ keys: [1500] });
+  assert.deepEqual(beside.problems, []);
+  assert.deepEqual(beside.room, { pT: 0.5, p2: 0.5, pU: 1 });
+  // The terminal, two panes with a slot (a quarter each), and a key in the first of them.
+  const sc = { keys: [1500], pre: 2, does: [{ at: 1400, what: w => w.goes('p1') }] };
+  const middle = await run(sc);
+  asAsked(assert, middle, sc, 'a key in the middle of the tab');
+  assert.deepEqual(middle.layout.A, ['pT', 'p1', 'p4', 'p2']);
+  assert.deepEqual(middle.room, { pT: 0.5, p1: 0.125, p4: 0.125, p2: 0.25, pU: 1 });
+  // (What the app does where it is asked for no trade: the stub has the room go as seen live.)
+  const untraded = await run({ keys: [1500], fail: { swap: 'deaf' } });
+  assert.deepEqual(untraded.problems, []);
+  assert.deepEqual([untraded.layout.A, untraded.room], [['pT', 'p2'], { pT: 0.75, p2: 0.25, pU: 1 }]);
+});
+
 test('while it waits it draws a plain empty pane, and looks for no tab: no spinner, no word, no conversation begun by a frame', async () => {
   const seen = [];
   const look = w => {

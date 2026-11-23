@@ -163,6 +163,11 @@ for (const [door, { asks }] of Object.entries(DOORS))
         const at = out.asks.find(a => a.at > HEALS).at;
         const due = then.does ? HEALS : (then.key ?? 9500);
         assert.equal(at >= due && at < due + 250, true, `${what}: asked at ${at}`);
+        assert.equal(
+          out.asks.every(a => a.at <= HEALS || a.at < due + 400),
+          true,
+          `${what}: all of it then`
+        );
         othersAsTheyWere(seen, what);
         assert.deepEqual(
           Object.values(seen.kept).filter(record => record.stay || record.unknown),

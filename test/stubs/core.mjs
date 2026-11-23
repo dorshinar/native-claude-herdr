@@ -85,7 +85,7 @@ class World {
     this.appLag = 1000; // from a change of a document (or a link coming back) to the app's reading
     this.version = '0.0.0-test';
     this.keyList = [];
-    this.paneProps = {};
+    this.paneProps = null; // what `props()` answers a copy as it is made (a pane made without props: null)
     this.isChecking = false;
     this.machine(null);
     return this;

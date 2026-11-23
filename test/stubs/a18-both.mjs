@@ -116,7 +116,7 @@ export function scene(sc = {}) {
     world.paneProps = p.props ?? null;
     Object.assign(p, { v, cx });
     v.init({}, cx);
-    world.paneProps = {};
+    world.paneProps = null;
     note('init', { pane: p.name, props: p.props });
   };
   const settleCopy = p => {

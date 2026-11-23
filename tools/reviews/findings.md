@@ -3341,3 +3341,33 @@ layout document were run together (`both.mjs`: the real pane with its Agent and 
 - **The stub** (`test/stubs/splits.mjs`): check (a) now holds across copies (`hadBegun`), which is what the suite lacked; `restarts` (with `dark`: the app lists no mod pane for a while), `unread: [.., .., 'empty']`, `docLagAt`, `world.closes(id)`; blank time is counted from when a pane last showed something. All 30 new tests are red on main's two files and green here; the lenses' probes (`p18-kept` ×2, `p18-grid`, `q6`) run clean.
 - **Only live**: (1) stop herdr-core for 3 s around a split key (or make the split fail), let the pane go on by its tab, send a turn; `sync`: the pane must show that conversation at once, and `shared("my-claude.tabs")[tab].stay` name its id; then restart the app: the same. (2) Whether `panes()` names a mod pane as `named(machine, id)` of its document, and whether every copy is made in one go at a reload: where not, the pane only waits the old 2 s. (3) `setShared` from a `doc.get` answer (outside any frame). (4) A remote space (`doc.get` with `on:`), unseen as before.
 - **Seen, not fixed**: two staying `new` panes in one tab: which of them shows the tab's conversation after a reload may change (no copy knows its pane). While a record waits (`unknown`), a later key's pane in that tab that the same document shows stays too and says "press the key again" (once); a second window raises `unknown` at every reload. Ids are dropped only when a document is read (a `new` copy exists). An empty document still drops the jobs under way (asked again afterwards): as before. `Newcomer.machine` is the focused tab's machine for every copy made anew; it is set right only where the copy raises `unknown`.
+
+## 18P: performance (at d355b8a; probes in /tmp/p18-perf/probes/)
+
+Pass 17's fixes in this lens hold, as measured (node, one core; the app taken as 3 to 4
+times slower): 17P1 (a 2,000-agent run speaking 1,800 times through the real daemon
+code, store and pane: 12 µs per delta line in the store, one row drawing at 1.67 ms,
+heap +5.2 MB); 17P2 (a Workflow card: 1.9 ms a frame at 1.9 MB of args, a key 59 µs);
+17P3 (`everySecond` whole 103 to 166 µs); 17D2 (the daemon's lists bounded: 9 lists,
+18,000 rows, 22.9 MB). Also sound: the clock at 5,000 rows with a running workflow (37
+to 58 µs a second, 0 frames asked in 60 s at rest); `lineNow` once per frame and per
+key; `newpane.js` reads of the document end in every scenario (one key 4 reads; an
+outage 147, then none); cards with 500 KB inputs that have blanks; `format.js` deep and
+wide; `workflowAsk` 9 ms at 406 KB, once per card.
+
+- [x] **18P1 (medium; high by the letter, "a stuck pane", if the kit cuts a frame;
+  narrow reach; old code no lens had walked; fixed by the main session)**:
+  `mod/asks.js` `cardRows`: `line.lastIndexOf(' ', end - 1)` had no lower bound: on a
+  line with no blank every row of 240 characters walked back to the line's start, the
+  cost growing with the square of the line (500 KB: 432 ms; 1 MB: 1.7 s), inside the
+  pane's frame, for a permission card of a Write / Edit / Bash / MCP call holding one
+  blankless line (base64, a data URI, hex), or a call nested past 64 levels (`flatJson`
+  writes one line). The rows are kept only once made: a frame the kit ended kept
+  nothing and every retry ended at the same place. Now the blank is looked for in the
+  row's last quarter only (the same rows: 400 random lines × 3 widths against the old
+  rule; a megabyte in a millisecond or two). Test: cardseen "18P1".
+- Seen, not counted: at one word a second the log grows 13.8 KB per word with 16 agents
+  at work (Claude Code speaks every ten seconds: about 5 MB an hour); `WANTS` in
+  `newpane.js` keeps the last burst's copies until the next `new` copy (bounded).
+- Not got to: each `stays` on a very large box (14P3's state); the store's maps over a
+  day; `tail.py` on a 25 MB log; the kit's real cut of a long frame.

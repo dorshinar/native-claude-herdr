@@ -505,3 +505,45 @@ test('a MultiEdit of two edits: the card draws both, apart', async () => {
   );
   assert.equal(said.includes('Edit /w/a.txt?'), true);
 });
+
+// -- 18P1 -------------------------------------------------------------------------------------
+
+test('18P1: the rows of a long line are the same as when a blank was looked for back to the line\'s start, and a line with none is not walked once for each row', () => {
+  const old = (lines, max) => {
+    const out = [];
+    for (const line of lines) {
+      if (line.length <= max) {
+        out.push({ text: line, more: false, long: false });
+        continue;
+      }
+      for (let at = 0; at < line.length; ) {
+        let end = Math.min(line.length, at + max);
+        if (end < line.length) {
+          const space = line.lastIndexOf(' ', end - 1);
+          if (space >= at + max * 0.75) end = space + 1;
+          else if ((line.charCodeAt(end) & 0xfc00) === 0xdc00) end -= 1;
+        }
+        out.push({ text: line.slice(at, end), more: at > 0, long: true });
+        at = end;
+      }
+    }
+    return out;
+  };
+  let seed = 7;
+  const next = n => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const SIGNS = ['a', 'B', '0', '/', ' ', ' ', '\u{1F600}', 'é', '-', '='];
+  for (let i = 0; i < 400; i += 1) {
+    const every = [1, 3, 40, 200, 5000][next(5)];
+    let line = '';
+    for (let n = next(3000); n > 0; n -= 1) {
+      const sign = SIGNS[next(SIGNS.length)];
+      line += sign === ' ' && next(every) ? 'x' : sign;
+    }
+    for (const max of [240, 7, 60]) assert.deepEqual(cardRows([line], max), old([line], max), JSON.stringify([i, max]));
+  }
+  // (A megabyte of base64 on one line took 1.7 s; it takes a millisecond or two.)
+  const began = performance.now();
+  const rows = cardRows(['QUJD'.repeat(262144)]);
+  assert.equal(rows.length, Math.ceil(1048576 / 240));
+  assert.ok(performance.now() - began < 400, `${performance.now() - began} ms`);
+});

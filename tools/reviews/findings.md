@@ -4119,7 +4119,7 @@ No high, no medium; pass 19's five fixes hold in the model.
   in a server's name with its backslash doubled. The pane's own line is drawn only for
   what Claude Code's sentence does not hold, says "the server", and is quoted first and
   written out after; the heading is "Load this skill?".
-- [ ] **20W5 to 20W10 (low; the documents)**: H8's "until each conversation has a
+- [x] **20W5 to 20W10 (low; the documents; mended by docs21, 06ef94c)**: H8's "until each conversation has a
   title"; the resting daemon's rule without the day; times ahead of their commits;
   four of pass 19's fixes with no line; "(a job that never ages: 30 days)"; "after a
   reload both boxes look focused" as of the installed build. And what a person would
@@ -4425,3 +4425,38 @@ medium that is the agent's (21R1).
 - Sound (ran): 20A2 over three rounds of a save, a stand-in ended and a split key (no
   begun copy ever unsure); `modPanes` against the old walks over 80,000 documents;
   `mod/newpane.js` as it stands: 988 + 83 plays, one key one conversation.
+
+## 21W: words-and-docs (at 06ef94c; probes in /tmp/p21-words/)
+
+No high; two mediums, six lows.
+
+- [ ] **21W1 (medium; read)**: MORNING tells him to install by himself with
+  `tools/install.sh`, which packs `mod/` AS THE FOLDER STANDS, not the last commit:
+  while a session is at work he would install a half-made build. Should stand: "It
+  copies `mod/` as the folder stands, not the last commit: run it only when `git status
+  --short mod` prints nothing and no session is at work." → docs22.
+- [x] **21W2 (medium-low; ran)**: `WAS_READ` in the state 20S3 added (a file pasted
+  into a "/" or "!" line) said "…press Enter again", and that Enter sends the line to
+  Claude as words with the file: the advice was the very act 20S3 stopped. A line of
+  its own: "Not sent: the paste attached a file, and with a file this line goes to
+  Claude as words. Take the file off to run it." (`WITH_FILE`).
+- [ ] **21W3 (low)**: the held notice is drawn as a failure (red, the alert sign) and
+  says "/exit (which ends that command)", which is not the whole truth. → d21.
+- 21W4 = 21S3 (the job notes drawn as markdown; "the helper"). → d21.
+- [x] **21W5 (low; ran the card)**: "Skill changed." stood alone and "Loads "…"." had
+  no subject: "This skill changed since it was allowed."; "Another skill loads than
+  the one named above: "…"."
+- [ ] **21W6, 21W7, 21W8 (low; the documents)**: MORNING says the pane is in Herdr's
+  list "with … the conversation's title" (the app's list names it by space and tab);
+  "Draw it" for a large diagram's "Draw it anyway"; "each pane makes its own second
+  binding" (each keeps its own timer, the binding is made once); the Mac's silence
+  stated as "only the link is down" with a command nobody ran ("Most likely the Mac
+  sleeps or its ssh link ran out; nothing says your panes are wrong. Not tried: …").
+  And what he would not find in the first screen: whether he must do anything and
+  whether it is safe to work meanwhile; the installed build's three daily hazards (the
+  keyboard in the other pane after a reload, a `touch` of keys.json killing Tab, the
+  paste-and-Enter race); how to tell the session is alive and which install his panes
+  have; the last pass's outcome with a pointer to the ledger's last section. → docs22.
+- Sound: `WAS_READ` true in 15 states; no time ahead of its commit; the passes table;
+  "What waits for the fifteenth install" against the log; the stop rule and the ages;
+  137 quotes and twelve FEATURES rows.

@@ -3689,3 +3689,96 @@ Seen on the way (by design): after the thirteenth install's reload, his two conv
 whose tabs were not shown had no copy looking at them, and their resting daemons ended
 themselves half an hour later ("reaped", exit 0); they start again with the same
 conversation when their tabs are shown.
+
+## 19H: bugs-pane, 19R: robustness (both at 234e0e5; probes in /tmp/p19-pane/, /tmp/p19-robust/)
+
+Pass 18's fixes in both lenses hold (291 and 293 tests of the fixers' files; the box's
+doors by reading and by `box18-box`; `newpane.js` at 404 moments of a job's life ×
+reload and restart: always one new pane, the key's pane closed).
+
+- [x] **19H1 = 19R1 (HIGH, by FB8's own weight; both lenses named it as a state to look
+  for, the main session saw it live)**: FB8's fix compared the app's `keys()` at each
+  look: a keymap the app builds anew while `keys()` reads the same left every bound key
+  dead again. SEEN LIVE (the test app, 0.1.17, after each a reload): a row added to
+  keys.json: Tab completes (FB8's fix); only a row's `args` changed: completes; a blank
+  line added: DEAD; a bare `touch`: DEAD; the same bytes written again: DEAD. The app
+  builds its keymap at every write of the file. Now each pane waits for changes in the
+  app's folder (`watchFolder(appHome())`, `mod/keymap.js` `keysWatched`) and binds
+  every set again when keys.json (or the folder itself) is among them, once at once and
+  once more 1.2 s later; the look at `keys()` stays beside it for a watch that is
+  refused or reclaimed. SEEN LIVE with it: a touch, a blank, the same bytes: Tab
+  completes after each. Tests: `test/keymap.test.mjs` (19H1 ×3). Not covered: a keymap
+  built anew with no write of keys.json at all (none is known).
+- [x] **19H3 = 19R2 (low)**: one set throwing at a look left the sets behind it unbound
+  for good (`seen` set before the binding), and a set whose first binding threw was
+  never bound. Each set by itself now; `seen` only when all were bound; a set is one
+  once it was bound. Tests: `keymap.test.mjs` (19R ×2). The stale comment in
+  `mod/agentkeys.js` corrected.
+- [ ] **19H2 (low)**: `mod/newpane.js` `LAG_MS = 100`: a reload or the app's start
+  within the document's lag of a split key (a lag over about 150 ms; live it is 14)
+  asks for a second pane: one key, two conversations, one empty. Ran: 6 of 84 cells
+  (lag 200, 300, 600 ms). Fix named: in a module's first second wait `LAND_MS`.
+- [ ] **19H4 (low; read only)**: `mod/newpane.js` `carryOn`: a leftover `new` pane in a
+  tab of ANOTHER space on the same machine, with no terminal with a folder in that
+  tab, at a reload: the folder comes from the active space: it is replaced by a
+  conversation in the wrong folder. Fix named: the space that has `job.tab`.
+- The robustness lens' table of moments × what the mod holds, as run: an Enter waiting
+  for a paste at a hot reload is lost silently, nothing sent (the words stay if typed
+  over a second before); a `newpane.js` job at any ms: one pane; a hidden tab with a
+  turn running: the daemon stays, stops itself at the turn's end; with a card waiting:
+  stays 23 h. Not got to: a remote space; two windows; anything live.
+
+## 19D: bugs-daemon (at 234e0e5; probes in /tmp/p19-daemon/probes/)
+
+Pass 18's fixes hold; the twelve new `except Exception` by table: each is said, the
+state after each is whole but for 19D3's.
+
+- [ ] **19D1 (medium-low; old)**: a job that a "!" line left running with its output
+  attached (`!npm run dev &`) is counted by nothing: `meta`'s `shells` is 0, `rests` is
+  True: it is ended with the daemon, with no line in the pane: at every install's
+  reload, 30 minutes after its tab stops being shown, 5 minutes after the pane closes;
+  the install's own precondition ("no shell") cannot see it. Fix named: count the live
+  groups of `shells_left` in `meta()["shells"]` and in what `should_reap` is given.
+- [ ] **19D2 (low)**: `Log.written_as`: a `NaN`, `Infinity` or `1e999` in any number of
+  a shown entry writes a log line the pane's `JSON.parse` drops (the row missing,
+  nothing said); `cmd_stats`, `cmd_todos`, `cmd_steps` print non-JSON the same way.
+  One door, tried by the lens: `allow_nan=False`, and on `ValueError` the line again
+  with the non-finite numbers as null; the same writer for the commands' answers.
+- [ ] **19D3 (low)**: `read_history` raising on `preservedMessages.uuids` that is a
+  number: the door also leaves the daemon knowing none of the schedules Claude Code
+  picks up (reaped after 30 minutes instead of a day; the cron stops firing).
+- [ ] **19D4 (low)**: `replay_workflows`: a `system` row whose `message` is a word.
+- [ ] **19D5 (low)**: `tend_log`: while a line stands that makes the reading raise, a
+  log past `LOG_MOST` never starts over: the whole file read again every 10 s, the log
+  growing without bound. Fix named: double the back-off, or try after a turn's end.
+- [ ] **19D6 (low)**: the new guards say `%r` of the exception, which names no place:
+  `traceback.format_exc()` to the terminal beside it.
+
+## 19A: agent (at 234e0e5; probes in /tmp/p19-agent/)
+
+Pass 18's fixes hold under new18's rule (the predecessor's probes on today's tree; a
+walk of 50 runs: no stand-in for a `new` pane at any 250 ms, none twice).
+
+- [ ] **19A1 (medium; ran in the model, not seen live)**: with two native panes in a
+  tab (the tab's pane P1 and a split-key pane R) the keyboard ends in the wrong pane's
+  box: `mod/main.js` (a copy that starts takes the keyboard when ANY native pane is the
+  app's focused one: the last copy to start wins, and the tab's own pane starts last)
+  with `mod/keyboard.js` `named`. He types in R and the mod's files are saved (every
+  install): the keyboard is in P1's box while the app still names R; a jump from
+  Herdr's list to R's agent in a tab not shown since a reload: P1 takes it 100 ms
+  later. What he types next, and its Enter, go to the other conversation. It does not
+  mend itself. Same root: until a click in each pane after a reload, the app naming
+  either pane leaves the keyboard nowhere. Fix named: the layout document says which
+  pane a copy is (`locate()`): take the keyboard only if `focused().pane` is that
+  pane; `named()` falls back to `agent.paneId`.
+- [ ] **19A2 (low)**: `mod/main.js` `standsFor`: a tab whose record is gone from the
+  shared state goes by its stand-in, taking names "of identity's own make" (`p` + 12
+  hex): a split pane's slot has the same shape: P1 can open R's conversation and keep
+  it for the tab. Fix named: another shape for a split pane's slot; pass over a
+  stand-in whose conversation a copy with its own slot runs.
+- [ ] **19A4 (low)**: `mod/agent.js` `settle`: `met` is not "in a row": a look that
+  finds nothing to move does not reset it.
+- For 17A3 (the main session's call): the smallest change is `pane.rename` of the
+  stand-in's pane with the conversation's title; what Herdr's list draws from a pane's
+  name is unverified; `mod/standin.js` `atItsEnd` rebuilds the block and would drop a
+  name at every move.

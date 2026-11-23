@@ -50,7 +50,15 @@ For a reader who never saw the code.
   with a made-up slot, the folder and the machine spelled out is split off it, the two
   trade places, and the old one is closed (`mod/newpane.js`). Nothing is told apart
   by time or by order, and no pane is closed that the document does not name as such
-  a pane at that moment.
+  a pane at that moment. A pane made with `new` never holds a conversation: while it
+  cannot be replaced (the document unread, the split refused) it says so, and it is
+  tried again whenever the document is next read. Nothing about it is remembered
+  outside the document.
+- **The mod's keys** are bound through one place (`mod/keymap.js`). The app builds its
+  keymap anew whenever keys.json changes and drops what a mod bound; the pane's
+  one-second clock sees the app's keys change and binds the mod's again. (A write
+  of keys.json that changes no key drops them too, and that look cannot see it: found
+  on the evening of 2026-11-23; a watch for the write itself is being written.)
 
 ## Architecture
 
@@ -74,7 +82,8 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 - Sessions are ordinary Claude Code sessions (same transcript files), so `claude --resume <id>`
   in a terminal continues a native session and the native UI can resume a terminal one.
 - Protocol reference: `ref/protocol/*.txt` (297 schemas with descriptions, extracted from the
-  2.1.326 binary; LOG.md's later facts were read from 2.1.328). Recorded real streams:
+  2.1.326 binary; LOG.md's later facts were read from 2.1.328; the machine runs 2.1.330
+  since 2026-11-22, and a claim is checked against its text now). Recorded real streams:
   `fixtures/*.jsonl`.
 
 ## Files
@@ -84,6 +93,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/main.js` | the pane: wiring, render |
 | `mod/commands.js` | one table: the slash commands the pane answers (`COMMANDS`), the scripted ones for keys and `herdr-app do` (`SCRIPTED`), the pane's keys and /help's rows (`KEYS`: where each key is taken, what it runs there, and what it is `instead` where its place does not take it), the names that need a terminal (`TERMINAL_ONLY`) |
 | `mod/keyboard.js` | where the keyboard is, for one pane (box, a field, a card, a sheet, the pane): the one place every key rule asks; and what a key of the table does in its place now (`does`), by whichever door it comes: its bound action (`act`) or the key going down (`down`). A bound key ends in the mod: nothing is handed on to the app |
+| `mod/keymap.js` | the one place that binds the mod's keys (`bound`: the box's set, the find bar's, the pane's and the card's, the agent's), and binds them again when the app's own keys are others than at the last look (`keysLooked`, asked by the pane's one-second loop): the app builds its keymap anew when keys.json changes and drops a mod's bindings. Being added, uncommitted on the evening of 2026-11-23: `keysWatched`, each pane's wait for a write of keys.json itself, since a write that changes no key drops the bindings too |
 | `mod/kept.js` | what the mod keeps, the one reader and writer: tab records and choices in the app's `shared()`, a conversation's draft, pastes and unsent messages in files of their own (one writer for all its panes: `sendingOf`); never `localStorage` (each pane has a stale view of it and writes the whole file) |
 | `mod/quote.js` | quote into the box: part of a message once copied (the pane has the system press the copy key when a selection ends; else the person's own copy), a whole message by its icon; where the Quote button comes up (after a double click: at the word) |
 | `mod/bridge.py` | daemon on Claude's machine + its commands (ensure, send, sessions, files, prompts); a slot's own files and the cache are opened as files of its own, never through a link, a pipe or a second name of another file |
@@ -101,7 +111,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/format.js` | how numbers, times, paths and text are said (pure) |
 | `mod/markdown.js`, `mod/highlight.js` | text segmenting and syntax colours (pure) |
 | `mod/mermaid-layout.js`, `mod/mermaid.js` | diagram parsing and layout (pure), native painting |
-| `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls; the shell line's "!" as a mark beside the field (`bang`); what the pane itself puts back in the box, which never runs as a shell line or a command with the words under it (`withAbove`); `input.js` is what the box decides with no Herdr calls (pure) |
+| `mod/composer.js`, `mod/input.js` | text box, `/` and `@` lists, attachments, history, controls; the shell line's "!" as a mark beside the field (`bang`); what the pane itself puts back in the box, which never runs as a shell line or a command with the words under it (`withAbove`); the one place where a key that sends acts on the box as it was pressed, plus a paste already on its way (`asPressed`, with `pressedOn` and `notSent`: Enter, the send button, Ctrl+Enter and the scripted send all go through it); `input.js` is what the box decides with no Herdr calls (pure) |
 | `mod/asks.js` | permission, question, plan approval cards: their drawing, their state and their keys |
 | `mod/askwords.js` | the words of the cards (pure): a card's choices and the answer each one sends, a server's form, what a request holds that its card does not show, a Workflow call as its card says it; `asks.js` draws from it |
 | `mod/sheet.js` | the registry of sheets: one way to open, close, draw, size and key what covers the transcript; a sheet's rows of facts, which copy their value at a click (`factRows`) |
@@ -113,25 +123,25 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/clipboard.jxa`, `mod/mod.json` | reading copied files or a picture from the Mac's clipboard; the mod's manifest |
 | `mod/mermaid-scenes.js` | gantt, quadrant, journey, kanban, git graph, timeline (pure); class and ER as graphs |
 | `mod/agent.js`, `mod/standin.js` | the pane as one of Herdr's agents: the stand-in terminal and its block in the layout document; the script and the document's shapes (pure) |
-| `mod/agentkeys.js`, `mod/agentswitch.js`, `mod/agentlists.js`, `mod/agentabsent.js` | the agent's parts: the keyboard handed over at an agent jump, the on/off switch (`/agent`), the app's lists as the agent reads them, panes that do not run |
-| `mod/newpane.js` | a pane made by a split key (`new` in its props) is replaced by a pane with a conversation of its own. The panes to replace are the layout document's blocks of this mod with `new` and no slot. Each gets a pane split off it with a made-up slot, the folder and machine of the pane the person was in, and the id of the pane it replaces (`from`); the two trade places and the old one is closed. Every command is given from a fresh reading of the document; nothing is guessed by time or order |
+| `mod/agentkeys.js`, `mod/agentswitch.js`, `mod/agentlists.js`, `mod/agentabsent.js` | the agent's parts: the keyboard handed over at an agent jump, the on/off switch (`/agent`), the app's lists as the agent reads them, panes that do not run. `agentlists.js` also holds the one rule for a write of the layout document that met another writer's change: read again, `WRITES` (4) writes in a row at most (`readAgain`, `rewritten`); every writer of the agent code asks it. `agentabsent.js` `tabsOwn` says which panes a tab's conversation has: those with no slot and no `new` |
+| `mod/newpane.js` | a pane made by a split key (`new` in its props) is replaced by a pane with a conversation of its own, and never holds one itself. The panes to replace are the layout document's blocks of this mod with `new` and no slot. Each gets a pane split off it with a made-up slot, the folder and machine of the pane the person was in, and the id of the pane it replaces (`from`); the two trade places and the old one is closed. Every command is given from a fresh reading of the document; nothing is guessed by time or order. A job has one state (`found`, `asked`, `failed`, `closing`, `left`); a failed or left one is tried again at the next document (`renew`): five times in a copy's first minute, then at a later key, a reload, the app's start. Meanwhile the pane says why it has no conversation. Nothing is kept outside the module (until 2026-11-23 such a pane could "go on by its tab", and the tab's record had to remember it: deleted) |
 | `mod/ui.js`, `mod/verbs.js`, `mod/icons/` | small shared parts |
 | `test/store.test.mjs`, `rows.test.mjs`, `screens.test.mjs`, `format.test.mjs`, `input.test.mjs`, `mermaid.test.mjs`, `standin.test.mjs` | the pure modules alone, on `fixtures/` |
 | `test/pure.test.mjs`, `find.test.mjs`, `rowparts.test.mjs`, `asks.test.mjs`, `sheet.test.mjs`, `transport.test.mjs`, `ui.test.mjs` | UI modules loaded against stand-ins for the kit |
 | `test/pane.test.mjs`, `commands.test.mjs`, `sheets.test.mjs`, `scroll.test.mjs` | the real pane over a scripted far side; each sheet's words are in `test/golden/sheets.json` |
-| `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane |
+| `test/stubs/`, `test/drive.mjs` | the stand-ins (kit, app, far side, pane); `drive.mjs` plays the app around a real pane. Among them: `mac.mjs` (the Mac and its clipboard script, one stand-in for the eight test files that pasted there), `splits.mjs` (the app's split, swap and close, with each pane's room), `core.mjs` and `a18-both.mjs` (a fake core; both writers of the layout document in one world), `herdr.mjs` (the app: `props()` of a pane made without props is null, as live) |
 | `test/dump.mjs`, `test/rows.mjs`, `test/bench.mjs` | by hand: a fixture as the store has it, as its rows read, how long the pure parts take |
 | `test/views.test.mjs`, `viewpane.test.mjs`, `viewtell.test.mjs`, `frames.test.mjs`, `pages.test.mjs`, `cardview.test.mjs` | rows as views, what a frame costs, paging in rows and cards |
-| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, `wf17-`, `r16-`, `t16-`, `a16-`, `d16-`, `split16-`, `split17-`, `h17-`, `q17-`, `a17-`, `d17-`, `c17-`, `sl17-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's |
+| `test/<fixer>-*.test.mjs` (`rows5b-`, `pane6-`, `box23-`, `bang25-`, `keys15-`, `pane15-`, `wf17-`, `r16-`, `t16-`, `a16-`, `d16-`, `split16-`, `split17-`, `h17-`, `q17-`, `a17-`, `d17-`, `c17-`, `sl17-`, `box18-`, `a18-`, `new18-`, `tidy18-`, `tests18-`, …), `test/main<pass>-*.test.mjs`, `test/keys.test.mjs`, `test/keymap.test.mjs` | each fixer's tests and the main session's, a test per finding; MORNING's key table against /help's; the mod's keys bound again after the app's keys changed. Of 2026-11-23: `box18-box` (every door that sends × every state of a paste, as a table), `new18-doors`, `new18-reads`, `new18-agent`, `new18-record` (a pane by a split key), `a18-absent`, `a18-conflict`, `a18-split`, `tidy18-conflict` (the agent beside it, a write that met another's), `tests18-*` (nine files: what the tests lens' breaks asked for) |
 | `test/agent*.test.mjs`, `test/test_standin_clean.py` | the stand-in agent against a fake core and app |
-| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, `test_q16.py`, `test_d16.py`, `test_d17.py`, `test_c17.py`, `test_sl17.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader |
+| `test/test_bridge.py` and the other `test/test_*.py` (`test_daemon25.py`, `test_low15.py`, `test_q16.py`, `test_d16.py`, `test_d17.py`, `test_c17.py`, `test_sl17.py`, `test_d18.py`, `test_tests18.py`, …) | python tests: the daemon (real `Daemon` objects over stand-ins for Claude Code), the log reader. `test_d18.py` walks every place of a conversation's file with odd values through every door of a start, and asserts which of the daemon's 33 guards the walk reaches (23) and which test holds each of the rest |
 | `tools/test.sh` | everything: lint (`tools/lint.sh`), node tests with a timeout, python tests (two to four minutes alone; the suite ends itself at 480 s) |
-| `tools/reviews/` | the review loop: the reviewers' brief (`brief.md`), the lenses (`lenses.md`), the fixers' brief (`fixer.md`), what each pass's reviewers are told (`pass<N>.md`), the ledger of findings (`findings.md`), the tests lens's breaks (`mutations-pass<N>.tsv`) |
+| `tools/reviews/` | the review loop: the reviewers' brief (`brief.md`), the lenses (`lenses.md`), the fixers' brief (`fixer.md`), what each pass's reviewers are told (`pass<N>.md`), the ledger of findings (`findings.md`), the tests lens's breaks (`mutations-pass<N>.tsv`; pass 18's in two tables, the second `mutations-pass18-daemon.tsv`) |
 | `tools/sandbox.sh`, `tools/x` | sandbox Herdr on the cloudtop, fake keyboard and mouse |
 | `tools/mac.sh`, `tools/install.sh` | sandbox Herdr on the Mac, install next to my-composer |
-| `tools/backup.sh`, `tools/backup_filter.py` | the backup to GitHub (below): a filtered copy of the history, pushed by Dor |
+| `tools/backup.sh`, `tools/backup_filter.py` | the backup to GitHub (below): a filtered copy of the history, pushed by the session since Dor's word of 2026-11-23 (before: by Dor) |
 | `tools/standin-clean.py` | takes every stand-in block out of the layout document by hand |
-| `tools/my-composer-standin.patch`, `tools/my-spaces-status.patch` | two patches for Dor's own mods (MORNING.md, "Waiting for you"): the first not applied, the second applied in his dotfiles' working tree |
+| `tools/my-composer-standin.patch`, `tools/my-spaces-status.patch` | two patches for Dor's own mods (MORNING.md, "Decided for you", item 10): the first not applied, the second applied in his dotfiles' working tree |
 | `tools/scenario.py`, `tools/b`, `tools/schema.py` | fixture recording, bridge by hand, protocol lookup |
 
 ## Phases
@@ -160,9 +170,10 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
       only fast mode's state is not shown.)
 - [~] **P8 Herdr integration.** Open commands, hand-off terminal ↔ native, notifications and
       sounds, keys, install next to my-composer. (Installed since 2026-11-19. Open: the
-      pane as one of Herdr's agents is "part" in FEATURES.md, a pane by a split key
-      (FB5, 2026-11-22; rebuilt on the layout document on 2026-11-23) is built and not
-      installed, and what only Dor can try on the Mac's keyboard.)
+      pane as one of Herdr's agents is "part" in FEATURES.md; a pane by a split key
+      (FB5, 2026-11-22; rebuilt on the layout document and then made simpler on
+      2026-11-23) is installed and its two keys are in Dor's keys.json, and no key was
+      pressed for it on the Mac yet; and what only Dor can try on the Mac's keyboard.)
 - [~] **P9 Polish.** Performance on long sessions, empty and error states, MORNING.md. (The
       review loop below is this phase now; the slow opening on Dor's window is open.)
 
@@ -180,38 +191,57 @@ Read MORNING.md first for the state, LOG.md for the findings that cost time to l
 
 **Where the loop stands (2026-11-23, evening):**
 
-- Pass 18 has run nine of its eleven lenses; thermo and tests are out now. It is NOT
-  clean. By lens: rows clean; daemon two lows (18D1, 18D2); words lows; protocol one
-  low-medium (18Q1); pane and robustness mediums in the split pane and the paste's doors
-  (18H1 to 18H3, 18R2 to 18R4); security one of the "run unasked" class, narrow (18S1: an
-  Enter in one motion with a paste carried out a "/" line the paste alone made);
-  agent two lows (18A2, 18A3; its 18A1 was seen live not to happen on 0.1.17);
-  performance one old hole (18P1: a card's rows of a line with no blank, quadratic).
-  Everything found is fixed and merged: box18, split18, d18, a18 (each has a "Left by …"
-  section) and the main session (18Q1, 18Q2, 18W3 to 18W6, 18S2, 18P1). Those fixes were
-  seen by no reviewer but thermo and tests: pass 19 is owed.
+- Pass 18 is closed. All eleven lenses ran, the tests lens in two halves (the pane's
+  side and the daemon's: 288 single breaks, 46 real gaps in the tests, all filled). It
+  was NOT clean. One finding of the "run unasked" class, narrow (18S1: an Enter in one
+  motion with a paste carried out a "/" line the paste alone made). Mediums: 18H1 (a
+  split-key pane that stayed was replaced at the next reload), 18R2 (the scripted send
+  beside the Enter's rule), 18P1 (old: a card's rows of a line with no blank,
+  quadratic), 18C1 (a count in a tab's record that never ended). The rest low; the
+  rows lens came back clean; 18A1 was seen live not to happen on 0.1.17. Every item is
+  `[x]` or `[-]` in the ledger.
+- Eight fixers, each with a "Left by …" section in the ledger: box18 (one rule for
+  every door that sends from the box), split18 and a18 (a split-key pane that stays:
+  both are history now), d18 (a file the daemon did not write does not stop a start or
+  the list of conversations), new18 (a pane made with `new` never holds a conversation:
+  the choice split18 and a18 mended was deleted), tidy18 (dead names, one rule for a
+  document conflict, one Mac stand-in for the tests), tests18 and testsd18 (the tests
+  the two tables asked for; one real defect on the way: a cost that is no number). And
+  the main session's own fixes: 18Q1, 18Q2, 18W3 to 18W6, 18S2, 18P1.
 - From Dor on the way: FB7 (the Quote button lost its background under the pointer):
-  fixed, seen live.
+  fixed, seen live. FB8 ("the tab completions stopped working"): the app builds its
+  keymap anew when keys.json changes and drops the mod's keys; the session's own edit
+  of his keys file had done it. Fixed (`mod/keymap.js`), seen live; found since: a
+  write of the file that changes no key does the same and is not covered yet (the mend
+  is in the working tree, not committed). And his word "dude
+  just do whatever. don't ask for my approval": the two split keys are in his keys
+  file, the backup is pushed (1744 commits), and the calls that were listed as his
+  (17A3, 15Q2, FB3's further parts) are the session's now, said afterwards.
+- Installed: the thirteenth install (2026-11-23 13:18 UTC, commit 6c2235f, at Dor's
+  word) and THE FOURTEENTH (14:46 UTC, commit 234e0e5, by the session once his two live
+  conversations were idle: `check passed`, `errors: []`, every installed file equal to
+  `mod/`). The Mac has all of pass 18. The commits after 234e0e5 are the ledger's and
+  the documents'. Backups on the Mac: `~/.cache/my-claude-backups/before-install-1123a.*`
+  and `before-install-1123b.*`.
 - The app is 0.1.17 on Dor's Mac since 2026-11-23 11:03 UTC, and in the test app. Seen
-  live there: a turn, a split key, a split in mid-turn (no stall), the Quote button.
-  The Mac's second Herdr ended with the update and was not started again.
-- Main: lint 0, node 3937, python 1260. THE THIRTEENTH INSTALL was made on 2026-11-23
-  at 13:18 UTC, at Dor's word ("when you get a chance, install the latest build on my
-  mac"), from commit 6c2235f: a clean tree, his three conversations idle with nothing
-  pending; `check passed`, `errors: []`, every installed file equal to `mod/`; the pane
-  in front drew and restarted its resting daemon into the new helper with the same
-  conversation. Backup on the Mac: `~/.cache/my-claude-backups/before-install-1123a.*`.
-  It has pass 18's five merges, FB5, FB6, FB7; it does NOT have what new18, tidy18 and
-  tests18 are doing now. The backup to GitHub was not run.
-- Next, in this order: (1) thermo's and tests' findings, fixed; (2) the documents
-  brought up (MORNING's "What changed since the installed build" lacks pass 18 and
-  FB7); (3) `tools/reviews/pass19.md` and pass 19, all eleven lenses, over what the
-  five fixers of pass 18 changed; (4) when a pass is clean, the tree clean and Dor's
-  conversations at rest: the thirteenth install.
-- Unseen live, for a reviewer or for Dor: a split key whose document cannot be read
-  for 2 s (the pane that stays: split18's whole path rests on tests); every state of a
-  paste still being read (Mac only: on Linux a paste is in the box before its key
-  returns); a damaged conversation file's three error rows in the pane.
+  live there: a turn, a split, two splits in mid-turn (no stall), the Quote button,
+  the keys after a change of the keys file. The Mac's second Herdr ended with the
+  update and was not started again.
+- Pass 19 is running (`tools/reviews/pass19.md`): all eleven lenses over pass 18's
+  fixes. The second four fixers (new18, tidy18, tests18, testsd18) were seen by no
+  reviewer before it.
+- Main: lint 0, node 3998, python 1282.
+- Next, in this order: (1) pass 19's findings, fixed, each merge looked at live;
+  (2) pass 20 if pass 19 is not clean; (3) an install after each clean state (the
+  tests green, the tree clean, Dor's conversations at rest), made without asking;
+  (4) 17A3: two native panes in one tab told apart in Herdr's list (`pane.rename`).
+- Unseen live, for a reviewer or for Dor: a split key while the layout document cannot
+  be read (the two lines of a pane that waits, the line of one that gave up, the
+  replacement at the next try: new18's "Only live" list, by tests only); a split in a
+  remote space; Dor's own key, pressed and held; every state of a paste still being
+  read (Mac only: on Linux a paste is in the box before its key returns); a damaged
+  conversation file's three error rows in the pane; the agent keys followed after a
+  change of keys.json.
 
 **The review loop is the work now** (Dor, 2026-11-18: "run all the reviews again and again
 until they are all clean"; subagents may be used to keep the main session's context small).
@@ -246,18 +276,53 @@ lost, something sent or run that the person did not ask for, a crash or a stuck 
 | 12 | 2026-11-21 | 2 narrow high (12H1, 12T7), 8 medium, about 30 low; 46 entries | link23, daemon23, box23, tests23, the main session |
 | 13 | 2026-11-22 | 4 narrow high, all of one class: something sent or run that the person did not ask for (13H1, 13H2 in the box; 13C1, 13C2 a held Enter); 44 entries | daemon24, agents24, tests24, the main session. Two rules made one place each: composer.js `withAbove` (words the pane puts in the box are never a shell line or a command with what stands under them), asks.js `goesDown` (a key that is still down is nobody's new press) |
 | 14 | 2026-11-22 | 5 high by the definition, all narrow: the same class by new doors (14C1, 14H1, 14H2, 14R1) and a cache file opened through a planted link (14S1); 44 entries. Ten lenses; the ledger has no tests lens for it | daemon25, the main session. Closed |
-| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 41 entries. Robustness came back clean. The tests lens came last (15T: 522 single breaks of the pass's fixes, 65 that no test noticed, no test that pins a defect) | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. wf16 (the workflow view's next parts: merged at 6378b38 and seen live). tests15 (63 of the 65 breaks have a test, two judged equivalent). The last pass that is in the installed build, but for its tests lens. Open on purpose: 15P2 (low); 15Q2 is for Dor |
-| 16 | 2026-11-22 | not clean. 1 high by the definition, narrow and older than pass 15 (16R1: typed words lost when a server's request that takes no words was declined); medium: 16H1 (a Workflow card cut the args at 200 characters), 16Q1 (a run started again was told from the other run's file), and two narrow ones in the rows (16B1, 16B2); low-medium: 16A1 (Herdr rang over a zoomed pane in view), 16R2, 16H2; the rest low; 32 entries. Nine lenses ran: rows, pane, daemon, security, protocol, thermo, performance, robustness, agent. The words lens and the tests lens did not run: folded into pass 17 | wf17 (the card, the agent's sheet), q16 (a resumed run), t16 (`mod/workflow.js`, `mod/tasks.js`, "paused"), r16 (words at cards), d16 (a workflow's list logged as changed rows), a16 (the agent), the main session. All fixed. Beside it: split16 (FB5, a pane by a split key: `mod/newpane.js`, its first build, rebuilt in pass 17). Declined: 16B5 (low). None of it is installed |
-| 17 | 2026-11-22 to 23 | not clean. Ten lenses ran: words, pane, daemon, rows, robustness, agent, protocol, security, thermo, performance; the tests lens did not. 2 high by the definition, both narrow (17R1: an Enter pressed while a paste was still being read sent or ran what the box held later; 17S1: a folder whose `.git` is a pipe hung the start). 1 high by consequence in the split code of the day before, its condition not met in the live look (17R2, the same as 17H3: a leftover split pane at the app's start could close another conversation's pane). Medium: 17H2 (two split keys close together crossed), 17Q1 (an opened agent's sheet lost when the agent was retried). Low-medium: 17H1 (a "/" line in the box taken as the words of a "no"), 17H4, 17R3, 17S2, 17C1. The rest low; 46 entries, three of them a finding two lenses made. Rows, agent and performance came back clean by the pass's bar | split17 (`mod/newpane.js` rebuilt on the layout document: 17H2 to 17H4, 17R2 to 17R4), h17 (the Enter after a paste, what a "no" takes from the box, the usage-limit wait), q17 ("paused" is ended, an earlier try, "Claude:" on cards), a17 (the agent), d17 (the daemon: files opened only where they are files, a workflow's lists, its end line), c17 (a line above the box asks its own reason; `mod/askwords.js`; performance), the main session (17W3 to 17W6). All fixed but 17A3 (two native panes in one tab under one name in Herdr's list: for Dor). Beside it: sl17 (FB6: the status line under the box removed). None of it is installed |
-| 18 | 2026-11-23 | not clean (thermo and tests still out). Over pass 17's fixes, FB5 as rebuilt and FB6 (`tools/reviews/pass18.md`); the app moved to 0.1.17 under it. 1 of the "run unasked" class, narrow (18S1: an Enter in one motion with a paste carried out a "/" line the paste alone made); mediums 18H1 (a split-key pane that stayed was replaced at the next reload), 18R2, 18P1 (old: a card's rows of a blankless line, quadratic); the rows lens clean; 18A1 seen live not to happen | box18, split18, d18, a18 and the main session: all fixed; pass 19 is owed over those fixes |
+| 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 41 entries. Robustness came back clean. The tests lens came last (15T: 522 single breaks of the pass's fixes, 65 that no test noticed, no test that pins a defect) | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. wf16 (the workflow view's next parts: merged at 6378b38 and seen live). tests15 (63 of the 65 breaks have a test, two judged equivalent). The last pass that was in the twelfth install, but for its tests lens. Open on purpose: 15P2 (low); 15Q2 (the session's call since 2026-11-23) |
+| 16 | 2026-11-22 | not clean. 1 high by the definition, narrow and older than pass 15 (16R1: typed words lost when a server's request that takes no words was declined); medium: 16H1 (a Workflow card cut the args at 200 characters), 16Q1 (a run started again was told from the other run's file), and two narrow ones in the rows (16B1, 16B2); low-medium: 16A1 (Herdr rang over a zoomed pane in view), 16R2, 16H2; the rest low; 32 entries. Nine lenses ran: rows, pane, daemon, security, protocol, thermo, performance, robustness, agent. The words lens and the tests lens did not run: folded into pass 17 | wf17 (the card, the agent's sheet), q16 (a resumed run), t16 (`mod/workflow.js`, `mod/tasks.js`, "paused"), r16 (words at cards), d16 (a workflow's list logged as changed rows), a16 (the agent), the main session. All fixed. Beside it: split16 (FB5, a pane by a split key: `mod/newpane.js`, its first build, rebuilt in pass 17). Declined: 16B5 (low). Installed with the thirteenth install |
+| 17 | 2026-11-22 to 23 | not clean. Ten lenses ran: words, pane, daemon, rows, robustness, agent, protocol, security, thermo, performance; the tests lens did not. 2 high by the definition, both narrow (17R1: an Enter pressed while a paste was still being read sent or ran what the box held later; 17S1: a folder whose `.git` is a pipe hung the start). 1 high by consequence in the split code of the day before, its condition not met in the live look (17R2, the same as 17H3: a leftover split pane at the app's start could close another conversation's pane). Medium: 17H2 (two split keys close together crossed), 17Q1 (an opened agent's sheet lost when the agent was retried). Low-medium: 17H1 (a "/" line in the box taken as the words of a "no"), 17H4, 17R3, 17S2, 17C1. The rest low; 46 entries, three of them a finding two lenses made. Rows, agent and performance came back clean by the pass's bar | split17 (`mod/newpane.js` rebuilt on the layout document: 17H2 to 17H4, 17R2 to 17R4), h17 (the Enter after a paste, what a "no" takes from the box, the usage-limit wait), q17 ("paused" is ended, an earlier try, "Claude:" on cards), a17 (the agent), d17 (the daemon: files opened only where they are files, a workflow's lists, its end line), c17 (a line above the box asks its own reason; `mod/askwords.js`; performance), the main session (17W3 to 17W6). All fixed but 17A3 (two native panes in one tab under one name in Herdr's list: the session's to mend since 2026-11-23). Beside it: sl17 (FB6: the status line under the box removed). Installed with the thirteenth install |
+| 18 | 2026-11-23 | not clean. All eleven lenses, over pass 17's fixes, FB5 as rebuilt and FB6 (`tools/reviews/pass18.md`); the app moved to 0.1.17 under it. 1 of the "run unasked" class, narrow (18S1: an Enter in one motion with a paste carried out a "/" line the paste alone made); mediums 18H1 (a split-key pane that stayed was replaced at the next reload), 18R2 (the scripted send beside the Enter's rule), 18P1 (old: a card's rows of a blankless line, quadratic), 18C1 (a count kept in a tab's record never ended); high by the letter only through a damaged file: 18D1 (a resume that raised on an odd line: nothing started); the rows lens clean; 18A1 seen live not to happen. The tests lens in two halves: 288 single breaks, 65 that no test noticed, 46 of them real gaps | box18, split18, d18, a18, new18 (the split pane by deleting the choice split18 and a18 had mended), tidy18, tests18, testsd18, the main session (18Q1, 18Q2, 18W3 to 18W6, 18S2, 18P1). All fixed; 18A1 declined. Beside it, from Dor: FB7 (the Quote button's background), FB8 (the mod's keys after a change of keys.json: `mod/keymap.js`). All of it is installed (the thirteenth and the fourteenth install) |
+| 19 | 2026-11-23 | running. All eleven lenses, over pass 18's fixes (`tools/reviews/pass19.md`); the goal is a clean pass | |
 
 Highs per pass from the fifth on: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4,
-5, 0, 1, 2. Open items of a pass: `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
-pass 9; the same for the others). Open on purpose and low, as pass 18's reviewers are
-told: 17A3 (Dor's call), 15P2, 15Q2 (Dor's decision), 16B5, 14P3, 14A2, 14H5's bound and
+5, 0, 1, 2, 1 (pass 18: 18S1; 18D1 and 18P1 are high by the letter in a state only a
+damaged file or a megabyte line with no blank makes). Open items of a pass:
+`grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for
+pass 9; the same for the others). Open on purpose and low, as pass 19's reviewers are
+told: 18A1 (seen live not to happen on 0.1.17), 17A3 (the session's to mend), 15P2, 15Q2
+(the session's call), 16B5, 14P3, 14A2, 14H5's bound and
 chord, 13C4, 13H6, 12H1b, 11P6, 10H3, 10P3, 11H9's `shellLine`, 11R3 / 11C4's shared
-draft, 11C8's write order, and what each "Left by" section of passes 16 and 17 lists as
-seen and not fixed. Of pass 17's, in short:
+draft, 11C8's write order, Esc held, 14B1's same-length files behind the log's cut, and
+what each "Left by" section of passes 16 to 18 lists as seen and not fixed. Of pass
+18's, in short:
+
+- The box (box18): "/mode " typed, "bypass" pasted and Enter in one motion is carried
+  out, and "!echo " with a paste runs with what the paste brought (the same kind, by
+  the rule); a path with words pasted into an empty box with Enter in one motion is
+  held back once; a read the app dropped keeps a "no" with words from going for up to
+  12 s; the three lines open "Not sent:" over a shell line and a "/" line too.
+- A pane by a split key (new18): a document over a second behind the layout with a key
+  pressed in that second gives one empty conversation too many (never seen: 14 ms); a
+  leftover `new` pane in another machine's tab waits out its minute; after a reload a
+  pane that said a line is blank for 2 s again; in a space whose document can never be
+  read a split key gives only the pane that says so.
+- The daemon (d18, testsd18): a NaN, an Infinity or a `1e999` in a line other than the
+  cost's still goes into the log as a word that is no JSON (that row is missing, with
+  nothing said); a slot's own `meta.json` that is a list raises; `read_history` raises
+  on a compaction whose `preservedMessages.uuids` is a number, and `replay_workflows`
+  on a run's answer that is a `system` row whose `message` is a word (both held by the
+  doors: said in one line, the start goes on).
+- The agent (a18, after new18): a recording that stands before a propless pane in its
+  tab is still taken for the tab's pane; with a split pane in the middle of a tab,
+  `pane.go` past the edge pane lands on its block (AG1's limit).
+- The tests (tidy18): `keys15-handed`'s `execs` is always empty, so its check cannot
+  fail.
+- FB8: the installed fix looks at the app's keys, so a keymap the app builds anew with
+  the keys unchanged is not covered. One such case is known since the evening of
+  2026-11-23: a write of keys.json that changes no key (the same bytes, a `touch`). The
+  mend (`keysWatched`: each pane waits for a write in the app's folder; seen live: a
+  touch, a blank, the same bytes: Tab still completes) is committed (28dc13d) and waits
+  for the next install.
+
+Of pass 17's, in short:
 
 - The box and cards (h17, c17): Esc on the pane with the "/" list open says "no" to a
   card at once (the box's own Esc closes the list first); a "!" line whose paste brings
@@ -281,8 +346,8 @@ seen and not fixed. Of pass 17's, in short:
 - The status line's leftovers (sl17): fields of the store with no reader left,
   `tools/trimfixture.py` still names `statusline`.
 
-The tests on main, 2026-11-23, after sl17's merge: lint clean, node 3737,
-python 1229, all green (python two to four minutes alone; beside other agents'
+The tests on main, 2026-11-23, after pass 18's last merge (testsd18): lint clean, node
+3998, python 1282, all green (python two to four minutes alone; beside other agents'
 work a run reached the suite's old limit of 300 s, which is 480 s now).
 
 ### Rules of the loop
@@ -304,11 +369,17 @@ work a run reached the suite's old limit of 300 s, which is 480 s now).
   whole test run.
 - Fixers are merged into `main` one by one, each merge a command of its own or chained
   with `&&`: a `git merge … ; next` went on after a conflict and committed the
-  conflict marks (LOG.md, 2026-11-22, second half). The backup is pushed by Dor
-  (`tools/backup.sh`), or by the session at his word.
-- The Mac's live app has the build of 13:18 UTC on 2026-11-23 (commit 6c2235f, the
-  thirteenth install, made at Dor's word before a pass came back clean). What is fixed
-  after it waits for the next install: again a clean tree and his conversations at rest.
+  conflict marks (LOG.md, 2026-11-22, second half). The backup (`tools/backup.sh`) is
+  pushed by the session since Dor's word of 2026-11-23.
+- The Mac's live app has the build of 14:46 UTC on 2026-11-23 (commit 234e0e5, the
+  fourteenth install; the thirteenth, at 13:18 UTC, was made at Dor's word before a
+  pass came back clean). What is fixed after it goes in with the next install, which
+  the session makes without asking after each clean state: the tests green, a clean
+  tree, his conversations at rest.
+- Dor's word of 2026-11-23 ("dude just do whatever. don't ask for my approval"): a call
+  that was listed as his is made by the main session and said afterwards, in
+  MORNING.md's "Decided for you, say if you want otherwise". Whatever is overwritten
+  for it gets a backup first (his keys file: `keys.before-1123.json`).
 - What pass 17 taught, for every fixer and reviewer from now on:
   - **A rule that rests on timing or on order is suspect.** Look for the fact that
     makes it exact. The split pane's first build told births apart by when and in
@@ -323,48 +394,83 @@ work a run reached the suite's old limit of 300 s, which is 480 s now).
   - An Enter, and any key, is for the state it was pressed on. Where the act comes
     later (after a paste, a wait), compare with the moment of the press, or do nothing
     and say so.
+- What pass 18 and its day taught, as pass 19's reviewers are told
+  (`tools/reviews/pass19.md`):
+  - **A narrow door opened by the fix before it.** Since pass 12 nearly every serious
+    finding was that, or an old hole in a corner no lens had walked (18S1: the fix of
+    17R1 guarded "!" and not "/"; 18P1: a loop nobody had timed). For each fix, ask
+    what it changed for the callers and the states it was not written for.
+  - **A count is a guess.** A rule that rests on timing, on order or on a count is
+    suspect: look for the fact that would make it exact, and where the code already
+    has that fact, a guess beside it is a finding. `unknown` counted copies against
+    documents and never ended; the whole choice it served was deleted.
+  - **State kept to make a choice safe is a cost.** Ask of every remembered thing what
+    would break if it were not kept, and whether the choice that needs it buys
+    anything. "A pane that could not be replaced goes on by its tab" needed `r.kept`,
+    `stay`, `unknown` and `staysAs`, and bought nothing: where the document cannot be
+    read, no conversation can be started either.
+  - **A claim never seen live.** A claim about Claude Code or about the app that was
+    never checked against the binary's text or seen live was wrong twice: "paused",
+    and "the app drops every copy's calls when one closes" (not so on 0.1.17).
+  - **What the app does by itself between the mod's steps** was the day's worst miss:
+    the app builds its keymap anew when keys.json changes and drops what the mod bound
+    (FB8). No test and no lens had the app's side of it. So list what the app or
+    Claude Code can do by itself between two of the mod's steps (a file of the app's
+    changing, a reload, a copy closing, an update, a restart, a document written by
+    another writer), and what the mod holds that such a moment makes stale.
+  - A finding is confirmed by running where the code can be run; a lens that comes
+    back clean says what it ran.
 
 ### The list
 
-Done since this list was last written: pass 17 and its fixes, FB5 rebuilt on the layout
-document, FB6 (the status line removed). They are in the table of passes.
+Done since this list was last written: pass 18 and its fixes (eight fixers and the main
+session), FB5 made simpler (a pane made with `new` never holds a conversation), FB7,
+FB8, the thirteenth and the fourteenth install, the two split keys in Dor's keys file,
+the backup pushed. They are in the table of passes and in "Where the loop stands".
 
-1. Pass 18 (`tools/reviews/pass18.md` is what its reviewers are told besides the
-   brief): all eleven lenses, the tests lens last and alone. Record it in the ledger,
-   fix what it shows, look at each merge live. Again until a pass is clean. 15P2 stays
-   queued (low, behind a server flag). The workflow view's further parts (a
-   `/workflows` sheet, Stop from the row) wait for Dor's word.
-2. To look at live, where the test window can make it: the box without a status line;
-   a line above the box leaving with its file; the three "Not sent: the paste …" lines
-   (17R1's reach is the Mac's read of the clipboard); a failed "Read again"; Esc
-   in a form's field under a sheet; the lines of r16 other than the form's. Not
-   makeable at will: "paused", an amber "blocked", an "earlier try", "waiting · resets
-   in …". The Mac's own: a zoomed pane and Herdr's ring, Cmd+V of a large screenshot
-   then Enter, Dor's own key held down for a split, a split in a remote space.
-3. With the Mac reachable (it was not for most of 2026-11-22): the Mac's keys nobody could press
-   in the sandbox (Cmd+V in a field of a form or of a sheet, and in the find bar);
-   7A3's and 8A1's layout documents in the second Herdr (`tools/mac.sh`; it was left
-   open on 2026-11-21 with a tab "real" of Dor's in it: `tools/mac.sh down` only when
-   that tab is no longer needed); of the remote helper's trial what was not tried on
-   2026-11-21: a paste, a picture, a "!" line, a dropped link.
-4. The thirteenth install (the twelfth was made on 2026-11-22 at Dor's word; this one
-   brings pass 15's tests lens, the fixes of passes 16 and 17, FB5 and FB6):
-   `tools/install.sh`, once a
-   pass came back clean, or sooner at Dor's word, the tree is
+1. Pass 19 (`tools/reviews/pass19.md` is what its reviewers are told besides the
+   brief): all eleven lenses, the tests lens last and alone. It is running. Record it
+   in the ledger, fix what it shows, look at each merge live. Pass 20 if it is not
+   clean, and again until a pass is. 15P2 stays queued (low, behind a server flag).
+2. The calls that were Dor's and are the session's since his word of 2026-11-23, said
+   afterwards in MORNING.md ("Decided for you, say if you want otherwise"): 17A3 first
+   (two native panes in one tab told apart in Herdr's list: 0.1.17 has `pane.rename`),
+   then 15Q2 (whether a "!" line makes Claude answer) and the workflow view's further
+   parts (a `/workflows` sheet, Stop from the row).
+3. To look at live, where the test window can make it: a split key with herdr-core
+   stopped (new18's "Only live" list: the two lines, the replacement at the next try,
+   the last line after a minute); a resume of a conversation with one line damaged by
+   hand (d18: how the three lines read as rows); a line above the box leaving with its
+   file; a failed "Read again"; Esc in a form's field under a sheet; the lines of r16
+   other than the form's. Not makeable at will: "paused", an amber "blocked", an
+   "earlier try", "waiting · resets in …". Not makeable on Linux at all: the states of
+   a paste still being read (the three "Not sent: the paste …" lines, "Not answered: the
+   paste is still being read …"). The Mac's own, for Dor (MORNING.md, "Only you can do
+   or see"): the split keys pressed and held, a split in a remote space, Cmd+V of a
+   large screenshot then Enter, the same file pasted twice, "/mode bypass" pasted with
+   Enter in one motion, a zoomed pane and Herdr's ring.
+4. With the Mac: the Mac's keys nobody could press in the sandbox (Cmd+V in a field of
+   a form or of a sheet, and in the find bar); 7A3's and 8A1's layout documents in the
+   second Herdr (`tools/mac.sh up` starts it again: it ended with the app's update on
+   2026-11-23); of the remote helper's trial what was not tried on 2026-11-21: a paste,
+   a picture, a "!" line, a dropped link.
+5. An install after each clean state (`tools/install.sh`): the tests green, the tree
    clean (never while a fixer's branch is half merged: the install takes whatever
-   `mod/` holds) and Dor's running conversations rest by Claude Code's own word. After
-   his next restart of the app: read `shared.json` (`my-claude.tabs`: four records,
-   three of them tabs that still exist, the same slots) and the slots' list (no new
-   `p…` slot). Backups: `~/.cache/my-claude-backups/` here (layout documents) and on
-   the Mac (`before-install-1119*`: the mod folder, the app's files for the mod,
-   `shared.json`).
-5. The slow opening of a pane without props on his window (5I2): each pane writes how
+   `mod/` holds) and Dor's running conversations at rest by Claude Code's own word.
+   Made by the session without asking, as the fourteenth was; a backup of the installed
+   mod on the Mac first (`~/.cache/my-claude-backups/before-install-<date>*`). After an
+   install's reload a conversation whose tab is not shown has no pane looking at it,
+   and its resting daemon ends itself after half an hour: by design, it starts again
+   with the same conversation when the tab is shown. Still owed after a restart of the
+   app: read `shared.json` (`my-claude.tabs`) and the slots' list for a conversation
+   nobody asked for (the app restarted on 2026-11-23 at its update; not read since).
+6. The slow opening of a pane without props on his window (5I2): each pane writes how
    its opening went (`~/.config/herdr-app/data/my-claude/opening-<slot>.json` on the
    Mac); read it after the next time one of his claude tabs was shown following an
    install or a start of the app, and fix what it shows.
-6. For Dor, all at once when the loop is done (he asked to keep questions for the end):
-   MORNING.md's "Waiting for you", and the ledger's "For Dor", "to tell Dor" and "From
-   Dor" entries.
+7. For Dor: nothing waits for an answer since 2026-11-23. MORNING.md says what was
+   decided for him and what only he can do or see; the ledger has the "For Dor", "to
+   tell Dor" and "From Dor" entries.
 
 Backup (asked by Dor, 2026-11-19): `tools/backup.sh` pushes a copy of the history to the
 private github.com/dorshinar/native-claude-herdr (main, never forced, and the agents'
@@ -372,8 +478,10 @@ branches). The copy has one identity on every commit (Dor Shinar <dors718@gmail.
 this repository's own commits up to that day carry the machine's default one) and leaves
 out the screenshots early commits carried under shots/. This repository has no remote on
 purpose: a plain `git push` would send the history as it is. It was run after every merge
-until 2026-11-21; from then the session could not push (ssh was denied in its sandbox).
-The sandbox is off since 2026-11-22; the session still does not push without Dor's word.
+until 2026-11-21; from then the session could not push (ssh was denied in its sandbox),
+and after the sandbox went off on 2026-11-22 it did not push without Dor's word. That
+word came on 2026-11-23: the backup was pushed that day (1744 commits), and the session
+pushes it itself since.
 New commits here are made under the personal identity (the repository's own git config).
 Names (the repository's, `my-claude`) are to be changed later, his word.
 
@@ -385,8 +493,11 @@ try: Cmd+V of a picture, typing on the Mac itself, the agent keys from his keybo
 From Dor on 2026-11-22 (the ledger's "From Dor" entries): FB1 the "!" as a mark beside
 the box, FB2 a sheet's text that took no selection, FB3 the workflow view, FB4
 selecting by double click and drag, FB5 "open it like any other pane in herdr, for
-example like cmd+d or cmd+shift+d": a pane by a split key. The two keys for FB5 go into
-his keys.json by his hand or at his word (MORNING.md has the block). On 2026-11-23: FB6
-"we can remove the claude statusline from our ui": the status line under the box is
-gone.
-
+example like cmd+d or cmd+shift+d": a pane by a split key. On 2026-11-23: FB6 "we can
+remove the claude statusline from our ui": the status line under the box is gone. FB7
+"the quote button loses background on hover": it keeps it. "when you get a chance,
+install the latest build on my mac": the thirteenth install. "dude just do whatever.
+don't ask for my approval you're on bypass permissions": the two keys for FB5 went into
+his keys.json (`cmd-alt-j`, `cmd-alt-shift-j`), the backup was pushed, and the calls
+that were his are the session's. FB8 "I think the tab completions stopped working, check
+that": that edit of his keys file had dropped the mod's keys; fixed in `mod/keymap.js`.

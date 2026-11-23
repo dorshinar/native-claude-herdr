@@ -151,7 +151,9 @@ run); the later ones say their day, up to 2026-11-23.
   can vanish: nothing resolves, nothing rejects. So: every far call goes through
   `Session.guard` (a deadline kept by the pane's 1 s clock), no pending promise is shared
   between copies (`bridgePath` used to share one), the read loop restarts when the number
-  of my-claude panes drops, and `stalled()` stays as the last net.
+  of my-claude panes drops, and `stalled()` stays as the last net. (A claim about an
+  earlier app: on 0.1.17 a pane's close did not stall the other copies' calls, seen live
+  on 2026-11-23: the last section. The guards stay.)
 - **Asleep on open.** A pane used to start its daemon (and so a Claude process) whenever it
   opened. Now `Session.asleep()` asks `status` first: a cleanly stopped slot with a session
   is shown from its log and woken by the first message. `write()` in the daemon waits for
@@ -525,7 +527,8 @@ Supersedes the "Status:" entry above: reporting on the daemon's terminal is not 
   agent they count from the list's first. So the pane takes the keys bound to `agent.next`,
   `agent.prev` and `mod.open:attention`, focuses its stand-in, then runs the command. A
   mod's binding in its own key context comes before `keys.json`. Keys are read once per
-  run of the app.
+  run of the app. (Not so since 2026-11-23: the app drops a mod's bindings when
+  keys.json changes, and the mod binds its keys again then: the last section.)
 - `close()` has 250 ms and also runs when the app quits; a closed pane leaves `panes()`
   about 100 ms in: that is how a closed pane is told from a quitting app.
 - Mod panes in tabs not yet shown are not started: after an app restart a pane's status
@@ -1223,6 +1226,9 @@ The app (0.1.16) and a split, seen live in the test window (the ledger: "SEEN LI
   of its own. Close it, or press the key again." where another pane goes by that tab.
   One rule of time is left: in the module's first second a block without a partner
   waits 100 ms for one more document (a split from before a reload may be in flight).
+  (Superseded the same day, in the last section: a copy no longer goes by its tab. A
+  pane made with `new` never holds a conversation; it says why it could not be replaced
+  and is tried again.)
 - Seen: one split beside a terminal (half the tab); four splits started at once (five
   panes, five slots, each `from` another newborn, none left `new`); a reload (the same
   five). By tests: a held key over latencies 0 to 500 ms, 2,000 of 2,000 replaced.
@@ -1319,3 +1325,188 @@ Working:
   daemon has no `statusline` op and writes no such line. Across an install: a pane of the
   build before asks a new daemon and gets "unknown op", which it drops; a `statusline`
   line in a log of the build before is a line the store does not know, and is passed over.
+
+## 2026-11-23, second half: the app builds its keymap anew, a pane made with `new` holds no conversation, what a reload leaves (pass 18, FB7, FB8)
+
+The app is Herdr 0.1.17 since 2026-11-23 11:03 UTC, on Dor's Mac (it updated itself and
+restarted) and in the test app (herdr-core here was 0.1.22 already). Seen live there
+unless it says otherwise (the ledger: "The app moved to 0.1.17 under the pass", "18A",
+"The thirteenth install", "From Dor: FB8", "The fourteenth install"):
+
+- **The app builds its keymap anew when keys.json changes, and drops what a mod bound.**
+  The keymap is one for the whole app. What a mod bound with `cx.bind_keys` is gone
+  from that moment, with no word of it: the keys reach nobody, not even as keys going
+  down, and `keys()` shows the app's own keys only. The mod bound its four sets (the
+  box's, the find bar's, the pane's and the card's, the agent's) once in a run of the
+  module.
+  - How it was found. Dor: "I think the tab completions stopped working". The session
+    had added two rows to his keys.json that afternoon (FB5's split keys), and his
+    pane's log had four mode changes within two seconds. Reproduced in the test app:
+    the same two rows added to its keys.json, then "/mo" and Tab: nothing; ↑ and Esc:
+    nothing; after a save of the mod's files, Tab completes. On his Mac the mod was
+    reloaded at once (`touch -h` of the mod's link), which bound the keys again.
+  - The fix (`mod/keymap.js`): every set is bound through `bound(cx, name, bind)`. The
+    pane's one-second loop asks `keysLooked(cx)`: when the app's `keys()` are others
+    than at the last look, every set is bound again. It is asked by a clock because
+    `cx.bind_keys` is illegal in a frame; a set bound twice is the same keys for the
+    same actions. Seen with the fix: the keys file changed, Tab still completes.
+  - So "Keys are read once per run of the app" (2026-11-18, the pane as an agent) no
+    longer holds for the mod: the agent's keys are read from the app's keys at every
+    such binding (by the code; not tried in the app).
+  - Not covered by that fix, found the same evening: the app builds its keymap anew at
+    EVERY write of keys.json, also one that changes nothing (a blank added, the same
+    bytes written again, a bare `touch`: each seen live in the test app: "/mo" then
+    Tab dead after each). What the file says is no sign then, and `keys()` is the same
+    before and after. The mend (28dc13d; seen live: Tab completes after each of the three):
+    each pane waits for changes in the app's folder (`keysWatched`, the app's
+    `watchFolder`) and binds every set again when keys.json is among them, once at
+    once and once more a moment later, should the app's turn come second; the look at
+    `keys()` stays beside it for a watch that is refused.
+  - The lesson is wider than keys: what the app does by itself between two of the
+    mod's steps. No test and no lens had the app's side of it.
+- **A pane's close does not stall the other copies' calls.** "Lost calls" (2026-11-18)
+  said that a pane's long polls can vanish when another copy closes. Pass 18's agent
+  lens built on it (18A1): a split key closes its own pane 100 to 250 ms after the
+  key, the other panes notice a closed copy only by the count of mod panes falling
+  between two one-second ticks, and a split is +1, +1, −1 (133 of 150 missed in its
+  model), so each split would stall the others until `stall()` at 24 s. The live look:
+  a turn of 35 s writing 150 lines, a split to the right at 5 s and one down at 30 s.
+  The first pane's text went on within 2 s of each (line 23, 58, 134, 150) and its end
+  rang in time. The guards stay (the deadline, the generation, the watchdog). If a
+  stall after a split is ever seen, the fix named is a counter that `newpane.js` bumps
+  where a job closed a pane, read by `watchLoop` as `fewer`.
+- **A pane's id outlives the app's restart** (the same id before and after, in the test
+  app's `sbx-live3`).
+- **After a reload, a copy in a tab that is not shown does not start until its tab is
+  shown**, as at the app's start. "Every copy starts anew" (2026-11-22) was seen in the
+  tab that was shown. What follows, by design: after an install's reload a
+  conversation whose tab is not shown has no pane looking at it. If it rests, its
+  daemon ends itself after half an hour, by its own rule ("reaped", exit 0), and
+  starts again with the same conversation when the tab is shown. Seen on 2026-11-23
+  with two of Dor's conversations after the thirteenth install. A resting daemon of
+  the pane in front is started again into the new helper at once, with the same
+  session id.
+- **The app's log at a reload, new in 0.1.17**: "a reload stranded script tasks that
+  will never settle (1 a HostModule's async function, 3 cx.timer.after)". These are
+  the old copies' waiting calls, as at every reload. It is no error.
+- 0.1.17 has `pane.rename` and `pane.resize`, and a pane has a `name`. What it says it
+  changed that touches the mod: scripts can name panes; copies of a mod with the same
+  props share localStorage (the mod only reads it: `kept.js` `old`); a text field in a
+  dialog keeps the keyboard when one comes back to it.
+- **Claude Code on the machine is 2.1.330 since 2026-11-22** (Dor's conversations run
+  it). The code's comments cite 2.1.328's text; a claim is checked against 2.1.330's
+  now.
+
+A pane by a split key: why its fallback was deleted (the ledger: the main session's
+reading under "18C", "Left by new18"):
+
+- The choice was split16's: a pane made with `new` that could not be replaced within
+  two seconds "goes on by its tab" and begins a conversation in place. From then on the
+  mod had to remember, across the module's life and the app's, that a pane whose props
+  still say `new` is no pane to replace. No copy is told its own pane, so the memory
+  grew with each pass: `r.kept` in the module (split17), the pane's id in the tab's
+  record (`stay`, split18), a count of copies against documents (`unknown`), `staysAs`
+  and a choice among panes for the agent (a18).
+- Six findings of pass 18 came from it (18H1, 18A2, 18A4, 18C1, 18C2, 18C3). The
+  plainest: the count never ended. Where he closed the pane before a document named
+  it, `unknown: 1` stayed in the tab's record through a reload and the app's restart,
+  and the next split key in that tab was taken for the awaited pane: no split asked,
+  the tab's old conversation in place of a new one.
+- **The choice bought nothing.** The document cannot be read when herdr-core cannot be
+  reached, and then no conversation can be started either.
+- The rules now (`mod/newpane.js`, 516 lines down to 390; they supersede "The rules
+  now" of the section on the layout document, above): a pane made with `new` and no
+  slot NEVER holds
+  a conversation: no session, no box, no Agent, for as long as it is there. The jobs
+  are the document's blocks of this mod with `new` and no slot, as before. A job has
+  one state (`found`, `asked`, `failed`, `closing`, `left`). One that failed or was
+  left is not final: the next document tries it again (`renew`). After a reload or the
+  app's start the module holds nothing and the document says everything. `kept.js` is
+  back to what it was; a tab's record written with `stay` or `unknown` is read without
+  them.
+- When the document is read: at a copy's start; every 60 ms in the copy's first 2 s
+  and while a job of its machine is under way and the document can be read; then five
+  tries, 4, 8, 16, 32 and 60 s after the copy was made; then the copy's clock is
+  cancelled, and nothing reads until another copy made with `new` starts (a later key,
+  a reload, the app's start). Counted: 39 reads in a copy's minute, 9 where the core
+  never answers.
+- What the pane says: nothing for 2 s; then "The new conversation could not be opened
+  yet: the app's layout could not be read." (or ": the app refused the split.", ": the
+  app made no pane for it.") and under it "Trying again."; after the last try "The new
+  conversation could not be opened: …" and under it "This pane has no conversation of
+  its own. Close it, or press the key again." The reason is the machine's, not the
+  pane's: no copy knows its pane.
+- Given up with the choice: in a space whose document can never be read, a split key
+  used to give the tab's own conversation in place; now it gives the pane that says
+  why (`tab.new` still opens a conversation there; no such space is known). And a pane
+  that said a line is blank for 2 s again after a reload.
+- From the tests' model of the app, once it had rooms: with a held key and a close
+  that takes 80 ms, the room of a pane that closes goes to whatever stands before it
+  at that moment, and the rooms end uneven. That is the app's order.
+
+The pane:
+
+- **A paste never turns the Enter into another kind of act.** The fix of 17R1 compared
+  the box with the press and refused where a paste had made a shell line; it let a "/"
+  line through (18S1). A clipboard someone else filled, pasted into an empty box with
+  Enter in the same motion: "/mode bypass" went out as `set_permission_mode
+  bypassPermissions`, with no question. Now the kind of the box (words, a "/" line, a
+  shell line: commands.js `boxKind`) is compared with the kind at the press, in one
+  place for every door that sends (composer.js `asPressed`: Enter, the send button,
+  Ctrl+Enter, the scripted send). The act is carried out in the very step that asked:
+  with the check in a method of its own and the act behind an `await`, two Enters on
+  one wait were both asked before either acted.
+- **On Linux none of these states exists.** There a paste is in the box before its key
+  returns; only a Mac asks a script for the clipboard. So every state of a paste still
+  being read rests on tests and on Dor's keyboard.
+- **A search backwards with no lower bound is quadratic.** asks.js `cardRows` looked
+  for a blank with `lastIndexOf(' ', end - 1)`: on a line with no blank every row
+  walked back to the line's start (500 KB: 432 ms; 1 MB: 1.7 s, inside a frame). The
+  rows are kept only once made, so a frame the kit cut kept nothing and every retry
+  ended at the same place (18P1). No lens had timed that loop. Its test counts the
+  characters looked at; a clock would flake.
+- **A see-through hover colour on something that floats.** The theme's hover colour is
+  made to lie on a surface. On the Quote pill, which floats over the rows, it replaced
+  the pill's own background and the rows showed through (FB7). The hover lies on a
+  layer inside the pill now.
+- **In a run that waits for the usage limit, each agent joins the wait by itself**
+  (Claude Code 2.1.328's text, 18Q1). The wait begins when the first agent's own
+  request is refused. Only an agent that joined gets the row with no id; one in a long
+  call, or on a model whose limit is not the one hit, keeps its row and works on. The
+  pane had said "waiting" of all of them: one guess in place of another, where the
+  list holds the fact. Now only a queued row reads "waiting". And `resets_at` is always
+  there, stale in a login hold (store.js said it had no time).
+
+The daemon:
+
+- **A file the daemon did not write is read at doors.** One odd line of a conversation's
+  file raised out of `replay_history`: `spawn` raised, no Claude Code started, the
+  state stayed "starting" (18D1). Now a line that cannot be told costs that message,
+  whatever else raises costs a part, and a file that cannot be read costs the history
+  shown; never the start. Each is said once, by one of three lines with the
+  exception's kind (`unread`). Such a line is of the moment: kept as the daemon's
+  other errors are, every start wrote the earlier ones again and its own.
+- **`1e999` is JSON's own grammar, and python reads it as infinity.** `NaN` and
+  `Infinity` are python's own words. A cost of that kind went into the line of the
+  history's end as a word `JSON.parse` passes over: `history_end` never came, and the
+  pane stayed at reading the history at every start on that file. The cost is a number
+  from 0 to 2^53 now, or none. In other lines such a value still writes a log line
+  that is no JSON (that row is missing, nothing said): open.
+- A walk over odd files says what it covers only if it counts it: `test_d18.py`'s walk
+  reached 10 of the daemon's 33 guards. It reaches 23 now and asserts them by name;
+  each of the other ten is named with the test that holds it.
+
+Working:
+
+- **A test that reads the source for a line cannot fail while a comment holds the
+  line** (18T20: the worktree's name in argv). Assert what runs.
+- **A stand-in that can never answer what the app answers hides a break.** The stub's
+  `props()` answered `{}`; the app answers null for a pane made without props. It
+  answers null now, and nothing in `mod/` broke on it.
+- python keeps the compiled `mod/__pycache__/bridge.*.pyc` by the source's second and
+  size: a break of the same length taken out within the second ran on in the "clean"
+  run after it. Breaks are written with the compiled copy removed and
+  `PYTHONDONTWRITEBYTECODE=1`.
+- A count is a guess, state kept to make a choice safe is a cost, and a claim never
+  seen live was wrong twice ("paused"; "the app drops every copy's calls when one
+  closes"). PLAN.md, "Rules of the loop", has them as pass 19's reviewers are told.

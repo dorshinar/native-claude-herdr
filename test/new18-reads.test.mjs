@@ -207,5 +207,12 @@ for (const [door, [sc, most]] of Object.entries(STAYS))
         true,
         what
       );
+      // Its clock has stopped. (The one a copy that does not run keeps, for the
+      // stand-ins of panes that do not run, goes on: main.js `init`.)
+      assert.deepEqual(
+        out.open.filter(p => p.kind === 'new').map(p => p.cx.every()),
+        Array(copies).fill([1000]),
+        what
+      );
     }
   });

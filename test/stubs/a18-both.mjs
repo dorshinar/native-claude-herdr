@@ -194,6 +194,11 @@ export function scene(sc = {}) {
       });
     const how = sc.fail?.[name.slice(5)];
     if (how === 'throw') throw new Error(`${name}: refused`);
+    // (The app takes the command and says no afterwards.)
+    if (how === 'rejects') {
+      world.ran.push([name, args]);
+      return Promise.reject(new Error(`${name}: refused`));
+    }
     if (how === 'deaf') {
       world.ran.push([name, args]);
       return null;

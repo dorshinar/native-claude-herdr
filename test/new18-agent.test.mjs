@@ -217,6 +217,21 @@ test("the core away at the key: the pane says so and begins nothing; the core ba
   );
 });
 
+test('the app takes the split and says no afterwards: the pane says that the app refused it, and begins nothing', async () => {
+  const w = begin({ fail: { split: 'rejects' } });
+  terminalFirst(w);
+  await w.run(1000);
+  inTerminal(w);
+  const from = world.log.length;
+  const x = w.key();
+  await goesBy(w, 3000, from, 'refused afterwards');
+  assert.match(line(x), /could not be opened yet: the app refused the split\. Trying again\.$/);
+  assert.deepEqual(
+    world.ran.filter(([name]) => name.startsWith('pane.')).map(([name, args]) => [name, args.pane]),
+    [['pane.split', x.id]]
+  );
+});
+
 test("two panes that wait in one tab, beside the tab's own pane: its conversation has one stand-in, heard once, before and after the files are saved", async () => {
   const sc = { fail: { split: 'throw' }, status: daemon() };
   const w = begin(sc);

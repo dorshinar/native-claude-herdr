@@ -235,8 +235,7 @@ function carryOn(job, block, all, now) {
     job.props = { ...rest, cwd, machine: where, from: block.id };
   }
   Object.assign(job, { state: 'asked', asked: now, refused: false });
-  // (A word that comes after the pane was asked for again is not about that ask.)
-  const refused = () => (job.refused ||= job.asked === now);
+  const refused = () => (job.refused = true);
   const props = { ...job.props, slot: madeUp() };
   if (!ask('pane.split', { pane, direction: 'right', mod: MOD, props }, refused))
     Object.assign(job, { state: 'failed', failed: 'refused' });
@@ -353,8 +352,7 @@ export class Newcomer {
   // taken and the app left one open: any copy drawn there is such a pane's.
   // Else that the new conversation could not be opened yet and is tried again, or, once
   // its clock has stopped, what he can do; with what stood in the way where that is
-  // known: the document unread, or a pane of its tab (of its machine, until it was
-  // drawn) that the app made no pane for.
+  // known: the document unread, or a pane of its machine that the app made no pane for.
   says(now) {
     if (now - this.at < WAIT_MS) return null;
     const jobs = [...JOBS.values()].filter(job => job.machine === this.machine);
@@ -362,7 +360,7 @@ export class Newcomer {
     if (here.some(job => job.state === 'left') && here.every(placed)) return LEFT;
     const why = reads(this.machine).unread
       ? 'unread'
-      : ((this.tab ? here : jobs).find(job => job.failed && !placed(job))?.failed ?? null);
+      : (jobs.find(job => job.failed && !placed(job))?.failed ?? null);
     return this.over ? spare(why) : waits(why);
   }
 

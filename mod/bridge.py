@@ -327,9 +327,9 @@ def projects_root(env=None):
 
 
 def find_transcript(session_id, cwd=None, env=None):
-    # An id is plain letters, digits, "_" and "-" (`id_named`): nothing that could name
-    # another folder.
-    if not session_id or not id_named(str(session_id)):
+    # An id is plain letters, digits, "_" and "-", the first a letter or a digit
+    # (`session_named`): nothing that could name another folder, or an option.
+    if not session_id or not session_named(str(session_id)):
         return None
     root = projects_root(env)
     if cwd:
@@ -990,6 +990,19 @@ def id_named(value):
     """Whether a word is an agent's or a task's id as a file is named by it: letters,
     digits, "_" and "-"."""
     return isinstance(value, str) and bool(PLAIN_ID.fullmatch(value))
+
+
+def session_named(value):
+    """Whether a word is a conversation's id: as `id_named`, and its first a letter or a
+    digit. A conversation's id is a file's name and an argument of Claude Code's too
+    (`--resume ID`), where a word that begins with a dash is an option: a file named
+    `--dangerously-skip-permissions.jsonl` among a folder's conversations was listed,
+    and picked, it was that option. (Claude Code's own are uuids; the rule the pane
+    shares for an agent's id, `PLAIN_ID`, is not narrowed: no agent's id is an
+    argument.) Asked wherever a conversation is named from outside: where its file is
+    looked for (find_transcript: a start whose conversation has no file starts none
+    with its name), in the list of a folder's conversations, at `ensure`."""
+    return id_named(value) and value[0] not in "-_"
 
 
 def run_named(run_id):
@@ -2821,8 +2834,11 @@ class Cut:
         conversation ends at `at` until something new is said after it. A copy: any
         start before its first turn is a start of the copy: without the flag it would
         resume the conversation it was made from, and the next message would cut
-        that one at `at`."""
-        return (["--resume-session-at", self.at] if self.at else []) + (["--fork-session"] if self.copy else [])
+        that one at `at`. (An entry's name is the file's word, and an argument here:
+        one that begins with a dash is not passed on, as a conversation's is not:
+        see session_named.)"""
+        at = self.at if isinstance(self.at, str) and not self.at.startswith("-") else None
+        return (["--resume-session-at", at] if at else []) + (["--fork-session"] if self.copy else [])
 
     def has(self, uuid, picked):
         """Whether Claude Code has the entry named, and so can end the conversation there:
@@ -3629,7 +3645,8 @@ def cmd_sessions(args):
     folder = os.path.join(projects_root(slot_env(args.get("slot"))), project_slug(cwd))
     out = []
     try:
-        names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
+        # (A file whose name is no conversation's id is none: see session_named.)
+        names = [n for n in os.listdir(folder) if n.endswith(".jsonl") and session_named(n[:-6])]
     except OSError:
         names = []
     written = []
@@ -4252,7 +4269,7 @@ def cmd_todos(args):
     """A conversation's task list as Claude Code keeps it (tasks/<session id>/<n>.json)."""
     session = args.get("session") if isinstance(args.get("session"), str) else ""
     tasks = []
-    if id_named(session):
+    if session_named(session):
         folder = claude_keeps(slot_env(args.get("slot")), "tasks", session)
         try:
             names = [n for n in os.listdir(folder) if n.endswith(".json")]
@@ -8941,6 +8958,11 @@ def cmd_ensure(slot, args):
     # made or started (`--spawn` too): see no_link.
     if no_link(slot):
         print(as_json({"error": no_link(slot)}))
+        return
+    # Nor for a conversation named by what is no conversation's id (see session_named):
+    # said the same way, before a daemon that runs is told anything.
+    if args.get("resume") and not session_named(args["resume"]):
+        print(as_json({"error": "%s is not a conversation's id: nothing was started" % str(args["resume"])[:80]}))
         return
     os.makedirs(d, exist_ok=True)
     waits = Waits(args)

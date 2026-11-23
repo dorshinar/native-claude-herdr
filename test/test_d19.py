@@ -40,6 +40,11 @@ line of the log.
 daemon gave every one seven days: from day 7 on it took itself for one that wakes for
 nothing while Claude Code still came for the schedule, was put to sleep half an hour
 after its tab was last shown, and the schedule with it.
+
+19S5: a conversation's id took a leading dash, and an id is an argument of Claude Code's
+(`--resume ID`): a file named `--dangerously-skip-permissions.jsonl` among a folder's
+conversations was listed, and by a restart that names it or a daemon's options it was
+that option of Claude Code's. A conversation's id begins with a letter or a digit.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
 import ast
@@ -64,7 +69,7 @@ import test_d18 as d18
 import test_daemon7 as t7
 import test_daemon8 as t8
 import test_feat1 as f1
-from test_daemon9a import OLD, a_command_that_waits, let_go
+from test_daemon9a import OLD, a_command_that_waits, ensure, let_go
 
 bridge = tb.bridge
 MIN, DAY = 60, 24 * 3600
@@ -808,6 +813,89 @@ class TheAgeOfAScheduleThatComesAgain(unittest.TestCase):
         self.assertEqual(d18.not_read(tb.log_of(d)), [])
         self.assertEqual((d.wakes.until.get("0a1b2c3d"), d.wakes.scheduled, d.meta()["scheduled"]), (now + 22 * self.DAY, True, True))
         self.assertFalse(bridge.should_reap(45 * 60, "idle", d.pending, d.background, d.wakes.scheduled, None, d.shells_held()))
+
+
+class AConversationNamedLikeAnOption(d18.Conversations):
+    """19S5: no conversation, wherever one is named from outside."""
+
+    SESSION = "0f8fad5b-d9cb-469f-a165-70867728950e"  # an id as Claude Code makes them
+    OPTION = "--dangerously-skip-permissions"
+    LINES = [d18.said("user", "u1", None, "hello", 0), d18.said("assistant", "a1", "u1", "hi", 1)]
+
+    def test_the_rule(self):
+        for name in (self.SESSION, "sess-d18", "S", "good-1", "a_b", "0abc", "d18-1", "A-_", "a" * 80):
+            self.assertTrue(bridge.session_named(name), name)
+        for name in (self.OPTION, "-p", "-", "_", "_x", "--", "", None, 5, ["a"], "a b", "é1", "../a", "a" * 81, "a.b"):
+            self.assertFalse(bridge.session_named(name), repr(name))
+        # (An agent's id is no argument, and its rule is the pane's own: as it was.)
+        self.assertEqual([bridge.id_named(name) for name in ("-", "_", "-a", "a-")], [True] * 4)
+
+    def test_such_a_file_is_not_listed_and_not_found(self):
+        for name in (self.OPTION, "-p", "_x", self.SESSION, "good-1"):
+            tb.transcript(name, self.cwd, self.LINES)
+        self.assertEqual(sorted(row["id"] for row in printed(bridge.cmd_sessions, {"cwd": self.cwd})["sessions"]), [self.SESSION, "good-1"])
+        self.assertEqual([bool(bridge.find_transcript(name, self.cwd)) for name in (self.OPTION, "-p", "_x", self.SESSION, "good-1")],
+                         [False, False, False, True, True])
+        # Nor are tasks kept under such a name read.
+        self.assertEqual(printed(bridge.cmd_todos, {"session": self.OPTION}), {"tasks": []})
+
+    def argv(self, d):
+        return [word for claude in d.started for word in claude.argv]
+
+    def test_a_restart_that_names_it_is_refused_with_words(self):
+        tb.transcript(self.OPTION, self.cwd, self.LINES)
+        tb.transcript(self.SESSION, self.cwd, self.LINES)
+        d = self.daemon()
+        self.assertTrue(d.spawn(d.session_id))
+        d.started[-1].working = False
+        reply = d.handle({"op": "restart", "resume": self.OPTION, "reason": "resume"})
+        self.assertEqual(reply, {"ok": False, "error": "there is no conversation %s on Claude's machine: nothing was changed" % self.OPTION})
+        self.assertEqual((len(d.started), d.session_id, self.OPTION in self.argv(d)), (1, self.SESSION, False))
+        self.assertEqual(tb.flag(d.started[0].argv, "--resume"), self.SESSION)
+
+    def test_a_daemon_whose_options_name_it_starts_without_it_and_says_so(self):
+        tb.transcript(self.OPTION, self.cwd, self.LINES)
+        d = tb.a_daemon(self.slot, cwd=self.cwd, resume=self.OPTION)
+        self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual((len(d.started), self.OPTION in self.argv(d), "--resume" in self.argv(d)), (1, False, False))
+        # (The pane's words for it: "This conversation's file was not found: starting without its history.")
+        self.assertEqual([(note["session_id"], note["found"]) for note in tb.notes(d, "history")], [(self.OPTION, False)])
+        self.assertIsNone(d.session_id)
+
+    def test_ensure_refuses_it_with_words_before_anything_is_told_or_started(self):
+        tb.transcript(self.OPTION, self.cwd, self.LINES)
+        for lives in (False, True):
+            reply, told, signals = ensure(self.slot, {"file": OLD, "state": "idle"}, lives=lives, resume=self.OPTION, cwd=self.cwd)
+            self.assertEqual(reply, {"error": "%s is not a conversation's id: nothing was started" % self.OPTION}, lives)
+            self.assertEqual((told, signals), ([], []), lives)
+        # An id as Claude Code makes them, and one of the tests' own: started, with its name.
+        for n, name in enumerate((self.SESSION, "sess-d18")):
+            reply, _told, _signals = ensure("%s-%d" % (self.slot, n), {}, lives=False, resume=name, cwd=self.cwd)
+            self.assertIn("serve", reply["start"]["argv"], name)
+            opts = json.loads(bridge.base64.b64decode(reply["start"]["argv"][-1]))
+            self.assertEqual(opts.get("resume"), name)
+
+    def test_an_ordinary_conversation_is_listed_found_and_started_by_its_name(self):
+        tb.transcript(self.SESSION, self.cwd, self.LINES)
+        tb.transcript("sess-d19o", self.cwd, self.LINES)
+        d = self.daemon()
+        self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual(tb.flag(d.started[-1].argv, "--resume"), self.SESSION)
+        d.started[-1].working = False
+        self.assertEqual(d.handle({"op": "restart", "resume": "sess-d19o", "reason": "resume"})["ok"], True)
+        self.assertEqual((len(d.started), tb.flag(d.started[-1].argv, "--resume")), (2, "sess-d19o"))
+
+    def test_an_entry_named_like_an_option_is_no_argument_either(self):
+        self.assertEqual(bridge.Cut(at="a4").flags(), ["--resume-session-at", "a4"])
+        self.assertEqual(bridge.Cut(at="a4", copy=True).flags(), ["--resume-session-at", "a4", "--fork-session"])
+        for at in (self.OPTION, "-p", ["a4"], 5):
+            self.assertEqual((bridge.Cut(at=at).flags(), bridge.Cut(at=at, copy=True).flags()), ([], ["--fork-session"]), repr(at))
+        # Through a start: a row of the file named so, and the slot cut at it.
+        lines = self.LINES + [d18.said("user", self.OPTION, "a1", "more", 2), d18.said("assistant", "a2", self.OPTION, "yes", 3)]
+        tb.transcript(self.SESSION, self.cwd, lines)
+        d = self.daemon(at=self.OPTION, at_end="a2")
+        self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual((len(d.started), self.OPTION in self.argv(d), tb.flag(d.started[0].argv, "--resume")), (1, False, self.SESSION))
 
 
 def strict_log(d):

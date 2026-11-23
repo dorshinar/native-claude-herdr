@@ -7,8 +7,8 @@
 // kept with the list now: a line of k rows names k rows.
 // 17P2: asks.js wrote a Workflow card's `args` out as JSON at every frame (7 ms a frame
 // at 859 KB, and every key typed under the card is a frame). Kept per card now.
-// 17P3: agent.js `say` read the app's list of panes a third time each second at rest;
-// `tick` hands it the list it read.
+// (17P3, the agent's readings of the app's list of panes: test/c17-panes.test.mjs, in
+// the agent's own world.)
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';

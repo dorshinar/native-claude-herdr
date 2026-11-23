@@ -1510,3 +1510,88 @@ Working:
 - A count is a guess, state kept to make a choice safe is a cost, and a claim never
   seen live was wrong twice ("paused"; "the app drops every copy's calls when one
   closes"). PLAN.md, "Rules of the loop", has them as pass 19's reviewers are told.
+
+## 2026-11-23, evening: any write of keys.json, a schedule's thirty days, where Enter's line break went, agents that stood still (pass 19, 17A3)
+
+Pass 19 closed at 20:50 UTC, not clean, every item fixed (the ledger: from "# Pass 19"
+to "Pass 19 closed"). None of it is on Dor's Mac, which has not answered since about
+15:00 UTC. Seen live means the test app on 0.1.17; the Mac's own states are by tests.
+
+The app:
+
+- **The app builds its keymap anew at ANY write of keys.json** (19H1): a row, a blank
+  line, the same bytes written again, a bare `touch`. Each drops what a mod bound, and
+  `keys()` reads the same before and after the last three, so no look at the keys can
+  see them. `watchFolder(appHome())` reports each such write: each pane waits on it
+  (`mod/keymap.js` `keysWatched`) and binds every set again, at once and 1.2 s later.
+  Seen live both ways. Not covered: a keymap built anew with no write at all (none is
+  known).
+- **What `pane.rename` does and does not do** (17A3, seen live). The app's list of
+  agents draws "space · tab" and nothing else: a name given to the mod's pane, or to
+  the stand-in's pane, changes nothing in it. Once a tab holds two panes the app draws
+  a head over each ("my-claude" by default), and a pane's name replaces that word: it
+  is the block's `title` in the layout document. So a name cannot tell two native
+  panes of a tab apart in the list. By the agent lens' reading, `standin.js`
+  `atItsEnd` rebuilds the block and would drop a name at every move.
+- **Which pane a copy is, the layout document says** (19A1; `agentabsent.js`
+  `ownPanes`). A copy that started took the keyboard when ANY native pane was the
+  app's focused one: with two in a tab the last copy to start won, and what he typed
+  next went to the other conversation. Now a copy takes it only where the focused
+  pane is its own. Seen live: letters typed in the first moments of a split go
+  nowhere, not to the old pane's box.
+- A split key's pane, beside "The rules now" above (19H2, 19H4): no pane is asked for
+  by a document asked for in the module's first second (`LAND_MS`; `LAG_MS` and
+  `SETTLED_MS` are gone), so a key just before a reload gives one conversation; a
+  pane left over in a tab of another space takes that space's folder and machine.
+
+Claude Code:
+
+- **2.1.330 keeps a recurring schedule 30 days, and names the age per job** (19Q1):
+  `recurringMaxAgeMs:2592000000` where 2.1.328 had 604800000, and CronCreate's answer
+  carries `maxAgeMs` ("0 = never"); a resume arms the job again by its own. The
+  daemon's seven days were true of the build they were read from and false two days
+  later: a claim about Claude Code is a claim about one build. Now `schedule_age`:
+  `maxAgeMs` where it is a number above 0, else 30 days ("never" too).
+- **2.1.330 asks before it loads a skill an MCP server serves** (19B1, 19S2, 19S3): an
+  ordinary `can_use_tool` with `tool_kind:"mcp_skill"`. Of Claude Code's two sentences,
+  the description (built by `$co`) holds no skill name: the version, the server, and
+  "Skill changed." where the files are not the ones allowed. The name stands in
+  `NAi`'s sentence ("Load skill "<name>". It can direct Claude to run code. …"),
+  whichever field that goes to. So the card's heading holds no text of the server's.
+  Read from the binary's text; no such ask was seen.
+- Also read from 2.1.330's text (the ledger, "19Q"): a cancelled MCP task is
+  `task_updated {status:"killed"}`; new rows in a session's file (`host-row`,
+  `hybrid-organization`, `message_pdf_reads`) are skipped by `read_history`;
+  `fixtures/workflow.jsonl` was recorded on 2.1.330, not 2.1.328.
+
+The pane:
+
+- **The texts before and after an Enter cannot always say where its line break went;
+  the cursor can** (19S1; `mod/input.js` `enterSpan`). Enter over a selection writes
+  its break in place of what was selected, and the box was put back with a bare
+  cursor: a paste keyed over the selection landed in front of it ("!rm -rf [build]"
+  with "dist" pasted ran `rm -rf distbuild`). Three passes had read that function.
+  Assumed still: the kit's Enter writes its break over what is selected and leaves
+  the cursor behind it (the stub does; to be seen on a Mac).
+- **A reviewer's fix is walked before it is taken** (19S4). The lens' fix was "the box
+  still begins with the line of the press". It broke `!echo ⌘V x⏎`: a paste at the
+  cursor inside his line with words typed behind it, which 17R1's walk has going. The
+  rule kept: a "/" line or a shell line goes only where each paste only added, behind
+  what he began the line with (`composer.js` `addedTo`).
+
+The daemon:
+
+- **`detach` is no word to end a job** (19D1). Every pane that closes sends it: a tab
+  closed, the app quit, every reload. So a daemon that holds a job a "!" line left
+  running (`shells_held`) is treated as one with Claude's own background work: a day
+  unread, its pane closed or not. A job that left its line's group (`!setsid …`) is
+  counted by nothing; one whose output is not attached outlives the daemon.
+
+Working:
+
+- **An agent that waits on a tool call writes nothing and fails nothing.** d19, pane19
+  and the security lens each stood still on a call that never answered, from 15:22 to
+  15:46 UTC until they were found at 20:11 UTC; stopped and resumed, nothing lost but
+  four and a half hours. Now a check runs in the background, every twenty to forty
+  minutes, of how long ago each agent last wrote, and the briefs say "one step per
+  command".

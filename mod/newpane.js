@@ -45,9 +45,7 @@ export const WAIT_MS = 2000; // how long a copy waits for its pane to go before 
 // When it is tried again for the panes that are still there, in ms after a copy was
 // made: five times in its first minute, then no more (its clock stops).
 const AGAIN_AT = [4000, 8000, 16000, 32000, 60000];
-const LAND_MS = 1000; // how long for the pane asked for to be in the document
-const LAG_MS = 100; // how far behind a split the document may be (seen live: 14 ms)
-const SETTLED_MS = 1000; // how long after it was loaded the module takes a pane without one in its place for one whose split may be on its way
+const LAND_MS = 1000; // how long for the pane asked for to be in the document (seen live: 14 ms)
 const CLOSE_MS = 1000; // how long after a pane was asked to be closed that is taken for failed
 const MOST = 20; // how many panes are replaced at a time: the rest wait
 // Under a pane whose place is taken and which the app did not close.
@@ -76,7 +74,7 @@ export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 // WANTS: the copies made with `new`, in the order they were made: each says where the
 //   person was (`comesFrom`), which is where a new conversation starts.
 // JOBS: pane (as the app names it) → what is being done about that pane of the
-//   document: { pane, machine, tab, seen, state, props, asked, refused, failed, closed }.
+//   document: { pane, machine, tab, state, props, asked, refused, failed, closed }.
 //   `state`, by the documents read so far:
 //     'found'    nothing is asked of the app yet;
 //     'asked'    a pane in its place is asked for (`asked`: when);
@@ -108,7 +106,8 @@ const tabsIn = doc =>
 
 // A machine's document is asked for: not within 60 ms of the last ask, nor within half
 // a second of it where that one has not answered. (herdr-core answers through a
-// process: tens of ms.) An answer older than one already heard says nothing.
+// process: tens of ms.) An answer older than one already heard says nothing. What is
+// done by a document goes by when it was asked for: it is no older than that.
 function read(machine, now) {
   const r = reads(machine);
   if (r.asked && now - r.asked < (r.pending ? HEARD_MS : READ_MS)) return;
@@ -122,7 +121,7 @@ function read(machine, now) {
       if (mine < r.heard) return;
       r.heard = mine;
       r.unread = false;
-      taken(machine, doc?.value, Date.now());
+      taken(machine, doc?.value, Date.now(), now);
     },
     () => {
       if (r.n !== mine) return;
@@ -154,8 +153,9 @@ function renew(machine) {
 // A machine's document as it was just read: every block of the mod whose props have
 // `new` and no slot is a pane to replace, and has a job (at most `MOST` under way at a
 // time). What a job does next it does here, by this document: no pane is named to the
-// app that the document does not have as such a pane now.
-function taken(machine, doc, now) {
+// app that the document does not have as such a pane now. `asked`: when the document
+// was asked for.
+function taken(machine, doc, now, asked) {
   const all = []; // the mod's blocks, in the document's order: { id, props, tab }
   for (const tab of [...new Set(tabsIn(doc))].map(id => named(machine, id)))
     findPane(doc, MOD, { tab, match: (props, id) => (all.push({ id, props, tab }), false) });
@@ -167,11 +167,11 @@ function taken(machine, doc, now) {
     const pane = named(machine, block.id);
     if (!JOBS.has(pane)) {
       if ([...JOBS.values()].filter(underWay).length >= MOST) continue;
-      JOBS.set(pane, { pane, machine, tab: block.tab, seen: now, state: 'found' });
+      JOBS.set(pane, { pane, machine, tab: block.tab, state: 'found' });
     }
     const job = JOBS.get(pane);
     job.tab = block.tab;
-    carryOn(job, block, all, now);
+    carryOn(job, block, all, now, asked);
   }
 }
 
@@ -189,10 +189,17 @@ function wantFor(tab, props) {
 // A job goes on, by the document.
 // No pane in its place yet: one is asked for, split off it, with a made-up slot and the
 // id of the pane it replaces (`from`). The folder and the machine: its own props' first,
-// then as the copy made for it said (`comesFrom`), then as a tab's first pane starts;
-// asked again, it is for the same folder and machine, under another slot.
-// (Right after the module was loaded a split of the module before it may be on its
-// way, and not in the document yet: such a pane waits for one more document.)
+// then as the copy made for it said (`comesFrom`), then as a tab's first pane starts,
+// in the space that has its tab (a pane left over in a tab of another space than the
+// one in front started in the folder of the one in front); asked again, it is for the
+// same folder and machine, under another slot.
+// Not in the module's first second: the module before it (the mod's files were saved,
+// the app started again) may have asked for that pane already, and what it asked for is
+// in the document within the time this module gives its own asks (`LAND_MS`). So a pane
+// is asked for only by a document that was asked for a full `LAND_MS` after the module
+// was loaded, and still has none in its place. (It waited 100 ms after it first saw
+// the pane: with a document that far behind, one key gave two conversations, one of
+// them empty. A key pressed in that second waits it out.)
 // The document has no pane in its place a second after the ask, or the app refused:
 // the split failed, and the pane waits to be tried again (its copy says so).
 // The pane in its place is in the document: the old one goes. The two trade places
@@ -206,7 +213,7 @@ function wantFor(tab, props) {
 // close it, and is asked again when it is tried again (its copy says what it is).
 // The pane in its place is in the document no more (he closed it): a pane to replace,
 // as any.
-function carryOn(job, block, all, now) {
+function carryOn(job, block, all, now, asked) {
   const { pane, machine } = job;
   const at = all.indexOf(block);
   const place = all.findIndex(b => b.props.slot && b.props.from === block.id);
@@ -225,11 +232,11 @@ function carryOn(job, block, all, now) {
   if (job.state === 'asked' && (job.refused || now - job.asked >= LAND_MS))
     Object.assign(job, { state: 'failed', failed: job.refused ? 'refused' : 'unmade' });
   if (job.state !== 'found') return;
-  if (job.seen - loaded < SETTLED_MS && now - job.seen < LAG_MS) return;
+  if (asked - loaded < LAND_MS) return;
   if (!job.props) {
     const { new: _new, ...rest } = block.props;
     const want = wantFor(job.tab, block.props);
-    const space = spaces().find(s => s.active) ?? null;
+    const space = spaces().find(s => s.tabs?.some(t => t.id === job.tab)) ?? null;
     const cwd = rest.cwd ?? want?.from.cwd ?? startFolder(space, job.tab, panes());
     const where = rest.machine ?? (want ? want.from.machine : (space?.machine ?? null));
     job.props = { ...rest, cwd, machine: where, from: block.id };
@@ -251,10 +258,11 @@ export function bornAnew() {
 }
 
 // The copy of the mod that stands for a native pane, where that is certain, or null. A
-// copy is not told its pane: it knows its name once the mouse was pressed in it
-// (keyboard.js `pressed`). Else it is the one copy with the keyboard in a place of its
-// own (its box, a card: `held`), that is in the pane's tab or has not learned its tab
-// yet; else the copy of the tab's only native pane.
+// copy is not told its pane: it knows its name by its machine's document, or once the
+// mouse was pressed in it (keyboard.js `known`, `pressed`). Else it is the one copy
+// with the keyboard in a place of its own (its box, a card: `held`), that is in the
+// pane's tab or has not learned its tab yet; else the copy of the tab's only native
+// pane.
 function copyOf(pane, all) {
   const copies = openViews().filter(v => v.ready);
   const named = copies.filter(v => v.keyboard.paneId === pane.pane);

@@ -37,8 +37,9 @@ import {
   window as appWindow,
 } from 'herdr';
 
-import { Agent, Caretaker } from './agent.js';
-import { byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
+import { Agent, Caretaker, whichPanes } from './agent.js';
+import { ownPanes } from './agentabsent.js';
+import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
@@ -82,7 +83,7 @@ import { Quote, quoteChip } from './quote.js';
 import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
-import { bare, machineOf } from './standin.js';
+import { bare, machineOf, named } from './standin.js';
 import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
@@ -132,6 +133,15 @@ const LOOK_MS = 120;
 const SWEEP_AFTER_MS = 60000;
 const UNNAMED_QUICK_MS = 1000;
 const UNNAMED_SLOW_MS = 31000;
+// A copy that started asks its machine's layout document which pane it is (`whoAmI`).
+// A pane just made is in the document some ms after its copy began (seen: 14): while
+// the document has no pane of the copy's it is asked again every WHO_MS, for the
+// copy's first YOUNG_MS. After that, and where the document could not be read at all,
+// at WHO_AT ms into the copy's life, and then no more.
+const YOUNG_MS = 2000;
+const YOUNG_LOOK_MS = 20; // how often a copy that young looks whether it is the pane the app names (`start`)
+const WHO_MS = 60;
+const WHO_AT = [4000, 8000, 16000, 32000, 60000];
 // A waiting text's first word that can be a command's name, as Claude Code spells one
 // ("/rename", "/plugin:skill"); "/tmp/x" is a path (`commandWaits`).
 const COMMAND_NAME = /^\/[a-zA-Z0-9_][a-zA-Z0-9:_-]*$/;
@@ -202,7 +212,9 @@ export default class MyClaude extends View {
     this.askDue = null; // the frame it will ask for later, while the app names no tab (`lookNow`)
     this.unnamedAt = 0; // since when its looks find no tab named (0: the last one found one)
     this.tabGuess = null; // the tab a pane with a slot of its own may be in, to be seen twice: { tab, at }
+    this.tabsOwn = null; // the panes that go by a tab, as its machine's layout document was asked for them: { tab, since, out, panes } (`awaitsOwn`)
     this.copies = null; // how many panes of the mod the app had at the clock's last look
+    this.selfAsk = { at: 0, out: false, none: false, tries: 0, over: false }; // its machine's layout document, as it is asked which pane this is (`whoAmI`)
     // -- how the conversation is drawn
     this.perf = { apply: 0, render: 0, worst: 0, frames: 0 }; // ms the last change and the last frame took; the slowest frame; frames
     this.open = new Opens(); // what is unfolded or folded by hand, and how far a block is paged, by its id
@@ -383,9 +395,28 @@ export default class MyClaude extends View {
     this.composer.init(cx);
     this.agent = new Agent(this, cx); // the pane's place among Herdr's agents
     this.ready = true;
-    // A pane that was just opened has the keyboard: it belongs in the box.
-    if (!checking() && !p.fixture && panes().some(x => x.mod === MOD && x.focused)) {
-      cx.timer.after(80, () => this.composer.focus());
+    // A pane that was just opened has the keyboard where it is the pane the app calls
+    // focused: it goes to where it belongs in the pane, the box as a rule. Which pane
+    // this copy is, its machine's layout document says some ms from now (`whoAmI`), and
+    // a pane a split key made is named by the app some 80 ms after its copy began: both
+    // are looked for at every moment of the copy's first two seconds. Until the copy
+    // knows that it is the focused one it takes nothing; when it finds that it is, it
+    // takes the keyboard as a pane the app names by itself does (`handKeyboard`), once.
+    // By the app's word alone: the pane he pressed a split key in may still have the
+    // keyboard in its box. A copy that learns its pane later than that is given the
+    // keyboard by the look of the pane's clock (`keyboardCame`).
+    // (It took the keyboard where ANY native pane was the focused one: of two native
+    // panes in a tab the last copy to start had it, the tab's own pane as a rule,
+    // with the app's word on the other; what he typed next went to the other
+    // conversation.)
+    if (!checking() && !p.fixture) {
+      this.whoAmI();
+      const young = cx.timer.every(YOUNG_LOOK_MS, cx => {
+        this.whoAmI();
+        const front = this.keyboard.inFront();
+        if (front && this.keyboard.loose(true)) this.handKeyboard(cx, true);
+        if (front || Date.now() - this.marks.started >= YOUNG_MS) young.cancel();
+      });
     }
 
     cx.spawn(async cx => {
@@ -446,6 +477,7 @@ export default class MyClaude extends View {
     // (The keyboard may leave a text of the conversation with no word to the pane: a card
     // that named the key to it is drawn again.)
     if (this.keyboard.text && !this.keyboard.onText()) cx.notify();
+    if (!this.p.fixture) this.whoAmI();
     this.keyboardCame(cx);
     this.session.renew();
     this.composer.saveDraft();
@@ -511,6 +543,40 @@ export default class MyClaude extends View {
         }
       }
     }
+  }
+
+  // Which pane of the app this copy is: asked of its machine's layout document (agent.js
+  // `whichPanes`), when the copy starts and until the document has said (the times:
+  // WHO_MS, WHO_AT). One pane there that this copy can be: that is its name from here
+  // on (keyboard.js `known`), and where the app names it the keyboard is this pane's
+  // (`keyboardCame` takes it, at its next look). More than one (two panes opened
+  // alike): no document tells those apart, and it is not asked again; such a pane goes
+  // by what its Agent holds, or by a press. Called at every look of a young copy and by
+  // the pane's clock: one ask at a time.
+  whoAmI() {
+    const ask = this.selfAsk;
+    if (ask.over || ask.out) return;
+    const now = Date.now();
+    const age = now - this.marks.started;
+    if (ask.at) {
+      if (ask.none && age < YOUNG_MS) {
+        if (now - ask.at < WHO_MS) return;
+      } else if (ask.tries === WHO_AT.length) return void (ask.over = true);
+      else if (age < WHO_AT[ask.tries]) return;
+      else ask.tries += 1;
+    }
+    Object.assign(ask, { at: now, out: true, none: false });
+    whichPanes(this).then(
+      mine => {
+        ask.out = false;
+        ask.none = mine.length === 0;
+        if (mine.length) ask.over = true;
+        if (mine.length === 1) this.keyboard.known(mine[0]);
+      },
+      () => {
+        ask.out = false;
+      }
+    );
   }
 
   // The tab the app shows now, or null.
@@ -667,8 +733,10 @@ export default class MyClaude extends View {
   // (a terminal that ended, a machine that is away): LISTS_MS into this copy's life one
   // is made up all the same. A new tab does not wait: its machine's lists are in.
   early(tab) {
+    if (tabRecord(tab)?.slot) return false;
+    if (this.awaitsOwn(tab)) return true;
     if (Date.now() - this.madeAt >= LISTS_MS) return false;
-    if (tabRecord(tab)?.slot || this.standsFor(tab, null)) return false;
+    if (this.standsFor(tab, null)) return false;
     const machine = machineOf(tab);
     if (layoutOf(machine) === 'loading') return true;
     const listed = new Set(terminals().map(t => t.address));
@@ -680,13 +748,22 @@ export default class MyClaude extends View {
   // that outlives the app: it carries its pane's id and the conversation's name
   // (agentlists.js), and it was started in the conversation's folder. Only a name of
   // identity's own make is taken: a pane with props goes by its own.
+  // And only what stands for a pane that goes by the tab: a pane a split key made has a
+  // slot of its own, a name of the same make and a stand-in in the same tab. (The oldest
+  // such stand-in of the tab was taken: the tab's pane opened the split pane's
+  // conversation, and kept it for the tab.) The app's list of panes says nothing of
+  // props; the layout document does (`awaitsOwn`). Where the tab has one native pane,
+  // that is this one, and goes by the tab. Where it has more and no document was read,
+  // none is taken: a conversation is made up before another pane's is shown twice.
   standsFor(tab, space) {
     const all = panes();
-    const mine = new Set(
-      all.filter(x => x.mod === MOD && x.tab === tab).map(x => bare(x.pane))
-    );
-    const found = standIns({ machine: machineOf(tab) })
-      .filter(s => mine.has(s.pane) && /^p[0-9a-f]{12}$/.test(s.slot ?? ''))
+    const native = all.filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
+    const read = this.tabsOwn?.tab === tab ? this.tabsOwn.panes : null;
+    const lone = native.length === 1 ? native : [];
+    const own = read ? native.filter(pane => read.includes(pane)) : lone;
+    const mine = new Set(own.map(bare));
+    const found = this.standInsIn(tab, native)
+      .filter(s => mine.has(s.pane))
       .sort(byAge)[0];
     if (!found) return null;
     return {
@@ -694,6 +771,41 @@ export default class MyClaude extends View {
       cwd: all.find(x => x.terminal === found.address)?.cwd ?? null,
       machine: space?.machine ?? null,
     };
+  }
+
+  // The stand-ins of a tab's native panes (`native`: their names) that carry a name of
+  // identity's own make.
+  standInsIn(tab, native) {
+    const there = new Set(native.map(bare));
+    return standIns({ machine: machineOf(tab) }).filter(
+      s => there.has(s.pane) && /^p[0-9a-f]{12}$/.test(s.slot ?? '')
+    );
+  }
+
+  // True while the layout document is awaited that says which panes of the tab go by
+  // the tab (agentabsent.js `ownPanes`): asked for by a look at a tab nothing is kept
+  // of, where more than one native pane is listed and something stands for one of them
+  // (`standsFor`). The pane begins at the look after the answer. Asked again at a look
+  // while herdr-core says no, and waited for LISTS_MS from the first ask at most.
+  awaitsOwn(tab) {
+    const native = panes().filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
+    if (native.length < 2 || !this.standInsIn(tab, native).length) return false;
+    if (this.tabsOwn?.tab !== tab) this.tabsOwn = { tab, since: Date.now(), out: false, panes: null };
+    const ask = this.tabsOwn;
+    if (ask.panes || Date.now() - ask.since >= LISTS_MS) return false;
+    if (ask.out || !this.care) return true;
+    ask.out = true;
+    const machine = machineOf(tab);
+    this.care.core('doc.get', { name: DOC, on: machine }).then(
+      doc => {
+        ask.out = false;
+        ask.panes = ownPanes(doc.value, null, tab).map(p => named(machine, p.pane));
+      },
+      () => {
+        ask.out = false;
+      }
+    );
+    return true;
   }
 
   async close(cx) {
@@ -1246,12 +1358,16 @@ export default class MyClaude extends View {
   // focuses the pane as a whole a moment after it names it (as agentkeys.js `frame`).
   // Looked for at every frame and by the pane's clock.
   keyboardCame(cx) {
-    const keyboard = this.keyboard;
-    if (!keyboard.came()) return;
+    if (this.keyboard.came()) this.handKeyboard(cx);
+  }
+
+  // `front`: for a copy that just started (`start`), which goes by the app's word on the
+  // focused pane alone (keyboard.js `loose`).
+  handKeyboard(cx, front = false) {
     for (const ms of [40, 160])
       cx.timer.after(ms, () => {
         // (Still so: no press came meanwhile, and nothing took it.)
-        if (!keyboard.loose()) return;
+        if (!this.keyboard.loose(front)) return;
         if (this.sheet && sheetTakes(this)) focusSheet(this);
         else this.takeKeyboard();
       });

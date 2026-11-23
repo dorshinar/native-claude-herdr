@@ -202,6 +202,19 @@ export function findPane(doc, mod, { tab = null, match = () => true } = {}) {
   return null;
 }
 
+// Every pane of the mod that `match` takes, in the document's order: [{ space, tab,
+// pane }] (ids); in that tab only, where one is given.
+export function findPanes(doc, mod, { tab = null, match = () => true } = {}) {
+  const found = [];
+  for (const at of tabsOf(doc)) {
+    if (tab && at.tab.id !== bare(tab)) continue;
+    for (const block of blocksOf(at.tab.root))
+      if (block.content?.mod === mod && match(block.content.props ?? {}, block.id))
+        found.push({ space: at.space.id, tab: at.tab.id, pane: block.id });
+  }
+  return found;
+}
+
 // A pane of the mod by its id: { space, tab, props } (ids, and the props it was opened
 // with); null when no such pane is in the document.
 export function paneAt(doc, mod, pane) {

@@ -25,6 +25,7 @@ import { agentSwitch } from './agentswitch.js';
 import { tabRecord } from './kept.js';
 import {
   bare,
+  findPanes,
   isPaneId,
   linesFor,
   machineOf,
@@ -99,6 +100,27 @@ export const madeElsewhere = name => Boolean(making) && makingFor === name;
 // yet). So nothing stands for it (`standFor`), and no copy known by its tab takes its
 // block for its own (agent.js `locate`).
 export const tabsOwn = props => !props.slot && !props.new;
+
+// Which pane am I: the panes of a machine's document that a copy of the mod can be, by
+// the props each was made with, in the document's order: [{ space, tab, pane }] (ids).
+// The app tells a copy nothing of its pane, and its list of panes says nothing of
+// props; the document has every pane's block with its id and its props. A copy opened
+// with a slot of its own (`slot`: its conversation's name) is a block with that slot,
+// in `tab` where one is given; a copy known by its tab (no `slot`) is that tab's block
+// without a slot and without `new` (`tabsOwn`).
+// One pane, as a rule, and then that is the copy's own: what tells two native panes of
+// one tab apart before a press in either. More where two panes were opened alike (two
+// with one slot, two without props in one tab): nothing in a document tells those
+// apart. Every rule that asks which pane a copy is goes by this: its Agent (agent.js
+// `locate`, which shares such panes out among the copies), the keyboard (agent.js
+// `whichPanes`: only where there is one), and what stands for the tab's pane where the
+// tab's record is gone (main.js `standsFor`).
+export const ownPanes = (doc, slot, tab = null) =>
+  slot
+    ? findPanes(doc, MOD, { tab, match: p => Boolean(p.slot) && slotName(p.slot) === slot })
+    : tab
+      ? findPanes(doc, MOD, { tab, match: tabsOwn })
+      : [];
 
 // Whether a pane has a copy of its own that looks after its stand-in. `name`, `tab`:
 // the pane and its tab as the app names them; `slot`: its conversation.

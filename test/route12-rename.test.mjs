@@ -28,7 +28,10 @@ function beside(v, cx) {
   globalThis.__panes = [{ pane: MINE, mod: 'my-claude', tab: 'tab-1' }];
   says(null);
   elsewhere();
-  cx.elapse(1000); // (the clock looks: the app names another)
+  // (The clock looks: the app names another. And the pane is past its first two
+  // seconds, in which it looks at every moment whether it is the pane the app names,
+  // main.js `start`: this file is about the look of the pane's clock.)
+  cx.elapse(2000);
 }
 // The terminal ends: the app names the pane, the pane's clock sees it, and the keyboard
 // is taken to where it belongs a moment later.

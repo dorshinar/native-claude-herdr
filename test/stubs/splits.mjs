@@ -81,6 +81,8 @@ const copied = value => JSON.parse(JSON.stringify(value));
 //   docLagAt: how far behind the document is for what changes at that ms, where that
 //     is not the same all along;
 //   machine: the space's machine;
+//   second: a second space of the same machine that is not the one in front, with one
+//     tab, 'C', and a terminal with no folder in it: { folder, machine };
 //   pre: panes with a slot of their own that are there (a number, or their props);
 //   first: a pane without props too; left: the tabs of `new` panes that are there (the
 //     app brought them back: their copies are made at the start, as every copy is);
@@ -120,15 +122,19 @@ export async function play(sc) {
   const due = [];
   const asks = [];
   const problems = [];
-  const layout = { A: ['pT'], B: ['pU'] };
+  const layout = { A: ['pT'], B: ['pU'], ...(sc.second ? { C: ['pV'] } : {}) };
   const blocks = new Map([
     ['pT', { terminal: 't1' }],
     ['pU', { terminal: 't2' }],
+    ...(sc.second ? [['pV', { terminal: 't3' }]] : []),
   ]);
   const room = new Map([
     ['pT', 1],
     ['pU', 1],
+    ...(sc.second ? [['pV', 1]] : []),
   ]);
+  // Which space has each tab.
+  const spaceOf = tab => (tab === 'C' ? 'sp2' : 'sp');
   const closing = new Set(); // the panes the app was asked to close
   let document = null;
   let reads = 0;
@@ -137,10 +143,11 @@ export async function play(sc) {
   let at = 'pT'; // the pane he is in
   const written = () => {
     document = copied({
-      spaces: [
-        {
-          id: 'sp',
-          tabs: Object.entries(layout).map(([id, ids]) => ({
+      spaces: (sc.second ? ['sp', 'sp2'] : ['sp']).map(space => ({
+        id: space,
+        tabs: Object.entries(layout)
+          .filter(([id]) => spaceOf(id) === space)
+          .map(([id, ids]) => ({
             id,
             root: {
               type: 'row',
@@ -152,8 +159,7 @@ export async function play(sc) {
               })),
             },
           })),
-        },
-      ],
+      })),
     });
   };
   const changed = () =>
@@ -173,14 +179,27 @@ export async function play(sc) {
         { id: 'B', active: false },
       ],
     },
+    ...(sc.second
+      ? [
+          {
+            id: 'sp2',
+            active: false,
+            folder: sc.second.folder,
+            ...(sc.second.machine ? { machine: sc.second.machine } : {}),
+            tabs: [{ id: 'C', active: true }],
+          },
+        ]
+      : []),
   ];
   globalThis.__panes = [
     { pane: 'pT', terminal: 't1', tab: 'A', cwd: '/term', focused: true },
     { pane: 'pU', terminal: 't2', tab: 'B', cwd: '/b', focused: false },
+    ...(sc.second ? [{ pane: 'pV', terminal: 't3', tab: 'C', focused: false }] : []),
   ];
   globalThis.__terminals = [
     { address: 't1', state: 'live', labels: {} },
     { address: 't2', state: 'live', labels: {} },
+    ...(sc.second ? [{ address: 't3', state: 'live', labels: {} }] : []),
   ];
   globalThis.__shared = {};
   // The app's word on where the keyboard is (its list is behind the layout).
@@ -188,17 +207,22 @@ export async function play(sc) {
     const row = globalThis.__panes.find(x => x.pane === name);
     if (!row) return;
     for (const other of globalThis.__panes) other.focused = other.pane === name;
-    for (const tab of globalThis.__spaces[0].tabs)
-      tab.active = tab.id === row.tab;
+    // (The space of that tab is the one in front, and the tab the one it shows.)
+    for (const space of globalThis.__spaces) {
+      space.active = space.id === spaceOf(row.tab);
+      if (space.active)
+        for (const tab of space.tabs) tab.active = tab.id === row.tab;
+    }
     globalThis.__focused = {
-      space: 'sp',
+      space: spaceOf(row.tab),
       tab: row.tab,
       pane: name,
       terminal: row.terminal ?? null,
     };
   };
   focus('pT');
-  const shown = () => globalThis.__spaces[0].tabs.find(tab => tab.active).id;
+  const shown = () =>
+    globalThis.__spaces.find(space => space.active).tabs.find(tab => tab.active).id;
   let stir = 1; // what happened since turns were last given (see `stirred`)
   const tabOf = name =>
     Object.keys(layout).find(tab => layout[tab].includes(name));
@@ -579,7 +603,7 @@ export async function play(sc) {
       problems.push(
         `(a) the mod closed ${p.id}, a ${p.kind} pane${p.began ? ' that had begun' : ''}`
       );
-  for (const tab of ['A', 'B']) {
+  for (const tab of Object.keys(layout)) {
     const slots = open.filter(p => p.tab === tab && p.shows).map(p => p.shows);
     for (const slot of new Set(slots)) {
       const times = slots.filter(s => s === slot).length;

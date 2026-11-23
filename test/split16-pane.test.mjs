@@ -318,8 +318,12 @@ for (const how of ['throw', 'deaf'])
         what
       );
       // (In its first two seconds every 60 ms where the core says no, every half second
-      // where it says nothing; then five times.)
-      assert.equal(seen[2][1] - seen[0][1], how === 'throw' ? 6 : 5, what);
+      // where it says nothing; then five times. Beside the tab's own pane, that pane's
+      // asks of which pane it is are among the reads, main.js `whoAmI`: five more in
+      // its first minute where the core says no; where it says nothing each is out for
+      // its 24 seconds, and two begin in that time.)
+      const own = first ? (how === 'throw' ? 5 : 2) : 0;
+      assert.equal(seen[2][1] - seen[0][1], (how === 'throw' ? 6 : 5) + own, what);
       assert.equal(seen[2][1], seen[3][1], `${what}: no read after the last try`);
       const [pane] = out.stayed;
       assert.deepEqual(

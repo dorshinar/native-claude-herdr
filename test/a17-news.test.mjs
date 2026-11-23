@@ -276,6 +276,14 @@ async function atRest(first = () => {}) {
   return p;
 }
 const own = p => p.v.agent.paneId ?? p.v.keyboard.paneId ?? null;
+// The switch off, and the machine's layout document not to be read: with the switch off
+// alone a pane still learns which pane it is, from the document (main.js `whoAmI`).
+const offAndUnread = () => {
+  off();
+  world.before = method => {
+    if (method === 'doc.get') throw new Error('the core is away');
+  };
+};
 // A terminal beside the pane in its tab, as the app names its pane.
 function terminalBeside(p) {
   world.terms.set('t77', {
@@ -302,8 +310,8 @@ function nativeBeside(p) {
   return 'p-two';
 }
 
-test('17A2: `/agent off`, no key in the pane since its copy began, and it fills its tab: he is here, nothing is raised', async () => {
-  const p = await atRest(off);
+test('17A2: `/agent off` and no layout document read, no key in the pane since its copy began, and it fills its tab: he is here, nothing is raised', async () => {
+  const p = await atRest(offAndUnread);
   assert.equal(own(p), null, 'the pane does not know which pane it is');
   world.zoomed = p.pane;
   later(p, 'Still running', 60000);
@@ -313,7 +321,7 @@ test('17A2: `/agent off`, no key in the pane since its copy began, and it fills 
 });
 
 test('17A2: …a terminal fills the tab over it: nobody is at the pane, and it is raised when due', async () => {
-  const p = await atRest(off);
+  const p = await atRest(offAndUnread);
   assert.equal(own(p), null);
   world.zoomed = terminalBeside(p);
   later(p, 'Still running', 60000);
@@ -322,12 +330,23 @@ test('17A2: …a terminal fills the tab over it: nobody is at the pane, and it i
 });
 
 test('17A2: …two native panes in the tab, one zoomed, and the pane cannot tell which: taken as its own, nothing is raised', async () => {
-  const p = await atRest(off);
+  const p = await atRest(offAndUnread);
   assert.equal(own(p), null);
   world.zoomed = nativeBeside(p);
   later(p, 'Still running', 60000);
   await seconds(p, 90, asked);
   assert.deepEqual(toasts(), []);
+});
+
+test('19A1: `/agent off` alone: the pane knows which it is all the same, by its layout document; two native panes, the other zoomed: raised when due', async () => {
+  const p = await atRest(off);
+  assert.equal(p.v.agent.paneId, null, 'the test: no Agent holds a pane');
+  assert.equal(own(p), p.pane, 'the document said which pane it is');
+  assert.equal(p.v.keyboard.sure, true);
+  world.zoomed = nativeBeside(p);
+  later(p, 'Still running', 60000);
+  await seconds(p, 90, asked);
+  assert.deepEqual(toasts(), ['Still running']);
 });
 
 test('17A2: two native panes, the other zoomed, and the pane knows which it is: raised when due', async () => {

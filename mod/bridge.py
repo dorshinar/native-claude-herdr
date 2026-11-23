@@ -139,6 +139,28 @@ def read_json(path, default=None):
         return default
 
 
+def under(value, *names):
+    """What a value read from another program's file holds under these names, each inside
+    the one before; None where one on the way is no object. Claude Code's own files are
+    read by what they should hold: one that is JSON and no object (a list, a word: a
+    damaged file), or holds such a thing where an object should be, raised in whoever
+    asked, a daemon's start among them (the look at the folder's trust)."""
+    for name in names:
+        value = value.get(name) if isinstance(value, dict) else None
+    return value
+
+
+def passed_over(what, e):
+    """A word on what one of the pane's short commands left out of its answer because
+    reading it raised: for whoever runs the command by hand. (The pane reads a
+    command's answer, and what else it wrote only where it failed.) So that a defect
+    of the reader's own is not swallowed with the file that showed it."""
+    try:
+        sys.stderr.write("my-claude: %s was passed over: %r\n" % (what, e))
+    except Exception:
+        pass
+
+
 def opened_new(path, how="w"):
     """A file of the helper's own, opened to be written from nothing, for the person
     alone to read (`how`: "w" for text, "wb" for bytes). What stands under the name
@@ -414,8 +436,8 @@ def trusted_by(cwd, env=None, held=None):
     because it could not be kept: the home folder). None: nobody did."""
     at = os.path.realpath(cwd)
     keys = trust_keys(at)
-    projects = (read_json(config_file(env), {}) or {}).get("projects") or {}
-    if any((projects.get(key) or {}).get("hasTrustDialogAccepted") for key in keys):
+    projects = under(read_json(config_file(env)), "projects")
+    if any(under(projects, key, "hasTrustDialogAccepted") for key in keys):
         return "claude"
     if held and held == at:
         return held
@@ -424,7 +446,8 @@ def trusted_by(cwd, env=None, held=None):
     # on the way down to here, or this very folder outside a repository. Told of a plain
     # folder above, it records nothing and leaves the project's servers and plugins off
     # at every start, without a word: there the person is asked for this folder.
-    mine = read_json(os.path.join(STATE, "trusted.json"), []) or []
+    mine = read_json(os.path.join(STATE, "trusted.json"), [])
+    mine = mine if isinstance(mine, list) else []
     name = trust_key(at)
     return next((key for key in keys if key in mine and trust_key(key) == name), None)
 
@@ -450,7 +473,8 @@ def trust_folder(cwd):
     if above_home(at):
         return False
     path = os.path.join(STATE, "trusted.json")
-    mine = read_json(path, []) or []
+    mine = read_json(path, [])
+    mine = mine if isinstance(mine, list) else []
     if at not in mine:
         write_json(path, mine + [at])
     return True
@@ -461,7 +485,7 @@ def auto_is_default(env=None):
     otherwise. Claude Code does that for accounts it offers auto mode to, tells them once,
     and notes that it told them; a headless session starts in "ask" all the same. `env` is
     the environment Claude Code runs in: it may name another config folder."""
-    return bool((read_json(config_file(env), {}) or {}).get("hasSeenAutoDefaultNotice"))
+    return bool(under(read_json(config_file(env)), "hasSeenAutoDefaultNotice"))
 
 
 def find_claude():
@@ -1127,7 +1151,29 @@ def when_ms(stamp):
         return None
 
 
+# What a start says of a conversation's file that it could not read back as it is: of one
+# message, in the message's place; of what stands beside the messages (a workflow's rows,
+# an agent's steps, the schedules) or of what a cut is held against, once; of a file of
+# which nothing could be read, once (see Daemon.replay_history). Each such line names
+# what was raised (`unread`), and is said by the reading that finds it so and by no
+# later one (see an_error_of_the_daemons).
 NOT_READ_BACK = "A message of this conversation could not be read back from its file and is missing here; Claude has it all the same."
+SOME_NOT_READ_BACK = ("A part of this conversation could not be read from its file, and something may be missing here; "
+                      "Claude has it all the same.")
+NONE_READ_BACK = "This conversation could not be read back from its file and is not shown here; Claude has it all the same."
+
+
+def a_time(value):
+    """A time as a file or the wire says one (a number: milliseconds), or None for
+    anything else. One that is a word was added to and compared where it was asked
+    after: at a start, which then started nothing, and by every `status` after it."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else None
+
+
+def a_name(value):
+    """A schedule's id as a file or the wire says one (a word, or a number), or None:
+    what is kept under it is kept by it, and a list is no key."""
+    return value if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "" else None
 
 
 def schedule_word(e, content, calls):
@@ -1169,7 +1215,7 @@ def loop_left(pending, tool, result, prompt):
     if not isinstance(result, dict):
         return pending
     if tool == "ScheduleWakeup":
-        return None if result.get("stopped") or not result.get("scheduledFor") else (result["scheduledFor"], prompt)
+        return None if result.get("stopped") or not a_time(result.get("scheduledFor")) else (result["scheduledFor"], prompt)
     if tool == "CronDelete" and result.get("endedLoopWakeup"):
         return None
     return pending
@@ -1879,7 +1925,8 @@ def shown_entry(e):
         att = e.get("attachment") if isinstance(e.get("attachment"), dict) else {}
         prompt = att.get("prompt")
         if att.get("type") == "queued_command" and prompt and not att.get("isMeta"):
-            shown = {"type": "user", "uuid": att.get("source_uuid") or e.get("uuid"), "timestamp": e.get("timestamp"),
+            # (A number that is no word is none, as for whoever else asks: sent_under.)
+            shown = {"type": "user", "uuid": sent_under(e) or e.get("uuid"), "timestamp": e.get("timestamp"),
                      "message": {"role": "user", "content": prompt}}
             if isinstance(att.get("origin"), dict):
                 shown["origin"] = att["origin"]
@@ -2037,7 +2084,9 @@ def said_back(path):
             if any(t in raw[:60] for t in SKIPPED):
                 continue
             e = history_line(raw) or {}
-            if e.get("uuid") and not e.get("isSidechain"):
+            # (A row is known by a word, as read_history takes it: one whose `uuid` is a
+            # list was looked up by it, by whoever walked these.)
+            if e.get("uuid") and isinstance(e["uuid"], str) and not e.get("isSidechain"):
                 yield e
 
 
@@ -2095,7 +2144,8 @@ def behind_cut(path, at, was):
         passed.add(uuid)
         said = (e.get("message") or {}).get("content") if isinstance(e.get("message"), dict) else None
         lines += e.get("type") == "user" and isinstance(said, str) and said.startswith("<bash-input>")
-        uuid = e.get("parentUuid")
+        # (A parent that is no word is none: the row hangs on nothing, and so not on the cut.)
+        uuid = e.get("parentUuid") if isinstance(e.get("parentUuid"), str) else None
     return (last["uuid"], lines) if passed else None
 
 
@@ -3339,17 +3389,23 @@ def tidy_state(keep):
 
 
 def first_text(message):
-    content = (message or {}).get("content")
+    """The first words of a message, as a file or the wire has it: its text, or its first
+    part that is text. "" for what has none, and for what is no message (a `message`
+    that is a string, a `text` that is a list: a line of a damaged file raised here,
+    and with it the list of every conversation of its folder)."""
+    content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, str):
         return content
     if isinstance(content, list):
         for block in content:
-            if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
+            if isinstance(block, dict) and block.get("type") == "text" and block.get("text") and isinstance(block["text"], str):
                 return block["text"]
     return ""
 
 
 def is_noise_prompt(text):
+    if not isinstance(text, str):
+        return True
     t = text.lstrip()
     return (not t) or t.startswith("<") or t.startswith("Caveat:") or t.startswith("[Request interrupted")
 
@@ -3452,11 +3508,13 @@ def session_summary(path):
             e = json.loads(raw)
         except Exception:
             continue
-        if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
+        # (A line and each of its words are taken as what they should be, or not at
+        # all: a row of the list is words and counts, for the pane to draw.)
+        if not isinstance(e, dict) or e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain"):
             continue
-        if "cwd" not in info and e.get("cwd"):
+        if "cwd" not in info and e.get("cwd") and isinstance(e["cwd"], str):
             info["cwd"] = e["cwd"]
-        if "branch" not in info and e.get("gitBranch"):
+        if "branch" not in info and e.get("gitBranch") and isinstance(e["gitBranch"], str):
             info["branch"] = e["gitBranch"]
         text = first_text(e.get("message"))
         if is_noise_prompt(text):
@@ -3470,13 +3528,14 @@ def session_summary(path):
             continue
         if b'"last-prompt"' in raw[:40] and "last" not in info:
             try:
-                info["last"] = (json.loads(raw).get("lastPrompt") or "")[:300]
+                last = json.loads(raw).get("lastPrompt")
+                info["last"] = last[:300] if isinstance(last, str) else ""
             except Exception:
                 pass
         elif (b'"custom-title"' in raw[:40] or b'"ai-title"' in raw[:40] or b'"summary"' in raw[:30]) and "title" not in info:
             try:
                 e = json.loads(raw)
-                title = e.get("customTitle") or e.get("aiTitle") or e.get("summary") or e.get("title")
+                title = next((word for word in (e.get("customTitle"), e.get("aiTitle"), e.get("summary"), e.get("title")) if isinstance(word, str) and word), None)
                 if title:
                     info["title"] = title[:200]
             except Exception:
@@ -3487,6 +3546,13 @@ def session_summary(path):
 
 
 def cmd_sessions(args):
+    """The conversations of a folder, the newest first: sessions [--cwd DIR] [--limit N].
+    One entry of the folder that cannot be read costs its own row, never the list
+    (/resume and /continue ask this, of every conversation of the folder at once):
+    what cannot be asked when it was written is not listed (a link that leads nowhere
+    or to itself, a file that went since the folder was read), nor a file whose
+    summary raises; one whose count of prompts raises keeps its row, with the prompts
+    its beginning has. What was raised is said beside the answer (passed_over)."""
     cwd = os.path.abspath(os.path.expanduser(args.get("cwd") or os.getcwd()))
     limit = int(args.get("limit") or 60)
     folder = os.path.join(projects_root(slot_env(args.get("slot"))), project_slug(cwd))
@@ -3495,7 +3561,13 @@ def cmd_sessions(args):
         names = [n for n in os.listdir(folder) if n.endswith(".jsonl")]
     except OSError:
         names = []
-    paths = sorted((os.path.join(folder, n) for n in names), key=lambda p: -os.path.getmtime(p))[:limit]
+    written = []
+    for name in names:
+        try:
+            written.append((os.path.getmtime(os.path.join(folder, name)), os.path.join(folder, name)))
+        except OSError:
+            continue
+    paths = [path for _at, path in sorted(written, key=lambda one: -one[0])][:limit]
     # How far each file's prompts were counted, kept between listings (see count_prompts).
     # (A file of the cache's own, or counted anew: see cache_file, cache_read.)
     private_folder(os.path.join(STATE, "cache"))
@@ -3508,14 +3580,23 @@ def cmd_sessions(args):
     kept = {n: v for n, v in was.items() if n in names} if isinstance(was, dict) else {}
     left = COUNT_ALL
     for path in paths:
-        info = session_summary(path)
+        try:
+            info = session_summary(path)
+        except Exception as e:
+            passed_over(path, e)
+            continue
         if info and (info.get("first") or info.get("last") or info.get("title")):
             # A count that has not reached the file's end says so (`more`), with what
             # the beginning has when that is further than the count got.
             name = os.path.basename(path)
-            kept[name], whole, read = count_prompts(path, kept.get(name), max(0, min(COUNT_MOST, left)))
+            try:
+                kept[name], whole, read = count_prompts(path, kept.get(name), max(0, min(COUNT_MOST, left)))
+                counted = kept[name][0]
+            except Exception as e:
+                passed_over(path, e)
+                counted, whole, read = 0, True, 0
             left -= read
-            info["turns"] = max(info.get("turns") or 0, kept[name][0])
+            info["turns"] = max(info.get("turns") or 0, counted)
             if not whole:
                 info["more"] = True
             out.append(info)
@@ -3549,10 +3630,12 @@ def cmd_prompts(args):
             e = json.loads(raw)
         except Exception:
             continue
-        if e.get("project") != cwd:
+        # (A line that is JSON and no object, a prompt that is no words: passed over,
+        # each by itself. Either raised here, and no earlier prompt came with Up.)
+        if not isinstance(e, dict) or e.get("project") != cwd:
             continue
         text = e.get("display") or ""
-        if not text or text in seen:
+        if not text or not isinstance(text, str) or text in seen:
             continue
         seen.add(text)
         prompts.append(text)
@@ -4009,7 +4092,8 @@ def cmd_plugins(args):
     for p in out["installed"] or []:
         paths += [p.get("readFromFolder"), p.get("installPath")]
     for path in paths[:400]:
-        if path and path not in out["about"]:
+        # (A folder is named by a word: what else the list holds under that name is no key.)
+        if path and isinstance(path, str) and path not in out["about"]:
             about = plugin_about(path)
             if about:
                 out["about"][path] = about
@@ -4094,7 +4178,11 @@ def cmd_stats(args):
                                       "firstSessionDate", "hourCounts")}
     daily = stats.get("dailyActivity")
     keep["dailyActivity"] = daily[-90:] if isinstance(daily, list) else []
-    print(json.dumps({"stats": keep, "at": int(os.path.getmtime(path) * 1000)}))
+    try:
+        at = int(os.path.getmtime(path) * 1000)
+    except OSError:
+        at = None  # (gone since it was read: Claude Code writes it anew under another name first)
+    print(json.dumps({"stats": keep, "at": at}))
 
 
 def cmd_todos(args):
@@ -4199,8 +4287,11 @@ def an_error_of_the_daemons(d):
     for did not happen (a picture that could not be read, a command Claude Code was not
     told of): it stays. Not the word of a start that found the conversation held by
     another Claude Code (`held`): the start that finds it so says it, and one that
-    does not must not."""
-    return OVER if d.get("held") else EACH
+    does not must not. Nor the word that something of the conversation's file could
+    not be read back (`unread`; by its words where a build before this one said it):
+    every reading says its own, and kept, each start wrote the ones before again
+    beside it, one line more at every wake."""
+    return OVER if d.get("held") or "unread" in d or d.get("text") == NOT_READ_BACK else EACH
 
 
 def a_word_on_the_folder(d):
@@ -4913,23 +5004,25 @@ class Wakes:
         will wake for. An answer that is no such thing (the call failed: its error's
         words) changes nothing. `at`: when the answer was given, for one read from the
         session's file (a schedule that comes again is ended seven days after it was
-        made, whenever the daemon hears of it)."""
+        made, whenever the daemon hears of it). Of what the answer holds, a time
+        counts where it is a number and an id where it is a word or a number (a_time,
+        a_name): the answer may be a file's."""
         if not isinstance(result, dict):
             return
         now = at or now_ms()
         if tool == "ScheduleWakeup":
             # The loop's next wake-up, by the time it is set for; or its end: `stopped`,
             # or no time (Claude Code set none: the loop had grown too old).
-            if result.get("stopped") or not result.get("scheduledFor"):
+            if result.get("stopped") or not a_time(result.get("scheduledFor")):
                 self.until.pop("loop", None)
             else:
                 self.until["loop"] = result["scheduledFor"]
-        elif tool == "CronCreate" and result.get("id"):
+        elif tool == "CronCreate" and a_name(result.get("id")):
             # One that comes again and again, until it is cancelled or Claude Code ends
             # it; one for a single time, until that time (a day, where it names none).
-            self.until[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else result.get("nextFireAt") or now + FORGOTTEN_S * 1000
+            self.until[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else a_time(result.get("nextFireAt")) or now + FORGOTTEN_S * 1000
         elif tool == "CronDelete":
-            self.until.pop(result.get("id"), None)
+            self.until.pop(a_name(result.get("id")), None)
             if result.get("endedLoopWakeup"):
                 self.until.pop("loop", None)
         elif tool == "CronList" and isinstance(result.get("jobs"), list):
@@ -4941,10 +5034,10 @@ class Wakes:
             # Under its number the daemon no longer knew it for a loop's, held on after
             # the loop was ended, and said nothing when it went with Claude Code.
             loop = self.until.get("loop")
-            listed = [job for job in result["jobs"] if isinstance(job, dict) and job.get("id")]
+            listed = [job for job in result["jobs"] if isinstance(job, dict) and a_name(job.get("id"))]
             its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
             self.until = {job["id"]: (self.until.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
-                          else job.get("nextFireAt") or now + FORGOTTEN_S * 1000
+                          else a_time(job.get("nextFireAt")) or now + FORGOTTEN_S * 1000
                           for job in listed if job["id"] != its}
             if its:
                 self.until["loop"] = loop
@@ -5030,6 +5123,8 @@ class Daemon:
         self.log = self.own(Log, os.path.join(self.dir, "events.jsonl"), os.path.join(self.dir, "blobs"))
         self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
+        self.log_failed = 0.0  # when a log last could not be started over for what the reading of the session's file raised
+        self.unread = None  # what a reader of the session's file last raised, until a reading says it (see reads)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
         self.said_unkept = False  # the pane was told that Claude Code did not keep the folder's trust
@@ -5744,7 +5839,7 @@ class Daemon:
         failed turn was shown again, and his words were in the box as well."""
         if anew or at != self.cut.at:
             path = self.transcript(session_id) if session_id else None
-            self.keep_cut(end=ends_at(path) if path else None)
+            self.keep_cut(end=self.reads(ends_at, path) if path else None)
         self.keep_cut(at=at)
 
     def end_cut(self):
@@ -5772,18 +5867,36 @@ class Daemon:
         if not cut.at:
             return None
         path = self.transcript(session_id)
-        why = cut.fails(path)
+        why = self.reads(cut.fails, path)
         if not why:
             if not cut.copy and cut.end is UNMARKED:
-                self.keep_cut(end=ends_at(path))
+                self.keep_cut(end=self.reads(ends_at, path))
             return None
         self.end_cut()
-        return cut.said(why, path)
+        return self.reads(cut.said, why, path)
 
     def cut_holds(self, path):
         """The rule itself (see Cut.fails), for whoever reads a conversation back by its
         cut. Nothing is written here: `saved_to` and a log that starts over ask too."""
-        return self.cut.fails(path) is None
+        return self.reads(self.cut.fails, path) is None
+
+    def reads(self, reader, *asked):
+        """What a reader of the conversation's file answers (where it ends, whether a
+        cut holds, what stands behind one), or None where the reading raises: nothing
+        is known then, which every one of them says so (the file has no end, the cut
+        has nothing against it and Claude Code is told it, nothing stands behind it).
+        These are asked on the way to a start, between the end of one Claude Code and
+        the start of the next: one that raised there left the pane with neither, and
+        the file is another program's, read by rules of several hundred lines. What
+        was raised is said in the daemon's terminal, and to the pane by the reading
+        that follows (`unread`: see replay_history), so that a defect of those rules
+        is seen."""
+        try:
+            return reader(*asked)
+        except Exception as e:
+            self.say("%s raised on the conversation's file: %r" % (getattr(reader, "__name__", "a reader"), e))
+            self.unread = e
+            return None
 
     def lines_left_out(self, session_id):
         """At a start that is told a cut: whether the person's "!" lines stand behind
@@ -5812,9 +5925,9 @@ class Daemon:
         is cut where it was cut, as at a start. The cut itself stays: a start takes it
         out, and says so where the conversation went on elsewhere."""
         cut = self.cut
-        if not cut.at or cut.fails(path):
+        if not cut.at or self.reads(cut.fails, path):
             return None
-        behind = None if cut.copy else behind_cut(path, cut.at, cut.was)
+        behind = None if cut.copy else self.reads(behind_cut, path, cut.at, cut.was)
         return behind[0] if behind else cut.at
 
     def running(self):
@@ -5865,7 +5978,7 @@ class Daemon:
         it has none. Asked when Claude Code says that it could not save all of the
         conversation, which it says as it leaves: the file is as it stays."""
         path = self.transcript(self.session_id) if self.session_id else None
-        entries = read_history(path, limit=1, leaf=self.read_from(path))[0] if path else []
+        entries = (self.reads(read_history, path, 1, self.read_from(path)) or [[]])[0] if path else []
         return entries[-1].get("uuid") if entries else None
 
     # -- answers to the daemon's own requests (each named where its request is sent) ----------
@@ -5990,39 +6103,96 @@ class Daemon:
         return after
 
     def replay_history(self, session_id, leaf=None, put=None, after=None):
-        """The conversation so far, from its file, for the pane to show. `put` takes the
-        lines where they are not for the log as it stands (a log that starts over:
-        see log_over); `after`: what is put behind an entry, by the entry's uuid (see
-        behind; what was put is taken out of it)."""
+        """The conversation so far, from its file, for the pane to show (history_told),
+        and whoever asked for it goes on, whatever the reading came to: a start
+        starts Claude Code, a daemon that is let go ends. The file is another
+        program's and may be damaged, or made to harm: over several passes one more
+        line of it was found each time that raised here (a call's input nested two
+        thousand deep, a `uuid` that is a list, a schedule's time that is a word), no
+        Claude Code was started, the pane stood at "starting", and the conversation
+        could not be opened again. Each such line is passed over where it is read
+        (history_told); what is raised all the same comes here, is said once
+        (SOME_NOT_READ_BACK, with what was raised: where it is a defect of the
+        daemon's own it is seen), and what was begun to be told is ended, so that
+        the pane is not left reading.
+        Not for a log that starts over (`put`): that one does not, then (log_over)."""
+        begun = []
+        try:
+            return self.history_told(session_id, leaf, put, after, begun)
+        except Exception as e:
+            if put is not None:
+                raise
+            self.say("the conversation was not read back whole: %r" % (e,))
+            self.unread = None
+            try:
+                self.note("error", text=SOME_NOT_READ_BACK, unread=type(e).__name__)
+                if begun:
+                    self.note("history_end", session_id=session_id, title=None, cost=None, color=None)
+            except Exception:
+                pass
+
+    def history_told(self, session_id, leaf, put, after, begun):
+        """replay_history's work. `put` takes the lines where they are not for the log
+        as it stands (a log that starts over: see log_over); `after`: what is put
+        behind an entry, by the entry's uuid (see behind; what was put is taken out
+        of it); `begun`: takes a word once the history's beginning is told, until its
+        end is.
+
+        Nothing the file holds ends the reading. A message that cannot be told is
+        passed over by itself and said in its place (NOT_READ_BACK). What stands
+        beside the messages and cannot be (a workflow's rows, an agent's steps, the
+        schedules), and what a reader asked for a cut raised before this (`unread`:
+        see reads), is said once, behind them (SOME_NOT_READ_BACK), and only where
+        no message's line said it already: one line of the file is one line here. A
+        file of which nothing can be read costs the history, said in its place
+        (NONE_READ_BACK). Each of these lines names what was raised (`unread`)."""
         if put is None:
             put = self.log.append
             note = self.note
         else:
             note = lambda kind, **data: put("b", dict(data, type=kind))  # noqa: E731
+        written = put
+        told = []  # what was said to be missing, by its words
+
+        def missing(why, text=NOT_READ_BACK):
+            if text == SOME_NOT_READ_BACK and told:
+                return
+            told.append(text)
+            self.say("not read back from the conversation's file: %r" % (why,))
+            written("b", {"type": "error", "text": text, "unread": type(why).__name__})
+
         # An entry of a file that cannot be written into the log is passed over by
         # itself, and said in its place: a call's input nested two thousand deep is
         # read by json and by nothing that walks a value a call for each level
         # (shrink), and raised here: the start that picked the conversation up ended
         # on it, and the conversation could not be opened again.
-        written = put
-
         def put(kind, data, limit=BIG, t=None):
             try:
                 return written(kind, data, limit, t)
-            except RecursionError:
+            except Exception as e:
                 if kind != "h":
                     raise
-                return written("b", {"type": "error", "text": NOT_READ_BACK})
+                return missing(e)
 
         path = self.transcript(session_id)
         if not path:
             note("history", session_id=session_id, found=False, count=0)
             return
         before = self.log.size
-        entries, extras = read_history(path, leaf=leaf)
+        unread = None
+        try:
+            entries, extras = read_history(path, leaf=leaf)
+        except Exception as e:
+            if note != self.note:
+                raise
+            self.say("read_history raised on the conversation's file: %r" % (e,))
+            entries, extras, unread = [], {}, e
         # (`damaged`: so many rows of the file name a row before them that it lacks.)
         note("history_begin", session_id=session_id, count=len(entries), path=path, **({"damaged": extras["damaged"]} if extras.get("damaged") else {}))
-        has = {e.get("uuid") for e in entries}
+        begun.append(session_id)
+        if unread:
+            missing(unread, NONE_READ_BACK)
+        has = {e.get("uuid") for e in entries if isinstance(e.get("uuid"), str)}
         if after and has and "history-cut" not in has:
             # A note of before this conversation's first message (a hook that failed
             # as it started), when that message is among those read back: before them
@@ -6036,8 +6206,13 @@ class Daemon:
                 if not after[None]:
                     del after[None]
         for e in entries:
-            put("h", said_whole(e), limit=16000)
-            for kind, data, t in (after or {}).pop(e.get("uuid"), ()):
+            try:
+                put("h", said_whole(e), limit=16000)
+                behind = (after or {}).pop(e.get("uuid"), ())
+            except Exception as why:
+                missing(why)
+                continue
+            for kind, data, t in behind:
                 # (A note the file has itself, as a terminal's conversation does, was
                 # read back with it: the stream says it by the file's own name. One of
                 # the daemon's own names the message it is about.)
@@ -6047,13 +6222,19 @@ class Daemon:
             # A daemon's start: what Claude Code says before the next message stands
             # behind the conversation's last one.
             self.last_said = entries[-1].get("uuid") or self.last_said
-        self.replay_workflows(path, entries, put)
-        self.replay_agents(path, entries, put)
+        # (A run's rows by the entry that names the run: one that cannot be told costs its own.)
+        for beside, of in [(self.replay_workflows, [e]) for e in entries] + [(self.replay_agents, entries)]:
+            try:
+                beside(path, of, put)
+            except Exception as why:
+                missing(why, SOME_NOT_READ_BACK)
         title = None
         for key in ("custom-title", "ai-title", "summary"):
             e = extras.get(key)
             if e:
-                title = e.get("customTitle") or e.get("aiTitle") or e.get("summary")
+                # (A title is words: what else a file holds under its name is none, and
+                # one nested deep raised where the history's end was written.)
+                title = next((word for word in (e.get("customTitle"), e.get("aiTitle"), e.get("summary")) if isinstance(word, str) and word), None)
                 if title:
                     break
         if title:
@@ -6069,16 +6250,24 @@ class Daemon:
             # file says it in order: made, cancelled, listed, a loop's wake-up come.
             pending = None  # a loop's next wake-up, where the file's last word on it leaves it set
             for tool, result, prompt, stamp in extras.get("schedules") or ():
-                # (Not a loop's next wake-up: no Claude Code started here has it. See Wakes.scheduled.)
-                if tool not in ("woke", "ScheduleWakeup"):
-                    self.wakes.schedule_said(tool, result, when_ms(stamp))
-                pending = loop_left(pending, tool, result, prompt)
+                try:
+                    # (Not a loop's next wake-up: no Claude Code started here has it. See Wakes.scheduled.)
+                    if tool not in ("woke", "ScheduleWakeup"):
+                        self.wakes.schedule_said(tool, result, when_ms(stamp))
+                    pending = loop_left(pending, tool, result, prompt)
+                except Exception as why:
+                    missing(why, SOME_NOT_READ_BACK)
             self.cost = cost or 0.0
         elif self.cost > (cost or 0):
             cost = self.cost
-        # The colour /color gave the session: its file keeps the last one.
-        note("history_end", session_id=session_id, title=title, cost=cost,
-             color=(extras.get("agent-color") or {}).get("agentColor"))
+        if self.unread:
+            # What a reader asked for the cut raised (see reads), where no line above says it.
+            missing(self.unread, SOME_NOT_READ_BACK)
+            self.unread = None
+        # The colour /color gave the session: its file keeps the last one. (A word, as the title is.)
+        color = (extras.get("agent-color") or {}).get("agentColor")
+        note("history_end", session_id=session_id, title=title, cost=cost, color=color if isinstance(color, str) else None)
+        del begun[:]
         if note == self.note:
             # The loop that wake-up was to go on with is over (see loop_ended), and a
             # daemon that was killed said nothing as it went; nor did the terminal or
@@ -6195,7 +6384,15 @@ class Daemon:
 
         put("b", dict({"type": "bridge", "version": VERSION, "pid": os.getpid(), "cwd": self.cwd, "again": self.log.size}, **self.copy_said()))
         after = self.behind()
-        self.replay_history(self.session_id, self.read_from(path), put, after)
+        try:
+            self.replay_history(self.session_id, self.read_from(path), put, after)
+        except Exception as e:
+            # The reading raised (see replay_history): the log is not started over
+            # with what was read until then, which is less than it has. It stays, and
+            # is tried again after a while: every try reads the session's file.
+            self.say("the log was not started over, the conversation's file could not be read back: %r" % (e,))
+            self.log_failed = time.time()
+            return False
         # What stands and whose message was not among those read back (the file has the
         # last six hundred) is said behind them: it still holds. (A turn's end without
         # its message has no row to stand behind.)
@@ -6259,18 +6456,22 @@ class Daemon:
         it is said what is missing, where no other line came to say it with; and a
         start-over that did not come about for such a log is tried again only after a
         while (each try reads the session's file, and a disk that is still full fails
-        every one)."""
+        every one). So is one that raised, for any log (see log_over): asked again
+        every second, a session's file of hundreds of megabytes was read every second."""
         log = self.log
         if log.dropped:
             with log.lock:
                 log.owed()
         short = log.short and not log.dropped and time.time() - self.log_tried >= LOG_SHORT_S
+        if time.time() - self.log_failed < LOG_SHORT_S:
+            return  # (it raised a moment ago: see log_over)
         if short or log.size - log.began > LOG_MOST:
             over = False
             try:
                 over = self.log_over()
             except Exception as e:
                 self.say("the log could not be started over: %r" % (e,))
+                self.log_failed = time.time()
             if short and not over:
                 self.log_tried = time.time()
 

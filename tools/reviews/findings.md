@@ -3058,3 +3058,75 @@ Before the lenses: a whole run of both suites beside another whole run failed on
 folder, before the test looked at it: the flake a17 saw once). The run now waits for the
 test's look (f97bf0d). Seen in the test app after c17: the form's "Fill in the form above
 first" line leaves with the form at Esc, the draft stays.
+
+## The app moved to 0.1.17 under the pass (2026-11-23 11:03 UTC)
+
+Dor's Mac updated Herdr to 0.1.17 and restarted (the Mac's second Herdr, the session's
+own, ended with it: exit 0). His panes run the twelfth install on 0.1.17 since. The test
+app on the cloudtop was restarted into 0.1.17 as well (its own copy; herdr-core here was
+0.1.22 already). SEEN LIVE on 0.1.17: a turn in `sbx-live3` (sent, answered, counted);
+a split with `{new: true}` is replaced by a pane with a slot and `from` (the layout
+document as before); a pane's id is the same before and after the app's restart
+(`p4b1b5e3…` in live3). What 0.1.17 says it changed that touches the mod: "scripts can
+name panes with `pane.rename`" (17A3 may be mendable now: Dor's call stands), "copies of
+a mod with the same props now share localStorage" (the mod only reads it: `kept.js`
+`old`), "a text field in a dialog keeps the keyboard when you come back to it", "after a
+mod reload, the app log says which of its tasks were cut off".
+Also seen (0.1.16, before the restart): the box with no status line under it (sl17).
+
+## 18H: bugs-pane (at 9d52870; probes in /tmp/p18-pane/src/test/p18-*.test.mjs)
+
+- [ ] **18H1 (medium by reach; a tab's pane comes back with another conversation; the
+  robustness lens found the same, its finding 1)**: `mod/newpane.js` `taken` with
+  `byItsTab`. A `{new: true}` pane that went on by its tab (the document unread for 2 s,
+  the split refused or deaf) begins the tab's conversation; only the module's memory
+  (`JOBS`, `r.kept`) says so. At the next reload or app start the document still shows
+  the block as `new` with no slot: it is split, swapped and closed; an empty
+  conversation stands in its place, his own is shown by no pane (the tab's record and
+  /resume still have it). Ran: four doors. The stub's check (a) reads `began` of the
+  copy made after the reload, so the suite misses it. Also: the core dropping for over
+  2 s after the split leaves two panes for one key and a later reload closes the one
+  that began. A FACT for the fix (seen live, above): a pane's id outlives the app's
+  restart, so "pane X began its tab's conversation" can be kept by id.
+- [ ] **18H2 (low-medium; a regression of 17R1's fix; Mac only)**: `mod/composer.js`
+  `notSent`: empty box, a paste whose read takes over 1.5 s, Enter: the Enter gives up
+  at 1.5 s and says nothing for an empty box; the paste lands and sits unsent, no line.
+  Fix named: say the line for `STILL_READ` also in an empty box.
+- [ ] **18H3 (low)**: `mod/composer.js` `pressedOn`: a paste that changes nothing
+  because the file is already attached, Enter during the read: "the paste could not be
+  read. Press Enter again to send without it", though it was read and is attached.
+- Sound, as run: 249 of 249 in the pass-17 pane files; `pressedOn` by h17-box's cases;
+  `lineNow` (every `errorWhile` site read); `cardTakes` / `forNo` / `answer` by reading;
+  no reader of the status line left; `newpane.js` within one module life. Not got to:
+  the card kinds × doors table as a run; two native panes after a reload (`hasKeyboard`
+  and blur: needs a live look); a remote space's document.
+
+## 18R: robustness (at 9d52870; probes in /tmp/p18-robust/src/test/p18-*.test.mjs)
+
+- 18R1 = 18H1 (the same finding, confirmed apart: document unread 2.9 s by throw and by
+  deaf, reload at 7001: split, swap, close of the pane that had begun).
+- [ ] **18R2 (medium, narrow)**: 17R1 does not hold by the scripted door.
+  `mod/commands.js` `words` (`while (v.composer.pasting) await …`): `my-claude.send` /
+  `sendnow` (a key in keys.json, a script) while a paste is being read waits the read
+  out (up to 12 s, no bound) and then calls `submit` with `pasting` null: the box is
+  read anew, `pressedOn` never asked. Ran: the read hangs, he empties the box and types
+  other words: 13 s later they are sent with the paste's error text before them; a
+  picture whose read fails: the words go without it, no line. A "/" or "!" line is
+  still refused. Fix named: one method for press, bounded wait, `pressedOn`, `notSent`
+  (lifted from `submit`), called by `words` too.
+- [ ] **18R3 (low-medium)**: a "no" with words goes without the paste still being read.
+  `mod/asks.js` `answer`, `mod/composer.js` `forNo`: under a card, words typed, ⌘V,
+  then Esc / Deny / the "no" digit before the read answers: Claude is told the words
+  with nothing after them, the box is emptied, the paste lands alone in it. Fix named:
+  where the "no" would take words and a paste is being read, do not answer; say so by
+  `cardSays`.
+- [ ] **18R4 (low)**: `mod/newpane.js`: a pane that said the LEFT line, or went by its
+  tab after a failed split, is blank for 2 to 3 s after every reload before it says so
+  or begins again. 18H1's fix covers the tab case.
+- Sound, as run: 17R1 by Enter, the send button and Ctrl+Enter (seven cases); 204 of 204
+  in the fixers' pane tests, `test_d17` / `test_c17` / `test_sl17`; `newpane.js` within
+  one module's life (120 cells of the core dropping between split, swap and close; 50
+  of a command failing × reload, tab switch, him closing). Read only: `self.look`,
+  `lineNow`, 17R2 to 17R7. Unverified, noted: on the stub a closed session still posts
+  after a reload during an Enter's wait (`mod/transport.js` `close()` does not stop
+  `post`); whether the app runs an old copy's promises after a reload is not known.

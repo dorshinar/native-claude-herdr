@@ -178,36 +178,34 @@ Status marks: [ ] todo, [~] in progress, [x] done, [!] blocked (see LOG.md).
 
 Read MORNING.md first for the state, LOG.md for the findings that cost time to learn.
 
-**Where the loop stands (2026-11-23):**
+**Where the loop stands (2026-11-23, evening):**
 
-- Pass 17 is done. Ten of its eleven lenses ran (words, pane, daemon, rows, robustness,
-  agent, protocol, security, thermo, performance); the tests lens did not. It was not
-  clean: two highs by the definition, both narrow (an Enter pressed while a paste was
-  still being read sent or ran what the box held later, 17R1; a folder whose `.git` is a
-  pipe hung the start, 17S1), the rest medium and low. Every finding is fixed and merged,
-  by the fixers split17, h17, d17, q17, a17, c17 (each has a "Left by …" section in the
-  ledger) and the main session, except 17A3, which is Dor's call (two native panes in
-  one tab have one name in Herdr's list).
-- Merged beside it: FB5 rebuilt on the app's layout document (`mod/newpane.js`: a pane
-  made with `new` is found in the document, not guessed), FB6 (the status line under the
-  box is removed, at Dor's word: the fixer sl17), `mod/askwords.js` (the words of the
-  cards, cut from `asks.js`).
-- The suites on main: lint clean, node 3737, python 1229, all green. One python
-  test that depended on timing failed once in a whole run beside another
-  (`test_tests12.WhatARunLeavesInTmp`: a run that stays no time had ended before the test
-  looked at its folder); the run now waits for the test's look (f97bf0d). No defect of
-  the code.
-- The four documents are brought up to this state (docs18). Nothing is in flight: no
-  fixer's branch is half merged, no worktree is left.
-- Next, in this order: (1) pass 18, all eleven lenses, the tests lens last and alone
-  (`tools/reviews/pass18.md` is written, its section in the ledger is opened); (2) fix
-  what it finds, and pass again until one is clean; (3) when a pass is clean, the tree
-  clean and Dor's conversations at rest: the thirteenth install.
-- Looked at in the test app after c17: the form's "Fill in the form above first" line
-  leaves with the form at Esc, the draft stays. The ledger has no live look yet at the
-  box without a status line under it (sl17) or at "waiting" on a waiting run's agents.
-- Nothing after commit 123717d is installed on the Mac (about 145 commits). The backup to
-  GitHub was not run.
+- Pass 18 has run nine of its eleven lenses; thermo and tests are out now. It is NOT
+  clean. By lens: rows clean; daemon two lows (18D1, 18D2); words lows; protocol one
+  low-medium (18Q1); pane and robustness mediums in the split pane and the paste's doors
+  (18H1 to 18H3, 18R2 to 18R4); security one of the "run unasked" class, narrow (18S1: an
+  Enter in one motion with a paste carried out a "/" line the paste alone made);
+  agent two lows (18A2, 18A3; its 18A1 was seen live not to happen on 0.1.17);
+  performance one old hole (18P1: a card's rows of a line with no blank, quadratic).
+  Everything found is fixed and merged: box18, split18, d18, a18 (each has a "Left by …"
+  section) and the main session (18Q1, 18Q2, 18W3 to 18W6, 18S2, 18P1). Those fixes were
+  seen by no reviewer but thermo and tests: pass 19 is owed.
+- From Dor on the way: FB7 (the Quote button lost its background under the pointer):
+  fixed, seen live.
+- The app is 0.1.17 on Dor's Mac since 2026-11-23 11:03 UTC, and in the test app. Seen
+  live there: a turn, a split key, a split in mid-turn (no stall), the Quote button.
+  The Mac's second Herdr ended with the update and was not started again.
+- Main: lint 0, node 3937, python 1260. Nothing after commit 123717d is installed on
+  the Mac. The backup to GitHub was not run.
+- Next, in this order: (1) thermo's and tests' findings, fixed; (2) the documents
+  brought up (MORNING's "What changed since the installed build" lacks pass 18 and
+  FB7); (3) `tools/reviews/pass19.md` and pass 19, all eleven lenses, over what the
+  five fixers of pass 18 changed; (4) when a pass is clean, the tree clean and Dor's
+  conversations at rest: the thirteenth install.
+- Unseen live, for a reviewer or for Dor: a split key whose document cannot be read
+  for 2 s (the pane that stays: split18's whole path rests on tests); every state of a
+  paste still being read (Mac only: on Linux a paste is in the box before its key
+  returns); a damaged conversation file's three error rows in the pane.
 
 **The review loop is the work now** (Dor, 2026-11-18: "run all the reviews again and again
 until they are all clean"; subagents may be used to keep the main session's context small).
@@ -245,7 +243,7 @@ lost, something sent or run that the person did not ask for, a crash or a stuck 
 | 15 | 2026-11-22 | no high; 3 medium (15H1: a bound key handed on was run by the app as a command; 15H2: a "!" line under a card was the card's "no"; 15Q1: a "!" line's output with `&`, `<`, `>`), 1 medium-low, lows; 41 entries. Robustness came back clean. The tests lens came last (15T: 522 single breaks of the pass's fixes, 65 that no test noticed, no test that pins a defect) | bang25 (the "!" mark, FB1), keys15, low15, cache15, pane15, wf15 (the workflow row, FB3), the main session. wf16 (the workflow view's next parts: merged at 6378b38 and seen live). tests15 (63 of the 65 breaks have a test, two judged equivalent). The last pass that is in the installed build, but for its tests lens. Open on purpose: 15P2 (low); 15Q2 is for Dor |
 | 16 | 2026-11-22 | not clean. 1 high by the definition, narrow and older than pass 15 (16R1: typed words lost when a server's request that takes no words was declined); medium: 16H1 (a Workflow card cut the args at 200 characters), 16Q1 (a run started again was told from the other run's file), and two narrow ones in the rows (16B1, 16B2); low-medium: 16A1 (Herdr rang over a zoomed pane in view), 16R2, 16H2; the rest low; 32 entries. Nine lenses ran: rows, pane, daemon, security, protocol, thermo, performance, robustness, agent. The words lens and the tests lens did not run: folded into pass 17 | wf17 (the card, the agent's sheet), q16 (a resumed run), t16 (`mod/workflow.js`, `mod/tasks.js`, "paused"), r16 (words at cards), d16 (a workflow's list logged as changed rows), a16 (the agent), the main session. All fixed. Beside it: split16 (FB5, a pane by a split key: `mod/newpane.js`, its first build, rebuilt in pass 17). Declined: 16B5 (low). None of it is installed |
 | 17 | 2026-11-22 to 23 | not clean. Ten lenses ran: words, pane, daemon, rows, robustness, agent, protocol, security, thermo, performance; the tests lens did not. 2 high by the definition, both narrow (17R1: an Enter pressed while a paste was still being read sent or ran what the box held later; 17S1: a folder whose `.git` is a pipe hung the start). 1 high by consequence in the split code of the day before, its condition not met in the live look (17R2, the same as 17H3: a leftover split pane at the app's start could close another conversation's pane). Medium: 17H2 (two split keys close together crossed), 17Q1 (an opened agent's sheet lost when the agent was retried). Low-medium: 17H1 (a "/" line in the box taken as the words of a "no"), 17H4, 17R3, 17S2, 17C1. The rest low; 46 entries, three of them a finding two lenses made. Rows, agent and performance came back clean by the pass's bar | split17 (`mod/newpane.js` rebuilt on the layout document: 17H2 to 17H4, 17R2 to 17R4), h17 (the Enter after a paste, what a "no" takes from the box, the usage-limit wait), q17 ("paused" is ended, an earlier try, "Claude:" on cards), a17 (the agent), d17 (the daemon: files opened only where they are files, a workflow's lists, its end line), c17 (a line above the box asks its own reason; `mod/askwords.js`; performance), the main session (17W3 to 17W6). All fixed but 17A3 (two native panes in one tab under one name in Herdr's list: for Dor). Beside it: sl17 (FB6: the status line under the box removed). None of it is installed |
-| 18 | next | all eleven lenses over pass 17's fixes, FB5 as rebuilt and FB6; the tests lens last and alone, over the fixes of passes 16 and 17 (`tools/reviews/pass18.md`) | |
+| 18 | 2026-11-23 | all eleven lenses over pass 17's fixes, FB5 as rebuilt and FB6 (`tools/reviews/pass18.md`); the app moved to 0.1.17 under it | not clean: 18S1 (run unasked, narrow), mediums 18H1, 18R2, 18P1; rows clean; all fixed (box18, split18, d18, a18, main) |
 
 Highs per pass from the fifth on: 8, 5, 5, 2 (+1 structural), 2 (+2), 3 (+1), 1, 2, 4,
 5, 0, 1, 2. Open items of a pass: `grep '^\[ \] 9\|^\[~\] 9' tools/reviews/findings.md` (for

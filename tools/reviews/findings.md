@@ -4269,3 +4269,30 @@ and resumed). Not clean: one medium not seen in the app, three lows.
 - **20C5 (the pane's half), done.** standin.js `modPanes(doc, mod)`: a generator of `{ space, tab, pane, props }` over a machine's document, in its order. `paneAt` is the first of it with that id (it answers `pane` too now); `findPane` and `findPanes` are gone; agentabsent.js `ownPanes` filters it (the same `{ space, tab, pane }` out); newpane.js `taken` maps it, and `tabsIn` is gone. `mod/`: 29 lines in, 47 out. The same for every document the app writes (the whole node suite green on the refactor alone). Different only for a document it does not write: a tab's id twice with another tab between (`taken` has the blocks in the document's order, where it had them grouped by tab id) and a tab without an id (its blocks once, where every block of the document came a second time under the tab ""). Pin turned: `standin.test` "a pane is found by its slot, or by its tab when it has none" called `findPane`: it is "the mod's panes of a document, in its order…" over `modPanes` and `paneAt` now. Found on the way: NO test held that `taken` names a far machine's tab with its machine (`named(machine, tab)`; without it the copy made for the pane is not found, and the new conversation starts in no folder on this computer): the break ran green over the whole suite, before my change as after. `a20-walk` (1) holds it: a split key in a tab of another machine, the pane asked for by the app's name of it with the space's folder and machine (red with the break).
 - **Only live** (the test app; (1) to (3) need a second machine the app knows, with Claude Code on it). (1) In a tab of this computer open a pane with `{"slot":"a20-far","cwd":…,"machine":"<far>","opts":{haiku, its own config}}`, type three letters in its box, `sync`, type on without a click: the letters land in that box at once. (2) The same with the tab's own pane beside it (P1 + that pane): the same. (3) `herdr-app do my-claude.stats` right after the `sync`: `mine` is the pane's id. (4) 20A2, the Agent on: a pane with a slot, then a second with the same slot beside it (`pane.split` with that slot in its props); ten seconds later `stats` in the second: `mine` is not the first pane's id. (5) There too: Herdr's list of agents has two for that conversation, one per pane. (6) 20C5, after the merge and a `sync`: `errors` stays `[]` (standin.js exports `modPanes` where it exported `findPane` and `findPanes`: an import by an old name stops the module). (7) A split key in a tab: one new pane, one conversation, the old pane's room. (8) 20C2 only with herdr-core saying no for the test app (if that can be had: its socket moved away), P1 and a split pane in a tab, the tab's entry taken out of `shared("my-claude.tabs")`, `sync`: P1 shows a new conversation five seconds on. (9) 20A3's fact, if a trace is at hand: one shell line that asks `pane.split` with `{"new":true}` and `sync`s right after, with a line in `Newcomer`'s constructor that writes the names `panes()` has: the pane that split made is among them at its second copy's `init`, or it is not; that decides the item.
 - **For the root documents (not edited).** PLAN.md's file table: standin.js `modPanes` (the one walk; `findPane`, `findPanes` gone), keyboard.js `unsure`, agent.js `docsFor`'s order, main.js `OWN_AGAIN_MS`. LOG.md "The rules now": which machines' documents a copy that does not know its tab asks first (the app's list, the tab in front, then Claude's machine); a name the document gave is taken back by the Agent's later read that has two such panes; the tab's own panes are asked for five times in five seconds. FEATURES.md H9: nothing a person sees changed but the far case.
+
+## Pass 20 closed (the main session, 2026-11-23 22:10 UTC; main after the merges of d20 and a20: node 4241, python 1368, lint 0)
+
+- Not clean: no high; mediums 20S1 (seen live), 20H2, 20D1, 20B1; lows. Ten lenses ran
+  (pane, security, agent, daemon, robustness, words-and-docs, protocol, thermo,
+  performance, rows); the tests lens did not: it would have looked at the tree pass 21
+  looks at, and runs there. Every 20 item is `[x]`, or `[-]` with its reason (20H1 =
+  20R1 by the live log; 20P1; 20C1, 20C3, 20C6 and the rest of 20C2 and 20C4 as changes
+  of their own), or open and known: 20A3 (the missing fact: whether a pane made under
+  85 ms before a hot reload is in `panes()` at its new copy's `init`), 20W5 to 20W10
+  (the documents: docs21).
+- The rows lens stood still for twenty minutes on a tool call and was caught by the
+  watcher (an agent's file not written for fifteen minutes), stopped and resumed.
+- Seen live in the test app after the merges (0.1.17): a short turn streams and ends
+  as before (20P4's flusher); `!sleep 100 &`, then the helper's file changed under the
+  pane: the daemon is not replaced (`shells: 1`, `jobs: ["sleep 100 &"]`, the same
+  start) and the line over the box says "The pane was updated. This conversation is
+  updated too once the "!" command that still runs has ended, or after /exit (which
+  ends that command)." (20D1; it is drawn in the error line's red); a change of the
+  pane's files alone says nothing; a split key's pane, the files saved, typing without
+  a click: the letters land in that pane (a20, pane19); the box's Tab completes;
+  `errors` `[]`.
+- Not seen live: a20's steps with a far machine and with two panes on one slot; /exit
+  with a job that ignores SIGTERM; `kill -9` of a daemon holding a job, then a start;
+  the Mac's clipboard race; a served skill's card and row; a diagram of 3,000
+  statements on one line.
+- The Mac has not answered since about 15:00 UTC: the fifteenth install waits.

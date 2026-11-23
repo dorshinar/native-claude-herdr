@@ -323,6 +323,84 @@ test('the document can be read again: the pane that waited is replaced at the ne
   }
 });
 
+test('asked for again, the pane is for the folder and the machine the first ask was for: where he was at the key', async () => {
+  const out = await run({
+    keys: [1600],
+    first: true,
+    fail: { split: 'throw' },
+    until: 7000,
+    does: [
+      {
+        at: 1590,
+        what: w => {
+          const [first] = w.P;
+          first.v.session.state.session.cwd = '/conv/now';
+          elsewhere();
+          w.focus(first.id);
+        },
+      },
+      // (He goes back to the terminal: where a tab's first pane would start.)
+      { at: 3000, what: w => w.focus('pT') },
+    ],
+  });
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(
+    named(out, 'pane.split').map(a => [a.props.cwd, a.props.machine, a.props.from]),
+    Array(2).fill(['/conv/now', null, 'p2'])
+  );
+});
+
+test('the app closes neither the first key’s pane nor makes a pane for the second: no copy knows which of the two its pane is, so neither says that it can be closed; he closes one of them, and the one that is left says what it is', async () => {
+  const lines = [];
+  const look = w => lines.push(w.alive().filter(p => p.kind === 'new').map(p => [p.id, texts(p.copy.run(() => p.v.render(p.cx)))[0]]));
+  const out = await run({
+    keys: [1500, 1900],
+    fail: { close: 'deaf' },
+    until: 13000,
+    does: [
+      { at: 1700, what: w => (w.sc.fail = { close: 'deaf', split: 'throw' }) },
+      { at: 4500, what: look },
+      { at: 5000, what: w => w.closes('p3') },
+      // (By the next document: the try eight seconds after the first key.)
+      { at: 10000, what: look },
+    ],
+  });
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(lines, [
+    [
+      ['p1', `${YET}: the app refused the split.`],
+      ['p3', `${YET}: the app refused the split.`],
+    ],
+    [['p1', LEFT]],
+  ]);
+  assert.deepEqual([...new Set(out.asks.map(a => `${a.name.slice(5)} ${a.args.pane}`))], ['split p1', 'swap p1', 'close p1', 'split p3']);
+});
+
+test('he closes the pane in its place while the app has not closed the old one: the old one is a pane to replace as any, and at its next try a pane is asked for once more', async () => {
+  const out = await run({
+    keys: [1500],
+    fail: { close: 'deaf' },
+    until: 11000,
+    does: [{ at: 6000, what: w => w.closes('p2') }],
+  });
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(
+    asked(out),
+    [
+      ['split', 0],
+      ['swap', 0],
+      ['close', 0],
+      ['close', 4],
+      // (Eight seconds after the key. The pane asked for stands behind it: they trade.)
+      ['split', 8],
+      ['swap', 8],
+      ['close', 8],
+    ]
+  );
+  const [place] = out.got;
+  assert.deepEqual([place.id, place.props.from, place.props.cwd], ['p3', 'p1', '/term']);
+});
+
 test('a pane made with `new` and a fixture shows the fixture from the start (main.js `init`): it is no pane to replace, whatever key is pressed beside it', async () => {
   const sc = { keys: [1500], pre: [{ new: true, fixture: '/f.jsonl' }] };
   const out = await run({ ...sc, until: 5000 });

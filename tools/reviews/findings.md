@@ -3130,3 +3130,35 @@ Also seen (0.1.16, before the restart): the box with no status line under it (sl
   `lineNow`, 17R2 to 17R7. Unverified, noted: on the stub a closed session still posts
   after a reload during an Enter's wait (`mod/transport.js` `close()` does not stop
   `post`); whether the app runs an old copy's promises after a reload is not known.
+
+## 18D: bugs-daemon (at 9d52870; probes in /tmp/p18-daemon/probes/)
+
+Pass 17's fixes in this lens hold (17D1 end to end with a daemon: the end's line 0.105 s
+after the news; 17B1 / 17D2: 2,517 openings over 40 seeds, 0 differences, a 4,001-row
+list as three lines; 17S1 / 17S2: 11 kinds of file × 20 reads, no hang; the `statusline`
+op answers "unknown op" at once). Two lows, both only through a file Claude Code never
+writes (a damaged or a hostile one):
+
+- [ ] **18D1 (low by reach; by the definition high: nothing starts)**: a resume still
+  raises on odd lines of the conversation file (the class d17 listed under "Seen, not
+  fixed"; now three members, run through the real `spawn`): `mod/bridge.py`
+  `replay_history`: a ScheduleWakeup answer whose `toolUseResult.scheduledFor` is no
+  number (TypeError); an attachment whose `source_uuid` is a list (unhashable); a
+  `custom-title` nested 2,000 deep (`shrink`: RecursionError, re-raised because the
+  line is not kind "h"). `spawn` raises, no Claude Code starts, the state stays
+  "starting". Also `behind_cut`: a list `parentUuid` raises outside its `try` (the
+  function alone was run). Fix named (d17's): at both callers of `replay_history` an
+  `except Exception` that writes one `NOT_READ_BACK`-style line and lets the start go
+  on without history; `log_over` returning False the same way.
+- [ ] **18D2 (low)**: the list of conversations fails whole on one odd entry of the
+  folder: `os.path.getmtime` in the sort unguarded (a dangling or looping link named
+  `*.jsonl`, a file removed between `listdir` and the sort: `bridge.py sessions` exits
+  with FileNotFoundError); `first_text` / `is_noise_prompt` from `session_summary` and
+  `count_prompts` (a line whose `message` is a string, a text block whose `text` is no
+  string: AttributeError). /resume shows "Could not list the conversations", /continue
+  fails, for every conversation of that folder. Fix named: the mtime in a `try`, each
+  file's summary and count under `except Exception: continue`, `first_text` reading
+  `content` only where `message` is a dict.
+- Not got to: the whole python suite; `agent_step` / `step_shown` beyond d17's test;
+  `log_over` end to end; macOS (`watch_file`'s plain open on a pipe; python 3.9's json
+  depth).

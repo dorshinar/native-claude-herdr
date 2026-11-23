@@ -3969,3 +3969,31 @@ UTC); stopped and resumed by the main session at 20:15 UTC, nothing lost.
 - **19S5**: `session_named(value)`: `id_named`, and the first a letter or a digit. Asked by `find_transcript` (so a `restart` that names such an id is refused: "there is no conversation … nothing was changed"; a daemon whose options name one starts without `--resume` and says the pane's "file was not found" line), by `cmd_sessions` (such a file is not listed), by `cmd_todos`, and by `cmd_ensure` before anything is told or started (`{"error": "… is not a conversation's id: nothing was started"}`). **`PLAIN_ID` itself is not narrowed**: it is the rule the pane shares for an agent's id (`mod/workflow.js` `AGENT_ID`; `test_d16` holds the two together character by character), and no agent's or task's id is an argument. `Cut.flags()` passes no `at` that begins with a dash either (an entry's name is the file's word; **silently: the cut is then not told to Claude Code**; `--resume-session-at` takes a value, so whether Claude Code would read it as an option is unverified). A uuid and the tests' own ids pass (`test_the_rule`, `test_an_ordinary_conversation_…`).
 - Seen, not fixed: a job with its line's output that left the line's group (`!setsid server &`) is counted by nothing (9D3 forgets it: the daemon's end cannot signal it), yet it ends at its next word once the daemon is gone (the reader of its output goes with the daemon). A job whose output is not attached (`!server >/dev/null 2>&1 &`) outlives the daemon, as before: the way to leave one running. What the daemon writes to Claude Code (`write`) and into `meta.json` (`write_json`) is still python's JSON: the pane's `JSON.parse` reads neither (`status` and the commands print through `as_json`), and a number that is none cannot come from the pane. The values of `--model`, `--name`, `--permission-mode`, `--effort` come from the pane's options unchecked for a leading dash (each takes a value). With Claude Code 2.1.328 (no `maxAgeMs`) a recurring schedule is now held 30 days though that build ends it after 7: from day 7 such a daemon is given a day unread instead of half an hour, and no newer build replaces it while its pane reads. `test_d18`'s header still says "some 560 starts". `store.js` "reaped" says "Its schedule ended with it" and nothing of a job (the daemon's own line does).
 - To look at live: the row "What `!npm run dev &` left running ended with Claude Code." after /exit with `!sleep 300 &` (an error row, and again behind its message after the next wake); an install over a pane with such a job (the pane stays on the older daemon until the job is over, then the clock replaces it); a recurring CronCreate under 2.1.330: `status` says `scheduled` on day 8.
+
+## Pass 19 closed (the main session, 2026-11-23 20:50 UTC; main at 0365371: node 4190, python 1329, lint 0)
+
+- Not clean: 19H1 high; 19A1, 19S1, 19Q1, 19D1 medium; lows. Every 19 item is `[x]`.
+  Seven lenses ran (pane, robustness, daemon, agent, protocol, rows, security); thermo,
+  performance, words-and-docs and tests did not: they would have looked at the tree
+  pass 20 looks at, and run there.
+- d19, pane19 and the security lens each stood still for four and a half hours on a
+  tool call that never answered (15:22 to 15:46 UTC); found at 20:11, stopped and
+  resumed, nothing lost.
+- Seen live in the test app after the merges (0.1.17): two native panes in a tab, the
+  mod's files saved with the keyboard in R: what is typed next lands in R; the same
+  from P1; another tab shown, the files saved, the tab shown again: the keyboard is in
+  the pane it was in (19A1). Letters typed in the first moments of a split go nowhere,
+  not to the old pane's box (pane19's step 2). One native pane alone: the box's Tab
+  completes as before. `!sleep 90 &`: the slot's status says `shells: 1` after the
+  line's own end and 0 once the job ended (19D1). Enter over a selection in a shell
+  line ran the whole line (19S1's Enter alone). `errors` stayed `[]`.
+- Not seen live: 19S1's race itself (a Mac's clipboard read; the test app is Linux);
+  pane19's steps 4 to 6 (a jump from Herdr's list to each pane's agent, `/agent off`,
+  the app's restart with R focused); d19's error row after /exit with a job left
+  running; an install over a pane holding such a job; a served skill's card.
+- Seen, not checked: after a sync the test pane's context meter read 6% where it had
+  read 28% before (the daemon restarted into the new helper and resumed the session;
+  no turn since).
+- The Mac has not answered since about 15:00 UTC: the fifteenth install waits.
+
+# Pass 20 (2026-11-23; over pass 19's fixes: pane19, d19, the main session's 19H1 / 19B1 / 19S1 to 19S4; the brief: `tools/reviews/pass20.md`; main at 0365371 and after: node 4190, python 1329, lint 0)

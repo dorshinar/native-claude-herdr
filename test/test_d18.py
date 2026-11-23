@@ -936,8 +936,9 @@ class TheDoors(Conversations):
             # Each try that raised is in the daemon's terminal, with what was raised.
             self.assertEqual(len([line for line in said_in_terminal if "KeyError" in line]), 2, said_in_terminal)
         self.assertEqual((tb.log_of(d), generation(d)), (was, gen))
-        # Once the file reads again, it starts over.
-        d.log_failed -= bridge.LOG_SHORT_S
+        # Once the file reads again, it starts over. (It raised twice: the wait is the
+        # second's, twice the first's.)
+        d.log_failed -= d.log_waits()
         d.tend_log()
         self.assertNotEqual(generation(d), gen)
         self.assertEqual(shown(tb.log_of(d))[:len(SHOWN)], SHOWN)

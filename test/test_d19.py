@@ -25,6 +25,11 @@ put to sleep after half an hour instead of a day, and the schedule with it.
 19D4: a workflow's run whose answer is a row that is no message (`system`) with a
 `message` that is a word: what tells the run's rows asked the word for its content, and
 the run's rows were lost with a line said.
+
+19D5: a log past LOG_MOST over a file whose reading raises never starts over, and was
+tried every ten seconds for the daemon's life, each try a reading of the whole file. The
+wait doubles with each try that raised, to ten minutes; a turn's end (the file changed)
+is tried at the next look.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
 import ast
@@ -451,6 +456,99 @@ class TheAnswerOfARunThatIsNoMessage(d18.Conversations):
                 if door == "log over":
                     self.assertEqual(d18.generation(d), 3, where)
                 self.gone(d)
+
+
+class ALogThatCannotStartOver(d18.Conversations):
+    """19D5: how often a start-over that raises is tried."""
+
+    SESSION = "sess-d19l"
+    raising = d18.TheDoors.raising
+
+    def grown(self):
+        """A daemon at rest whose log has grown past LOG_MOST, and where each reading of
+        the file is counted (`reads`)."""
+        d18.written(self.SESSION, self.cwd, d18.LINES)
+        d = self.daemon()
+        self.assertTrue(d.spawn(d.session_id))
+        d18.at_rest(d)
+        d.log.began = d.log.size - bridge.LOG_MOST - 1
+        reads = []
+        return d, reads, self.raising("read_history", only=lambda *a, **k: reads.append(a) or True)
+
+    def test_the_wait_doubles_to_ten_minutes(self):
+        d, reads, raising = self.grown()
+        was, gen = tb.log_of(d), d18.generation(d)
+        with raising:
+            d.tend_log()
+            self.assertEqual(len(reads), 1)
+            # Ten minutes of the main loop's looks, a look each ten seconds told here
+            # (the clock moved by hand): tried after 10 s, 20 s more, 40, 80, 160: five
+            # readings where there were sixty.
+            for _ in range(60):
+                d.log_failed -= bridge.LOG_SHORT_S
+                for _ in range(3):
+                    d.tend_log()
+            self.assertEqual(len(reads), 6)
+            # And on: never more than ten minutes between two, however many raised.
+            waits = []
+            for _ in range(6):
+                waits.append(d.log_waits())
+                d.log_failed = time.time() - d.log_waits() + 2
+                d.tend_log()
+                self.assertEqual(len(reads), 6 + len(waits) - 1, waits)
+                d.log_failed -= 2
+                d.tend_log()
+                self.assertEqual(len(reads), 6 + len(waits), waits)
+            self.assertEqual(waits, [320.0, 600.0, 600.0, 600.0, 600.0, 600.0])
+            d.log_fails = 5000
+            self.assertEqual(d.log_waits(), bridge.LOG_FAILED_S)
+        self.assertEqual((bridge.LOG_SHORT_S, bridge.LOG_FAILED_S), (10.0, 600.0))
+        self.assertEqual((tb.log_of(d), d18.generation(d)), (was, gen))
+
+    def test_a_turns_end_is_tried_at_the_next_look_and_a_log_that_starts_over_forgets(self):
+        d, reads, raising = self.grown()
+        gen = d18.generation(d)
+        with raising:
+            for _ in range(4):
+                d.tend_log()
+                d.log_failed -= d.log_waits()
+            self.assertEqual((len(reads), d.log_waits()), (4, 80.0))
+            d.log_failed = time.time()
+            d.tend_log()
+            self.assertEqual(len(reads), 4)
+            # A turn's end: the file has changed. The next look at a Claude Code that
+            # rests tries, once; and where that raises too, the wait is the longer one.
+            d.on_message({"type": "result", "subtype": "success", "num_turns": 1, "session_id": d.session_id})
+            d18.at_rest(d)
+            d.log.began = d.log.size - bridge.LOG_MOST - 1
+            for _ in range(5):
+                d.tend_log()
+            self.assertEqual((len(reads), d.log_waits()), (5, 160.0))
+        self.assertEqual(d18.generation(d), gen)
+        # The file reads again, and a turn ended: started over at the next look, and
+        # the next one that raises waits ten seconds as the first did.
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 1, "session_id": d.session_id})
+        d18.at_rest(d)
+        d.log.began = d.log.size - bridge.LOG_MOST - 1
+        d.tend_log()
+        self.assertNotEqual(d18.generation(d), gen)
+        self.assertEqual((d.log_fails, d.log_waits()), (0, 0.0))
+        self.assertEqual(d18.shown(tb.log_of(d))[:len(d18.SHOWN)], d18.SHOWN)
+
+    def test_a_raise_out_of_the_start_over_itself_waits_the_same_way(self):
+        d, _reads, _raising = self.grown()
+        tried = []
+
+        def log_over():
+            tried.append(len(tried))
+            raise KeyError("of the test's")
+
+        d.log_over = log_over
+        d.tend_log()
+        for _ in range(60):
+            d.log_failed -= bridge.LOG_SHORT_S
+            d.tend_log()
+        self.assertEqual(len(tried), 6)
 
 
 def strict_log(d):

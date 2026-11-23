@@ -4784,6 +4784,7 @@ ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again af
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
 LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
+LOG_FAILED_S = 600.0  # a log whose start-over raised: so long between two tries at most, doubled from LOG_SHORT_S with each (see Daemon.log_waits)
 LOG_LEVEL_S = 20.0  # …and the session file has the last message the log has, or this long has passed
 TURN_END_S = 5.0  # a turn told to stop is given this long to end and be written
 HEARD_S = 0.5  # Claude Code at rest is given this long to say that it heard (it takes a hundredth of a second)
@@ -5172,6 +5173,7 @@ class Daemon:
         self.log.still = self.still_owed
         self.log_tried = 0.0  # when a log short of lines was last tried to be started over (see tend_log)
         self.log_failed = 0.0  # when a log last could not be started over for what the reading of the session's file raised
+        self.log_fails = 0  # …and how many times running: each doubles the wait for the next try (see log_waits)
         self.unread = None  # what a reader of the session's file last raised, until a reading says it (see reads)
         # What the daemon before this one says it left: looked at once, at the first start.
         self.left = read_json(os.path.join(self.dir, "meta.json"), {}) or {}
@@ -6447,7 +6449,7 @@ class Daemon:
             # with what was read until then, which is less than it has. It stays, and
             # is tried again after a while: every try reads the session's file.
             self.say("the log was not started over, the conversation's file could not be read back: %r" % (e,))
-            self.log_failed = time.time()
+            self.log_raised()
             return False
         # What stands and whose message was not among those read back (the file has the
         # last six hundred) is said behind them: it still holds. (A turn's end without
@@ -6483,6 +6485,7 @@ class Daemon:
         was = self.log.size
         if not self.log.again(lines, since):
             return False
+        self.log_fails = 0
         self.say("the log had %d bytes: started over with %d" % (was, self.log.size))
         self.save()
         try:
@@ -6504,6 +6507,22 @@ class Daemon:
             return data.get("request_id") in self.pending
         return self.state == "exited"
 
+    def log_raised(self):
+        """A start-over of the log raised: when, and one time more (see log_waits)."""
+        self.log_fails += 1
+        self.log_failed = time.time()
+
+    def log_waits(self):
+        """For how long a log whose start-over raised is left as it is before the next
+        try: LOG_SHORT_S after the first, twice as long after each one more, ten
+        minutes at most (LOG_FAILED_S). Every try reads the session's whole file, and
+        while a line stands in it that makes the reading raise, every try fails: at
+        one each ten seconds a file of hundreds of megabytes was read for as long as
+        the daemon lived. A turn's end forgets the wait, not the count (on_result:
+        the file has changed, and the next look tries); a log that starts over
+        forgets both."""
+        return min(LOG_SHORT_S * 2 ** min(self.log_fails - 1, 20), LOG_FAILED_S) if self.log_fails else 0.0
+
     def tend_log(self):
         """The main loop's look at the log, once a second. A log that grew long starts
         over when Claude Code next rests (see log_over). So does one that is short of
@@ -6512,22 +6531,23 @@ class Daemon:
         it is said what is missing, where no other line came to say it with; and a
         start-over that did not come about for such a log is tried again only after a
         while (each try reads the session's file, and a disk that is still full fails
-        every one). So is one that raised, for any log (see log_over): asked again
-        every second, a session's file of hundreds of megabytes was read every second."""
+        every one). So is one that raised, for any log (see log_over), after a while
+        that grows (log_waits): asked again every second, a session's file of
+        hundreds of megabytes was read every second."""
         log = self.log
         if log.dropped:
             with log.lock:
                 log.owed()
         short = log.short and not log.dropped and time.time() - self.log_tried >= LOG_SHORT_S
-        if time.time() - self.log_failed < LOG_SHORT_S:
-            return  # (it raised a moment ago: see log_over)
+        if time.time() - self.log_failed < self.log_waits():
+            return  # (it raised a while ago: see log_over)
         if short or log.size - log.began > LOG_MOST:
             over = False
             try:
                 over = self.log_over()
             except Exception as e:
                 self.say("the log could not be started over: %r" % (e,))
-                self.log_failed = time.time()
+                self.log_raised()
             if short and not over:
                 self.log_tried = time.time()
 
@@ -7222,6 +7242,9 @@ class Daemon:
             self.turn = False
         self.cut_for = False
         self.rested.set()
+        # (The session's file has changed: a log that could not be started over for
+        # what the reading raised is tried at the next look, see log_waits.)
+        self.log_failed = 0.0
         # A turn after a rewind: the session's file now ends on the new branch.
         if msg.get("num_turns"):
             self.end_cut()

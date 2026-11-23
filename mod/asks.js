@@ -1059,7 +1059,14 @@ function permissionBody(v, ask) {
   const boxId = `${v.key}-ask-${ask.id}`;
   let title = `Allow ${req.display_name ?? name}?`;
   let body = null;
-  const flow = name === 'Workflow' ? workflowAsk(req, v.cwd, home) : null;
+  // (Worked out once for the card, as its box's text is: it writes everything the call
+  // hands the script out as JSON, and a card is drawn again at every key typed under
+  // it: 7 ms a frame for args of 859 KB. By the card, and by the folder and the home
+  // its title says a path by.)
+  const flow =
+    name === 'Workflow'
+      ? kept(v, `${boxId}|flow|${v.cwd}|${home}`, () => workflowAsk(req, v.cwd, home))
+      : null;
   if (flow) {
     title = flow.title;
     body =

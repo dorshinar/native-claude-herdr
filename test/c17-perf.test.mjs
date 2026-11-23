@@ -163,3 +163,88 @@ test('17P1: a line of k changed rows over a list of n names k rows, not n', () =
   assert.equal(w.list()[5].state, 'progress');
   assert.equal(w.list().at(-1).index, N + 499);
 });
+
+// -- 17P2 -----------------------------------------------------------------------------------------
+
+const { askingPane, holdClock, logged } = await import('./stubs/pane.mjs');
+const { texts } = await import('./stubs/tree.mjs');
+await import('../mod/main.js');
+
+holdClock();
+
+// What a call hands its script, counting how often it is written out: whoever writes an
+// object out asks for its keys.
+function counted(args, walks) {
+  return new Proxy(args, {
+    ownKeys(target) {
+      walks.n += 1;
+      return Reflect.ownKeys(target);
+    },
+  });
+}
+const workflowCard = (args, walks) =>
+  askingPane({
+    far: { ops: { respond: { ok: true } } },
+    request: {
+      tool_name: 'Workflow',
+      display_name: 'Workflow',
+      input: { script: 'export default async () => 1', args: counted(args, walks) },
+      description: 'Review the change',
+    },
+  });
+
+test('17P2: a Workflow card writes what the call hands the script out once, not at every frame', async () => {
+  const walks = { n: 0 };
+  const pane = await workflowCard({ first: 'alpha', deep: { list: [1, 2, 3] } }, walks);
+  const { v, cx } = pane;
+  const shown = () => texts(pane.draw()).join('\n');
+  assert.match(shown(), /Run this workflow\?/);
+  const once = walks.n;
+  assert.ok(once > 0, 'the test: the first frame wrote them out');
+  for (let frame = 0; frame < 20; frame += 1) pane.draw();
+  // (A key typed in the box under the card is a frame too.)
+  v.composer.input.replace('a word');
+  v.composer.input.say('change', {});
+  pane.draw();
+  cx.elapse(1000);
+  pane.draw();
+  assert.equal(walks.n, once, 'twenty-two frames later: not written again');
+  v.session.close?.();
+});
+
+test('17P2: a second Workflow card with other args shows its own, and a new folder gives the title its path anew', async () => {
+  const walks = { n: 0 };
+  const pane = await workflowCard({ first: 'alpha' }, walks);
+  const { v, cx, ask } = pane;
+  // (What the frame draws, its code's coloured runs joined again.)
+  const all = () => texts(pane.draw()).join('');
+  // (The folder from the start: what the pane keeps of its rows goes when it changes.)
+  v.session.state.session.cwd = '/w';
+  pane.draw();
+  assert.match(all(), /"first": "alpha"/);
+  // The first is answered, and a second asks: the same tool, other args.
+  cx.elapse(3000);
+  await pane.click('allow');
+  assert.equal(v.session.state.asks.length, 0);
+  logged(v, cx, 'c', {
+    type: 'control_request',
+    request_id: 'r-second',
+    request: {
+      subtype: 'can_use_tool',
+      tool_name: 'Workflow',
+      display_name: 'Workflow',
+      input: { scriptPath: '/w/flows/review.js', args: { second: 'beta' } },
+      tool_use_id: 'toolu_second',
+    },
+  });
+  assert.notEqual(v.session.state.asks[0].id, ask.id);
+  pane.draw();
+  assert.match(all(), /"second": "beta"/);
+  assert.doesNotMatch(all(), /alpha/);
+  assert.match(all(), /Run the workflow in flows\/review\.js\?/);
+  // The folder is another: the path in the title is said from there.
+  v.session.state.session.cwd = '/elsewhere';
+  pane.draw();
+  assert.match(all(), /Run the workflow in \/w\/flows\/review\.js\?/);
+  v.session.close?.();
+});

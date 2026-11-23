@@ -17,7 +17,9 @@ export const appHome = () => globalThis.__appHome ?? '/app',
     globalThis.__notified?.push(['sound', ...call]);
   },
   panes = () => globalThis.__panes ?? [],
-  props = () => globalThis.__props ?? {},
+  // (Of a pane opened without props the app answers null, seen live: LOG.md. So does
+  // this: a test that gives none gets none, never an empty object the app never gave.)
+  props = () => globalThis.__props ?? null,
   run = (...call) => {
     globalThis.__ran?.push(call);
   },

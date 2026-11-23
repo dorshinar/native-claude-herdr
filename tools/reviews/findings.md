@@ -4296,3 +4296,132 @@ and resumed). Not clean: one medium not seen in the app, three lows.
   the Mac's clipboard race; a served skill's card and row; a diagram of 3,000
   statements on one line.
 - The Mac has not answered since about 15:00 UTC: the fifteenth install waits.
+
+# Pass 21 (2026-11-23, night; over pass 20's fixes: the main session's box, card, keymap and rows fixes, d20, a20; the brief: `tools/reviews/pass21.md`; main at adc25e6 and after: node 4241, python 1368, lint 0)
+
+## 21H: bugs-pane (at adc25e6; probes in /tmp/p21-pane/)
+
+Pass 20's box table rerun (575 cells): 337 the same, 236 held, the 18 cells of 20H2 and
+20H4 right now. Not clean: one medium, three lows.
+
+- [x] **21H1 (medium; ran, through the real read loop)**: `mod/main.js` `heldSaid`
+  (20D1's line): said before the log's start was read, the log's first line of this
+  Claude Code took it for a line of an earlier one and dropped it, and `heldTold` kept
+  it from being said again: a pane just started after an install said nothing, or
+  flashed. The live look that confirmed 20D1 changed the helper under a pane already
+  reading. Fixed by the main session: nothing is said before `session.snapshotAt`.
+- [x] **21H4 (low; ran)**: `heldTold` remembered only the last thing named: a loop and
+  a "!" command now and then said their lines in turn at every ask. A Set, emptied
+  where nothing holds the daemon.
+- [x] **21H2, 21H3 (low; ran; older than pass 20)**: `mod/composer.js` `land`: only a
+  bare cursor BEHIND the paste's place was put back (one before it ended behind the
+  pasted text), and what he had selected for a second paste was selected no more: the
+  second went in before the words it was to replace, which went out with the message.
+  Fixed by the main session, and one step further: a paste takes the place of what
+  was selected AT ITS KEY while those words still stand there (`mark.was`), wherever
+  the cursor went since ("foo" selected, ⌘V, "bar" selected before the read answered:
+  "foo" gave way all the same); typed over, nothing gives way; the cursor or the
+  selection of the moment keeps its words.
+- Unverified by the lens (the app's side): whether a closed pane's timer ever fires
+  (`mod/keymap.js`: the loop that now never ends waits on one).
+- Sound (ran): `changed` / `rewrote` with a "change" said after every `replace` of the
+  pane's own (as the kit does and the stubs did not): 0 of 575 cells differ; `unbroken`
+  as his own undo; `behind`; `pressedOn` with files; `insertedChunk` (40,108 cases).
+
+## 21S: security (at adc25e6; probes in /tmp/p21-sec/)
+
+Nothing sent or run unasked was found. Pass 20's probes: 392 + 16 + 7 cells, each
+equal to its twin or refused with the line.
+
+- 21S1 = 21B1 (below).
+- 21S2 = 21B4 (below).
+- [ ] **21S3 (low; ran)**: `mod/bridge.py` `left_named`: a "!" line is put between
+  single backticks in the two job notes, which are drawn as markdown: a backtick of
+  the line's own ("!echo `date` &") ends the code span early. → d21.
+- [-] **21S4 (low; ran)**: after a refusal the box may read `!echo [Pasted text #1 +30
+  lines]`, and the second Enter runs all 30 lines. As its twin, and as any paste into
+  a shell line: the token says what it holds, and he presses Enter on it. Left.
+- Sound (ran): every early return of `changed` sets `typed`; the second Enter after a
+  refusal runs what the box shows (392 cells + 16 × 6 doors); 20S3 at six doors; the
+  skill card (23 name pairs; the server's text always last, quoted, on one line; the
+  server's name always somewhere on the card); the daemon's groups come only from its
+  own `Popen` pids.
+
+## 21B: bugs-rows (at adc25e6; probes in /tmp/p21-rows/)
+
+- [x] **21B1 = 21S1 (medium; ran; 20B1's fix did not hold)**: a flowchart under every
+  limit of its SOURCE was still laid out inside the row's drawing: thirteen lines of
+  `a&b&…-->c&d&…` make 47,040 edges (a second in node; 1.4 s through the real row). The
+  size of a source is now what its PARSE makes: `sourceSize` parses a flowchart up to
+  240 nodes and edges (more: large, nothing laid out), `parseFlowchart(source, most)`
+  gives up past 5,000 for every caller (`diagram` answers null: shown as its source).
+- [x] **21B3 (low; ran; from 20B1's fix)**: every ";" counted as a statement in every
+  kind, inside entities too, and a 600-character label made a source large: 8 of 28
+  table sources stopped being drawn. A ";" counts only where it ends a statement (not
+  an entity's, not the last thing of its line); the line-length rule is gone.
+- [x] **21B2 (medium; ran; the 20B3 fix opened it)**: the message of a task's FIRST end
+  read `endedAt` as "the system's line already said this end"; `task_started` now takes
+  `endedAt` off at a restart, so that message, read after the second start, ended the
+  running agent under the first run's report. Now by the counts (`noted` ends said
+  against `told` messages read).
+- [x] **21B4 = 21S2 (low; ran; old for one prefix, 20B2 added a second)**: a skill's
+  words were known by their first words alone: a message of the person's own that
+  began so had no row when read back, or stood under a Skill call. Now only Claude
+  Code's own message (`isMeta`, `isSynthetic`, `sourceToolUseID`).
+- [x] **21B5 (low; ran)**: the card read "From version 3f2a9c…." where the reason held
+  the server: "Its version ….".
+- Not confirmed by the lens: two Skill calls whose results both come before either's
+  words swap them live (whether Claude Code sends that order is unknown).
+- Sound (ran): 20B2 live against history at every cut; 20B3 with the daemon's
+  `replay_workflows`; the card over 21 shapes; the daemon's notes as rows.
+
+## 21D: bugs-daemon (at adc25e6; probes in /tmp/p21-daemon/probes/), 21R: robustness (at adc25e6; probes in /tmp/p21-robust/)
+
+d20's fixes hold; the python suite is green on the lens' copy. Lows, and one narrow
+medium that is the agent's (21R1).
+
+- [ ] **21D1 (low; ran)**: `jobs_orphaned`: `stopping` is saved when the daemon's end
+  begins, `end_shells` runs only after `put_down` (6 s with a Claude Code that does
+  not leave): a daemon killed in that gap leaves the job running and the next start
+  says nothing. → d21.
+- [ ] **21D2 (low; ran)**: `end_shells`: the "ended" note is written before the
+  signals and `signal_group` swallows every error: a job the daemon may not signal
+  (another user's) runs on under a row that says it ended. → d21.
+- [ ] **21D3 = 21R3 (low; the far side ran with a real daemon)**: `mod/transport.js`:
+  an `ensure` answer with no `stale` (`silent`, `frozen`, `starting`) sets `stale`
+  false and `held` null: the line is said again later, the clock stops asking for the
+  replacement, and Send now is offered against the older daemon. → d21.
+- [ ] **21R2 (low to medium; ran with a real daemon)**: nothing saves the state file
+  when a "!" line STARTS, and its end saves only where a job was left: during a
+  foreground `!sleep 40` the file says `shells: 0`; killed, the next start says
+  nothing; `ensure`'s silent branch reads a daemon in a quiet `!make` as resting. → d21.
+- [ ] **21R5 (low; ran)**: after the held job ends by itself the daemon is replaced
+  only at the clock's next ask (up to 15 minutes), and Send now's line names a command
+  that has ended meanwhile; the line over the box is said again at every reload while
+  held. → d21.
+- For MORNING (the installed build, not today's code): the fourteenth install's helper
+  counts only running lines, so the fifteenth install replaces such daemons and ends
+  what a `!… &` left under them, with no word.
+- Sound (ran): `holds` against the old `rests` over 72,000 metas: 0 flips; `end_shells`
+  through `run()` (five deaf jobs: one deadline, 1.02 s); an install over a held daemon
+  end to end with a real daemon; 20R2's note once across three starts; 20Q1 / 20D3
+  against 2.1.330's text; the flusher (a lone piece 35.4 ms after it is held; a write
+  that raises leaves it alive); `keysWatched` over 10 reloads × 3 panes (27 of 27 old
+  loops ended); a long sleep (read).
+
+## 21A: agent (at adc25e6; probes in /tmp/p21-agent/)
+
+- [ ] **21A1 = 21R4 (medium; ran in the model; the app's list order unverified)**:
+  `mod/agent.js` `docsFor(view, null)` asks the listed machines in `panes()` order:
+  a far machine listed before this computer, its link hanging: a pane in a tab of THIS
+  computer waits the far ask out (20 s each; P1 + R: no box has the keyboard for 20 to
+  40 s after every save). Before a20 this computer came first. → a21.
+- [ ] **21A2 = 21R1 (low to medium; ran)**: `mod/main.js` `awaitsOwn`: the back-off's
+  last ask is 3.84 s after the first and the pane waits 5 s: a core that comes back
+  between is never asked, and the tab's pane makes up a NEW conversation and keeps it
+  (before a20: its own). → a21.
+- [ ] **21A3 (low; ran on a made-up document)**: `findOwn`: `alike.length > 1` counts
+  blocks, not pane ids. → a21.
+- Sound (ran): 20A2 over three rounds of a save, a stand-in ended and a split key (no
+  begun copy ever unsure); `modPanes` against the old walks over 80,000 documents;
+  `mod/newpane.js` as it stands: 988 + 83 plays, one key one conversation.

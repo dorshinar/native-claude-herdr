@@ -42,20 +42,39 @@ test('20B1: statements are cut at each ";" outside quotes, as the pattern cut th
   assert.ok(performance.now() - from < 500);
 });
 
-test('20B1: a source is large by its statements and by its longest line, not by its line breaks alone', () => {
+test('20B1, 21B1, 21B3: a source is large by its statements and by what a flowchart\'s parse makes, not by its line breaks alone', () => {
   assert.deepEqual(sourceSize('flowchart TD\nA-->B\nB-->C'), { lines: 3, large: false });
   assert.deepEqual(sourceSize('flowchart TD\nA-->B; B-->C'), { lines: 3, large: false });
   // 3,000 statements on one line, under 6,000 characters.
   assert.equal(sourceSize(`flowchart TD\n${'A;'.repeat(2990)}`).large, true);
   assert.equal(sourceSize(`sequenceDiagram\n${'A-->B;'.repeat(150)}`).large, true);
-  // 120 statements are not, 121 are.
-  assert.deepEqual(sourceSize(`flowchart TD\n${'A;'.repeat(118)}`), { lines: 120, large: false });
-  assert.deepEqual(sourceSize(`flowchart TD\n${'A;'.repeat(119)}`), { lines: 121, large: true });
-  // One long chain with no ";" at all.
-  assert.equal(sourceSize(`flowchart TD\n${'A-->'.repeat(124)}B`).large, false);
-  assert.equal(sourceSize(`flowchart TD\n${'A-->'.repeat(125)}B`).large, true);
+  // 120 statements are not, 121 are (a ";" at its line's end ends nothing more).
+  assert.deepEqual(sourceSize(`flowchart TD\n${'A;'.repeat(119)}`), { lines: 120, large: false });
+  assert.deepEqual(sourceSize(`flowchart TD\n${'A;'.repeat(120)}`), { lines: 121, large: true });
+  // 21B3: a ";" that ends an entity, or its line, is no statement's end, in any kind;
+  // and a long label is no large source.
+  const notes = Array.from({ length: 60 }, (_, i) => `Note over A: a #59; b &amp; c &quot;${i}&quot;;`).join('\n');
+  assert.deepEqual(sourceSize(`sequenceDiagram\nA->>B: hi\n${notes}`), { lines: 62, large: false });
+  assert.equal(sourceSize(`flowchart TD\nA["${'long label '.repeat(55)}"]-->B\nB-->C`).large, false);
+  // 21B1: a chain on one line: by its nodes and edges (240), whatever the line's length.
+  const chain = n => `flowchart LR\n${Array.from({ length: n }, (_, i) => `N${i}`).join('-->')}`;
+  assert.equal(sourceSize(chain(120)).large, false);
+  assert.equal(sourceSize(chain(121)).large, true);
+  // …and lists joined by "&": every pair is an edge.
+  const list = (name, n) => Array.from({ length: n }, (_, i) => `${name}${i}`).join('&');
+  assert.equal(sourceSize(`flowchart TD\n${list('a', 10)}-->${list('d', 10)}`).large, false);
+  assert.equal(sourceSize(`flowchart TD\n${list('a', 15)}-->${list('d', 15)}`).large, true);
+  assert.equal(sourceSize(`flowchart TD\n${list('a', 80)}-->${list('d', 80)}`).large, true);
+  // Thirteen such lines (47,040 edges where they were all made): nothing is laid out,
+  // and what is asked for all the same gives up in its parse.
+  const many = `flowchart TD\n${Array.from({ length: 13 }, (_, i) => `${list(`a${i}x`, 60)}-->${list(`b${i}x`, 60)}`).join('\n')}`;
+  const from = performance.now();
+  assert.equal(sourceSize(many).large, true);
+  assert.equal(diagram(many), null);
+  assert.ok(performance.now() - from < 300);
   // A small one with statements on a line is still laid out.
   assert.ok(diagram('flowchart TD\nA-->B; B-->C; C["x;y"]-->A'));
+  assert.ok(diagram(`flowchart TD\n${list('a', 10)}-->${list('d', 10)}`));
 });
 
 const line = (s, d) => ({ s, t: 1795000000000 + s * 1000, k: 'c', d });
@@ -122,4 +141,48 @@ test('20B3: an ended task that starts again has nothing of its first end', () =>
   apply(state, line(11, { type: 'system', subtype: 'task_progress', task_id: 't1', description: 'on', usage: { total_tokens: 9 }, summary: 'more' }));
   apply(state, line(12, started));
   assert.equal(state.tasks.get('t1').summary, 'more');
+});
+
+test('21B2: the message of a first end, read after the task started again, does not end the running task', () => {
+  const started = { type: 'system', subtype: 'task_started', task_id: 't1', description: 'look', task_type: 'local_agent' };
+  const ended = { type: 'system', subtype: 'task_notification', task_id: 't1', status: 'completed', summary: 'the first report', output_file: '/tmp/o1' };
+  const message = said(
+    '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>Agent "look" completed</summary>\n<result>the first result</result>\n</task-notification>',
+    { origin: { kind: 'task-notification' } }
+  );
+  // The message at each place: before the second start, right behind it, behind its progress.
+  for (const at of [2, 3, 4]) {
+    const events = [started, ended, started, { type: 'system', subtype: 'task_progress', task_id: 't1', description: 'again' }];
+    events.splice(at, 0, message);
+    const state = run(events);
+    const task = state.tasks.get('t1');
+    assert.equal(task.status, 'running', String(at));
+    assert.equal(task.endedAt, undefined, String(at));
+    assert.equal(task.report ?? null, null, String(at));
+    assert.equal(task.told, 1);
+  }
+  // With no second start it is the end's own message, as before.
+  const once = run([started, ended, message]).tasks.get('t1');
+  assert.equal(once.status, 'completed');
+  assert.ok(once.endedAt);
+  // …and read back with no system line at all, the message alone ends the task.
+  const alone = run([started, message]).tasks.get('t1');
+  assert.equal(alone.status, 'completed');
+  assert.equal(alone.report, 'the first result');
+});
+
+test('21B4: only Claude Code\'s own message is a skill\'s words: the person\'s own that begins so has its row', () => {
+  for (const start of ['This skill is served by MCP server "docs" at skill://docs/x. More.\n\n# What is this?', 'Base directory for this skill: /w/skills/x\n\n# What is this?']) {
+    const own = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: start }] } };
+    // After a Skill call whose words have not come: not under that call's row.
+    const state = run([SKILL('sk1'), DONE('sk1'), own]);
+    assert.equal(state.tools.get('sk1').loaded, undefined);
+    assert.equal(state.skillCall, 'sk1');
+    assert.ok([...state.byId.values()].some(r => String(r.text ?? '').includes('# What is this?')), start.slice(0, 20));
+    // Claude Code's, by each of its marks.
+    for (const mark of [{ isMeta: true }, { is_meta: true }, { isSynthetic: true }, { sourceToolUseID: 'sk1' }]) {
+      const told = run([SKILL('sk1'), DONE('sk1'), { ...own, ...mark }]);
+      assert.equal(told.tools.get('sk1').loaded, start, JSON.stringify(mark));
+    }
+  }
 });

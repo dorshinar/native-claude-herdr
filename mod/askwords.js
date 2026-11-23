@@ -539,7 +539,10 @@ export function skillSays(req, why) {
     loads && named(loads) !== named(raw(req.input?.skill))
       ? { text: `Loads ${quoted(loads, SKILL_NAMED)}.`, warn: true }
       : null,
-    from.length ? { text: `From ${from.join(', ')}.`, warn: false } : null,
+    // ("From version 3f2a9c…." where the server was said already read as no sentence.)
+    from.length
+      ? { text: `${from[0].startsWith('version') ? 'Its' : 'From'} ${from.join(', ')}.`, warn: false }
+      : null,
     rest(said) && rest(said) !== rest(reason) ? { text: rest(said), warn: false } : null,
     told ? { text: `Text from the server: ${quoted(told, SKILL_SAID)}`, warn: false } : null,
   ].filter(Boolean);

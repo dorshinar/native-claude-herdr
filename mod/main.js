@@ -279,7 +279,7 @@ export default class MyClaude extends View {
     this.warmed = false; // the folder's file list was read ahead of the first "@"
     // -- what its clock keeps
     this.thawAsked = 0; // when a daemon found stopped was last asked whether it goes on
-    this.heldTold = null; // what holds a daemon of an earlier build that the pane has said (`heldSaid`)
+    this.heldTold = new Set(); // what holds a daemon of an earlier build, as far as the pane has said it (`heldSaid`)
     this.lookedAt = 0; // when a conversation that sleeps was last asked about, or was last awake
     this.askedToDraw = 0; // when a sleeping pane last asked for a frame, to learn whether it is in view
     this.keyboard = new Keyboard(this, cx); // where the keyboard is (keyboard.js)
@@ -530,9 +530,13 @@ export default class MyClaude extends View {
   // what the clock asks later (`renew`, up to every quarter of an hour) says nothing.
   heldSaid(cx) {
     const held = this.session.held;
-    if (!held) return void (this.heldTold = null);
-    if (held === this.heldTold || this.error) return;
-    this.heldTold = held;
+    if (!held) return void this.heldTold.clear();
+    // (Not before the log's start is read: its first line of this Claude Code took a
+    // line said earlier for one of a Claude Code before it, and dropped it for good.
+    // And each thing once while the daemon is held, not the last one named: a loop and
+    // a "!" command now and then said their two lines in turn at every ask.)
+    if (!this.session.snapshotAt || this.heldTold.has(held) || this.error) return;
+    this.heldTold.add(held);
     this.error = heldNotice(held);
     cx.notify();
   }

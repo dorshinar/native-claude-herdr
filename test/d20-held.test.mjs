@@ -65,6 +65,8 @@ async function resting(answer) {
     subtype: 'session_state_changed',
     state: 'idle',
   });
+  // (The log's start has been read: the pane says nothing of the daemon before that.)
+  v.session.snapshotAt = Date.now();
   return { v, cx, far };
 }
 // The pane's clock for so many seconds, each with what it set off settled.
@@ -238,4 +240,39 @@ test("20D1: Send now's line names what holds the older daemon, not the turn", as
     assert.ok(!/this turn/.test(v.error));
   }
   assert.ok(clock.now > 0);
+});
+
+test('21H1: the line is not said before the log\'s start is read, and is said once it is', async () => {
+  const { v, cx } = await resting(() => stays(['shells'], { shells: 1 }));
+  // A pane just started: the daemon was asked, the log's start is still on its way.
+  v.session.snapshotAt = 0;
+  await v.session.ensure();
+  await seconds(cx, 3);
+  assert.equal(v.error, null);
+  assert.equal(v.heldTold.size, 0);
+  // The start arrives.
+  v.session.snapshotAt = Date.now();
+  await seconds(cx, 1);
+  assert.equal(v.error, SHELL);
+});
+
+test('21H4: two things that hold it in turn: each is said once, not at every ask', async () => {
+  let holds = ['scheduled'];
+  const { v, cx } = await resting(() => stays(holds));
+  const said = [];
+  for (let round = 0; round < 6; round += 1) {
+    holds = round % 2 ? ['scheduled', 'shells'] : ['scheduled'];
+    await v.session.ensure();
+    await seconds(cx, 1);
+    if (v.error) said.push(v.error);
+    v.error = null;
+  }
+  assert.deepEqual(said, [SCHEDULE, SHELL]);
+  // Held no more, then held again: said again.
+  v.session.held = null;
+  await seconds(cx, 1);
+  holds = ['shells'];
+  await v.session.ensure();
+  await seconds(cx, 1);
+  assert.equal(v.error, SHELL);
 });

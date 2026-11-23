@@ -1309,7 +1309,14 @@ function user(state, d, at, historical) {
     return void note(state, at, 'info', `Message from ${who}: ${d.origin.body ?? ''}`, 'peer');
   }
   // What a skill tells Claude follows its call: kept with that call's row.
-  if (SKILL_SAYS.some(start => trimmed.startsWith(start))) {
+  // (Claude Code's own message, by its mark: live it is synthetic, in the session's file
+  // it is meta and names its call. By its first words alone, a message of the person's
+  // that began so, a skill's text pasted to ask about it, had no row when read back,
+  // or stood under a Skill call as what that skill had told Claude.)
+  if (
+    (d.isMeta || d.is_meta || d.isSynthetic || d.sourceToolUseID) &&
+    SKILL_SAYS.some(start => trimmed.startsWith(start))
+  ) {
     // The call it follows: named in the session's file; live, the Skill call whose result
     // came last (two calls in one message would otherwise swap their words).
     const call = state.tools.get(d.sourceToolUseID) ?? state.tools.get(state.skillCall);
@@ -1373,11 +1380,19 @@ function user(state, d, at, historical) {
       const flow = flowUsage(said('usage'));
       // (A run that was stopped is "killed" there; "stopped" in every other word of it.)
       const how = said('status') === 'killed' ? 'stopped' : said('status');
+      // The end this message tells was said already by the system's line (`noted` ends
+      // said, `told` messages read): the task ended then, and what it is now is another
+      // matter. It may run AGAIN by now (`task_started` took the end off it): the
+      // message of its first end, read after its second start, ended the running agent
+      // under the first run's report.
+      const known = Boolean(before.endedAt) || (before.noted ?? 0) > (before.told ?? 0);
+      const again = known && !before.endedAt;
+      const result = flow && said('result') !== null ? unescaped(said('result')) : said('result');
       task(state, id, {
         id,
         toolId: before.toolId ?? said('tool-use-id'),
-        status: before.endedAt ? before.status : (how ?? 'completed'),
-        report: before.report ?? (flow && said('result') !== null ? unescaped(said('result')) : said('result')),
+        status: known ? before.status : (how ?? 'completed'),
+        report: before.report ?? (again ? null : result),
         told: (before.told ?? 0) + 1,
         ...(flow
           ? {
@@ -1385,7 +1400,7 @@ function user(state, d, at, historical) {
               failures: said('failures') === null ? null : unescaped(said('failures')),
               usage: before.usage ?? flow.usage,
               // (How it ended, in a sentence: the news of its end said the same live.)
-              summary: before.endedAt || said('summary') === null ? null : unescaped(said('summary')),
+              summary: known || said('summary') === null ? null : unescaped(said('summary')),
             }
           : {}),
       });

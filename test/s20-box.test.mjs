@@ -235,3 +235,82 @@ for (const door of ['enter', 'button', 'ctrlEnter'])
     await done(mac);
     assert.equal(went(side, from).length, 1);
   });
+
+// 21H2: only a cursor BEHIND the paste's place was put back when the paste landed
+// elsewhere: one before it ended behind the pasted text. 21H3: what he had selected for
+// a second paste was selected no more after the first landed, and the second went in
+// before the words it was to replace.
+test('21H2: he typed on before the paste\'s place while it was read: the cursor stays with what he typed', async t => {
+  for (const [at, typed, box] of [
+    [3, 'x', 'fixxy the bug in PASTE foo and bar'],
+    [0, 'x', 'xyfix the bug in PASTE foo and bar'],
+    // …and behind it, as before.
+    [19, 'x', 'fix the bug in PASTE foo xyand bar'],
+  ]) {
+    const mac = await onMac(t);
+    const { c } = mac;
+    mac.put('fix the bug in foo and bar');
+    c.setRange({ start: 15, end: 15 });
+    await mac.paste('PASTE ');
+    c.setRange({ start: at, end: at });
+    mac.type(typed);
+    await mac.lands();
+    await done(mac);
+    mac.type('y');
+    assert.equal(c.text(), box, String(at));
+  }
+});
+
+test('21H3: a second paste keyed over another selection while the first is read takes that selection\'s place', async t => {
+  const TEXT = 'fix the bug in foo and bar';
+  for (const [first, second] of [
+    // The second selection begins where the first paste goes in, ends there, lies
+    // before it, lies behind it.
+    [{ start: 15, end: 15 }, { start: 15, end: 18 }],
+    [{ start: 15, end: 15 }, { start: 8, end: 15 }],
+    [{ start: 15, end: 15 }, { start: 4, end: 7 }],
+    [{ start: 15, end: 15 }, { start: 23, end: 26 }],
+    [{ start: 15, end: 18 }, { start: 23, end: 26 }],
+    [{ start: 15, end: 18 }, { start: 0, end: 3 }],
+  ]) {
+    const both = async race => {
+      const mac = await onMac(t);
+      const { c } = mac;
+      mac.put(TEXT);
+      c.setRange(first);
+      await mac.paste('AA');
+      if (!race) await mac.lands();
+      // (After the first landed the text moved: the twin selects the same words.)
+      const by = !race && second.start >= first.start ? 2 - (first.end - first.start) : 0;
+      c.setRange({ start: second.start + by, end: second.end + by });
+      await mac.paste('BB');
+      await mac.lands();
+      if (race) await mac.lands();
+      await done(mac);
+      return c.text();
+    };
+    assert.equal(await both(true), await both(false), JSON.stringify([first, second]));
+  }
+});
+
+test('21H3: a paste keyed over a selection takes its place while the words still stand, wherever the cursor went; typed over, nothing gives way', async t => {
+  for (const [after, box] of [
+    // He only moved the cursor, or selected other words.
+    [c => c.setRange({ start: 0, end: 0 }), 'fix AA and bar'],
+    [c => c.setRange({ start: 12, end: 15 }), 'fix AA and bar'],
+    // He typed over what was selected: the paste goes in at the place, before it.
+    [(c, mac) => mac.type('x'), 'fix AAx and bar'],
+    // …also where he typed the same words again: they are his typing now.
+    [(c, mac) => (mac.type('f'), mac.type('o'), mac.type('o')), 'fix AAfoo and bar'],
+  ]) {
+    const mac = await onMac(t);
+    const { c } = mac;
+    mac.put('fix foo and bar');
+    c.setRange({ start: 4, end: 7 });
+    await mac.paste('AA');
+    after(c, mac);
+    await mac.lands();
+    await done(mac);
+    assert.equal(c.text(), box, String(after));
+  }
+});

@@ -2125,6 +2125,8 @@ export class Composer {
     // (Where no script is asked the text is in the box before this returns.)
     if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
     const mark = this.search ? null : this.placed().lands(this.range());
+    // (What is selected at the key: the paste takes its place while it still stands.)
+    if (mark) mark.was = this.text().slice(mark.start, mark.end);
     const job = { before: null, after: null, none: false, into: false };
     this.underWay.push(job);
     const run = async () => {
@@ -2194,31 +2196,47 @@ export class Composer {
     }
   }
 
-  // A pasted text into the box where the key found the cursor. With nothing typed since,
-  // that is where the cursor is (or what is selected). Else the text goes in there and
-  // the cursor stays with what was typed after it; a paste that lands later moves on by
-  // as much as the text grew (a long one is folded: by its token).
+  // A pasted text into the box where the key found the cursor: in place of what was
+  // selected then, while that still stands there (`mark.was`: the words; the mark has
+  // moved with the text), or of what is selected at that very place now. Else the text
+  // goes in at the place and nothing gives way (he typed over what was selected). The
+  // cursor, or what he selected meanwhile, stays with its words; a paste that lands
+  // later moves on with the text (a long one is folded: by its token).
   // (All of it in the text's places, as the mark is: `range`. A paste keyed into the
   // empty box, and a "!" typed since: it lands before the "!", and the box is words,
   // as when the "!" was a character of the field: `insert`.)
+  // (Only where the selection was the mark's did the paste take its place: one keyed
+  // over "foo", and "bar" selected for a second paste before the first was read, went
+  // in before "foo", which went out with the message. And only a bare cursor behind
+  // the place was put back: one before it ended behind the pasted text, and what he
+  // had selected for a second paste was selected no more.)
   land(text, mark, cx) {
     const now = this.range();
-    const before = this.text().length;
+    const was = this.text();
     const same = now.start === mark.start && now.end === mark.end;
-    const start = Math.min(mark.start, before);
-    // (Where the cursor is: in place of what is selected there.)
-    this.insert(same ? now : { start, end: start }, text);
+    const stands = mark.end > mark.start && was.slice(mark.start, mark.end) === mark.was;
+    const start = Math.min(mark.start, was.length);
+    const over = same ? now : stands ? { start: mark.start, end: mark.end } : { start, end: start };
+    this.insert(over, text);
     this.changed(cx);
-    const grew = this.text().length - before;
-    if (!same && now.start > start) {
-      const back = now.start + grew;
-      this.setRange({ start: back, end: back });
+    const grew = this.text().length - was.length;
+    const put = grew + (over.end - over.start);
+    if (!same) {
+      // (A place before what gave way is where it was; behind it, as much further on as
+      // the text grew; in it, behind the paste. What begins at the paste's place is
+      // behind the paste, what ends there ends before it.)
+      const on = (at, ends) =>
+        at < over.start || (ends && at === over.start)
+          ? at
+          : at >= over.end
+            ? at + grew
+            : over.start + put;
+      const from = on(now.start, false);
+      this.setRange({ start: from, end: Math.max(from, on(now.end, now.end > now.start)) });
     }
-    // (A paste that lands later moves on with the text, as every place in it does:
-    // `pastesNow`. One keyed at this very place goes in behind this one: behind all that
-    // went in, which is more than the text grew by where it took the place of what was
-    // selected.)
-    this.marks.behind(mark, start, grew + (same ? now.end - now.start : 0));
+    // (One keyed at this very place goes in behind this one: behind all that went in,
+    // which is more than the text grew by where it took the place of what was selected.)
+    this.marks.behind(mark, over.start, put);
   }
 
   dropped(paths, cx) {

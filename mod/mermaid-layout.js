@@ -69,28 +69,41 @@ export function kindOf(source) {
 // kit cuts short keeps nothing of it, and the next one begins the layout again: a pane
 // with such a diagram never drew.) Most sources that long take more calls than a row
 // draws by itself anyway (`diagramCost`).
-// (A statement ends at a line's end or at a ";": 3,000 of them on ONE line were one
-// line of 6,000 characters, laid out inside the row's drawing: 73 ms in node. And a
-// line longer than `line` holds a chain of nodes with no ";" at all.)
-const LARGE = { lines: 120, chars: 6000, line: 500 };
+// (What a source costs is what its parse makes, not how many lines it has: 3,000
+// statements on ONE line, cut at ";", were one line of 6,000 characters; thirteen lines
+// of `a&b&…-->c&d&…` under every limit of the source made 47,040 edges, a second in
+// node. So a ";" that ends a statement counts as a line's end does, and a flowchart is
+// parsed here, which is cheap, up to `items` nodes and edges: more is large. The
+// layout is what takes the time, and it is not begun.)
+const LARGE = { lines: 120, chars: 6000, items: 240 };
+// The most a flowchart's parse makes for any caller: past it the source is no diagram
+// here (`diagram` answers null, and it shows as its source).
+const MOST = 5000;
+const TOO_MANY = new Error('too many nodes and edges');
 export function sourceSize(source) {
   const text = String(source);
   let count = 1;
-  let longest = 0;
-  let from = 0;
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
-    if (c === 10) {
-      longest = Math.max(longest, i - from);
-      from = i + 1;
-    }
-    if (c === 10 || c === 59) count += 1;
+    if (c === 10 || (c === 59 && endsStatement(text, i))) count += 1;
   }
-  longest = Math.max(longest, text.length - from);
-  return {
-    lines: count,
-    large: count > LARGE.lines || text.length > LARGE.chars || longest > LARGE.line,
-  };
+  let large = count > LARGE.lines || text.length > LARGE.chars;
+  if (!large && kindOf(text) === 'flowchart') {
+    try {
+      parseFlowchart(text, LARGE.items);
+    } catch (e) {
+      large = e === TOO_MANY;
+    }
+  }
+  return { lines: count, large };
+}
+// Whether the ";" at `i` ends a statement: not the last thing of its line (the line's
+// end does that), and not the end of an entity ("#59;", "&amp;": a label's text).
+function endsStatement(text, i) {
+  let next = i + 1;
+  while (next < text.length && (text.charCodeAt(next) === 32 || text.charCodeAt(next) === 9)) next += 1;
+  if (next >= text.length || text.charCodeAt(next) === 10) return false;
+  return !/[#&][0-9a-z]{1,10}$/i.test(text.slice(Math.max(0, i - 11), i));
 }
 
 // A line's statements: cut at each ";" that stands outside quotes (an even number of
@@ -180,7 +193,8 @@ const LABELED =
 const PLAIN =
   /^(<|[ox](?=--|==))?(-{2,}|={2,}|-\.+-|~{3,})(>|[ox](?![A-Za-z0-9_]))?/;
 
-export function parseFlowchart(source) {
+// `most`: how many nodes and edges it makes before it gives up (`TOO_MANY`).
+export function parseFlowchart(source, most = MOST) {
   const all = lines(source);
   const head = /^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)?/i.exec(all[0].trim());
   const g = {
@@ -193,6 +207,7 @@ export function parseFlowchart(source) {
   const node = (id, label, shape) => {
     let n = g.nodes.get(id);
     if (!n) {
+      if (g.nodes.size + g.edges.length >= most) throw TOO_MANY;
       n = { id, label: id, shape: 'rect' };
       g.nodes.set(id, n);
     }
@@ -273,7 +288,10 @@ export function parseFlowchart(source) {
         if (!group.length) break;
         if (from && pending)
           for (const a of from)
-            for (const b of group) g.edges.push({ from: a, to: b, ...pending });
+            for (const b of group) {
+              if (g.nodes.size + g.edges.length >= most) throw TOO_MANY;
+              g.edges.push({ from: a, to: b, ...pending });
+            }
         from = group;
         pending = null;
         s = s.trimStart();

@@ -163,15 +163,26 @@ def under(value, *names):
 
 
 TRACE_FRAMES = 12  # of where something was raised, so many frames are said, the last ones (see raised_at)
+CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # every control character but a tab and a line's end
+
+
+def printable(text):
+    """A text as it may be written to a terminal: each control character in it by its
+    number (`\\x1b`), a tab and a line's end as they are. What a file or another
+    program said is in it, and a terminal obeys an escape (its title, its colours, a
+    line written over)."""
+    return CONTROLS.sub(lambda found: "\\x%02x" % ord(found.group()), text)
 
 
 def raised_at(e):
     """Where something was raised, as python says it, for a terminal: what a guard
     says of what it caught (`%r`) names the kind and no place, and the place is what
     a defect of the reader's own is found by. The last frames only: a value nested
-    deep raises a thousand frames down."""
+    deep raises a thousand frames down. What was raised says its message in words of
+    a file's (python writes them as they are, where `%r` beside it does not): no
+    control character of them reaches the terminal (see printable)."""
     try:
-        return "".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-TRACE_FRAMES, chain=False))
+        return printable("".join(traceback.format_exception(type(e), e, e.__traceback__, limit=-TRACE_FRAMES, chain=False)))
     except Exception:
         return ""
 

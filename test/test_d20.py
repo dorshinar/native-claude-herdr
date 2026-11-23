@@ -8,9 +8,15 @@ age that is none, and for a job first heard of in a list (which names no age).
 
 20D3: an age had no upper bound: `maxAgeMs` of 1e18 held the daemon's `scheduled` for
 ever. A year at most.
+
+20S5: where a guard's catch was raised goes to the daemon's terminal (19D6) with what
+was raised said in its own words, raw: an ESC byte of a file's passed. Each control
+character but a tab and a line's end is written by its number.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d20.py' -v
 """
+import io
 import unittest
+from contextlib import redirect_stderr
 from unittest import mock
 
 import test_bridge as tb
@@ -96,6 +102,46 @@ class TheAgeOfAScheduleWhoseAnswerNamesNone(unittest.TestCase):
         # In a list too.
         listed = {"jobs": [{"id": "99999999", "recurring": True, "maxAgeMs": 10 ** 400}]}
         self.assertEqual(self.held(listed, made, "CronList").until, {"99999999": made + year})
+
+
+class NoEscapeReachesTheTerminal(unittest.TestCase):
+    """20S5."""
+
+    HOSTILE = "a\x1b]0;title\x07b\x1b[2Jc\rd\x9b31me\x00f\x7fg\x85h"
+
+    def raised(self, kind=ValueError):
+        try:
+            raise kind(self.HOSTILE + "\ta tab\nand a line")
+        except kind as e:
+            return e
+
+    def clean(self, text):
+        self.assertEqual([c for c in text if (ord(c) < 32 and c not in "\n\t") or 127 <= ord(c) < 160], [], repr(text[-300:]))
+
+    def test_the_rule(self):
+        self.assertEqual(bridge.printable("a\tb\nc é ✓ \u2028"), "a\tb\nc é ✓ \u2028")
+        self.assertEqual(bridge.printable("\x1b[31m\r\x00\x07\x7f\x9b\x1f\x80\x9f"), "\\x1b[31m\\x0d\\x00\\x07\\x7f\\x9b\\x1f\\x80\\x9f")
+        self.assertEqual(bridge.printable(""), "")
+        for code in range(0x110):
+            kept = bridge.printable(chr(code))
+            self.assertEqual(kept == chr(code), not ((code < 32 and code not in (9, 10)) or 127 <= code < 160), code)
+
+    def test_what_was_raised_says_no_escape(self):
+        at = bridge.raised_at(self.raised())
+        self.clean(at)
+        self.assertIn("ValueError: a\\x1b]0;title\\x07b\\x1b[2Jc\\x0dd\\x9b31me\\x00f\\x7fg\\x85h\ta tab\nand a line", at)
+        self.assertTrue(at.startswith("Traceback (most recent call last):\n  File "), at[:60])
+
+    def test_the_daemons_terminal_and_a_commands_have_none(self):
+        d = tb.a_daemon("d20s5a")
+        del d.traced  # (the daemon's own word of where: the tests' daemons say none)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            d.traced(self.raised())
+            bridge.passed_over("a conversation", self.raised(OSError))
+        said = err.getvalue()
+        self.clean(said)
+        self.assertEqual((said.count("\\x1b]0;title\\x07"), said.count("Traceback (most recent call last):")), (3, 2), said)
 
 
 if __name__ == "__main__":

@@ -111,3 +111,131 @@ test('17C4: …and while its task runs or waits to begin, or says nothing, it ru
     assert.equal(c.said('g').meta, '');
   }
 });
+
+// -- 17C5 -----------------------------------------------------------------------------------------
+
+const { bodyParts } = await import('../mod/rowparts.js');
+const { flowAgent, flowEarlier, taskWaits, waitSays, waitStands } = await import('../mod/workflow.js');
+
+const SECONDS = Math.floor(NOW / 1000);
+const HOUR = 5400;
+const LIMIT = 'Paused · continues after the usage limit resets at 3pm';
+const LOGIN = 'Paused · login changed · continue it from the terminal';
+const A = (index, more) => ({
+  type: 'workflow_agent',
+  index,
+  phaseIndex: 1,
+  phaseTitle: 'Read',
+  label: `read-${index}`,
+  agentId: `a${index}`,
+  ...more,
+});
+const AGENTS = [
+  A(1, { state: 'done', durationMs: 4000 }),
+  A(2, { state: 'progress', startedAt: NOW - 5000 }),
+  A(3, { state: 'start', queuedAt: NOW - 100 }),
+  A(4, { state: 'error', error: 'no such file' }),
+];
+
+// One workflow that runs, its four agents done, at work, waiting their turn and failed.
+function running() {
+  const c = conversation();
+  c.call('t1', 'Workflow', { script: 'x()' });
+  c.log({
+    type: 'user',
+    uuid: 'u-t1',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'started' }] },
+    tool_use_result: { taskId: 'w1', taskType: 'local_workflow', runId: 'wf_1' },
+  });
+  c.started('t1', 'w1', 'local_workflow');
+  const progress = more =>
+    c.log({ type: 'system', subtype: 'task_progress', task_id: 'w1', tool_use_id: 't1', ...more });
+  progress({ workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Read' }, ...AGENTS] });
+  return {
+    ...c,
+    progress,
+    task: () => c.state.tasks.get('w1'),
+    lines: () =>
+      bodyParts(c.state.tools.get('t1'), c.said('t1'), 'x', {})
+        .parts.find(p => p.type === 'workflow')
+        .groups.flatMap(g => g.agents),
+  };
+}
+
+test('17C5: the wait in words: one place, the three shapes of it', () => {
+  const until = { login: false, until: NOW + HOUR * 1000 };
+  const timeless = { login: false, until: null };
+  const login = { login: true, until: null };
+  assert.deepEqual(
+    [until, timeless, login].map(waitSays),
+    [
+      'waits for the usage limit',
+      'waits for the usage limit to reset',
+      'the login changed: continue it from the terminal',
+    ]
+  );
+  assert.deepEqual(
+    [until, timeless, login, null].map(wait => waitStands(wait, NOW)),
+    ['waiting · resets in 1h 30m', 'waiting', 'waiting', 'waiting']
+  );
+  // (A time that is past is no time to say.)
+  assert.equal(waitStands(until, NOW + 2 * HOUR * 1000), 'waiting');
+});
+
+test('17C5: an agent of a run that waits reads "waiting" on the row, as the run does and as "Background work" does; one that ended keeps its word', () => {
+  const run = running();
+  assert.deepEqual(
+    run.lines().map(a => [a.state, a.right]),
+    [
+      ['done', '4s'],
+      ['running', 'running'],
+      ['queued', 'queued'],
+      ['failed', 'failed'],
+    ]
+  );
+  run.progress({ usage_limit_wait: { resets_at: SECONDS + HOUR }, summary: LIMIT });
+  assert.match(run.said('t1').meta, / · waiting$/);
+  // (Its state is as it was: the dot and the counts go by that. No clock counts.)
+  assert.deepEqual(
+    run.lines().map(a => [a.state, a.right, a.since]),
+    [
+      ['done', '4s', null],
+      ['running', 'waiting', null],
+      ['queued', 'waiting', null],
+      ['failed', 'failed', null],
+    ]
+  );
+  // "Background work" says the same of that agent, with the time (it stands alone there).
+  const wait = taskWaits(run.task());
+  assert.equal(flowAgent(run.task(), 'wf_1', 'a2').running, true);
+  assert.equal(waitStands(wait, NOW).split(' · ')[0], run.lines()[1].right);
+  // It goes on: the words of before.
+  run.progress({ summary: 'working' });
+  assert.deepEqual(
+    run.lines().map(a => a.right),
+    ['4s', 'running', 'queued', 'failed']
+  );
+});
+
+test('17C5: the line of an earlier try says the wait in the same words as the run\'s row', () => {
+  const run = running();
+  const was = flowAgent(run.task(), 'wf_1', 'a2');
+  // (While the run waits, Claude Code puts a row with no id in the agent's place.)
+  const waitingRow = { ...AGENTS[1], agentId: undefined, startedAt: undefined, state: 'start', queuedAt: NOW };
+  const rows = [{ type: 'workflow_phase', index: 1, title: 'Read' }, AGENTS[0], waitingRow, AGENTS[2], AGENTS[3]];
+  const says = () => flowEarlier(run.task(), was).earlier.says;
+  run.progress({ usage_limit_wait: { resets_at: SECONDS + HOUR }, summary: LIMIT, workflow_progress: rows });
+  assert.equal(
+    says(),
+    `An earlier try of "read-2". The agent ${waitSays(taskWaits(run.task()))}, and is started again when the limit resets.`
+  );
+  assert.equal(says(), 'An earlier try of "read-2". The agent waits for the usage limit, and is started again when the limit resets.');
+  run.progress({ usage_limit_wait: { resets_at: SECONDS + HOUR }, summary: LOGIN, workflow_progress: rows });
+  assert.equal(says(), `An earlier try of "read-2". The run is held because ${waitSays(taskWaits(run.task()))}.`);
+  assert.equal(
+    says(),
+    'An earlier try of "read-2". The run is held because the login changed: continue it from the terminal.'
+  );
+  run.progress({ summary: 'working', workflow_progress: rows });
+  assert.equal(says(), 'An earlier try of "read-2". The agent waits to be started again.');
+});

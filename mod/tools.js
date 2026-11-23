@@ -2,7 +2,7 @@
 // Pure: the view turns these descriptions into elements.
 import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 import { taskRuns, taskSince, taskTook } from './tasks.js';
-import { runNamed, taskWaits, waitSays, workflowCounts } from './workflow.js';
+import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
@@ -1335,7 +1335,7 @@ function describeCall(row, cwd, home) {
           // ("2 failed · failed" read as one thing said twice: the second is the run's.)
           running
             ? waits
-              ? 'waiting'
+              ? waitStands()
               : 'running'
             : ended === 'failed'
               ? 'run failed'

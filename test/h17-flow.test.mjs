@@ -414,7 +414,7 @@ const WAITING_ROW = {
   state: 'start',
 };
 
-test('17W2: the row Claude Code writes for an agent while the run waits: "queued" on the run\'s row, no clock, nothing to open', () => {
+test('17W2: the row Claude Code writes for an agent while the run waits: queued, "waiting" on the run\'s row (17C5), no clock, nothing to open', () => {
   const run = running();
   run.progress({
     usage_limit_wait: { resets_at: SECONDS + HOUR },
@@ -422,7 +422,7 @@ test('17W2: the row Claude Code writes for an agent while the run waits: "queued
     workflow_progress: [{ type: 'workflow_phase', index: 1, title: 'Read' }, AGENTS[0], WAITING_ROW, AGENTS[2]],
   });
   const line = agents(run.row()).find(a => a.index === 2);
-  assert.deepEqual([line.state, line.right, line.since, line.agent], ['queued', 'queued', null, '']);
+  assert.deepEqual([line.state, line.right, line.since, line.agent], ['queued', 'waiting', null, '']);
   // (It has no id: "Background work" has no entry for it by the id it had. 17Q1.)
   assert.equal(flowAgent(run.task(), 'wf_1', 'a2'), null);
   // An agent that waits for a place and has its id (it began once: a retry): it goes

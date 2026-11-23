@@ -798,7 +798,9 @@ test('17Q1 drawn: the run waits for the usage limit while an agent is open: its 
     false
   );
   // The run's row: the agent waits, and its line opens nothing (it has no id).
-  assert.ok(w.inRow().includes('queued'), JSON.stringify(w.inRow()));
+  // (17C5: by the word the run's line and "Background work" have for the wait.)
+  assert.ok(w.inRow().includes('waiting'), JSON.stringify(w.inRow()));
+  assert.equal(w.inRow().includes('queued'), false);
 
   // The limit reset: the agent is started again, a new id at the same index.
   w.says(retryRow({ ...w.b(), model: 'claude-haiku-4-5@20251001' }, 'a0000000000000002', 'after usage limit', 2, 'throttled'), {

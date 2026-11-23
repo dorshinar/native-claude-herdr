@@ -226,11 +226,6 @@ const COMMANDS = {
     NEVER,
     s => s.send({ op: 'detach' }, 2000),
   ],
-  'the status line': [
-    'statusline',
-    NEVER,
-    s => s.send({ op: 'statusline', input: {} }, 15000),
-  ],
   '/exit': [
     'stop',
     NEVER,

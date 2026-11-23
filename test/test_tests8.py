@@ -36,12 +36,12 @@ class APaneThatClosedAndCameBack(unittest.TestCase):
         d.handle({"op": "status"})
         self.assertTrue(self.rests(d, quiet))
         # Any other command is the pane's.
-        d.handle({"op": "statusline", "input": {}})
+        d.handle({"op": "interrupt"})
         self.assertEqual((d.detached_at, self.rests(d, quiet), self.rests(d, bridge.IDLE_REAP_S + 5)), (None, False, True))
 
 
 # A stand-in for Claude Code with something of its own that its parent left at once (a
-# hook's or a status line's `&`): started by Claude Code with no session of its own, as a
+# hook's `&`): started by Claude Code with no session of its own, as a
 # command of the Bash tool has, so it is in Claude Code's session; and its parents no
 # longer lead to Claude Code. What it runs is named third from the end.
 LEAVES_ONE_IN_ITS_SESSION = ("import os,subprocess,sys,time\n"
@@ -128,7 +128,7 @@ class ANoteThatLookedBeforeTheLastWord(unittest.TestCase):
         self.assertEqual((said[-1], said.count("bridge_exit")), ("bridge_exit", 1))
         self.assertEqual([note["name"] for note in tb.notes(d, "branch")][-1], "late")
         # And what comes after it is not written at all (test_lastword.py).
-        d.note("status_line", text="late")
+        d.note("stderr", text="late")
         self.assertEqual(tb.kinds(d)[-1], "bridge_exit")
 
     def test_a_note_that_comes_while_the_last_word_is_being_said_is_not_written(self):

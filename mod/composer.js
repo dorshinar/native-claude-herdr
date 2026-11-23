@@ -73,7 +73,6 @@ import {
   unnamed,
 } from './input.js';
 import { autoOff, cutOut, isBusy, modelInUse, shownMode } from './store.js';
-import { ansiRuns } from './tools.js';
 import { upload, uploadName } from './transport.js';
 import { MOD, SIZE, alpha, focusSoon, icon } from './ui.js';
 
@@ -191,23 +190,6 @@ function bindKeys(cx) {
   keysBound = true;
 }
 
-// A status line's text as lines of coloured runs, worked out once per text.
-function cachedRuns(composer, text) {
-  if (composer.statusFor !== text) {
-    composer.statusFor = text;
-    const lines = [[]];
-    for (const run of ansiRuns(text)) {
-      const parts = run.text.split('\n');
-      parts.forEach((part, i) => {
-        if (i > 0) lines.push([]);
-        if (part) lines[lines.length - 1].push({ ...run, text: part });
-      });
-    }
-    composer.statusRuns = lines.filter(line => line.length);
-  }
-  return composer.statusRuns;
-}
-
 // What the line above the box says of a message that is in the box as the log's cut copy
 // (bridge.py `shrink`), where nobody has it whole: brought back by "Go back" (main.js
 // `doRewind`), or given back by a Stop (`takeReturned`). `lacks`: store.js `cutOut`.
@@ -277,8 +259,6 @@ export class Composer {
     this.picker = null; // "mode" | "model": the open control
     this.search = null; // looking through earlier prompts (Ctrl+R): { input }
     this.searchInput = null; // its field, made when it first opens
-    this.statusFor = null; // the status line's text that was last cut into coloured runs…
-    this.statusRuns = null; // …and those runs, by line (`cachedRuns`)
   }
 
   init(cx) {
@@ -3504,41 +3484,6 @@ export class Composer {
 
     const suggestion = this.offered();
     const notes = [...(s.pluginStatus?.entries?.() ?? [])];
-    // The person's own status line: their command's words, in their colours.
-    const status = s.statusLine
-      ? cachedRuns(this, s.statusLine)
-          .slice(0, 3)
-          .map((runs, index) =>
-            h_flex()
-              .id(`${v.key}-statusline-${index}`)
-              .w_full()
-              .h(18)
-              .px(4)
-              .overflow_hidden()
-              .whitespace_nowrap()
-              .font_family(v.font)
-              .text_size(SIZE.tiny + 0.5)
-              .text_color(t.muted)
-              .children(
-                runs.map((run, k) => {
-                  let el = div().flex_none().child(run.text);
-                  const color = run.fg
-                    ? run.fg.startsWith('#')
-                      ? run.fg
-                      : (t[run.fg] ?? null)
-                    : null;
-                  if (color) el = el.text_color(run.dim ? alpha(color, 0.6) : color);
-                  else if (run.dim) el = el.text_color(t.dim);
-                  if (run.link)
-                    el = el
-                      .id(`${v.key}-statusline-${index}-${k}`)
-                      .cursor_pointer()
-                      .on_click((_e, cx) => v.openLink(run.link, cx));
-                  return el;
-                })
-              )
-          )
-      : [];
     return v_flex()
       .w_full()
       // A card over the box takes the room the box leaves: it is drawn again when the
@@ -3591,7 +3536,6 @@ export class Composer {
             )
           )
       )
-      .when(status.length > 0, el => el.child(v_flex().w_full().pt(5).children(status)))
       .children(
         notes.map(([plugin, text], index) =>
           div()

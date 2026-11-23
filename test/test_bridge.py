@@ -569,7 +569,6 @@ class OwnRequests(unittest.TestCase):
                                                     "applied": {"model": "claude-x", "effort": "high"}})
         self.assertEqual(notes(d, "settings")[-1]["model"], "claude-x")
         self.assertEqual(notes(d, "settings")[-1]["outputStyle"], "terse")
-        self.assertTrue(d.settings_known)
         self.assertEqual(answers_in_log(d, rid), [])
         self.assertNotIn("secret", open(d.log.path).read())
 
@@ -1499,7 +1498,7 @@ class WhoIsCalling(unittest.TestCase):
         self.assertFalse(self.d.from_claude(self.caller()))
 
     def test_what_the_daemon_itself_started_is_refused(self):
-        # A "!" command of the person, the status line: children of the daemon, as Claude Code is.
+        # A "!" command of the person: a child of the daemon, as Claude Code is.
         self.start(CONNECT)
         self.assertTrue(self.d.from_claude(self.caller()))
 

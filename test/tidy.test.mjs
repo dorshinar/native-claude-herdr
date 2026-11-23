@@ -7,7 +7,6 @@ import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
 import { realPane } from './stubs/pane.mjs';
-import { texts } from './stubs/tree.mjs';
 
 const { modelName } = await import('../mod/format.js');
 const { slotName } = await import('../mod/transport.js');
@@ -23,19 +22,6 @@ test("a model's short name: no maker, no date, no window mark, whichever way rou
   assert.equal(modelName('claude-opus-4-5[1m]'), 'opus-4-5');
   assert.equal(modelName('opus'), 'opus');
   assert.equal(modelName(null), '');
-});
-
-test('the box and the status line name the model the same way', async () => {
-  const far = farSide();
-  const { v, cx } = await realPane();
-  v.session.state.session.model = 'claude-sonnet-4-5-20250929[1m]';
-  assert.ok(texts(v.composer.render(v.t)).includes('sonnet-4-5'));
-  v.refreshStatusLine();
-  await cx.settle();
-  await new Promise(resolve => setImmediate(resolve));
-  const asked = far.asked.find(a => a.op === 'statusline');
-  assert.equal(asked.input.model.display_name, 'sonnet-4-5');
-  assert.equal(asked.input.model.id, 'claude-sonnet-4-5-20250929[1m]');
 });
 
 test("a slot's name is made one way, for the pane and for finding it in the layout", async () => {

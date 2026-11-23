@@ -1,7 +1,7 @@
-// The model in use is worked out in one place (store.js `modelInUse`), and four things read
-// it: the name under the box, the row the model list marks, what the mode walk and the
-// effort list take the model to be able to do, and what the person's status line is told.
-// Checked where the four used to differ: an id written with "@", one that ends "[1m]", a
+// The model in use is worked out in one place (store.js `modelInUse`), and three things read
+// it: the name under the box, the row the model list marks, and what the mode walk and the
+// effort list take the model to be able to do.
+// Checked where they used to differ: an id written with "@", one that ends "[1m]", a
 // switch whose answer is out, a model only the settings name.
 import './stubs/register-tree.mjs';
 
@@ -58,7 +58,7 @@ const LIST = [
   },
 ];
 
-// A pane with that list, and what each of the four reads of it.
+// A pane with that list, and what each of the three reads of it.
 async function pane({ control = {} } = {}) {
   const far = farSide({ control });
   const { v, cx } = await realPane();
@@ -80,13 +80,7 @@ async function pane({ control = {} } = {}) {
     c.options = options;
     return list;
   };
-  const four = async () => {
-    far.asked.length = 0;
-    v.statusAsked = 0;
-    v.refreshStatusLine();
-    await cx.settle();
-    await new Promise(resolve => setImmediate(resolve));
-    const told = far.asked.find(a => a.op === 'statusline')?.input.model;
+  const three = async () => {
     return {
       // (The first text of the controls after the mode's is the model's.)
       box: texts(v.composer.render(v.t)),
@@ -95,10 +89,9 @@ async function pane({ control = {} } = {}) {
         .map(row => row.key),
       auto: v.composer.offersAuto(),
       efforts: rows('effort').map(row => row.key),
-      line: told,
     };
   };
-  return { v, cx, s, far, log, four };
+  return { v, cx, s, far, log, three };
 }
 
 const init = model => ({
@@ -205,19 +198,18 @@ test('an id is the same model written with "@" or "-", with or without its date,
   assert.equal(entry('claude-opus-4-20250514'), 'old');
 });
 
-test('an id with "@" written the other way from the list\'s: the box, the list, the modes and the status line read one model', async () => {
+test('an id with "@" written the other way from the list\'s: the box, the list and the modes read one model', async () => {
   for (const model of [
     'claude-haiku-4-5-20251001',
     'claude-haiku-4-5@20251001',
   ]) {
     const p = await pane();
     p.log('c', init(model));
-    const got = await p.four();
+    const got = await p.three();
     assert.ok(got.box.includes('haiku-4-5'), model);
     assert.deepEqual(got.marked, ['haiku'], model);
     assert.equal(got.auto, false, model);
     assert.deepEqual(got.efforts, ['none'], model);
-    assert.deepEqual(got.line, { id: model, display_name: 'Haiku 4.5' }, model);
   }
 });
 
@@ -228,24 +220,23 @@ test('a model with the long window ("[1m]") is its own row, not also the plain o
     marked: ['sonnet[1m]'],
     auto: false,
     efforts: ['high'],
-    line: { id: 'claude-sonnet-5-5[1m]', display_name: 'Sonnet 5.5 (1M)' },
   };
-  const { box, ...before } = await p.four();
+  const { box, ...before } = await p.three();
   assert.ok(box.includes('sonnet-5-5'));
   assert.deepEqual(before, expected);
   // The answer's own id has no "[1m]": the session's word still says which row.
   p.s.session.modelUsed = 'claude-sonnet-5-5';
-  const { box: _box, ...after } = await p.four();
+  const { box: _box, ...after } = await p.three();
   assert.deepEqual(after, expected);
   // The plain one is the plain row.
   p.s.session.model = 'claude-sonnet-5-5';
-  assert.deepEqual((await p.four()).marked, ['sonnet']);
+  assert.deepEqual((await p.three()).marked, ['sonnet']);
   // An answer from another model (Claude Code fell back to it) is the model in use.
   p.s.session.modelUsed = 'claude-haiku-4-5-20251001';
-  assert.deepEqual((await p.four()).marked, ['haiku']);
+  assert.deepEqual((await p.three()).marked, ['haiku']);
 });
 
-test('while a switch waits for its answer the model asked for is the only one marked, and all four read it', async () => {
+test('while a switch waits for its answer the model asked for is the only one marked, and all three read it', async () => {
   const p = await pane();
   // The daemon's reply to the switch, held until the test lets it go.
   let answer;
@@ -258,21 +249,20 @@ test('while a switch waits for its answer the model asked for is the only one ma
     return reply;
   };
   p.log('c', init('claude-sonnet-5-5'));
-  assert.deepEqual((await p.four()).marked, ['sonnet']);
+  assert.deepEqual((await p.three()).marked, ['sonnet']);
   const done = p.v.setModel('haiku', p.cx);
   assert.equal(p.s.session.pendingModel, 'haiku');
   assert.equal(p.s.session.model, 'claude-sonnet-5-5');
-  const got = await p.four();
+  const got = await p.three();
   assert.equal(p.s.session.pendingModel, 'haiku', 'still out');
   assert.ok(got.box.includes('haiku'));
   assert.deepEqual(got.marked, ['haiku']);
   assert.equal(got.auto, false);
   assert.deepEqual(got.efforts, ['none']);
-  assert.deepEqual(got.line, { id: 'claude-haiku-4-5@20251001', display_name: 'Haiku 4.5' });
   answer();
   await done;
   assert.equal(p.s.session.pendingModel, null);
-  assert.deepEqual((await p.four()).marked, ['haiku']);
+  assert.deepEqual((await p.three()).marked, ['haiku']);
 });
 
 test('of two rows that are one model, the one picked is the one marked ("default" is one of the others)', async () => {
@@ -285,35 +275,27 @@ test('of two rows that are one model, the one picked is the one marked ("default
   });
   // Started with no model named: "default".
   p.log('c', init('claude-opus-5-5'));
-  assert.deepEqual((await p.four()).marked, ['default']);
+  assert.deepEqual((await p.three()).marked, ['default']);
   await p.v.setModel('opus', p.cx);
-  const picked = await p.four();
+  const picked = await p.three();
   assert.deepEqual(picked.marked, ['opus']);
-  assert.deepEqual(picked.line, {
-    id: 'claude-opus-5-5',
-    display_name: 'Opus 5.5',
-  });
   await p.v.setModel('default', p.cx);
-  assert.deepEqual((await p.four()).marked, ['default']);
+  assert.deepEqual((await p.three()).marked, ['default']);
   // A start that was told "opus" (the daemon says so).
   const told = await pane();
   told.log('b', { type: 'spawn', model: 'opus' });
   told.log('c', init('claude-opus-5-5'));
-  assert.deepEqual((await told.four()).marked, ['opus']);
+  assert.deepEqual((await told.three()).marked, ['opus']);
 });
 
-test('before a first turn, the model the settings name is the one all four read', async () => {
+test('before a first turn, the model the settings name is the one all three read', async () => {
   const p = await pane();
   p.log('b', { type: 'settings', model: 'claude-sonnet-5-5' });
-  const got = await p.four();
+  const got = await p.three();
   assert.ok(got.box.includes('sonnet-5-5'));
   assert.deepEqual(got.marked, ['sonnet']);
   assert.equal(got.auto, true);
   assert.deepEqual(got.efforts, ['low', 'high']);
-  assert.deepEqual(got.line, {
-    id: 'claude-sonnet-5-5',
-    display_name: 'Sonnet 5.5',
-  });
 });
 
 test("before the settings are known, the model the start was told to use, by the daemon's word or the pane's", async () => {
@@ -323,19 +305,17 @@ test("before the settings are known, the model the start was told to use, by the
     marked: ['haiku'],
     auto: false,
     efforts: ['none'],
-    line: { id: 'claude-haiku-4-5@20251001', display_name: 'Haiku 4.5' },
   };
-  const { box, ...got } = await mine.four();
+  const { box, ...got } = await mine.three();
   assert.ok(box.includes('haiku-4-5'));
   assert.deepEqual(got, expected);
   const daemons = await pane();
   daemons.log('b', { type: 'spawn', model: 'haiku' });
-  const { box: _box, ...same } = await daemons.four();
+  const { box: _box, ...same } = await daemons.three();
   assert.deepEqual(same, expected);
-  // Nothing named at all, and no list: the control says "model", the status line no id.
+  // Nothing named at all, and no list: the control says "model".
   const bare = await pane();
   bare.s.models = [];
-  const none = await bare.four();
+  const none = await bare.three();
   assert.ok(none.box.includes('model'));
-  assert.deepEqual(none.line, { id: '', display_name: '' });
 });

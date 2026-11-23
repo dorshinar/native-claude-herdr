@@ -51,7 +51,6 @@ export function createState() {
     commands: [],
     commandsOld: false, // the list is of a Claude Code before the one that runs (`spawn`)
     models: [],
-    statusLine: '', // the person's status line command's last words (with their colours)
     agentsInfo: [], // the session's agents with what each is for
     outputStyles: [],
     run: {
@@ -2950,12 +2949,8 @@ function fromBridge(state, d, at) {
         outputStyle: d.outputStyle ?? null,
         defaultMode: d.defaultMode ?? null,
         model: d.model ?? null, // the one Claude Code will answer with, from the settings
-        statusLine: Boolean(d.statusLine),
       };
       if (d.effort && !state.session.effort) state.session.effort = d.effort;
-      return;
-    case 'statusline':
-      state.statusLine = d.text ?? '';
       return;
     case 'branch':
       state.session.branch = d.name || null;
@@ -3407,7 +3402,7 @@ function modelParts(id) {
 const isModel = (id, of) => id.name === of.name || id.name.startsWith(`${of.name}-`);
 
 // The model in use, for everything that names it or reads what it can do (the name under
-// the box, the row the list marks, auto mode and effort, the person's status line): the
+// the box, the row the list marks, auto mode and effort): the
 // one asked for while its answer is out, else the one the session runs, else the one the
 // settings name, else, before any of those is known, the one this start was told to use
 // (`asked`: the pane's own word for that, until the daemon says it).

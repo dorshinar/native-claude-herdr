@@ -322,7 +322,7 @@ class TheLogStartsOver(unittest.TestCase):
         talk.turn()
         talk.says({"type": "prompt_suggestion", "suggestion": "ask a third"},
                   {"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"})
-        d.note("statusline", text="main | 12%")
+        d.note("branch", name="other")
         before, gen, asked = talk.lines(), talk.gen(), len(claude.asked("get_context_usage"))
         size = d.log.size
         with quiet():
@@ -334,15 +334,15 @@ class TheLogStartsOver(unittest.TestCase):
             "b history_begin", "h user u1", "h assistant a1", "c result success", "h user u2", "h assistant a2", "c result success",
             "b history_end",
             # How the session stands, in the order it was said.
-            "b spawn", "u control_request initialize", "c control_response", "b settings", "b branch",
-            "c system session_title_changed", "c system init", "c prompt_suggestion", "b statusline",
+            "b spawn", "u control_request initialize", "c control_response", "b settings",
+            "c system session_title_changed", "c system init", "c prompt_suggestion", "b branch",
             # The mode and the rest, as they are now.
             "c system status", "c system session_state_changed"])
         self.assertEqual((after[0]["d"]["again"], after[-2]["d"], after[-1]["d"]["state"]),
                          (size, {"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"}, "idle"))
         # The lines are the old log's own, word for word and with their times.
         old = {what(e): e for e in before}
-        for e in after[9:18]:
+        for e in after[9:17]:
             self.assertEqual((e["d"], e["t"]), (old[what(e)]["d"], old[what(e)]["t"]), what(e))
         results = [e for e in before if e["d"].get("type") == "result"]
         self.assertEqual([(e["d"], e["t"]) for e in after if e["d"].get("type") == "result"], [(e["d"], e["t"]) for e in results])
@@ -375,11 +375,10 @@ class TheLogStartsOver(unittest.TestCase):
         talk = Talk("d4f2b")
         d = talk.d
         talk.turn()
-        d.note("statusline", text="kept")
         talk.claude.working = False  # (the stand-in was not told that its turn ended)
         self.assertEqual(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"], True)
         claude = d.started[-1]
-        self.assertEqual(list(d.log.stands), ["b statusline", "b spawn", "u control_request initialize"])
+        self.assertEqual(list(d.log.stands), ["b spawn", "u control_request initialize"])
         # (How the turns ended is the conversation's, whichever Claude Code ended them: test_daemon5.py.)
         self.assertEqual(([uuid for uuid, _, _ in d.each], d.topics, d.at_rest), (["a1"], [], False))
         # It has not had a turn: nothing starts over before one ended.
@@ -392,7 +391,7 @@ class TheLogStartsOver(unittest.TestCase):
             self.assertTrue(d.log_over())
         said = [what(e) for e in talk.lines()]
         self.assertEqual(said[said.index("b history_end") + 1:], [
-            "b statusline", "b spawn", "u control_request initialize", "c control_response", "c system init",
+            "b spawn", "u control_request initialize", "c control_response", "c system init",
             "c system status", "c system session_state_changed"])
         self.assertEqual(said.count("c result success"), 2)  # the turn the Claude Code before ended, and this one's
 
@@ -511,17 +510,17 @@ class TheLogStartsOver(unittest.TestCase):
 
         def slow(path, **how):
             found = read(path, **how)
-            d.note("statusline", text="came while the file was read")
+            d.note("branch", name="came while the file was read")
             return found
 
         size, gen = d.log.size, talk.gen()
         with quiet(), mock.patch.object(bridge, "read_history", slow):
             self.assertFalse(d.log_over())
-        self.assertEqual((talk.gen(), d.log.size > size, what(talk.lines()[-1])), (gen, True, "b statusline"))
+        self.assertEqual((talk.gen(), d.log.size > size, what(talk.lines()[-1])), (gen, True, "b branch"))
         # The next look takes it along.
         with quiet():
             self.assertTrue(d.log_over())
-        self.assertEqual(tb.notes(d, "statusline"), [{"type": "statusline", "text": "came while the file was read"}])
+        self.assertEqual(tb.notes(d, "branch"), [{"type": "branch", "name": "came while the file was read"}])
 
     def test_a_daemon_does_it_by_itself_once_the_log_grew_long_and_a_turn_is_over(self):
         served = tb.Served("d4f2f")

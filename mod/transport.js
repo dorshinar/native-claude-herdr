@@ -753,7 +753,6 @@ export const ROUTES = {
   // The question was asked by a Claude Code that is gone: one started now knows nothing of it.
   respond: () => NEVER,
   status: () => NEVER,
-  statusline: () => NEVER,
   // Nobody is woken to be told that nobody looks, or to be put to sleep.
   detach: () => NEVER,
   stop: () => NEVER,

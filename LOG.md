@@ -1183,3 +1183,10 @@ Working:
   went as a card's words" 17 times before and after its fix. A message that had come
   back stood above the line, so the box was words with no mark. Read what a count
   counts before taking it for a finding.
+
+## 2026-11-23: the status line under the box is removed at Dor's word (FB6)
+
+- What stands above about the status line is of the builds up to the twelfth install. The
+  daemon has no `statusline` op and writes no such line. Across an install: a pane of the
+  build before asks a new daemon and gets "unknown op", which it drops; a `statusline`
+  line in a log of the build before is a line the store does not know, and is passed over.

@@ -407,7 +407,7 @@ def trust_key(cwd):
 
 def trusted_by(cwd, env=None, held=None):
     """Who said that this folder may be worked in. A terminal asks once per folder before
-    Claude Code reads the project's settings, hooks and status line and may run them; a
+    Claude Code reads the project's settings and hooks and may run them; a
     headless session reads them unasked, so the daemon asks. "claude": Claude Code's own
     record of the answers has it. A folder's path: the person said yes to that folder at
     the pane's question (it is in the pane's list, or `held` by a daemon for its own life
@@ -4226,7 +4226,7 @@ KEPT = {kind: how for how, kinds in (
     # tools and its model at a turn's start, the settings, the branch, a plugin's
     # status line as it last was. Only lines that set something and add no row.
     (LAST, (
-        "b spawn", "b settings", "b branch", "b statusline",
+        "b spawn", "b settings", "b branch",
         "u control_request initialize", "u control_request set_model",
         "c prompt_suggestion", "c system init", "c system commands_changed", "c system session_title_changed",
         "c system background_tasks_changed", "c system ui_status",
@@ -4542,9 +4542,8 @@ class Log:
             elif how == LAST and kind == "u":
                 self.asked[data.get("request_id")] = name + ", answered"
             if name == "b spawn":
-                # Another Claude Code: what the one before said of itself is over. (The
-                # status line is the daemon's own, and is noted only when it changes.)
-                self.stands = {k: v for k, v in self.stands.items() if k == "b statusline"}
+                # Another Claude Code: what the one before said of itself is over.
+                self.stands = {}
                 self.asked.clear()
             elif name == "c result":
                 self.stands.pop("c prompt_suggestion", None)  # it was for the turn before
@@ -5072,14 +5071,9 @@ class Daemon:
         self.worktree_next = opts.pop("worktree", None)  # one new conversation in a worktree
         self.ask_where = False
         self.fresh = False
-        self.status_line = None  # the person's statusLine setting, once the settings were read
-        self.status_text = None
-        self.status_lock = threading.Lock()
         self.said_last = False  # "bridge_exit" is written: nothing is noted after it
         self.last_word = threading.RLock()  # held to look at that and write, and to say the last word
         self.saving = threading.Lock()  # one picture of the state at a time, taken and written (see save)
-        self.status_waiting = None  # asked for before the settings were known
-        self.settings_known = False
         self.up = threading.Event()  # set once claude was started, or could not be
         self.env = None  # the person's shell's environment, once it was asked: ran_in asks, and nothing else reads it
         self.env_from = None
@@ -5242,7 +5236,7 @@ class Daemon:
 
     def note(self, kind, **data):
         # The daemon's last word is its last line: a thread that ends late (the branch
-        # asked of git, a status line) adds nothing after it. Looked at and written in
+        # asked of git) adds nothing after it. Looked at and written in
         # one step: a thread that looked a moment before the last word was said wrote
         # its line behind it (the look and the writing were two steps).
         with self.last_word:
@@ -5409,7 +5403,7 @@ class Daemon:
         self.up.clear()
         self.fresh = not resume  # its file, once there, holds nothing the pane has seen
         # A folder nobody has trusted yet: Claude Code is not started in it (it would read
-        # and may run the project's hooks and status line) until the person says so.
+        # and may run the project's hooks) until the person says so.
         # `root`: the repository the folder is in, for the question to name.
         trusted = trusted_by(self.cwd, self.ran_in(), self.trust_held)
         if trusted is None:
@@ -5835,7 +5829,7 @@ class Daemon:
     def ran_in(self, ask=True):
         """The environment Claude Code runs in: the person's shell's, and what the pane's
         options add to it. Whatever the daemon runs beside Claude Code for the
-        conversation runs in it too (a "!" command, the status line, git asked for the
+        conversation runs in it too (a "!" command, git asked for the
         branch): a command that saw the shell's alone read another config folder and
         another PATH than Claude Code's own tools do. A copy each time: what one of them
         is given besides (Claude Code its own switches, see start; git its guards, see
@@ -5844,7 +5838,7 @@ class Daemon:
 
         The shell is asked here, once, by whoever needs its environment first: a start,
         or what comes while the first start is under way (a conversation to look up, a
-        "!" command, the status line). Whoever comes meanwhile waits for the answer.
+        "!" command). Whoever comes meanwhile waits for the answer.
         Looked up in the daemon's own environment, a conversation was "not there" where
         only the shell's start-up says in which folder Claude Code keeps them.
         `ask=False`: as far as it is known, the daemon's own until then: for the slot's
@@ -5905,16 +5899,11 @@ class Daemon:
     def settings_read(self, resp):
         eff = ((resp.get("response") or {}).get("effective") or {}) if resp.get("subtype") == "success" else {}
         applied = (resp.get("response") or {}).get("applied") or {}
-        self.status_line = eff.get("statusLine") if isinstance(eff.get("statusLine"), dict) else None
-        self.settings_known = True
         threading.Thread(target=self.note_branch, daemon=True).start()
-        if self.status_waiting is not None:
-            waiting, self.status_waiting = self.status_waiting, None
-            threading.Thread(target=self.run_status_line, args=(waiting,), daemon=True).start()
         default_mode = (eff.get("permissions") or {}).get("defaultMode")
         self.note("settings", spinnerVerbs=eff.get("spinnerVerbs"), spinnerTipsEnabled=eff.get("spinnerTipsEnabled"),
                   effort=applied.get("effort") or eff.get("effortLevel"), outputStyle=eff.get("outputStyle"),
-                  model=applied.get("model"), defaultMode=default_mode, statusLine=bool(eff.get("statusLine")))
+                  model=applied.get("model"), defaultMode=default_mode)
         # The person's own defaults: model and effort Claude Code takes from the
         # settings by itself. The mode it does not, headless: a pane that named none,
         # with no defaultMode set, starts where a terminal would.
@@ -7398,38 +7387,6 @@ class Daemon:
         finally:
             self.listing.release()
 
-    def run_status_line(self, data):
-        """The person's status line: their command, fed what Claude Code feeds it, its first
-        lines noted for the pane whenever they change."""
-        if not self.settings_known:
-            self.status_waiting = data
-            return
-        setting = self.status_line or {}
-        command = setting.get("command") if setting.get("type", "command") == "command" else None
-        if not command or not self.status_lock.acquire(False):
-            return
-        try:
-            data.setdefault("hook_event_name", "Status")
-            data.setdefault("session_id", self.session_id)
-            data.setdefault("cwd", self.cwd)
-            data.setdefault("workspace", {"current_dir": self.cwd, "project_dir": self.cwd})
-            if self.session_id and "transcript_path" not in data:
-                data["transcript_path"] = self.transcript(self.session_id) or ""
-            # (As Claude Code runs it: a status line that reads Claude Code's files looks
-            # where its environment says they are.)
-            done = subprocess.run(command, shell=True, input=json.dumps(data).encode("utf-8"), stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, cwd=self.cwd, env=self.ran_in(), timeout=10)
-            text = "\n".join(done.stdout.decode("utf-8", "replace").split("\n")[:4]).rstrip()[:4000]
-            if text != self.status_text:
-                self.status_text = text
-                self.note("statusline", text=text)
-        except Exception as e:
-            if self.status_text != "":
-                self.status_text = ""
-                self.note("statusline", text="", error=str(e)[:200])
-        finally:
-            self.status_lock.release()
-
     def answered_shell(self, cmd):
         """run_shell, on the thread that was counted as a running command when the
         command was answered (see handle): no longer counted, whatever came of it."""
@@ -7660,9 +7617,6 @@ class Daemon:
             return dict(self.control(req, wait=float(cmd.get("wait") or 0)), ok=True)
         if op == "restart":
             return self.op_restart(cmd)
-        if op == "statusline":
-            threading.Thread(target=self.run_status_line, args=(cmd.get("input") or {},), daemon=True).start()
-            return {"ok": True}
         if op == "rewind":
             return self.op_rewind(cmd)
         if op == "trust":

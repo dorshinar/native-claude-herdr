@@ -5,7 +5,7 @@ the seventeenth runs. The first section is the state in one screen. Everything u
 is reference.
 
 The other files: PLAN.md (how it works, the files, the passes, what is next), FEATURES.md
-(every feature with its status: 110 done, 7 partly, 3 n/a), LOG.md (what was learned
+(every feature with its status: 109 done, 7 partly, 4 n/a), LOG.md (what was learned
 about the app's UI kit and about Claude Code), `tools/reviews/findings.md` (the ledger:
 every review finding and what was done about it).
 
@@ -69,6 +69,10 @@ What you asked for:
   own and keeps it across a reload. Seen in the test window, opened by command; no key
   was pressed for it. The two keys to add are under "How to try it" (the chords are a
   suggestion), and item 3 of "Waiting for you".
+- **No status line under the box (FB6, 2026-11-23).** The pane no longer runs your
+  `statusLine` command and draws nothing of it. `/config` still lists the setting, and
+  `/statusline` says that the pane shows none. Your panes show it until the next
+  install.
 
 What the reviews found and fixed, which you could have met:
 
@@ -540,8 +544,6 @@ panes wrote since then have not been read yet.
   drawn now (flowchart, state, mindmap, sequence, pie, xy were before).
 - **Sheets.** `/usage`, `/context`, `/diff`, `/mcp` (reconnect, turn off), `/permissions`,
   `/hooks`, `/memory`, `/export`.
-- **Your status line** (`~/.claude/statusline.sh`) runs on Claude's machine and shows under
-  the box in its colours.
 - **MCP elicitation** is a real form (text, number, choice, yes/no).
 - **Housekeeping.** A slot's log starts over each time its daemon starts; old
   cursors, pictures and the logs of slots unused for ten days are removed.
@@ -664,7 +666,7 @@ fixed with a test that fails without the fix. PLAN.md has the table of all passe
 | Paste from the clipboard | text, with folding | a picture from a named pasteboard, not Cmd+V itself |
 | Mermaid, figures, alerts, bold and italic | yes, all kinds | yes (gantt and quadrant of the new kinds looked at) |
 | Resume sheet, mode / model / effort menus | yes | no |
-| Status line, file view, `/diff` sheet | yes | yes, over ssh (file read from the cloudtop) |
+| File view, `/diff` sheet | yes | yes, over ssh (file read from the cloudtop) |
 | Background tasks, rewind, fork, other sheets, the form | yes | no |
 | `/cd` with the trust question, `/add-dir`, `/worktree`, `/btw`, `/output-style` | yes | no |
 | Session on the Mac itself (not remote) | n/a | yes (first build) |
@@ -690,8 +692,6 @@ Stream smoothness on the real path (Mac pane, Claude on the cloudtop): 106 piece
   about 50 ms to draw, so the transcript draws 40 rows and pages older ones. If you ever
   see "This view could not be re-rendered", tell me. The pane's own line for a row the app
   cut twice is "This row took too long to draw." with "Fold it" or "Try again".
-- **The status line's glyphs**: the branch icon is from a Nerd Font. In the test window it
-  drew as a box; it shows if the pane's code font (your terminal font) has it.
 
 ## Known gaps
 

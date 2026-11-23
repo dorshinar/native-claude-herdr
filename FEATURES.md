@@ -7,7 +7,7 @@ What "checked" means for each area is in MORNING.md: some things were tried only
 Sources: the host protocol schemas (`ref/protocol`), the init and commands of a real session,
 the TUI's own behaviour, and my-composer.
 
-Counts on 2026-11-22: 110 done, 7 part, 3 n/a. The rows say what the repo's code does;
+Counts on 2026-11-23: 109 done, 7 part, 4 n/a. The rows say what the repo's code does;
 what is installed on the Mac is older (MORNING.md, "What is installed where" and "What
 changed since the installed build").
 Words: the pane is the native Claude view; the daemon is the pane's helper on Claude's
@@ -140,7 +140,7 @@ which Claude asks something; a sheet covers the conversation for a while.
 | F6 | Background tasks (`/tasks`, header chip): list, live output, stop; move a running call to the background; a server's long task is listed ("works outside Claude Code"); a paused task has ended, with its own word ("paused"), and has no Stop; the line of a task's end shows `&`, `<`, `>` as they were written | P1 | done |
 | F7 | Connection state in the header: connecting, offline (with the last error, and a note in the transcript), asleep, stopped, "cut off", "process stopped", "in a terminal", "not started"; a turn cut off from outside (the helper and Claude Code ended in the middle of it: the machine short of memory, a restart) is said so, not called asleep | P0 | done |
 | F8 | Session info: id, version, tools, plugins, skills, agents, memory paths | P2 | done |
-| F9 | Status line (the user's `statusLine` command, run on Claude's machine, in its colours) | P3 | done |
+| F9 | Status line (the user's `statusLine` command): not wanted, removed (Dor, 2026-11-23). `/config` still lists the setting; `/statusline` says that the pane shows none | P3 | n/a |
 | F10 | Git branch in the header, refreshed after each turn | P2 | done |
 | F11 | "Background work" lists the conversation's agents, running first; Steps shows what each does, thinking included, live; Show in conversation; also in a conversation opened again later (its last steps, and "Show earlier steps" by pages back to where the agent began); a command or Monitor has Output, the others a Summary; a call cut before it ran reads "interrupted", one that ran "stopped" | P1 | done |
 

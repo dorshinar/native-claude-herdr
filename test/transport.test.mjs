@@ -107,7 +107,7 @@ test('a pane told to resume a conversation asks first: the prop counts only whil
 
 test('what starts nothing leaves a dead daemon dead', async () => {
   const calls = farSide({ status: {}, send: DEAD });
-  const reply = await session().send({ op: 'statusline' }, 1000);
+  const reply = await session().send({ op: 'detach' }, 1000);
   assert.equal(reply.dead, true);
   assert.ok(!calls.includes('ensure'), calls.join(','));
 });

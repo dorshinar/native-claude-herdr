@@ -501,31 +501,6 @@ class GitAsTheDaemonRunsIt(unittest.TestCase):
         self.assertEqual(bridge.GIT[at - 1], "-c")
 
 
-class TheStatusLine(unittest.TestCase):
-    def ran(self, d):
-        return [n.get("text") for n in tb.notes(d, "statusline")]
-
-    def test_it_is_not_run_before_the_settings_say_what_it_is(self):
-        d, claude = tb.running("gp22")
-        d.status_line = {"type": "command", "command": "echo too-early"}  # as a daemon before left it
-        d.run_status_line({"model": {"id": "m"}})
-        self.assertEqual((self.ran(d), d.status_waiting), ([], {"model": {"id": "m"}}))
-        # The settings come: what was asked for meanwhile is run then, with their command.
-        tb.answer_to(d, claude, "get_settings", {"effective": {"statusLine": {"type": "command", "command": "echo from-settings"}}, "applied": {}})
-        self.assertTrue(until(lambda: self.ran(d)))
-        self.assertEqual(self.ran(d), ["from-settings"])
-
-    def test_only_a_command_is_run(self):
-        d, _ = tb.running("gp23")
-        d.settings_known = True
-        d.status_line = {"type": "static", "command": "echo not-a-command"}
-        d.run_status_line({})
-        self.assertEqual(self.ran(d), [])
-        d.status_line = {"command": "echo plain"}  # no type named: a command
-        d.run_status_line({})
-        self.assertEqual(self.ran(d), ["plain"])
-
-
 class AddDir(unittest.TestCase):
     def test_a_folder_that_is_not_there_is_not_added(self):
         d, claude = tb.running("gp24")

@@ -141,26 +141,6 @@ test("the clock comes to the pane's Agent each second, and says that it is the c
   assert.deepEqual(came, [true, true, true, false]);
 });
 
-// -- the person's status line ---------------------------------------------------------------------------
-
-test('the status line asked for again too soon is asked for by the clock once its moment has passed, once', async () => {
-  const { v, cx, far } = await pane();
-  const asked = () => far.asked.filter(a => a.op === 'statusline').length;
-  v.refreshStatusLine();
-  await pass(cx, 1000);
-  assert.equal(asked(), 1);
-  // A turn ends a second after the line was asked for: too soon for another asking.
-  v.refreshStatusLine();
-  assert.equal(asked(), 1);
-  await pass(cx, 1000);
-  assert.equal(asked(), 1, 'two seconds: still too soon, kept for the next look');
-  await pass(cx, 1000);
-  assert.equal(asked(), 2, 'asked by the clock');
-  await pass(cx, 6000);
-  assert.equal(asked(), 2, 'and not again');
-  v.session.close();
-});
-
 // -- the read loop that the clock watches ---------------------------------------------------------------
 
 const AWAKE = {
@@ -279,7 +259,6 @@ test('each thing the clock does has its name, and they come in one order', async
     'learnTab',
     'seenAgain',
     'publish',
-    'refreshStatusLine',
     'watchLoop',
     'lookAgain',
     'countSeconds',
@@ -308,17 +287,5 @@ test('each thing the clock does has its name, and they come in one order', async
   ];
   cx.elapse(1000);
   assert.deepEqual(came, SECOND);
-  // The status line is asked for again in its place when one is due (and is not yet:
-  // it was asked for this very second).
-  came.length = 0;
-  v.refreshStatusLine();
-  v.refreshStatusLine();
-  came.length = 0;
-  cx.elapse(1000);
-  assert.deepEqual(came, [
-    ...SECOND.slice(0, 11),
-    'refreshStatusLine',
-    ...SECOND.slice(11),
-  ]);
   v.session.close();
 });

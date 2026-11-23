@@ -90,7 +90,7 @@ class WhoIsCallingFromAnotherPane(unittest.TestCase):
         self.assertTrue(self.d.from_claude(conn))
 
     def test_what_another_panes_daemon_ran_itself_is_refused(self):
-        # Its "!" command, its status line: how a command that got past one pane's check
+        # Its "!" command: how a command that got past one pane's check
         # came back to its own pane.
         conn = self.caller(starts(calls(self.path), *A_DAEMON))
         self.assertEqual(self.known(conn), (1, 0))
@@ -638,23 +638,21 @@ class TheEnvironmentClaudeCodeRunsIn(unittest.TestCase):
         self.assertEqual((tb.notes(d, "spawn")[-1]["env_from"], d.env_from, d.env["MC_SHELL_SAYS"]), ("a test's shell",) * 2 + ("the shell's",))
 
     def test_what_comes_while_the_first_start_asks_the_shell_runs_in_the_shells_environment_too(self):
-        # A "!" command and the status line, sent the moment the socket is there.
+        # A "!" command, sent the moment the socket is there.
         d, shell = starting(self, "d6h5c")
-        d.settings_known, d.status_line = True, {"type": "command", "command": 'printf %s "$MC_SHELL_SAYS"'}
-        early = tb.apart(lambda: d.run_shell({"command": 'printf %s "$MC_SHELL_SAYS"', "uuid": "sh1"}), lambda: d.run_status_line({}))
-        self.assertFalse(tb.until(lambda: tb.notes(d, "bash_done") or tb.notes(d, "statusline"), 0.2))  # they wait for it
+        early = tb.apart(lambda: d.run_shell({"command": 'printf %s "$MC_SHELL_SAYS"', "uuid": "sh1"}))
+        self.assertFalse(tb.until(lambda: tb.notes(d, "bash_done"), 0.2))  # it waits for it
         shell.go.set()
         early()
-        self.assertEqual((tb.notes(d, "bash_done")[-1]["stdout"], tb.notes(d, "statusline")[-1]["text"]), ("the shell's", "the shell's"))
-        self.assertEqual(shell.times, 1)  # asked once, for all three
+        self.assertEqual(tb.notes(d, "bash_done")[-1]["stdout"], "the shell's")
+        self.assertEqual(shell.times, 1)  # asked once, for both
 
-    def test_the_status_line_before_any_start_asks_the_shell_itself(self):
+    def test_a_conversation_looked_up_before_any_start_asks_the_shell_itself(self):
         d = tb.a_daemon("d6h5d")
         d.env = None
-        d.settings_known, d.status_line = True, {"type": "command", "command": 'printf %s "$MC_SHELL_SAYS"'}
         with shell_says():
-            d.run_status_line({})
-        self.assertEqual(tb.notes(d, "statusline")[-1]["text"], "the shell's")
+            d.transcript("sess-d6h5d")
+        self.assertEqual((d.env_from, d.env["MC_SHELL_SAYS"]), ("a test's shell", "the shell's"))
 
 
 class WhatTheDaemonKnowsOfOneProcess(unittest.TestCase):

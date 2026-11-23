@@ -431,15 +431,6 @@ class WhereClaudeCodeKeepsItsFiles(unittest.TestCase):
         reply = d.handle({"op": "restart", "resume": "sess-d5z1r-own"})
         self.assertEqual((reply["ok"], "there is no conversation" in reply["error"], d.session_id, len(d.started)), (False, True, "sess-d5z1r-other", 3))
 
-    def test_the_persons_status_line_is_told_that_file_and_runs_as_claude_code_does(self):
-        d, config, path = self.conversation("d5z1s")
-        d.spawn(d.session_id)
-        d.settings_known = True
-        show = "import json, os, sys; print(json.load(sys.stdin)['transcript_path']); print(os.environ.get('CLAUDE_CONFIG_DIR'))"
-        d.status_line = {"type": "command", "command": '%s -c "%s"' % (sys.executable, show)}
-        d.run_status_line({})
-        self.assertEqual([n["text"] for n in tb.notes(d, "statusline")], [path + "\n" + config])
-
     def test_what_a_task_tells_claude_is_read_from_that_file(self):
         d, config, path = self.conversation("d5z1w")
         d.spawn(d.session_id)

@@ -1333,11 +1333,16 @@ def read_history(path, limit=600, leaf=None):
                     listed, segment = meta.get("preservedMessages"), meta.get("preservedSegment")
                     if listed or segment:
                         named = listed if isinstance(listed, dict) else segment if isinstance(segment, dict) else {}
+                        # (Rows that are listed, and by no list: which they are is not
+                        # known, as where what lists them is no object. A number
+                        # there was asked whether it holds a row.)
                         rows = listed.get("uuids") if isinstance(listed, dict) else None
                         if isinstance(rows, list):
                             rows = set(u for u in rows if isinstance(u, str))
                         elif not listed:
                             rows = segment_rows(segment, links, over, anew, walls)
+                        else:
+                            rows = None
                         keeps[part] = (named.get("anchorUuid"), rows)
                     elif long:
                         cleared = part

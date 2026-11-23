@@ -15,6 +15,12 @@ for it: the pane's `JSON.parse` refuses the whole line, so the row was missing w
 nothing said, and a command's whole answer. One writer for all the pane reads (`as_json`:
 the log's lines, every command's answer, the socket's): such a number is null, the line
 around it as it was.
+
+19D3: the rows a compaction kept, listed by something that is no list (a number), with a
+row that is looked up among them: `read_history` raised. The door held (the history
+lost and said, Claude Code started), but with the history went all the daemon knew of
+the schedules Claude Code picks up: it took itself for one that wakes for nothing, was
+put to sleep after half an hour instead of a day, and the schedule with it.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
 import ast
@@ -355,6 +361,68 @@ class AJobALineLeftRunning(unittest.TestCase):
         long = say(["x" * 5000])
         self.assertEqual(long, "What `!%s…` left running ended with Claude Code." % ("x" * 200))
         json.dumps(long)
+
+
+class TheRowsACompactionKept(d18.Conversations):
+    """19D3: named by no list. Which rows were kept is not known then, as where what
+    lists them is no object: the file is read as that one is."""
+
+    SESSION = "sess-d19k"
+    AT = ("compactMetadata", "preservedMessages", "uuids")
+    ODD = (5, 1.5, True, "x", "", {"a": 1}, {"r2": 1}, 0)
+    # What the file with the row hung before the compaction shows (as with its rows
+    # listed: that row stands behind the compaction's summary, and the chain goes on
+    # from there).
+    LOST = [uuid for uuid in d18.SHOWN if uuid not in ("sent-2", "a3", "r3")]
+
+    def read(self, lines):
+        entries, extras = bridge.read_history(tb.transcript(self.SESSION, self.cwd, lines))
+        return [e.get("uuid") for e in entries], sorted(extras)
+
+    def test_the_file_is_read_as_one_whose_kept_rows_are_not_known(self):
+        # (A row that is no message hangs on a row from before the compaction: looked
+        # up among the kept ones. And the file without such a row.)
+        for which in ("lost", "lines"):
+            unknown = self.read(d18.changed(which, 8, self.AT[:-1], "x")[0])
+            self.assertEqual(unknown[0], self.LOST if which == "lost" else d18.SHOWN)
+            for odd in self.ODD:
+                try:
+                    self.assertEqual(self.read(d18.changed(which, 8, self.AT, odd)[0]), unknown, "%s, %r" % (which, odd))
+                except AssertionError:
+                    raise
+                except Exception as e:
+                    self.fail("%s, %r: %r" % (which, odd, e))
+        # A list is the rows it names by words, as before.
+        named = self.read(d18.FILES["lost"])
+        self.assertEqual(self.read(d18.changed("lost", 8, self.AT, ["a2", 5, ["r2"], "r2"])[0]), named)
+
+    def test_by_every_door_the_history_is_there_and_the_schedule_is_known(self):
+        def by(door, lines, run):
+            """What that door leaves of the file: the rows shown, what was said of the
+            reading, which log it is, and the schedules the daemon knows."""
+            d18.written(self.SESSION, self.cwd, lines, run)
+            d = self.through(door, door)
+            log = tb.log_of(d)
+            left = (d18.shown(log), d18.not_read(log), d.unread, d18.generation(d), d.wakes.scheduled, sorted(d.wakes.until), d.meta()["scheduled"],
+                    bridge.should_reap(31 * MIN, "idle", d.pending, d.background, d.wakes.scheduled, None, d.shells_held()))
+            self.gone(d)
+            return left
+
+        for door in d18.DOORS + d18.MORE_DOORS:
+            # As the file whose kept rows are listed, by the same door.
+            sound = by(door, d18.FILES["lost"], d18.RUN)
+            self.assertEqual(by(door, *d18.changed("lost", 8, self.AT, 5)), sound, door)
+            rows, not_read, unread, generation, scheduled, until, said, reaped = sound
+            self.assertEqual((not_read, unread), ([], None), door)
+            if door in ("start", "cut", "back"):
+                self.assertEqual(rows[:len(self.LOST)], self.LOST, door)
+            if door in ("log over", "behind"):
+                self.assertEqual(generation, 3, door)  # (the start's log, and the one that started over)
+            if door in ("start", "cut", "log over"):
+                # What Claude Code picks up with the conversation: the schedule that
+                # stands. By it the daemon is given a day unread, and is not replaced.
+                # (The other doors read the file up to a row before the schedule.)
+                self.assertEqual((scheduled, until, said, reaped), (True, ["047932ed"], True, False), door)
 
 
 def strict_log(d):

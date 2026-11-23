@@ -212,14 +212,18 @@ def also():
     for n in (30, 31):
         for odd in EACH_KIND:
             yield "behind", n, ("parentUuid",), odd, "behind"
-    # What raises in a reader, and is held at a door: the rows a compaction kept named by
-    # a number, with a row that is looked up among them (read_history raises: the
-    # history, by every door; the log does not start over; `reads` at the look at what
-    # is saved); a run's answer whose call is named by a value nested deep, and one
-    # that is a `system` row whose message is a word (what tells the run's rows raises:
-    # that part).
+    # The rows a compaction kept, named by no list, with a row that is looked up among
+    # them: one value of each kind, and a number by every door. (It raised in
+    # read_history, and was the walk's one way to four of the doors' guards: the
+    # history's, a log's that starts over, the door's, a cut's. Closed where it
+    # stood (19D3), no content brings the walk to them: HELD.)
+    for odd in EACH_KIND:
+        yield "lost", 8, ("compactMetadata", "preservedMessages", "uuids"), odd, "start"
     for door in DOORS + MORE_DOORS:
         yield "lost", 8, ("compactMetadata", "preservedMessages", "uuids"), 5, door
+    # What raises in a reader, and is held at a door: a run's answer whose call is
+    # named by a value nested deep, and one that is a `system` row whose message is a
+    # word (what tells the run's rows raises: that part).
     yield "lines", 12, ("message", "content", 0, "tool_use_id"), DEEP, "start"
     for door in ("start", "log over"):
         yield "flow", 12, ("message",), "x", door
@@ -307,6 +311,7 @@ EXCEPTS = {
     "cmd_sessions": ("the folder", "a file's time", "the counts kept", "a file's summary", "a file's count", "the counts written"),
 }
 KINDS = {
+    "read_history": {"isinstance(rows, list)": "the rows a compaction kept"},
     "a_time": {"isinstance(value, (int, float))": "a time"},
     "a_name": {"isinstance(value, (str, int))": "a schedule's id"},
     "sent_under": {"isinstance(under, str)": "the number a message was sent under"},
@@ -325,9 +330,10 @@ KINDS = {
 # listings, and a hunt with several changes at once ran none of them), each with the
 # test that holds it by a reader made to raise. They are the net under the members
 # that are not known yet, which is what the class is for: none of them should go.
-#   - "the door" stands in both: by a file's content the walk comes to it only where
-#     a log that starts over passes the raise on; that it says its line and lets a
-#     start go on is held by the test.
+#   - "the file's reading", "a log that starts over", "the door", "what a cut asks of
+#     the file": the walk came to them by one content, the rows a compaction kept
+#     named by a number (read_history raised). That is closed where it stood, and
+#     counted there ("the rows a compaction kept"); the four are nets now.
 #   - "a message", "a schedule's word", "an agent's file", "a file's summary", "a file's
 #     count": what they stand around was closed line by line and kind by kind.
 #   - "the door's own line", "the look at a long log", "the context asked after it",
@@ -337,8 +343,8 @@ KINDS = {
 #     It runs only where "a text's kind" is gone, and the list's floor says so then,
 #     by this guard's number.
 STARTS = {
-    "a line that cannot be written": 15, "the file's reading": 8, "a part beside the messages": 3, "a log that starts over": 2, "the door": 2,
-    "what a cut asks of the file": 1, "the title": 6, "the cost": 7, "the colour": 7, "a time": 17, "a schedule's id": 18,
+    "a line that cannot be written": 16, "a part beside the messages": 3, "the rows a compaction kept": 14,
+    "the title": 6, "the cost": 7, "the colour": 7, "a time": 17, "a schedule's id": 18,
     "the number a message was sent under": 20, "a parent behind a cut": 12,
 }
 LISTED = {
@@ -346,6 +352,9 @@ LISTED = {
     "a row's branch": 6, "a row's last prompt": 7, "a row's title": 6,
 }
 HELD = {
+    "the file's reading": ("test_d18.TheDoors.test_a_file_that_cannot_be_read_at_all_costs_the_history",),
+    "a log that starts over": ("test_d18.TheDoors.test_a_log_does_not_start_over_with_less_than_it_has",),
+    "what a cut asks of the file": ("test_d18.TheDoors.test_what_a_cut_asks_of_the_file_raises_and_the_start_goes_on",),
     "the door": ("test_d18.TheDoors.test_a_defect_of_the_daemons_own_is_said_and_the_start_goes_on",),
     "the door's own line": ("test_tests18.TheNetsUnderTheDoors.test_the_doors_own_line_cannot_be_written_and_the_start_goes_on",),
     "a message": ("test_d18.TheDoors.test_one_message_that_cannot_be_told_costs_that_message",),

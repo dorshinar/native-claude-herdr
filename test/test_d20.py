@@ -12,9 +12,17 @@ ever. A year at most.
 20S5: where a guard's catch was raised goes to the daemon's terminal (19D6) with what
 was raised said in its own words, raw: an ESC byte of a file's passed. Each control
 character but a tab and a line's end is written by its number.
+
+20D2: the daemon's end wrote "What `!…` left running ended with Claude Code." and sent
+one SIGTERM with no look after it: a job that ignores the signal, or is stopped, lived
+on under a row that said it had ended. After the word each group has a moment to leave
+(SHELL_ENDS_S, as a "!" line at its limit) and is then made to.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d20.py' -v
 """
 import io
+import os
+import signal
+import time
 import unittest
 from contextlib import redirect_stderr
 from unittest import mock
@@ -142,6 +150,126 @@ class NoEscapeReachesTheTerminal(unittest.TestCase):
         said = err.getvalue()
         self.clean(said)
         self.assertEqual((said.count("\\x1b]0;title\\x07"), said.count("Traceback (most recent call last):")), (3, 2), said)
+
+
+class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
+    """20D2."""
+
+    def setUp(self):
+        self.pids = []
+        self.addCleanup(self.end_mine)
+
+    def end_mine(self):
+        # Only what this class started, by the numbers its own commands wrote.
+        for pid in self.pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def resting(self, slot):
+        d, claude = tb.running(slot)
+        d.env["SHELL"] = "/bin/sh"
+        tb.answer_to(d, claude, "initialize", {})
+        d.state, d.at_rest = "idle", True
+        return d
+
+    def leaves(self, d, before="", uuid="b1", seconds=25):
+        """A "!" line whose shell is over at once and leaves a `sleep` with the line's
+        output (`before`: what the shell does first, `trap '' TERM;`): the line, the
+        job's number, its group."""
+        pidfile = os.path.join(d.cwd, "pid-%s" % uuid)
+        line = "%ssleep %d & echo $! > %s; echo started" % (before, seconds, pidfile)
+        self.assertEqual(d.handle({"op": "bash", "command": line, "uuid": uuid, "timeout": 15}), {"ok": True})
+        done = lambda: [note for note in tb.notes(d, "bash_done") if note.get("uuid") == uuid]  # noqa: E731
+        self.assertTrue(tb.until(done, 10), "the line's row never ended")
+        self.assertTrue(tb.until(lambda: not d.shells, 5))
+        with open(pidfile) as f:
+            self.pids.append(int(f.read()))
+        return line, self.pids[-1], d.shells_left[-1][0]
+
+    def said(self, d):
+        return [note["text"] for note in tb.notes(d, "error") if "left" in note]
+
+    def state_of(self, pid):
+        return (bridge.stat_of(pid) or (None,))[0]
+
+    def test_a_job_that_ignores_the_word_is_made_to_end(self):
+        d = self.resting("d20d2a")
+        line, job, group = self.leaves(d, "trap '' TERM; ")
+        began = time.time()
+        d.end_shells()
+        took = time.time() - began
+        self.assertEqual(self.said(d), ["What `!%s` left running ended with Claude Code." % line])
+        self.assertTrue(tb.until(lambda: not bridge.group_there(group), 3), "the job runs on under a row that says it ended")
+        # It had its moment to leave by itself, and no longer.
+        self.assertGreaterEqual(took, bridge.SHELL_ENDS_S * 0.9)
+        self.assertLess(took, bridge.SHELL_ENDS_S + 1.5)
+
+    def test_a_job_that_is_stopped_is_made_to_end(self):
+        d = self.resting("d20d2b")
+        _line, job, group = self.leaves(d)
+        os.kill(job, signal.SIGSTOP)
+        self.assertTrue(tb.until(lambda: self.state_of(job) in (b"T", None), 3))
+        self.assertEqual(d.meta()["shells"], 1)
+        d.end_shells()
+        self.assertEqual(len(self.said(d)), 1)
+        self.assertTrue(tb.until(lambda: not bridge.group_there(group), 3), "a stopped job is still there")
+
+    def test_one_that_leaves_at_the_word_is_not_waited_for(self):
+        d = self.resting("d20d2c")
+        _line, job, group = self.leaves(d)
+        signals = []
+        real = bridge.signal_group
+
+        def signalled(to, sig):
+            signals.append((to, sig))
+            real(to, sig)
+
+        began = time.time()
+        with mock.patch.object(bridge, "signal_group", signalled):
+            d.end_shells()
+        took = time.time() - began
+        self.assertEqual(signals, [(group, signal.SIGTERM)])
+        self.assertLess(took, bridge.SHELL_ENDS_S * 0.8)
+        self.assertTrue(tb.until(lambda: not bridge.group_there(group), 2))
+
+    def test_two_jobs_one_of_which_stays(self):
+        d = self.resting("d20d2d")
+        _line, _first, leaves = self.leaves(d, uuid="b1")
+        _line, _second, stays = self.leaves(d, "trap '' TERM; ", uuid="b2")
+        signals = []
+        real = bridge.signal_group
+
+        def signalled(to, sig):
+            signals.append((to, sig))
+            real(to, sig)
+
+        with mock.patch.object(bridge, "signal_group", signalled):
+            d.end_shells()
+        self.assertEqual(signals, [(leaves, signal.SIGTERM), (stays, signal.SIGTERM), (stays, signal.SIGKILL)])
+        self.assertTrue(tb.until(lambda: not bridge.group_there(stays) and not bridge.group_there(leaves), 3))
+
+    def test_a_line_that_runs_and_ignores_the_word_is_made_to_end_too(self):
+        d = self.resting("d20d2e")
+        ready = os.path.join(d.cwd, "ready")
+        line = "trap '' TERM; echo $$ > %s; sleep 25" % ready
+        self.assertEqual(d.handle({"op": "bash", "command": line, "uuid": "b1", "timeout": 30}), {"ok": True})
+        self.assertTrue(tb.until(lambda: os.path.exists(ready) and open(ready).read().strip() and d.shell_procs, 5))
+        shell = list(d.shell_procs)[0].pid
+        self.pids.append(shell)
+        d.end_shells()
+        self.assertTrue(tb.until(lambda: not bridge.group_there(shell), 3), "the line's shell runs on past the daemon's end")
+        # No word of a job: the line's own row says how it ended.
+        self.assertEqual(self.said(d), [])
+        self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells, 5))
+
+    def test_nothing_of_the_persons_runs_and_nothing_is_waited_for(self):
+        d = self.resting("d20d2f")
+        began = time.time()
+        d.end_shells()
+        self.assertLess(time.time() - began, 0.3)
+        self.assertEqual(self.said(d), [])
 
 
 if __name__ == "__main__":

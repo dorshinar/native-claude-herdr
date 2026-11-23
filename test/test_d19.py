@@ -307,7 +307,7 @@ class AJobALineLeftRunning(unittest.TestCase):
         real = bridge.signal_group
 
         def signalled(group, sig):
-            said_at_the_signal.append((group, [note["text"] for note in ended(d)]))
+            said_at_the_signal.append((group, sig, [note["text"] for note in ended(d)]))
             real(group, sig)
 
         with mock.patch.object(bridge, "signal_group", signalled):
@@ -315,7 +315,10 @@ class AJobALineLeftRunning(unittest.TestCase):
             thread.join(20)
         self.assertFalse(thread.is_alive())
         words = "What `!npm run dev &` left running ended with Claude Code."
-        self.assertEqual(said_at_the_signal, [(job.pid, [words])])
+        # (20D2: told to end, and made to where it still counts as there a moment later.
+        # This stand-in does: its reader lives to the test's end, and the job is the
+        # test's own child, over and not collected yet. The second signal finds nobody.)
+        self.assertEqual(said_at_the_signal, [(job.pid, signal.SIGTERM, [words]), (job.pid, signal.SIGKILL, [words])])
         self.assertEqual(job.wait(10), -signal.SIGTERM)
         log = tb.log_of(d)
         line = [e for e in log if e["d"].get("type") == "error" and "left" in e["d"]]

@@ -4942,6 +4942,16 @@ def group_there(group):
     return True
 
 
+def left_runs(left):
+    """Whether what a "!" line left running still runs and would end with the daemon:
+    `left`, its group and the thread that reads its line's output on (see apart).
+    Somebody is in the group, and something still holds that output: by the output it
+    is known to be the line's (a group's number alone may be another's by now). The one
+    place that says it: it was said three ways, two of them by the output alone."""
+    group, reader = left
+    return reader.is_alive() and group_there(group)
+
+
 def left_ended(lines):
     """The row for what "!" lines left running and the daemon's end ended: each line by
     its words, the first 200 of them, and five lines at most (the rest by their number,
@@ -5457,7 +5467,7 @@ class Daemon:
         group that still has somebody in it and still holds its line's output (see
         end_shells). A look for whoever asks, the list as it is: one question of the
         system for each such job."""
-        return [(group, reader) for group, reader in list(self.shells_left) if reader.is_alive() and group_there(group)]
+        return [left for left in list(self.shells_left) if left_runs(left)]
 
     def shells_held(self):
         """How many of the person's "!" commands would end with this daemon: those that
@@ -7819,21 +7829,37 @@ class Daemon:
         Started in the daemon's own group, they ended with its terminal.
         What a line left running is the person's job, and its row said long ago that
         the line was over: the log says that it was ended, and by which line, before it
-        is (a row that stays: an error of the daemon's own)."""
-        for proc in list(self.shell_procs):
+        is (a row that stays: an error of the daemon's own).
+        Each is told to end and then made to, as a "!" line at its limit is (see
+        apart): after the one word, a job that does not heed it (`trap '' TERM`), or
+        that is stopped, ran on with nobody's name on it under a row that said it had
+        ended. The moment between the two (SHELL_ENDS_S) is waited only while one of
+        them is still there, and at every end of the daemon, one that a signal asked
+        for too: Claude Code's own end before it takes longer (see ENDS_S)."""
+        running = list(self.shell_procs)
+        for proc in running:
             signal_group(proc.pid, signal.SIGTERM)
         self.tend_left()
         with self.left_lock:
-            left = [group for group, reader in self.shells_left if reader.is_alive()]
-            lines = [self.left_by.get(group) for group in left]
+            left = self.left_running()
+            lines = [self.left_by.get(group) for group, _reader in left]
         if left:
             try:
                 self.note("error", text=left_ended(lines), left=len(left))
             except Exception as e:
                 self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
                 self.traced(e)
-        for group in left:
+        for group, _reader in left:
             signal_group(group, signal.SIGTERM)
+        deadline = time.time() + SHELL_ENDS_S
+        while True:
+            # (A line that runs, by its shell; what one left, as it is counted.)
+            still = [proc.pid for proc in running if proc.poll() is None] + [one[0] for one in left if left_runs(one)]
+            if not still or time.time() >= deadline:
+                break
+            time.sleep(0.02)
+        for group in still:
+            signal_group(group, signal.SIGKILL)
 
     def tend_left(self):
         """Forgets each group a "!" line left behind once nothing is in it, or nothing
@@ -7869,7 +7895,7 @@ class Daemon:
                 code = 124
             elif left:
                 with self.left_lock:
-                    self.shells_left = [one for one in self.shells_left if one[1].is_alive()] + [left]
+                    self.shells_left = self.left_running() + [left]
                     self.left_by[left[0]] = command
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
@@ -8928,8 +8954,9 @@ def ends_for(slot, pid):
 
 # A daemon that is ending is waited for this long. It ends Claude Code first: a turn's end
 # (TURN_END_S), its leaving and the two signals behind that (LEAVE_S, 2, 2), its last words
-# (LAST_WORDS_S), and then its own last steps. Ten seconds were less than that: a Claude
-# Code whose SessionEnd hooks take a while was enough.
+# (LAST_WORDS_S), and then its own last steps (among them the moment a "!" command that
+# does not leave at a word is given, SHELL_ENDS_S: see Daemon.end_shells). Ten seconds
+# were less than that: a Claude Code whose SessionEnd hooks take a while was enough.
 ENDS_S = 20.0
 
 

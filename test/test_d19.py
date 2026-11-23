@@ -299,7 +299,7 @@ class AJobALineLeftRunning(unittest.TestCase):
         self.assertEqual([kind for kind in kinds if kind in ("reaped", "error", "bridge_exit")], ["reaped", "error", "bridge_exit"])
         self.assertEqual([note["text"] for note in ended(d)], ["What `!npm run dev &` left running ended with Claude Code."])
 
-    def test_the_persons_stop_ends_it_and_the_log_says_which_line_before_it_is_ended(self):
+    def test_the_persons_stop_ends_it_and_the_log_says_which_line_once_it_was_told_to_end(self):
         job = self.a_group()
         d, thread = self.looping("d19d1i", job, 0)
         self.assertTrue(tb.until(lambda: os.path.exists(os.path.join(d.dir, "sock")), 5))
@@ -308,7 +308,7 @@ class AJobALineLeftRunning(unittest.TestCase):
 
         def signalled(group, sig):
             said_at_the_signal.append((group, sig, [note["text"] for note in ended(d)]))
-            real(group, sig)
+            return real(group, sig)
 
         with mock.patch.object(bridge, "signal_group", signalled):
             self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
@@ -318,7 +318,9 @@ class AJobALineLeftRunning(unittest.TestCase):
         # (20D2: told to end, and made to where it still counts as there a moment later.
         # This stand-in does: its reader lives to the test's end, and the job is the
         # test's own child, over and not collected yet. The second signal finds nobody.)
-        self.assertEqual(said_at_the_signal, [(job.pid, signal.SIGTERM, [words]), (job.pid, signal.SIGKILL, [words])])
+        # (21D2: the row is written behind the signals, of what they reached: before
+        # them it said "ended" of a job the daemon may not signal.)
+        self.assertEqual(said_at_the_signal, [(job.pid, signal.SIGTERM, []), (job.pid, signal.SIGKILL, [])])
         self.assertEqual(job.wait(10), -signal.SIGTERM)
         log = tb.log_of(d)
         line = [e for e in log if e["d"].get("type") == "error" and "left" in e["d"]]

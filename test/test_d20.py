@@ -250,7 +250,7 @@ class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
 
         def signalled(to, sig):
             signals.append((to, sig))
-            real(to, sig)
+            return real(to, sig)  # (21D2: whether it was delivered)
 
         began = time.time()
         with mock.patch.object(bridge, "signal_group", signalled):
@@ -269,7 +269,7 @@ class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
 
         def signalled(to, sig):
             signals.append((to, sig))
-            real(to, sig)
+            return real(to, sig)  # (21D2: whether it was delivered)
 
         with mock.patch.object(bridge, "signal_group", signalled):
             d.end_shells()
@@ -337,8 +337,10 @@ class SaidOnce(unittest.TestCase):
 class AJobTheDaemonBeforeLeftToNobody(unittest.TestCase):
     """20R2."""
 
-    WORDS = ("may still be running on Claude's machine, or ended with the helper that held it: "
-             "that helper was ended from outside, and nothing here ends the command now.")
+    # (21S3 = 21W4: the pane's name for the daemon, and what he can do.)
+    WORDS = ("may still be running on Claude's machine, or ended with the pane's helper that held it: "
+             "that helper was ended from outside, and nothing here ends the command now. "
+             "If it should not run on, look for its process there and end it yourself.")
 
     def setUp(self):
         self.pids = []
@@ -402,7 +404,12 @@ class AJobTheDaemonBeforeLeftToNobody(unittest.TestCase):
                 ({"shells": 1, "jobs": ["a &"], "stopping": None}, [named]),
                 ({"shells": 1, "jobs": ["x" * 300]}, ["What `!%s…` left running %s" % ("x" * 200, self.WORDS)]),
                 # It ended by its own doing (its own end said what it ended), or held none.
+                # (21D1: by the word written behind its jobs' end, `shells_ended`. `stopping`
+                # is written where the end begins: it says so only in a file of a build
+                # before the word, as this row's.)
                 ({"shells": 1, "jobs": ["a &"], "stopping": True}, []),
+                ({"shells": 1, "jobs": ["a &"], "stopping": True, "shells_ended": True}, []),
+                ({"shells": 1, "jobs": ["a &"], "stopping": True, "shells_ended": False}, [named]),
                 ({"shells": 0, "jobs": []}, []),
                 ({"shells": 0, "jobs": ["a &"]}, []),
                 ({}, []),
@@ -626,7 +633,8 @@ class WhatHoldsADaemonThatIsLeft(unittest.TestCase):
         self.assertEqual(d.handle(line), {"ok": True})
         self.assertTrue(tb.until(lambda: d.shell_procs))
         reply, told = self.asked(d, replace=True)
-        self.assertEqual((reply["stale"], reply["holds"], reply["meta"]["jobs"], told), (True, ["shells"], [], ["status"]))
+        # (21R2: a line that runs is named too, for the daemon after one that is killed under it.)
+        self.assertEqual((reply["stale"], reply["holds"], reply["meta"]["jobs"], told), (True, ["shells"], [line["command"]], ["status"]))
         let_go(gate)
         self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells))
 

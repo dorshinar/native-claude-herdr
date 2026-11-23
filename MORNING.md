@@ -28,17 +28,17 @@ Code's Workflow tool: a script that starts several agents, shown in the pane as 
 
 | Where | What it has |
 |---|---|
-| The Mac's live Herdr: the pane you use | The twelfth install: commit 123717d, installed 2026-11-22 at 14:45 by the Mac's clock, at your word ("update the mac to have the latest build"), before a review pass came back clean |
-| The helpers behind your panes on the cloudtop | The new build from a pane's next start on (a pane brings its helper to Claude's machine); one helper was alive at the install, idle, with nothing pending |
-| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | About 145 commits past the twelfth install's build. None of them is in your panes: "What changed since the installed build" says what they hold |
+| The Mac's live Herdr: the pane you use | **The thirteenth install: commit 6c2235f, installed 2026-11-23 at 13:18 UTC (15:18 by the Mac's clock), at your word ("when you get a chance, install the latest build on my mac"), before a review pass came back clean.** Herdr itself is 0.1.17 there since that morning. Everything under "What changed since the installed build" below is IN your panes now, with pass 18's fixes and the Quote button's background (your note of that day); the sections below still speak of the twelfth install and are brought up when pass 18's last fixes are merged |
+| The helpers behind your panes on the cloudtop | The new build from a pane's next start on. Your three conversations were idle at the install; the one in front was started again into the new helper with the same conversation, the other two follow when their tabs are shown |
+| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | A few commits past the thirteenth install: three fixers of pass 18 are still at work (a pane by a split key made simpler, leftovers removed, tests added) |
 | The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build. Only I look at it |
-| The second test window on the Mac (`tools/mac.sh`) | A build of 2026-11-21 (757472b) |
+| The second test window on the Mac (`tools/mac.sh`) | Not running: it ended when Herdr updated itself on 2026-11-23 |
 | The backup on GitHub | Only what you pushed yourself: the session has not pushed since 2026-11-21 |
 
 The Mac was unreachable until the afternoon of 2026-11-22 and answers again since. Beyond
 the twelfth install itself, nothing of that day or of 2026-11-23 has been looked at
 there yet.
-The tests pass on the cloudtop: node 3737, python 1229, all green, lint clean.
+The tests pass on the cloudtop: node 3937, python 1260, all green, lint clean.
 
 Review pass 17 ran ten of its eleven lenses (not the tests lens) and was not clean: two
 high findings by the definition, both narrow (an Enter pressed while a paste was still

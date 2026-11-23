@@ -195,8 +195,14 @@ Read MORNING.md first for the state, LOG.md for the findings that cost time to l
 - The app is 0.1.17 on Dor's Mac since 2026-11-23 11:03 UTC, and in the test app. Seen
   live there: a turn, a split key, a split in mid-turn (no stall), the Quote button.
   The Mac's second Herdr ended with the update and was not started again.
-- Main: lint 0, node 3937, python 1260. Nothing after commit 123717d is installed on
-  the Mac. The backup to GitHub was not run.
+- Main: lint 0, node 3937, python 1260. THE THIRTEENTH INSTALL was made on 2026-11-23
+  at 13:18 UTC, at Dor's word ("when you get a chance, install the latest build on my
+  mac"), from commit 6c2235f: a clean tree, his three conversations idle with nothing
+  pending; `check passed`, `errors: []`, every installed file equal to `mod/`; the pane
+  in front drew and restarted its resting daemon into the new helper with the same
+  conversation. Backup on the Mac: `~/.cache/my-claude-backups/before-install-1123a.*`.
+  It has pass 18's five merges, FB5, FB6, FB7; it does NOT have what new18, tidy18 and
+  tests18 are doing now. The backup to GitHub was not run.
 - Next, in this order: (1) thermo's and tests' findings, fixed; (2) the documents
   brought up (MORNING's "What changed since the installed build" lacks pass 18 and
   FB7); (3) `tools/reviews/pass19.md` and pass 19, all eleven lenses, over what the
@@ -300,9 +306,9 @@ work a run reached the suite's old limit of 300 s, which is 480 s now).
   with `&&`: a `git merge … ; next` went on after a conflict and committed the
   conflict marks (LOG.md, 2026-11-22, second half). The backup is pushed by Dor
   (`tools/backup.sh`), or by the session at his word.
-- The Mac's live app has the build of 14:45 on 2026-11-22 (commit 123717d, the twelfth
-  install, made at Dor's word before a pass came back clean). What is fixed after it
-  waits for the next install: again a clean tree and his conversations at rest.
+- The Mac's live app has the build of 13:18 UTC on 2026-11-23 (commit 6c2235f, the
+  thirteenth install, made at Dor's word before a pass came back clean). What is fixed
+  after it waits for the next install: again a clean tree and his conversations at rest.
 - What pass 17 taught, for every fixer and reviewer from now on:
   - **A rule that rests on timing or on order is suspect.** Look for the fact that
     makes it exact. The split pane's first build told births apart by when and in

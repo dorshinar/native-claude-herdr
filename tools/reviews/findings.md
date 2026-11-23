@@ -3514,3 +3514,21 @@ went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` onl
 - Not got to: the rest of `bridge.py` (`rows_in_lines`, `row_named`, `self.look`, the
   `opened_read` call sites, `replay_history`, `Daemon.reads`, `under`, `cmd_sessions`,
   `flow_returned`, `run_left_by`), `tail.py` `lists_once`, `newpane.js`.
+
+## The thirteenth install (2026-11-23 13:18 UTC, at Dor's word, commit 6c2235f)
+
+"when you get a chance, install the latest build on my mac". Before: the tree clean (the
+fixers new18, tidy18, tests18 in worktrees of their own, none half merged); his three
+conversations here (`p1c7144838d83`, `pb1603bc120f7`, `pc333005aca7b`) idle, nothing
+pending, no background work, no shell, no schedule; the Mac's app `errors: []`; a backup
+of the installed mod, its data folder and `shared.json` on the Mac
+(`~/.cache/my-claude-backups/before-install-1123a.*`). After: `check passed`,
+`errors: []`; every installed file's checksum equal to `mod/`'s (the app's own
+`gpui-kit.d.ts` and `jsconfig.json` beside them); the pane in front drew his
+conversation with no status line under the box, and its resting daemon was started
+again into the new helper with the same session id (the other two tabs' copies start
+when shown). The app's log at the reload (new in 0.1.17): "a reload stranded script
+tasks that will never settle (1 a HostModule's async function, 3 cx.timer.after)": the
+old copies' waiting calls, as at every reload. The build has: passes 16, 17 and 18's
+merged fixes, FB5 (his keys.json rows are his to add), FB6, FB7. It has not: new18
+(the split pane by deletion), tidy18, tests18.

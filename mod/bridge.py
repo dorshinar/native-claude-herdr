@@ -6212,7 +6212,11 @@ class Daemon:
         # daemon's count (see on_result). Under a Claude Code that runs on (a log that
         # starts over) that word is the one before's, and older than the last turn's.
         cost = (extras.get("cost-state") or {}).get("totalCostUSD")
-        cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None
+        # (A number of dollars that JSON has a word for: python reads `NaN`, and
+        # `1e999` as infinity, and writes both as words the pane cannot read. In the
+        # line of the history's end that was a line the pane passed over: it stayed
+        # at reading the history, at every start on that file.)
+        cost = cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost <= 2 ** 53 else None
         if note == self.note:
             # What Claude Code picks up with the conversation (see Wakes.scheduled), as its
             # file says it in order: made, cancelled, listed, a loop's wake-up come.

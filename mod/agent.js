@@ -19,6 +19,7 @@ import {
   appHome,
   checking,
   exec,
+  focused,
   hc,
   machines,
   panes,
@@ -168,13 +169,23 @@ export async function core(guard, method, params) {
 }
 
 // The machines whose document may have a copy's pane: its tab's; for a copy that does
-// not know its tab (opened with a slot of its own, and not drawn yet) Claude's machine
-// first, then this computer, then the others.
+// not know its tab (opened with a slot of its own, and not drawn yet) first those the
+// app lists a pane of the mod on (it names every native pane with its machine, and a
+// copy's own pane is one of them), then the machine of the tab the app has in front (a
+// pane just made is in that tab, and listed only some 80 ms later); then, as before,
+// Claude's machine, this computer, the others.
+// (Claude's machine came first, and a pane's document is its tab's machine's: a pane in
+// a tab of this computer whose Claude runs far off knew its name, and had the keyboard,
+// only after the far core's answer; with that link hanging, not for 20 s.)
 const docsFor = (view, tab) =>
   tab
     ? [machineOf(tab)]
     : [
         ...new Set([
+          ...panes()
+            .filter(x => x.mod === MOD)
+            .map(x => machineOf(x.pane)),
+          ...[focused()?.tab].filter(Boolean).map(machineOf),
           view.p.machine ?? null,
           null,
           ...machines().map(m => m.name ?? null),
@@ -689,7 +700,9 @@ export class Agent {
         this.awaited = own;
         return null;
       }
-      this.notOwn = own;
+      // (Not a name the read took back, `findOwn`: it may be this pane's all the same,
+      // and a press may yet say so.)
+      if (this.own === own) this.notOwn = own;
     }
     const found = await this.findIn(tab, slot);
     if (found || !tab || !this.ownSlot) return found;
@@ -811,6 +824,17 @@ export class Agent {
     if (!ownPanes(doc.value, slot, found.tab).some(p => p.pane === bare(name)))
       return false;
     if (tab && named(machine, found.tab) !== tab) return false;
+    // The document's own word for it (main.js `whoAmI`: the one pane this copy can be,
+    // as `whichPanes` counts them) holds only while the document has one such pane. It
+    // has more now: the name is taken back, and the pane is found as one that knows no
+    // name (`findIn` shares such panes out among the copies). (One read made the name
+    // for good: a second pane opened with a slot another pane has read the document
+    // before its own block was in it, and went by the other pane's name from then on.)
+    const alike = ownPanes(doc.value, slot, slot ? null : found.tab);
+    if (alike.length > 1 && this.view.keyboard?.sure) {
+      this.view.keyboard.unsure();
+      return false;
+    }
     const other = this.holder(name);
     if (other && other.own !== name) {
       if (other.busy)

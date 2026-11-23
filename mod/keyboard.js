@@ -184,6 +184,17 @@ export class Keyboard {
     this.sure = true;
   }
 
+  // That name is taken back: a later read of the document has more than one pane this
+  // copy can be (agent.js `findOwn`), so the one read that named it came before this
+  // pane's own block was in the document, and the pane it found is another's (a second
+  // pane opened with a slot another pane has), or a pane like this one was opened
+  // since: no document tells those apart. From here on it is such a pane: it goes by
+  // what its Agent holds, or by a press.
+  unsure() {
+    this.paneId = null;
+    this.sure = false;
+  }
+
   // How many other open panes of the mod go by that tab (main.js `leaves`).
   othersIn(tab) {
     return [...OPEN].filter(other => other !== this && other.v.p.tab === tab).length;

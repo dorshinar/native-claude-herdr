@@ -188,44 +188,26 @@ function* tabsOf(doc) {
       yield { space, tab };
 }
 
-// Where a native pane is in a machine's document: { space, tab, pane } (ids), or null.
-// `tab`: the pane is the first of the mod's panes in that tab that `match` takes (a pane
-// opened without props is known by its tab). Without it: the first one anywhere.
-// `match(props, id)`: the props it was opened with, and its id.
-export function findPane(doc, mod, { tab = null, match = () => true } = {}) {
-  for (const at of tabsOf(doc)) {
-    if (tab && at.tab.id !== bare(tab)) continue;
-    for (const block of blocksOf(at.tab.root))
-      if (block.content?.mod === mod && match(block.content.props ?? {}, block.id))
-        return { space: at.space.id, tab: at.tab.id, pane: block.id };
-  }
-  return null;
-}
-
-// Every pane of the mod that `match` takes, in the document's order: [{ space, tab,
-// pane }] (ids); in that tab only, where one is given.
-export function findPanes(doc, mod, { tab = null, match = () => true } = {}) {
-  const found = [];
-  for (const at of tabsOf(doc)) {
-    if (tab && at.tab.id !== bare(tab)) continue;
-    for (const block of blocksOf(at.tab.root))
-      if (block.content?.mod === mod && match(block.content.props ?? {}, block.id))
-        found.push({ space: at.space.id, tab: at.tab.id, pane: block.id });
-  }
-  return found;
-}
-
-// A pane of the mod by its id: { space, tab, props } (ids, and the props it was opened
-// with); null when no such pane is in the document.
-export function paneAt(doc, mod, pane) {
+// Every pane of the mod in a machine's document, in the document's order: { space, tab,
+// pane, props } (ids as that machine has them, and the props the pane was opened
+// with). The one walk for whoever asks after the mod's panes: one by its id (`paneAt`),
+// those a copy can be (agentabsent.js `ownPanes`), those to replace (newpane.js `taken`).
+export function* modPanes(doc, mod) {
   for (const at of tabsOf(doc))
     for (const block of blocksOf(at.tab.root))
-      if (block.id === bare(pane) && block.content?.mod === mod)
-        return {
+      if (block.content?.mod === mod)
+        yield {
           space: at.space.id,
           tab: at.tab.id,
+          pane: block.id,
           props: block.content.props ?? {},
         };
+}
+
+// A pane of the mod by its id: { space, tab, pane, props }; null when no such pane is
+// in the document.
+export function paneAt(doc, mod, pane) {
+  for (const at of modPanes(doc, mod)) if (at.pane === bare(pane)) return at;
   return null;
 }
 

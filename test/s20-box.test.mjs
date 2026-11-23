@@ -22,6 +22,8 @@ const { keysOn } = await import('../mod/commands.js');
 holdClock();
 
 const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
+const WITH_FILE =
+  'Not sent: the paste attached a file, and with a file this line goes to Claude as words. Take the file off to run it.';
 const LONG = Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n');
 const turns = async () => {
   for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
@@ -222,7 +224,7 @@ for (const door of ['enter', 'button', 'ctrlEnter'])
       await done(mac);
       assert.deepEqual(went(side, from), [], text);
       assert.equal(c.files.length, 1, text);
-      assert.equal(v.error, WAS_READ, text);
+      assert.equal(v.error, WITH_FILE, text);
     }
     // Words with a file go as before.
     const mac = await onMac(t);

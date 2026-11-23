@@ -98,6 +98,10 @@ const ENTER_WAITS = 1500;
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
 const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
 const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
+// (Where the paste put a file to a "/" line or a shell line: with a file such a line is
+// words for Claude, `reads`, and "press Enter again" was the advice to send them.)
+const WITH_FILE =
+  'Not sent: the paste attached a file, and with a file this line goes to Claude as words. Take the file off to run it.';
 // Whether a paste only added to a "/" line or a shell line (`pressedOn`): nothing of the
 // text it found is gone, and what it brought stands behind the first character he typed
 // after the "/" or "!". (By the two texts: a paste over "help" that brought "help me"
@@ -2299,6 +2303,7 @@ export class Composer {
   pressedOn(press, over) {
     let at = press.box;
     let changed = false;
+    let filed = false;
     let unread = false;
     const was = boxKind(press.box.text);
     for (const job of press.pastes) {
@@ -2309,7 +2314,7 @@ export class Composer {
         if (was !== 'words' && !addedTo(job.before.text, job.after.text)) changed = true;
         // (A file makes words for Claude of a "/" line or a shell line, `reads`: another
         // act than the one he pressed Enter on, with a file he has not seen attached.)
-        if (was !== 'words' && job.before.files !== job.after.files) changed = true;
+        if (was !== 'words' && job.before.files !== job.after.files) filed = true;
         if (job.none) unread = true;
         at = job.after;
       }
@@ -2318,6 +2323,7 @@ export class Composer {
     if (!over) return STILL_READ;
     const now = this.boxNow();
     const kind = boxKind(now.text) !== was;
+    if (filed) return WITH_FILE;
     return changed || kind || !sameBox(now, at) ? WAS_READ : null;
   }
 

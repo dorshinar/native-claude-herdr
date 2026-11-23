@@ -508,6 +508,9 @@ export const skillAsked = req => req?.tool_kind === 'mcp_skill' || Boolean(req?.
 //     card (`why`) is not the same sentence;
 //   - what the server says of the skill, as its own text.
 const CHANGED = 'Skill changed.';
+// (In the card's own words: Claude Code's two say neither since when nor why it
+// matters; its dialog adds "A saved approval names another version of this skill.")
+const CHANGED_SAID = 'This skill changed since it was allowed.';
 const SKILL_SAID = 400;
 const SKILL_NAMED = 80;
 const SKILL_VERSION = 16;
@@ -535,9 +538,9 @@ export function skillSays(req, why) {
   const loads = raw(req.mcp_skill?.name);
   const told = raw(req.mcp_skill?.server_description);
   return [
-    said.startsWith(CHANGED) || reason.startsWith(CHANGED) ? { text: CHANGED, warn: true } : null,
+    said.startsWith(CHANGED) || reason.startsWith(CHANGED) ? { text: CHANGED_SAID, warn: true } : null,
     loads && named(loads) !== named(raw(req.input?.skill))
-      ? { text: `Loads ${quoted(loads, SKILL_NAMED)}.`, warn: true }
+      ? { text: `Another skill loads than the one named above: ${quoted(loads, SKILL_NAMED)}.`, warn: true }
       : null,
     // ("From version 3f2a9c…." where the server was said already read as no sentence.)
     from.length

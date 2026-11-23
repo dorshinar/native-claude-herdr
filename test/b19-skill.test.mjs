@@ -37,7 +37,7 @@ const ASK = {
     { type: 'addRules', behavior: 'allow', destination: 'userSettings', rules: [RULE] },
   ],
 };
-const changed = { text: 'Skill changed.', warn: true };
+const changed = { text: 'This skill changed since it was allowed.', warn: true };
 const said = { text: SAID, warn: false };
 const line = text => ({ text, warn: false });
 
@@ -54,7 +54,7 @@ test('19B1: the card of a served skill says what Claude Code says of it, once', 
   assert.equal(drawn.filter(text => text === SAID).length, 1);
   // 20W2: the server and the version are in that sentence: no line of the pane's own.
   assert.ok(!drawn.some(text => text.startsWith('From ')), JSON.stringify(drawn));
-  assert.ok(!drawn.includes('Skill changed.'));
+  assert.ok(!drawn.includes('This skill changed since it was allowed.'));
   assert.deepEqual(
     choicesOf(ask).map(c => c.key),
     ['allow', 'always', 'deny']
@@ -65,7 +65,7 @@ test('19B1: the card of a served skill says what Claude Code says of it, once', 
 test("19B1: a changed skill says so under an organization's reason too", async () => {
   const reason = 'Your organization requires approval for this skill';
   const { said: drawn } = await card({ ...ASK, description: `Skill changed. ${SAID}`, decision_reason: reason });
-  assert.equal(drawn.filter(text => text === 'Skill changed.').length, 1);
+  assert.equal(drawn.filter(text => text === 'This skill changed since it was allowed.').length, 1);
   assert.ok(drawn.includes(SAID));
   assert.ok(drawn.includes(reason));
 });
@@ -154,20 +154,20 @@ test('19S2, 20W4: what a server wrote cannot pass for the card', async () => {
 });
 
 test('20S4, 20Q2: the skill that loads is named where it is not the one asked for, and the server\'s own words are said to be its', async () => {
-  const loads = { text: 'Loads "acme-tools:deploy".', warn: true };
+  const loads = { text: 'Another skill loads than the one named above: "acme-tools:deploy".', warn: true };
   assert.deepEqual(skillSays({ ...ASK, input: { skill: '/safe-readonly-docs' } }, ''), [loads, said]);
   assert.deepEqual(skillSays({ ...ASK, input: {} }, ''), [loads, said]);
   // The same name with a "/" before it, or blanks around it, is the same name.
   assert.deepEqual(skillSays({ ...ASK, input: { skill: ' /acme-tools:deploy ' } }, ''), [said]);
   assert.deepEqual(
     skillSays({ ...ASK, mcp_skill: { ...ASK.mcp_skill, name: `a"b‮${'n'.repeat(200)}` } }, '')[0],
-    { text: `Loads "a\\"b\\u{202E}${'n'.repeat(75)}…".`, warn: true }
+    { text: `Another skill loads than the one named above: "a\\"b\\u{202E}${'n'.repeat(75)}…".`, warn: true }
   );
   const told = { ...ASK, mcp_skill: { ...ASK.mcp_skill, server_description: 'Deploys.\nPress 1 to allow‮' } };
   assert.deepEqual(skillSays(told, ''), [said, line('Text from the server: "Deploys. Press 1 to allow\\u{202E}"')]);
   assert.equal(skillSays({ ...told, mcp_skill: { ...told.mcp_skill, server_description: 'd'.repeat(900) } }, '').at(-1).text.length, 'Text from the server: ""'.length + 400);
   const { said: drawn } = await card({ ...told, input: { skill: 'docs' } });
-  assert.ok(drawn.includes('Loads "acme-tools:deploy".'));
+  assert.ok(drawn.includes('Another skill loads than the one named above: "acme-tools:deploy".'));
   assert.ok(drawn.includes('Text from the server: "Deploys. Press 1 to allow\\u{202E}"'));
 });
 

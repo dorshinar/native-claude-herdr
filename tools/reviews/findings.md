@@ -3257,3 +3257,50 @@ command from settings is run).
   JSON but no object raises AttributeError. (Given to d18, with 18D2's class.)
 - Not got to: steps drawn from a forged agent file (`rowTexts` with odd types); a form
   field's default with a line break; the socket and `tidy_state` beyond reading.
+
+## 18A: agent (at 6535646; probes in /tmp/p18-agent/probes/)
+
+Pass 17's fixes in the lens hold (17A1, 17A2, 17C3, 17P3; 103 of 103 in a17-news,
+c17-here, c17-panes, the a16 files, split16-pane, split17-births). Both writers of the
+layout document were run together (`both.mjs`: the real pane with its Agent and the real
+`newpane.js` in one world).
+
+- [-] **18A1 (medium IF the app drops every copy's pending calls when one copy closes:
+  LOG.md's "Lost calls", written on an earlier app; NOT SO on 0.1.17, seen live)**:
+  `mod/main.js` `watchLoop` with `mod/newpane.js`: a split key closes its own pane 100
+  to 250 ms after the key; panes notice a closed copy only by the count of mod panes
+  falling between two 1-second ticks, and a split is +1, +1, −1 (133 of 150 missed in
+  the lens' run); the other panes' long polls would then be gone until `stall()` at
+  24 s. SEEN LIVE (0.1.17, the test app, `sbx-live3`, a turn of 35 s writing 150
+  lines): two split keys in mid-turn, one to the right at 5 s and one down at 30 s:
+  the first pane's text went on within 2 s of each (line 23 → 58 → 134 → 150) and its
+  end rang in time. Under the lens' premise each split would have stalled it for 24 s
+  nine times in ten. Left as it is; if a stall after a split is ever seen, the fix
+  named is a counter `newpane.js` bumps where `taken` drops a job that closed a pane,
+  read by `watchLoop` as `fewer`.
+- [ ] **18A2 (low-medium)**: `mod/agentabsent.js` `standFor` and `mod/agent.js`
+  `locate` (`p => !p.slot`): a `new` pane that stays (the SPARE line after a refused
+  split, the LEFT line after a refused close) in a tab whose first pane is known by its
+  tab: within a minute a running pane makes it a stand-in labelled with the tab's
+  conversation: Herdr lists that conversation twice, both are told "working" then
+  "idle" (two ends heard), a jump to the second leaves the keyboard on its zero-size
+  terminal. After a reload, with the spare pane left of the tab's pane, the first
+  pane's Agent takes the spare block for its own. Ends within 45 s of the spare pane's
+  close. Fix named: `standFor` returns `never()` for `props.new && !props.slot`;
+  `locate` prefers a block without `new`. (Also closes split16's "100 ms copy" race:
+  2 of 80 splits started a stray stand-in for the key's pane.)
+- [ ] **18A3 (low)**: `mod/agent.js` `settle`: a split beside a lone native pane makes
+  that pane's Agent move its block to the front; if its tick falls inside the replace,
+  the `doc.set` meets the app's close of the key's pane (3 of 120 random timings): a
+  conflict counts as a failure: `speaks` false for 9 s (the pane publishes and rings
+  for itself), `movedAt` set before the write, so the block stays at the wrong end for
+  a minute. Fix named: on `kind === 'conflict'` reset `movedAt` and `order`, return
+  without throwing.
+- 18A4 = 18H1 by a door without a reload (the document read all along but lacking the
+  block at 2 s: the pane goes by its tab with no mark, and the next split key's read
+  makes a job for it). (Given to split18.)
+- Seen, by design: with a split pane in the middle of a tab its block sits at the far
+  end, so `pane.go` past the edge pane lands in it (AG1's limit, more common now).
+  SEEN LIVE beside 18A1: three native panes in one tab are three "probe · live3" in
+  Herdr's list of agents (17A3, Dor's call; 0.1.17 has `pane.rename` for scripts).
+- Not got to: two apps on one core; a remote space; `standin.js`'s script (unchanged).

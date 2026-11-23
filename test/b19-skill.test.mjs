@@ -99,6 +99,16 @@ test('19S2, 20W2: the server and the version are said from the request where Cla
     line('From the server "acme-tools".'),
     line(`Its version is ${VERSION.slice(0, 15)}….`),
   ]);
+  // 20B4: a short version is said unless the sentence holds it as Claude Code writes
+  // one (its first 15 characters and "…"), not as a part of another word or number.
+  const short = { ...ASK, mcp_skill: { ...ASK.mcp_skill, version: '1' } };
+  assert.deepEqual(skillSays({ ...short, description: 'This skill (12 files) comes from the MCP server "acme-tools".' }, ''), [
+    line('From version 1.'),
+    line('This skill (12 files) comes from the MCP server "acme-tools".'),
+  ]);
+  assert.deepEqual(skillSays({ ...short, description: 'Its version is 1… and it comes from the MCP server "acme-tools".' }, ''), [
+    line('Its version is 1… and it comes from the MCP server "acme-tools".'),
+  ]);
   // …or the reason holds them.
   assert.deepEqual(skillSays({ ...ASK, description: '' }, SAID), []);
   // 20W3: a connector is no "MCP server": the pane's own line says "the server".

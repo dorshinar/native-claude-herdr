@@ -4204,3 +4204,39 @@ No high, no medium; four lows.
 - Seen, for the Mac: the mod's own draft is written under the watched folder (59
   writes a minute while he types): where the watch is recursive every copy's loop wakes
   about once a second while he types, and binds nothing (0.6 µs a batch).
+
+## 20B: bugs-rows (probed at b57c960; the skill card at 7ff6bd6; probes in /tmp/p20-rows/)
+
+The lens stood still for twenty minutes on a tool call (caught by the watcher, stopped
+and resumed). Not clean: one medium not seen in the app, three lows.
+
+- [x] **20B1 (medium; ran in node; old)**: `mod/mermaid-layout.js`: a line's statements
+  were cut by a pattern that read on to the line's end at each ";" (the square of the
+  line), and a `flowchart` of 3,000 statements on ONE line was under `LARGE` (120
+  lines, 6,000 characters), so it was laid out inside the row's drawing: 73 ms in
+  node, where 27 ms "never drew" in the app. Reach: an answer steered by fetched text.
+  Fixed by the main session: `statements(line)` in one pass (the same cuts as the
+  pattern: 5,000 random lines); `sourceSize` counts a ";" as a line's end and calls a
+  source with a line over 500 characters large (a chain with no ";").
+- [x] **20B2 (low; ran)**: a skill an MCP server serves tells Claude its words behind
+  another first line ("This skill is served by MCP server "…" at <uri>. …"): the
+  reducer knew only a folder skill's, the row opened to "Launching skill: …", and
+  `skillCall` stayed set for the next skill's words. `mod/tools.js` `SKILL_SAYS`, read
+  by `mod/store.js`; the first line is taken off as a folder skill's is.
+- [x] **20B3 (low; ran)**: `task_started` for an ended id left the first end's
+  `endedAt`, `report`, `summary`, `output`, `usage` on the task: the row read
+  "background" over the first run's report, "failed" over it when the second run
+  failed. Taken off at such a start (`OF_AN_END`); `noted` and `told` stay.
+- [x] **20B4 (low; ran)**: the skill card's "does Claude Code's sentence hold the
+  version" was a bare substring: version "1" was held by "(12 files)". Looked for as
+  Claude Code writes it (the first 15 characters and "…").
+- Pins: `test/b20-rows.test.mjs`, `test/b19-skill.test.mjs`.
+- Sound (ran): a null at each of 1,657 numeric path classes of the 24 fixtures and 19
+  hand-built cases, through the reducer, the frame, each row's element and `rowTexts`:
+  no "NaN", "null" or "undefined" drawn, nothing threw; the "left running" note (one
+  error row live and read back); the skill card whole and snug; a non-string `text`
+  ("This row could not be drawn", the frame holds); a wait's reset on a held clock;
+  13,860 cells over the parsers.
+- Seen, no reach (Claude Code's own integers as null): "for 0ms", a patch's line "0",
+  "0 minutes", a goal's notice dropped. A "!" command with a line break makes its
+  "left running" note draw as markdown.

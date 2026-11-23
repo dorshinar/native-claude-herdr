@@ -524,8 +524,12 @@ export function skillSays(req, why) {
   const version = raw(req.mcp_skill?.version);
   const from = [
     server && !holds(`"${seen(server)}"`) ? `the server ${quoted(server, SKILL_NAMED)}` : '',
-    // (Claude Code cuts the version as this does: the first 15 characters.)
-    version && !holds(seen(version.slice(0, SKILL_VERSION - 1))) ? `version ${seen(shortened(version, SKILL_VERSION))}` : '',
+    // (Claude Code writes the version's first 15 characters and "…", whatever its
+    // length: looked for so, not as a bare part of the sentence: a version "1" was
+    // held by "(12 files)", and the card named no version.)
+    version && !holds(`${seen(version.slice(0, SKILL_VERSION - 1))}…`)
+      ? `version ${seen(shortened(version, SKILL_VERSION))}`
+      : '',
   ].filter(Boolean);
   const named = text => text.trim().replace(/^\//, '');
   const loads = raw(req.mcp_skill?.name);

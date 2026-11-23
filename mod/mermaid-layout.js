@@ -69,12 +69,48 @@ export function kindOf(source) {
 // kit cuts short keeps nothing of it, and the next one begins the layout again: a pane
 // with such a diagram never drew.) Most sources that long take more calls than a row
 // draws by itself anyway (`diagramCost`).
-const LARGE = { lines: 120, chars: 6000 };
+// (A statement ends at a line's end or at a ";": 3,000 of them on ONE line were one
+// line of 6,000 characters, laid out inside the row's drawing: 73 ms in node. And a
+// line longer than `line` holds a chain of nodes with no ";" at all.)
+const LARGE = { lines: 120, chars: 6000, line: 500 };
 export function sourceSize(source) {
   const text = String(source);
   let count = 1;
-  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) count += 1;
-  return { lines: count, large: count > LARGE.lines || text.length > LARGE.chars };
+  let longest = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (c === 10) {
+      longest = Math.max(longest, i - from);
+      from = i + 1;
+    }
+    if (c === 10 || c === 59) count += 1;
+  }
+  longest = Math.max(longest, text.length - from);
+  return {
+    lines: count,
+    large: count > LARGE.lines || text.length > LARGE.chars || longest > LARGE.line,
+  };
+}
+
+// A line's statements: cut at each ";" that stands outside quotes (an even number of
+// quotes follows it). In one pass: asked of each ";" by a pattern that read on to the
+// line's end, a line of many took the square of its length.
+export function statements(line) {
+  let quotes = 0;
+  for (let i = 0; i < line.length; i += 1) if (line.charCodeAt(i) === 34) quotes += 1;
+  const out = [];
+  let from = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line.charCodeAt(i);
+    if (c === 34) quotes -= 1;
+    else if (c === 59 && quotes % 2 === 0) {
+      out.push(line.slice(from, i));
+      from = i + 1;
+    }
+  }
+  out.push(line.slice(from));
+  return out;
 }
 
 // About what a laid-out diagram (of here or of mermaid-scenes.js) takes to draw, in calls
@@ -169,7 +205,7 @@ export function parseFlowchart(source) {
     return n;
   };
   for (const raw of all.slice(1)) {
-    for (const statement of raw.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/)) {
+    for (const statement of statements(raw)) {
       let s = statement.trim();
       if (!s) continue;
       const sub = /^subgraph\s+(.*)$/i.exec(s);

@@ -10,7 +10,7 @@
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
 import { endDid, taskPaused, taskRuns } from './tasks.js';
-import { cutMarks } from './tools.js';
+import { SKILL_SAYS, cutMarks } from './tools.js';
 
 export function createState() {
   return {
@@ -1309,7 +1309,7 @@ function user(state, d, at, historical) {
     return void note(state, at, 'info', `Message from ${who}: ${d.origin.body ?? ''}`, 'peer');
   }
   // What a skill tells Claude follows its call: kept with that call's row.
-  if (trimmed.startsWith('Base directory for this skill: ')) {
+  if (SKILL_SAYS.some(start => trimmed.startsWith(start))) {
     // The call it follows: named in the session's file; live, the Skill call whose result
     // came last (two calls in one message would otherwise swap their words).
     const call = state.tools.get(d.sourceToolUseID) ?? state.tools.get(state.skillCall);
@@ -1728,7 +1728,13 @@ function system(state, d, at) {
           'hook'
         );
       return;
-    case 'task_started':
+    case 'task_started': {
+      // An ended task that starts again (an agent that was continued; one Claude took up
+      // again after a Stop): what its first end left is that run's, and `task` clears
+      // nothing. The row read "background" over the first run's report, and "failed"
+      // over it when the second run failed.
+      const ended = state.tasks.get(d.task_id);
+      if (ended?.endedAt) for (const key of OF_AN_END) delete ended[key];
       task(state, d.task_id, {
         id: d.task_id,
         toolId: d.tool_use_id ?? null,
@@ -1747,6 +1753,7 @@ function system(state, d, at) {
         runId: typeof d.workflow_run === 'string' ? d.workflow_run : null,
       });
       return;
+    }
     case 'task_progress':
       task(state, d.task_id, {
         progress: d.description,
@@ -2296,6 +2303,9 @@ function stopTasks(state, at) {
 // that it waits (true); null where the word names no wait.
 const wait = said =>
   said && typeof said === 'object' ? (said.resets_at ?? true) : null;
+
+// What a task's end leaves on it, and its next start takes off (`task_started`).
+const OF_AN_END = ['endedAt', 'report', 'summary', 'output', 'usage'];
 
 function task(state, id, patch) {
   if (!id) return;

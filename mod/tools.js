@@ -44,6 +44,12 @@ export function resultImages(result) {
     }));
 }
 
+// How the message begins in which a skill tells Claude what it is, behind its call: a
+// skill of a folder, and (Claude Code 2.1.330) one an MCP server serves, whose first
+// line says where it is served and how its files are read. (store.js keeps the message
+// with the call's row; `describeCall` takes the first line off.)
+export const SKILL_SAYS = ['Base directory for this skill: ', 'This skill is served by MCP server "'];
+
 // An "mcp__server__tool" name in its two parts, or null.
 export function mcpName(name) {
   // (A name has no line break. Asked first: the pattern stops at one, and would try
@@ -985,7 +991,12 @@ function describeCall(row, cwd, home) {
       // its first line names the skill's folder, its last repeats the arguments.
       // (Cut at the arguments by hand: a pattern that begins with "any line breaks"
       // tries each run of a text's blank lines.)
-      const told = String(row.loaded ?? '').replace(/^Base directory for this skill: [^\n]*\n+/, '');
+      // (A skill an MCP server serves begins with where it is served and how to read its
+      // files, Claude Code's own line: `SKILL_SAYS`.)
+      const told = String(row.loaded ?? '').replace(
+        /^(?:Base directory for this skill: |This skill is served by MCP server ")[^\n]*\n+/,
+        ''
+      );
       const args = told.indexOf('\nARGUMENTS: ');
       const loaded = (args < 0 ? told : told.slice(0, args)).trim();
       const all = loaded ? loaded.split('\n') : [];

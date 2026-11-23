@@ -534,7 +534,9 @@ export default class MyClaude extends View {
   // long as that lives: days, for a server. Nothing said so: Send now was off, and
   // whatever else the update brought to the daemon was not there. Said once for each
   // thing that holds it, in the line above the box and over no line that stands there;
-  // what the clock asks later (`renew`, up to every quarter of an hour) says nothing.
+  // what the clock asks later (`renew`, once a minute while it is held) says nothing.
+  // It is news, and nothing went wrong: drawn so (`news`), where every other line of
+  // that place is something that failed.
   heldSaid(cx) {
     const held = this.session.held;
     if (!held) return void this.heldTold.clear();
@@ -545,6 +547,7 @@ export default class MyClaude extends View {
     if (!this.session.snapshotAt || this.heldTold.has(held) || this.error) return;
     this.heldTold.add(held);
     this.error = heldNotice(held);
+    this.failed.news = true;
     cx.notify();
   }
 
@@ -3163,6 +3166,7 @@ export default class MyClaude extends View {
     const port = porter((kind, at, e, cx) => this.pointed(kind, at, e, cx));
     // (Read once a frame: the line's text may be a function of the box, `errorOf`.)
     const said = this.error;
+    const news = Boolean(said && this.failed?.news); // (it says no failure: `heldSaid`)
     const root = v_flex()
       .id(`${this.key}-root`)
       .size_full()
@@ -3301,8 +3305,8 @@ export default class MyClaude extends View {
                     .gap(6)
                     .items_center()
                     .text_size(SIZE.tiny)
-                    .text_color(t.bad)
-                    .child(icon('alert', 11))
+                    .text_color(news ? t.muted : t.bad)
+                    .child(icon(news ? 'info' : 'alert', 11))
                     // (Not cut: a long line wraps, its last words are often what to do.)
                     .child(div().flex_1().min_w(0).child(String(said)))
                     .child(

@@ -4941,11 +4941,15 @@ def leave(proc, patience):
 
 
 def signal_group(pid, sig):
-    """A signal for a process started in a group of its own, and all it started there."""
+    """A signal for a process started in a group of its own, and all it started there.
+    Whether it was delivered: not to a group that is gone, and not to one this process
+    may not signal (all that is left in it runs as another user: `!sudo -n server &`).
+    Which of the two, `group_there` says."""
     try:
         os.killpg(pid, sig)
     except OSError:
-        pass
+        return False
+    return True
 
 
 def group_there(group):
@@ -4970,11 +4974,39 @@ def left_runs(left):
     return reader.is_alive() and group_there(group)
 
 
+# What does not show in a text, or changes the order the rest of it is drawn in: the
+# pane's table (format.js `HIDDEN`, where every code point was walked; test_d21 holds
+# this copy against that line). A "\r" that ends no line is there too: here it is a
+# line's end, as every "\r" is.
+HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\xad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+                    "\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0d\ufeff\uffa0\ufff0-\ufffb"
+                    "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+LINE_ENDS = re.compile("\r\n|\r|\n")
+
+
+def fenced(line):
+    """A "!" line of the person's as a row of the daemon's names it: its first 200
+    characters, on one line (a line's end as "⏎"), each character that does not show
+    by its number as the pane writes one (`\\u{202E}`: format.js `unhidden`), between
+    more backticks than the line has in a row (and a blank inside them where it ends
+    with one, as markdown reads such a quote).
+    The row is the daemon's own words around the person's: between single backticks
+    and raw, a backtick of the line's ended the quote where the line said, and what
+    followed read as the daemon's; and a line break made the pane draw the whole row
+    as markdown (it draws a row of one line as it is written): a second line "# x" a
+    heading, a link a link."""
+    text = "!" + (line if len(line) <= 200 else line[:200] + "…")
+    text = HIDDEN.sub(lambda found: "\\u{%X}" % ord(found.group()), LINE_ENDS.sub("⏎", text))
+    fence = "`" * (1 + max([len(run) for run in re.findall("`+", text)] or [0]))
+    blank = " " if text.endswith("`") else ""
+    return fence + blank + text + blank + fence
+
+
 def left_named(lines):
     """What "!" lines left running, as a row begins that says what became of it: each
-    line by its words, the first 200 of them, and five lines at most (the rest by
-    their number, as a line whose words are not known)."""
-    named = ["`!%s`" % (line if len(line) <= 200 else line[:200] + "…") for line in lines if line]
+    line by its words (see fenced), and five lines at most (the rest by their number,
+    as a line whose words are not known)."""
+    named = [fenced(line) for line in lines if line]
     if not named:
         return "%s left running by a \"!\" line" % ("A command" if len(lines) == 1 else "%d commands" % len(lines))
     rest = len(lines) - len(named)
@@ -4988,12 +5020,21 @@ def left_ended(lines):
     return "%s ended with Claude Code." % left_named(lines)
 
 
+def left_stayed(lines):
+    """…for what the daemon's end could not end: it may not signal a job that runs as
+    another user (see Daemon.end_shells)."""
+    return ("%s could not be ended with Claude Code: it runs as another user. "
+            "If it should not run on, look for its process on Claude's machine and end it yourself." % left_named(lines))
+
+
 def left_orphaned(lines):
     """…and for what the daemon before this one held when it was ended from outside:
     nothing ran at its end, so the job may run on, and nobody here can say (see
-    jobs_orphaned)."""
-    return ("%s may still be running on Claude's machine, or ended with the helper that held it: "
-            "that helper was ended from outside, and nothing here ends the command now." % left_named(lines))
+    jobs_orphaned). The pane's name for the daemon ("the pane's helper"), and what he
+    can do: nothing else names a next step."""
+    return ("%s may still be running on Claude's machine, or ended with the pane's helper that held it: "
+            "that helper was ended from outside, and nothing here ends the command now. "
+            "If it should not run on, look for its process there and end it yourself." % left_named(lines))
 
 
 JOBS_SAID = 100  # of the jobs a state file says a daemon held, so many are believed (a file's number)
@@ -5003,15 +5044,21 @@ def jobs_orphaned(left):
     """What "!" lines had left running under the daemon whose state file says `left`,
     where that daemon did not end by its own doing: the line of each as the file has
     it (`jobs`), None for one it does not name; or None where there is nothing to
-    say. A daemon that ends says first that it is ending (`stopping`), and its end
-    ends its jobs and says so (Daemon.end_shells). One that is killed outright says
+    say. A daemon that ends ends its jobs, says so in the log (Daemon.end_shells)
+    and then in its file (`shells_ended`). One that is killed outright says
     nothing and ends nothing: each job is in a group of its own and runs on, held by
     nobody (its output goes nowhere: it ends at its next word, or never). The next
     daemon said `shells: 0` over it with no word. It ends none of them: all it has
     is a count and the lines, and a group's number, had the file one, may be
-    another's by now. A file's words: a count that is no count says nothing."""
+    another's by now. A file's words: a count that is no count says nothing.
+    Not by `stopping`: that is written where a daemon's end BEGINS, and its jobs are
+    ended behind Claude Code's own end (six seconds for one that does not leave when
+    its input closes): killed in between, it left the job running and this said
+    nothing. Only a file that has no `shells_ended` at all is read so: it is of a
+    build before the word, whose end ran as far as anybody can tell."""
     count = left.get("shells")
-    if left.get("stopping") or not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+    over = left.get("shells_ended") if "shells_ended" in left else left.get("stopping")
+    if over or not isinstance(count, int) or isinstance(count, bool) or count <= 0:
         return None
     jobs = left.get("jobs")
     lines = [job for job in jobs if isinstance(job, str) and job][:JOBS_SAID] if isinstance(jobs, list) else []
@@ -5373,6 +5420,8 @@ class Daemon:
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
+        self.shell_lines = {}  # …and the line each of those threads runs, once it has begun (see jobs_held)
+        self.shells_ended = False  # the daemon's end has ended what was left of them (see run, jobs_orphaned)
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.left_by = {}  # …and the line that left it, by its group: said when it is ended with the daemon (see end_shells)
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
@@ -5512,6 +5561,8 @@ class Daemon:
             # "it went on in a terminal" (a Claude Code no terminal shows is none).
             "handed_off": self.handed_off or self.held_by,
             "stopping": self.stopping,
+            # …and its end has come as far as its "!" commands' end (see jobs_orphaned).
+            "shells_ended": self.shells_ended,
             # …for another daemon to take its place: said only where it is so (see ends_for).
             **({"replaced": True} if self.replaced else {}),
             # Where this conversation's Claude Code keeps its files, when its environment
@@ -5539,10 +5590,11 @@ class Daemon:
         return len(self.shells) + len(self.left_running())
 
     def jobs_held(self):
-        """The "!" lines whose jobs still run (see left_running), as they were typed, the
-        first 400 characters of each."""
+        """The "!" lines that run right now, and those whose jobs still run (see
+        left_running), as they were typed, the first 400 characters of each."""
         by = dict(self.left_by)
-        return [by[group][:400] for group, _reader in self.left_running() if by.get(group)]
+        return ([line[:400] for line in list(self.shell_lines.values()) if line]
+                + [by[group][:400] for group, _reader in self.left_running() if by.get(group)])
 
     def rests(self):
         """Whether nothing is under way that would end with this daemon (see `rests`):
@@ -7898,21 +7950,30 @@ class Daemon:
             with self.sending:
                 if cmd.get("uuid") in self.written:
                     self.written.remove(cmd.get("uuid"))
-            self.note("error", text="`!%s` was not run: %s" % (command, refused["error"]))
+            self.note("error", text="%s was not run: %s" % (fenced(command), refused["error"]))
             return
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
         out_uuid = "%s-%s-4%s-8%s-%s" % (out_id[:8], out_id[8:12], out_id[13:16], out_id[17:20], out_id[20:32])
         # Its row is the log's alone until Claude Code was told (see log_over).
         self.shells.add(threading.current_thread())
+        self.shell_lines[threading.current_thread()] = command
         self.at_rest = False
+        # The slot's state says what this daemon holds of the person's (see tend_left),
+        # from where a line begins to where it ends, whatever it left. Written only
+        # where a line had left a job, the file said `shells: 0` through a line that
+        # ran: the daemon after one that was killed then said nothing of the line's
+        # process, which ran on (jobs_orphaned), and a daemon that gave no answer in a
+        # quiet `!make` was read as resting and told to end (cmd_ensure). (The end's
+        # half too: a file that still says 1 tells of a job that is long over.)
+        self.save()
         try:
             self.shell(cmd, command, uid, out_uuid)
         finally:
             self.at_rest = False  # (told to Claude Code now: in its file with the next turn at the latest)
             self.shells.discard(threading.current_thread())
-            if self.shells_left:
-                self.save()  # (the slot's state says what this daemon holds of the person's: see tend_left)
+            self.shell_lines.pop(threading.current_thread(), None)
+            self.save()
 
     def end_shells(self):
         """The daemon ends, and what still runs of the person's "!" commands with it, each
@@ -7921,38 +7982,56 @@ class Daemon:
         it is known to be there: a group's number alone may be another's by now).
         Started in the daemon's own group, they ended with its terminal.
         What a line left running is the person's job, and its row said long ago that
-        the line was over: the log says that it was ended, and by which line, before it
-        is (a row that stays: an error of the daemon's own).
+        the line was over: the log says that it was ended, and by which line (a row
+        that stays: an error of the daemon's own).
         Each is told to end and then made to, as a "!" line at its limit is (see
         apart): after the one word, a job that does not heed it (`trap '' TERM`), or
         that is stopped, ran on with nobody's name on it under a row that said it had
         ended. The moment between the two (SHELL_ENDS_S) is waited only while one of
         them is still there, and at every end of the daemon, one that a signal asked
-        for too: Claude Code's own end before it takes longer (see ENDS_S)."""
+        for too: Claude Code's own end before it takes longer (see ENDS_S).
+        One that this process may not signal (it runs as another user: `!sudo -n
+        server &`) is not waited for and not signalled again: the end took its full
+        second over it and sent both signals for nothing. And the row is written
+        behind the signals, of what they reached: written before them, it said
+        "ended" of such a job, which ran on. A second row names what could not be
+        ended. (A daemon that is killed before the rows are written has not said
+        `shells_ended` either: the next start says what it held, see jobs_orphaned.)"""
         running = list(self.shell_procs)
+        deaf = set()  # the groups that are there and took no signal
+
+        def told(group, sig):
+            if not signal_group(group, sig) and group_there(group):
+                deaf.add(group)
+
         for proc in running:
-            signal_group(proc.pid, signal.SIGTERM)
+            told(proc.pid, signal.SIGTERM)
         self.tend_left()
         with self.left_lock:
             left = self.left_running()
-            lines = [self.left_by.get(group) for group, _reader in left]
-        if left:
-            try:
-                self.note("error", text=left_ended(lines), left=len(left))
-            except Exception as e:
-                self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
-                self.traced(e)
+            by = dict(self.left_by)
         for group, _reader in left:
-            signal_group(group, signal.SIGTERM)
+            told(group, signal.SIGTERM)
         deadline = time.time() + SHELL_ENDS_S
         while True:
             # (A line that runs, by its shell; what one left, as it is counted.)
             still = [proc.pid for proc in running if proc.poll() is None] + [one[0] for one in left if left_runs(one)]
+            still = [group for group in still if group not in deaf]
             if not still or time.time() >= deadline:
                 break
             time.sleep(0.02)
         for group in still:
-            signal_group(group, signal.SIGKILL)
+            told(group, signal.SIGKILL)
+        ended = [by.get(group) for group, _reader in left if group not in deaf]
+        stayed = [by.get(group) for group, _reader in left if group in deaf]
+        try:
+            if ended:
+                self.note("error", text=left_ended(ended), left=len(ended))
+            if stayed:
+                self.note("error", text=left_stayed(stayed), left=len(stayed), stayed=True)
+        except Exception as e:
+            self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
+            self.traced(e)
 
     def tend_left(self):
         """Forgets each group a "!" line left behind once nothing is in it, or nothing
@@ -8011,7 +8090,7 @@ class Daemon:
                     msg["session_id"] = self.session_id
                 self.write(msg, to=claude)
         except Exception as e:
-            self.note("error", text="`!%s` ran, but Claude was not told: %s" % (command, e))
+            self.note("error", text="%s ran, but Claude was not told: %s" % (fenced(command), e))
 
     def came_to_nothing(self, cmd, reply):
         """Whether a daemon that was started for a command (see held) was just told one
@@ -8625,6 +8704,7 @@ class Daemon:
         self.save()
         self.put_down()
         self.end_shells()
+        self.shells_ended = True  # (in the slot's file with the save below: see jobs_orphaned)
         self.state = "stopped"
         with self.last_word:
             self.note("bridge_exit")

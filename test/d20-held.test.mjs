@@ -39,12 +39,13 @@ const START = {
   cwd: '/w',
   meta: {},
 };
-const SHELL =
-  'The pane was updated. This conversation is updated too once the "!" command that still runs has ended, or after /exit (which ends that command).';
-const WORK =
-  "The pane was updated. This conversation is updated too once Claude's work in the background has ended, or after /exit (which ends that work).";
-const SCHEDULE =
-  'The pane was updated. This conversation is updated too once no loop or schedule is left, or after /exit (a loop ends with it).';
+// (21W3: what is updated by the pane's name for it, and one tail for the three: /exit
+// ends all that the conversation runs, not the one thing the line names.)
+const TAIL =
+  'or after /exit, which puts the conversation to sleep and ends everything it still runs.';
+const SHELL = `The pane was updated. The pane's helper for this conversation is updated too once the "!" command that still runs has ended, ${TAIL}`;
+const WORK = `The pane was updated. The pane's helper for this conversation is updated too once Claude's work in the background has ended, ${TAIL}`;
+const SCHEDULE = `The pane was updated. The pane's helper for this conversation is updated too once no loop or schedule is left, ${TAIL}`;
 const ensures = far =>
   far.asked.filter(a => a.to === 'bridge' && a.verb === 'ensure').length;
 const toDaemon = far => far.asked.filter(a => a.to === 'daemon');

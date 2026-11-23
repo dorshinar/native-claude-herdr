@@ -648,13 +648,13 @@ export const BACK_BY_MESSAGE = `A message here brings it back: ${QUIT_THERE}.`;
 // What keeps the daemon of an earlier build in its place that is no turn, as the far
 // side names it (bridge.py `holds`: what would end with the daemon): a "!" command of
 // the person's, one that runs or what one left running (`!npm run dev &`); Claude's work
-// in the background; a loop or a schedule. Each in the pane's words: when it lets go,
-// and what /exit does to it. In the order the pane names one where several hold: the
-// person's own first. (A turn or a question holds it too, and is over by itself.)
+// in the background; a loop or a schedule. Each in the pane's words: when it lets go.
+// In the order the pane names one where several hold: the person's own first. (A turn
+// or a question holds it too, and is over by itself.)
 const HELD = {
-  shells: ['the "!" command that still runs has ended', 'which ends that command'],
-  background: ["Claude's work in the background has ended", 'which ends that work'],
-  scheduled: ['no loop or schedule is left', 'a loop ends with it'],
+  shells: 'the "!" command that still runs has ended',
+  background: "Claude's work in the background has ended",
+  scheduled: 'no loop or schedule is left',
 };
 
 // Which of those the far side's answer names (`ensure`: `holds`), or null.
@@ -664,15 +664,18 @@ export function heldBy(holds) {
 }
 
 // The pane's one word on it (main.js `heldSaid`): the conversation stays as it was
-// started for as long as that lives, days for a server, and nothing said so.
+// started for as long as that lives, days for a server, and nothing said so. What is
+// not updated by its name elsewhere in the pane ("the pane's helper"), and one tail
+// for whatever holds it: /exit ends all three kinds, not the one the line names (it
+// said "which ends that command" of a conversation that also ran a loop).
 export const heldNotice = held =>
-  `The pane was updated. This conversation is updated too once ${HELD[held][0]}, or after /exit (${HELD[held][1]}).`;
+  `The pane was updated. The pane's helper for this conversation is updated too once ${HELD[held]}, or after /exit, which puts the conversation to sleep and ends everything it still runs.`;
 
 // Why Send now is not there over such a daemon (main.js `askNow`), and when it comes:
 // with the turn's end where the turn alone holds the daemon, and where something else
 // does, by its name ("when this turn ends" was said of a job that runs for days).
 export const sendNowLater = held =>
-  `Send now comes ${held ? `once ${HELD[held][0]} (or after /exit)` : 'when this turn ends'}: the conversation was started before the pane was updated`;
+  `Send now comes ${held ? `once ${HELD[held]} (or after /exit)` : 'when this turn ends'}: the conversation was started before the pane was updated`;
 
 // What to say when a question got no answer (see Session.ask).
 export function whyNot(got) {
@@ -1508,9 +1511,18 @@ export class Session extends Deadlines {
       // A daemon of an earlier build of the pane that the far side left running (it was
       // at work, or holds something that would end with it) knows only what that build
       // knew: Send now, asked of it, would stop the turn. `renew` asks again at rest.
-      this.stale = Boolean(reply.stale) && !reply.start;
-      this.held = this.stale ? heldBy(reply.holds) : null;
-      this.unwoken = this.stale && Boolean(reply.asleep);
+      // An answer that says nothing of the build leaves all that as it was: the daemon
+      // gave no answer in time (`silent`), its process is stopped (`frozen`), one is
+      // starting (`starting`). Read as "this build's", such an answer over an older
+      // daemon that holds a job took the clock's asking away until the next connect
+      // (`renew` asks only of a `stale` one), offered Send now against that daemon, and
+      // had the line over the box said a second time at the next answer that named
+      // the job.
+      if (reply.start || typeof reply.stale === 'boolean') {
+        this.stale = Boolean(reply.stale) && !reply.start;
+        this.held = this.stale ? heldBy(reply.holds) : null;
+        this.unwoken = this.stale && Boolean(reply.asleep);
+      }
       if (this.stale) this.renewAt ??= Date.now() + RENEW_MS;
       if (reply.gone) this.daemonGone();
       this.resume = null;
@@ -1522,7 +1534,12 @@ export class Session extends Deadlines {
   // The daemon of an earlier build stays while it holds something. Once the conversation
   // rests the far side is asked again: it replaces the daemon then, and the conversation
   // is read back (the log goes on). Each time the daemon stays the next asking is a
-  // minute later, up to a quarter of an hour: one that keeps a schedule never goes.
+  // minute later, up to a quarter of an hour. Not while it is known to stay for
+  // something that is no turn (`held`): then once a minute, for as long as that lives.
+  // What holds it ends by itself with no word to the pane (a "!" job, Claude's work in
+  // the background, a loop's last round), and until the next asking the daemon stayed
+  // on the older build and Send now's line named a command that was over: up to a
+  // quarter of an hour. (One short process of the helper's a minute for each such pane.)
   // Only of a daemon that lives and is read here: asked about one that ended by itself
   // meanwhile, the far side finds none and answers a start, and a conversation that
   // sleeps would be started unasked (one that went to a terminal, beside the terminal's
@@ -1533,7 +1550,7 @@ export class Session extends Deadlines {
     if (isBusy(this.state) || this.state.asks.length) return;
     const now = Date.now();
     if (now < (this.renewAt ?? 0)) return;
-    this.renewEvery = Math.min(this.renewEvery + RENEW_MS, 15 * RENEW_MS);
+    this.renewEvery = this.held ? RENEW_MS : Math.min(this.renewEvery + RENEW_MS, 15 * RENEW_MS);
     this.renewAt = now + this.renewEvery;
     const reply = await this.ensure('renew').catch(() => null);
     if (!reply?.start) return;

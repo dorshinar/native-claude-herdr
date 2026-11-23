@@ -119,3 +119,97 @@ test('21P2: a turn\'s end cuts the calls left without an answer, whatever came b
   for (const call of state.tools.values())
     if (!call.parent && !call.result) assert.ok(state.open.has(call), call.toolId);
 });
+
+// 21Q1: an end's line and its message are the same end where they name the same run
+// (`run_id`, `origin.runId`), not where their counts agree: an end Claude waited for has
+// the line alone, an end whose news began a turn has no message.
+const RUN = ['0mwkvya00-11111111', '0mwkvyb00-22222222', '0mwkvyc00-33333333'];
+const startOf = (n, extra = {}) => ({ ...begun, run_id: RUN[n - 1], tool_use_id: 'tu1', ...extra });
+const endOf = (n, extra = {}) => ({ ...end(n), run_id: RUN[n - 1], tool_use_id: 'tu1', ...extra });
+const msgOf = n => ({
+  ...msg(n),
+  origin: { kind: 'task-notification', producer: 'session-task', runId: RUN[n - 1] },
+});
+const notes = state => [...state.byId.values()].filter(row => row.kind === 'notice' && row.task === 't1');
+
+test('21Q1: an agent Claude waited for, taken up again in the background: its one end is one row', () => {
+  // The first run's end has the system's line alone (no message, no row).
+  const state = run([
+    startOf(1),
+    endOf(1, { summary_is_report: true }),
+    startOf(2, { is_backgrounded: true }),
+    endOf(2, { summary: 'SECOND', summary_is_report: true }),
+    msgOf(2),
+  ]);
+  assert.equal(notes(state).length, 1, JSON.stringify(notes(state).map(row => row.id)));
+  assert.equal(state.tasks.get('t1').report, 'SECOND');
+});
+
+test('21Q1: two ends that had no message, then a third with its own: its result is kept', () => {
+  const state = run([
+    startOf(1, { is_backgrounded: true }),
+    endOf(1, { summary_is_report: true }),
+    startOf(2, { is_backgrounded: true }),
+    endOf(2, { summary_is_report: true }),
+    startOf(3, { is_backgrounded: true }),
+    endOf(3),
+    msgOf(3),
+  ]);
+  const task = state.tasks.get('t1');
+  assert.equal(task.report, 'result 3');
+  assert.equal(notes(state).length, 3);
+});
+
+const NAMED = [
+  ['in order', [startOf(1), endOf(1), msgOf(1), startOf(2), endOf(2), msgOf(2)], 'failed', 'result 2'],
+  ['the first message after the second start', [startOf(1), endOf(1), startOf(2), msgOf(1), endOf(2), msgOf(2)], 'failed', 'result 2'],
+  ['the first message after the second start, alone', [startOf(1), endOf(1), startOf(2), msgOf(1)], 'running', null],
+  ['both messages after both ends', [startOf(1), endOf(1), startOf(2), endOf(2), msgOf(1), msgOf(2)], 'failed', 'result 2'],
+  ['the first message after both ends, the second not yet', [startOf(1), endOf(1), startOf(2), endOf(2), msgOf(1)], 'failed', null],
+  ['the second message alone, the first never', [startOf(1), endOf(1), startOf(2), endOf(2), msgOf(2)], 'failed', 'result 2'],
+  ['a message that is all there is of its run', [startOf(1), msgOf(1)], 'completed', 'result 1'],
+  ['an older run\'s message that no line told of, the task on its second run', [startOf(2), msgOf(1)], 'running', null],
+];
+for (const [name, events, status, report] of NAMED)
+  test(`21Q1: two runs of one task, each named, ${name}`, () => {
+    const state = run(events);
+    const task = state.tasks.get('t1');
+    assert.equal(task.status, status);
+    assert.equal(task.report ?? null, report);
+    // One row an end at most.
+    const ids = notes(state).map(row => row.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(ids.length <= 2, JSON.stringify(ids));
+  });
+
+// 21Q2: a Skill call that had no words (a skill without files says no folder) does not
+// take the words of a later skill.
+test('21Q2: a Skill call without words does not take the next skill\'s words', () => {
+  const call = id => ({
+    type: 'assistant',
+    parent_tool_use_id: null,
+    message: { id: `m${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Skill', input: { skill: 'simplify' } }] },
+  });
+  const answer = id => ({
+    type: 'user',
+    parent_tool_use_id: null,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Launching skill: simplify' }] },
+  });
+  const words = text => ({
+    type: 'user',
+    parent_tool_use_id: null,
+    isSynthetic: true,
+    message: { role: 'user', content: [{ type: 'text', text }] },
+  });
+  const says = { type: 'assistant', parent_tool_use_id: null, message: { id: 'm2', role: 'assistant', content: [{ type: 'text', text: 'done' }] } };
+  const later = 'Base directory for this skill: /skills/other\n\nThe other skill';
+  // Claude went on after the call: the next skill's words are not that call's.
+  let state = run([call('tA'), answer('tA'), says, words(later)]);
+  assert.equal(state.tools.get('tA').loaded ?? null, null);
+  // The turn ended: the same.
+  state = run([call('tA'), answer('tA'), { type: 'result', subtype: 'success', is_error: false }, words(later)]);
+  assert.equal(state.tools.get('tA').loaded ?? null, null);
+  // Right behind the answer they are the call's, as before.
+  state = run([call('tA'), answer('tA'), words(later)]);
+  assert.equal(state.tools.get('tA').loaded, later);
+});

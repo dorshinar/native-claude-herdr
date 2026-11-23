@@ -4577,3 +4577,32 @@ is open; the count stops the parse before the product is built).
   Tab completes (135); `errors` `[]`.
 - Not seen live: a group that takes no signal (another user's process), /exit under a
   running line with a SessionEnd hook, a far machine whose link hangs (a21's step 3).
+
+## 21Q: protocol (at 5c870f0; probes in /tmp/p21-proto/)
+
+One medium, two low. Held against 2.1.330's text: a task id starts again (a new run id
+each time), a workflow's `<usage>` fields, "killed" / "stopped", the skill card's fields
+and "Skill changed.", a schedule's age (absent: 7 days; 0: 30), a "!" line's two messages.
+
+- [x] **21Q1 (medium; ran)**: `mod/store.js`: an end's system line and its message were
+  paired by COUNTING them (`noted`, `told`), and not every end has both: one Claude waited
+  for has the line alone, one whose news began a turn has no message. So for a task that
+  runs again the counts drift: an agent Claude waited for, continued in the background,
+  drew two rows for its one end; after two ends without messages a third end's own result
+  was dropped. The exact fact is on the wire: `run_id` on the task's lines, `origin.runId`
+  on the message (run ids of one task sort in the order the runs began). Fixed: the store
+  keeps the task's run and which end each run's line was (`run`, `runs`); a message that
+  names its run is `known` where that run's line was read, `again` where the task is on a
+  later run, and its row is that line's row; the counts stay only where no run is named.
+  `test/t21-rows.test.mjs` (ten, five of them red before). This is lesson (2) once more:
+  21B2 and 21C1 both mended the count.
+- [x] **21Q2 (low; ran)**: `state.skillCall` outlived its turn: a Skill call that had no
+  words (a skill without files says no folder) took the words of a later skill. Fixed:
+  cleared where Claude goes on and at a turn's end; the test beside.
+- [x] **21Q3 (low; read)**: the comment that said the system's line always comes first is
+  rewritten with 21Q1; the wire's name `source_tool_use_id` is read beside the file's
+  `sourceToolUseID`. [-] Left: `ref/protocol/` predates 2.1.330 (no `mcp_skill` in
+  `control.can_use_tool.txt`), so `tools/schema.py` cannot check the skill card, and its
+  `--help` is a traceback: tooling of the reviews, not of the pane.
+- Not got to by the lens: entities in 2.1.330, whether a workflow's id starts again,
+  whether a typed skill's body is synthetic on the wire.

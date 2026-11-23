@@ -419,12 +419,18 @@ function fromClaude(state, d, at) {
     case 'stream_event':
       return stream(state, d, at);
     case 'assistant':
+      // (A skill's words come right behind its call's answer: once Claude goes on, or
+      // the turn ends, a call that had none is no longer waited for. A skill without
+      // files says no folder, and its call took the words of the next skill, one the
+      // person typed.)
+      if (!d.parent_tool_use_id) state.skillCall = null;
       return assistant(state, d.message, d.parent_tool_use_id, at, d);
     case 'user':
       return user(state, d, at, false);
     case 'system':
       return system(state, d, at);
     case 'result':
+      state.skillCall = null;
       return result(state, d, at);
     case 'control_request':
       return ask(state, d, at);
@@ -1318,16 +1324,18 @@ function user(state, d, at, historical) {
   }
   // What a skill tells Claude follows its call: kept with that call's row.
   // (Claude Code's own message, by its mark: live it is synthetic, in the session's file
-  // it is meta and names its call. By its first words alone, a message of the person's
+  // it is meta and names its call (`sourceToolUseID` there, `source_tool_use_id` on the
+  // wire where it is sent). By its first words alone, a message of the person's
   // that began so, a skill's text pasted to ask about it, had no row when read back,
   // or stood under a Skill call as what that skill had told Claude.)
   if (
-    (d.isMeta || d.is_meta || d.isSynthetic || d.sourceToolUseID) &&
+    (d.isMeta || d.is_meta || d.isSynthetic || d.sourceToolUseID || d.source_tool_use_id) &&
     SKILL_SAYS.some(start => trimmed.startsWith(start))
   ) {
     // The call it follows: named in the session's file; live, the Skill call whose result
     // came last (two calls in one message would otherwise swap their words).
-    const call = state.tools.get(d.sourceToolUseID) ?? state.tools.get(state.skillCall);
+    const call =
+      state.tools.get(d.sourceToolUseID ?? d.source_tool_use_id) ?? state.tools.get(state.skillCall);
     state.skillCall = null;
     if (call) {
       call.loaded = text;
@@ -1388,21 +1396,36 @@ function user(state, d, at, historical) {
       const flow = flowUsage(said('usage'));
       // (A run that was stopped is "killed" there; "stopped" in every other word of it.)
       const how = said('status') === 'killed' ? 'stopped' : said('status');
-      // The end this message tells was said already by the system's line (`noted` ends
-      // said, `told` messages read): the task ended then, and what it is now is another
-      // matter. It may run AGAIN by now (`task_started` took the end off it): the
-      // message of its first end, read after its second start, ended the running agent
-      // under the first run's report. Or have ended again (two ends said, no message
-      // read: this one tells the first): the second end stood over the first's result.
-      const known = Boolean(before.endedAt) || (before.noted ?? 0) > (before.told ?? 0);
-      const again = known && (!before.endedAt || (before.noted ?? 0) > (before.told ?? 0) + 1);
+      // Which end this message tells: Claude Code names the RUN (`origin.runId`; the
+      // system's lines of that run carry the same `run_id`, and a task that is taken up
+      // again keeps its id and gets a new run, whose id sorts behind the older ones).
+      // `known`: the system's line said this run's end already (the task ended then, and
+      // what it is now is another matter). `again`: the task is on a later run by now:
+      // the message of its first end, read after its second start, ended the running
+      // agent under the first run's report, and read after its second end put the
+      // first's result under the second's status.
+      // (Not every end has both: one Claude waited for has the line alone, and one whose
+      // news began a turn of its own has no message. So the two are not paired by
+      // counting them, except where no run is named: a conversation of an older Claude
+      // Code, `noted` ends said and `told` messages read.)
+      const run = typeof d.origin?.runId === 'string' ? d.origin.runId : null;
+      const nth = run === null ? undefined : before.runs?.[run];
+      const counted = Boolean(before.endedAt) || (before.noted ?? 0) > (before.told ?? 0);
+      const known = run === null ? counted : nth !== undefined;
+      const again =
+        run === null
+          ? counted && (!before.endedAt || (before.noted ?? 0) > (before.told ?? 0) + 1)
+          : typeof before.run === 'string' && before.run > run;
       const result = flow && said('result') !== null ? unescaped(said('result')) : said('result');
       task(state, id, {
         id,
         toolId: before.toolId ?? said('tool-use-id'),
-        status: known ? before.status : (how ?? 'completed'),
+        status: known || again ? before.status : (how ?? 'completed'),
         report: before.report ?? (again ? null : result),
         told: (before.told ?? 0) + 1,
+        // (The row of this end's news: the one the system's line of this run made, where
+        // it made one; a run no line told of has a row by its own name.)
+        noteOf: run === null ? (before.told ?? 0) + 1 : (nth ?? run),
         // (Of a first end as well, where the task runs again: its counts, failures
         // and usage are not the running task's.)
         ...(flow && !again
@@ -1411,7 +1434,7 @@ function user(state, d, at, historical) {
               failures: said('failures') === null ? null : unescaped(said('failures')),
               usage: before.usage ?? flow.usage,
               // (How it ended, in a sentence: the news of its end said the same live.)
-              summary: known || said('summary') === null ? null : unescaped(said('summary')),
+              summary: known || again || said('summary') === null ? null : unescaped(said('summary')),
             }
           : {}),
       });
@@ -1424,7 +1447,7 @@ function user(state, d, at, historical) {
       state,
       at,
       id,
-      record?.told ?? 0,
+      record?.noteOf ?? 0,
       line === null ? 'A background task finished' : unescaped(line),
       said('status')
     );
@@ -1777,6 +1800,9 @@ function system(state, d, at) {
         // (A workflow read back: its run's own id, the daemon's word. bridge.py
         // `replay_workflows`; the `run_id` of a live task's events is another id.)
         runId: typeof d.workflow_run === 'string' ? d.workflow_run : null,
+        // Which run of the task this is (Claude Code's `run_id`: a task taken up again
+        // keeps its id; its runs' ids sort in the order they began).
+        run: laterRun(ended?.run, d.run_id),
       });
       return;
     }
@@ -1825,6 +1851,12 @@ function system(state, d, at) {
         endedAt: at,
         output: d.output_file ?? null,
         noted: (before.noted ?? 0) + 1,
+        // (Which run ended, and the how-manieth end said it was: the message to Claude
+        // of this end names the run.)
+        run: laterRun(before.run, d.run_id),
+        ...(typeof d.run_id === 'string'
+          ? { runs: { ...before.runs, [d.run_id]: (before.noted ?? 0) + 1 } }
+          : {}),
         // A workflow's end may carry where its agents stood last (`workflow_progress`).
         workflow: endRows(before.workflow, d.workflow_progress),
         limitWait: before.limitWait ? 0 : null,
@@ -2228,6 +2260,7 @@ const OF_THE_CONVERSATION = [
   'items',
   'byId',
   'tools',
+  'open',
   'live',
   'blockCount',
   'todos',
@@ -2331,6 +2364,12 @@ const wait = said =>
   said && typeof said === 'object' ? (said.resets_at ?? true) : null;
 
 // What a task's end leaves on it, and its next start takes off (`task_started`).
+// The later of two runs of one task (their ids sort in the order the runs began); a run
+// that is not named is none.
+function laterRun(a, b) {
+  if (typeof b !== 'string') return typeof a === 'string' ? a : null;
+  return typeof a === 'string' && a > b ? a : b;
+}
 const OF_AN_END = ['endedAt', 'report', 'summary', 'output', 'usage'];
 
 function task(state, id, patch) {

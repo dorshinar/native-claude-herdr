@@ -3666,3 +3666,10 @@ Done at that word, each with a backup of what it overwrote, none asked first:
 - Seen, not fixed: a NaN, an Infinity or a `1e999` in any other line still goes into the log as a word that is no JSON (d18's own note; closed here for the cost alone, where it cost the bracket): the walk's values cannot have one until `Log.written_as` refuses them. `a_time` takes infinity: a schedule for one time is waited for "until" it for that Claude Code's life, and `loop_lost` with `due: Infinity` is such a line. Two damaged messages are two NOT_READ_BACK lines, by design (the walk's "at most one" is for one place). The members above.
 - For whoever runs breaks: python keeps the compiled `mod/__pycache__/bridge.*.pyc` by the source's second and size: a break of the same length (h02: two lines swapped) taken out within the second ran on in the "clean" run after it. The breaks here were written with the compiled copy removed and `PYTHONDONTWRITEBYTECODE=1`.
 - Nothing to look at live: no line on screen changed but the one that was never drawn (a conversation with such a cost now opens).
+
+Pass 18 is closed (2026-11-23): all eleven lenses ran, the tests lens in two halves (288
+single breaks); every item is `[x]` or `[-]` (18A1, seen live not to happen); eight
+fixers and the main session; FB7 and FB8 from Dor on the way; the thirteenth install.
+Main: lint 0, node 3998, python 1282.
+
+# Pass 19 (2026-11-23; over pass 18's fixes: box18, new18 (split18 and a18's 18A2 are its history), d18, a18, tidy18, tests18, testsd18, the main session's 18Q1 / 18S2 / 18P1 / FB7 / FB8; the brief: `tools/reviews/pass19.md`; main at HEAD_AT and after: node 3998, python 1282, lint 0)

@@ -305,7 +305,9 @@ test("no stand-in is started for the key's own pane on its way out", async () =>
   }
 });
 
-test("q1c, q1d: a key beside a pane at rest, the app's delays and that pane's clock drawn at random, its look for panes without a stand-in due: two panes, two stand-ins, both heard, none started for the key's own pane", async () => {
+// (Sixteen scenes of half a minute each on a held clock: eight seconds alone, past the
+// suite's thirty on a machine at work. A limit of its own.)
+test("q1c, q1d: a key beside a pane at rest, the app's delays and that pane's clock drawn at random, its look for panes without a stand-in due: two panes, two stand-ins, both heard, none started for the key's own pane", { timeout: 120000 }, async () => {
   const rand = seeded(7);
   for (let n = 0; n < 16; n += 1) {
     const sc = {

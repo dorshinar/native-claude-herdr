@@ -253,11 +253,11 @@ class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
             return real(to, sig)  # (21D2: whether it was delivered)
 
         began = time.time()
-        with mock.patch.object(bridge, "signal_group", signalled):
+        with mock.patch.object(bridge, "signal_group", signalled), mock.patch.object(bridge, "SHELL_ENDS_S", 30.0):
             d.end_shells()
         took = time.time() - began
         self.assertEqual(signals, [(group, signal.SIGTERM)])
-        self.assertLess(took, bridge.SHELL_ENDS_S * 0.8)
+        self.assertLess(took, 10.0)
         self.assertTrue(tb.until(lambda: not bridge.group_there(group), 2))
 
     def test_two_jobs_one_of_which_stays(self):
@@ -293,8 +293,9 @@ class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
     def test_nothing_of_the_persons_runs_and_nothing_is_waited_for(self):
         d = self.resting("d20d2f")
         began = time.time()
-        d.end_shells()
-        self.assertLess(time.time() - began, 0.3)
+        with mock.patch.object(bridge, "SHELL_ENDS_S", 30.0):
+            d.end_shells()
+        self.assertLess(time.time() - began, 10.0)
         self.assertEqual(self.said(d), [])
 
 
@@ -690,7 +691,7 @@ class TheFlusherSleepsWhileNothingIsHeld(unittest.TestCase):
         self.assertEqual(self.pieces(d), [{"type": "text_delta", "text": "alone"}])
         # (Its 35 ms, and what a machine at work adds.)
         self.assertGreaterEqual(took, bridge.DELTA_MS / 1000.0 * 0.5)
-        self.assertLess(took, 0.5)
+        self.assertLess(took, 1.5)
         # …and nothing more: it sleeps again.
         time.sleep(0.5)
         self.assertLessEqual(len(calls), 2)

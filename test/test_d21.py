@@ -286,12 +286,13 @@ class WhatTheEndCouldNotEnd(Jobs):
         line, _job, group = self.leaves(d)
         patch, asked = self.deaf({group})
         began = time.time()
-        with patch:
+        # (The moment made long: a loaded machine's half second is no wait.)
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 30.0):
             d.end_shells()
         took = time.time() - began
         self.assertEqual(self.said(d), ["What `!%s` left running %s" % (line, STAYED)])
         self.assertEqual([sig for _group, sig in asked if sig], [signal.SIGTERM], "signalled again for nothing")
-        self.assertLess(took, bridge.SHELL_ENDS_S * 0.5, "waited for a job it may not end")
+        self.assertLess(took, 10.0, "waited for a job it may not end")
 
     def test_one_job_ended_and_one_that_could_not_be(self):
         d = self.resting("d21d2b")
@@ -343,9 +344,9 @@ class WhatTheEndCouldNotEnd(Jobs):
         shell = list(d.shell_procs)[0].pid
         patch, asked = self.deaf({shell})
         began = time.time()
-        with patch:
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 30.0):
             d.end_shells()
-        self.assertLess(time.time() - began, bridge.SHELL_ENDS_S * 0.5)
+        self.assertLess(time.time() - began, 10.0)
         self.assertEqual(([sig for _group, sig in asked if sig], self.said(d)), ([signal.SIGTERM], []))
         let_go(gate)
         self.assertTrue(tb.until(lambda: tb.notes(d, "bash_done") and not d.shells, 10))

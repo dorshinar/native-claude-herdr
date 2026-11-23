@@ -4487,7 +4487,7 @@ No high; two mediums, six lows.
   task id is not known)**: `mod/store.js`: 21B2's fix left a workflow's first end message,
   read after the second start, putting the first run's counts, failures and usage on the
   running task. Fixed: `flow && !again`; `test/t21-rows.test.mjs`.
-- [ ] **21T4 (low; read only)**: `test/d20-held.test.mjs`: 21H1's test writes
+- [x] **21T4 (low; read only; done as 21T10)**: `test/d20-held.test.mjs`: 21H1's test writes
   `v.session.snapshotAt` itself: it pins the gate, not the defect (the log's first line
   dropping a line said too early). The test to add goes through the pane's real read
   loop. Waits for d21 (the held line is in its hands).
@@ -4606,3 +4606,56 @@ and "Skill changed.", a schedule's age (absent: 7 days; 0: 30), a "!" line's two
   `--help` is a traceback: tooling of the reviews, not of the pane.
 - Not got to by the lens: entities in 2.1.330, whether a workflow's id starts again,
   whether a typed skill's body is synthetic on the wire.
+
+## 21T, the daemon half (at 5c870f0; probes and tables in /tmp/p21-testsd/)
+
+56 mutants (49 of the daemon, 7 of the pane's held line): 50 killed, 6 lived. No high,
+no medium. The tests' state root is their own (`XDG_STATE_HOME` under `/tmp/mc-t-…`
+before `bridge` loads).
+
+- [x] **21T6 (low; ran)**: 21D3's third field, `unwoken`, was pinned nowhere (over an
+  older helper whose Claude Code does not run, one silent / frozen / starting answer
+  made the next message go to the older helper). `test/t21-held.test.mjs`.
+- [x] **21T7 (low; ran)**: once a minute was pinned for a "!" job alone, not for work in
+  the background or a schedule, nor that the asking stops. `test/t21-held.test.mjs`.
+- [x] **21T8 (low; ran)**: the order "`shells_ended` behind `end_shells`" was not pinned
+  (a save inside the jobs' end would have written the word early). `test/test_t21.py`.
+- [x] **21T9 (low; ran)**: `fenced` on the "ran, but Claude was not told" row was
+  unpinned. `test/test_t21.py`.
+- [x] **21T10 = 21T4 (low; ran)**: the held line through the pane's real read loop, no
+  `snapshotAt` written by the test: `test/t21-start.test.mjs`.
+- [x] **21T11 (low)**: real-clock bounds under a second in `test_d21.py` (two) and
+  `test_d20.py` (three): the jobs' end is measured with its moment made long (30 s,
+  under 10 asked), the flusher's piece within 1.5 s. `new18-agent`'s "q1c, q1d" (16
+  scenes, 8 s alone, cancelled once at the suite's 30 s under load) has a limit of its
+  own.
+- Also pinned: six lines are five named "and 1 more". [-] Left: `jobs_held`'s 400-
+  character cut (it changes the file's size alone).
+- Sound: the `signal_group` stand-ins answer as the real one; rows behind the signals
+  pinned twice; no swallowed failure; no shared port or path.
+
+## Pass 21 closed (the main session, 2026-11-24 about 00:15 UTC; main after the merges of a21 and d21 and the late lenses' fixes: node 4373, python 1393, lint 0)
+
+Every lens ran (twelve reports: pane, security, daemon, robustness, rows, agent, words,
+tests in two halves, thermo, performance, protocol). NOT clean: no high; mediums 21H1,
+21B1 = 21S1, 21B2, 21A1 = 21R4, 21A2 = 21R1, 21W1, 21Q1; lows. Fixed the same night:
+the main session (the box, the held line's gate, the rows, the store, the tests the
+lenses gave), a21 (the agent's three), d21 (the daemon's and the held line's seven).
+Declined or left with their reasons: 21S4, 20A2's remainder, 21C's "Left", 21Q3's
+"Left", the 400-character cut, what "Left by a21" and "Left by d21" list as not done.
+Open: nothing of pass 21's own.
+
+What the pass taught, for pass 22's brief:
+- Seven of its findings were regressions of pass 20's own fixes, and two more (21C1,
+  21C3) were regressions of fixes made hours earlier in the same pass.
+- 21Q1: three fixes in a row (20B3, 21B2, 21C1) mended a COUNT of ends and messages
+  while Claude Code names the run on both. The protocol lens ran last and found the
+  fact; it should have run first.
+- The tests lens, run with mutants for the first time since pass 18, found eleven
+  branches a person can reach that no test held (5 of 77 in the JS, 6 of 56 in the
+  daemon and the held line); one of them was a real fault (21T3).
+- Three more agents stood still on a tool call that never answered (d21 once more);
+  the watcher caught it at fifteen minutes.
+
+The Mac has not answered since about 15:00 UTC on 2026-11-23: the fifteenth install
+waits. Pass 22 is next (`tools/reviews/pass22.md`), over everything pass 21 changed.

@@ -2783,7 +2783,7 @@ export default class MyClaude extends View {
       this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
       // (A pane a split key made, replacing itself: it looks for no tab yet.)
-      if (this.fresh) return this.fresh.draw(t);
+      if (this.fresh) return this.fresh.draw(t, cx);
       this.seen = Date.now();
       this.marks.frame ??= this.seen;
       this.lookSoon(cx);

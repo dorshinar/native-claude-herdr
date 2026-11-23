@@ -123,7 +123,7 @@ export function forgetAll() {
 
 // One call to herdr-core's API on this machine: `hc connect` speaks it over stdin and
 // stdout. `guard` gives the call a deadline (see Session.guard).
-async function core(guard, method, params) {
+export async function core(guard, method, params) {
   const request = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params });
   let result;
   if (request.length < BIG_REQUEST)

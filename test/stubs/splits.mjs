@@ -1,0 +1,588 @@
+// An app small enough to read in one go, with the real pane in it (mod/main.js), for the
+// tests of panes born of a split key (mod/newpane.js). Import a register module first.
+// One model holds what the mod can see of the app:
+// - the layout: what each tab holds, in order. A key's pane and a pane the mod asks for
+//   are in it at once, behind the pane they were split off; a swap trades two places; a
+//   close lands `closeMs` later and stops the copy's clock;
+// - the machine's document of that layout (`doc.get` of "herdr-app" through `hc
+//   connect`): every block with its id and the props it was made with. It is behind the
+//   layout by `docLag` ms, and a read of it answers `readMs` later;
+// - the app's list of panes (`panes()`): a pane is in it `lat` ms after its copy was
+//   made (plus up to `jit`; with `refresh`, only when the list next changes), and has
+//   the keyboard there from then on;
+// - the copies: a key's is made at the key, the copy of a pane the mod asked for `eps`
+//   ms after the ask.
+// Time moves a millisecond at a time. `play(sc)` runs one scenario and says what broke:
+//  (a) no pane is split, swapped away or closed by the mod but a pane made with `new`
+//      whose copy began nothing;
+//  (b) no conversation is shown twice in a tab;
+//  (c) no pane on screen is blank for more than two seconds.
+import { farSide } from './far.mjs';
+import { appKeeps } from './keeps.mjs';
+import { context, elsewhere } from './pane.mjs';
+import { texts } from './tree.mjs';
+
+const { default: MyClaude } = await import('../../mod/main.js');
+const { forgetAll } = await import('../../mod/agent.js');
+// (Both are the document's side of newpane.js: a module without them is one that never
+// reads it, and its tests are to fail by what he ends with, not here.)
+const { WAIT_MS = 2000, bornAnew = () => {} } =
+  await import('../../mod/newpane.js');
+
+export const LEFT =
+  'The new conversation is in the pane beside this one. This pane can be closed.';
+export const SPARE =
+  'This pane has no conversation of its own. Close it, or press the key again.';
+export const MADE_UP = /^p[0-9a-f]{12}$/;
+
+export const turns = async (n = 20) => {
+  for (let turn = 0; turn < n; turn += 1)
+    await new Promise(resolve => setImmediate(resolve));
+};
+export function seeded(seed) {
+  let s = seed >>> 0;
+  const next = () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  next.int = (from, to) => from + Math.floor(next() * (to - from + 1));
+  next.pick = list => list[Math.floor(next() * list.length)];
+  return next;
+}
+const kindOf = props => (props?.slot ? 'slot' : props?.new ? 'new' : 'tab');
+const copied = value => JSON.parse(JSON.stringify(value));
+
+// `sc`:
+//   keys: [ms…] when a split key is pressed, in the pane he is in then; given: the
+//     props the key's panes are made with (default { new: true });
+//   eps, lat, jit, refresh, docLag, readMs, closeMs: the app's delays (above);
+//   machine: the space's machine;
+//   pre: panes with a slot of their own that are there (a number, or their props);
+//   first: a pane without props too; left: the tabs of `new` panes that are there (the
+//     app brought them back: their copies are made at the start, as every copy is);
+//   fail: { split | swap | close: 'throw' | 'deaf' };
+//   slack: how much longer than two seconds a pane may be blank (150 ms: the frames in
+//     which it looks at its tab, and waits for a pane beside it to begin);
+//   unread: [from, to, how]: in those ms the document cannot be read ('throw': herdr-core
+//     says no; 'deaf': it never answers);
+//   does: [{ at, what }]: 'closes' (he closes the pane he was in at the first key),
+//     'switches' (he goes to the other tab), 'reloads' (the mod's files are saved: every
+//     copy is made anew, and the module holds nothing), or a function of the world;
+//   held: the test's clock (stubs/pane.mjs `holdClock`).
+// → { P: every pane of the mod, open: the ones still there, asks: what the mod asked the
+//     app, problems, reads: how often the document was read, got: the panes asked for
+//     that are there, stayed: the keys' own panes that are, … }
+export async function play(sc) {
+  const { held } = sc;
+  const rand = seeded(sc.seed ?? 1);
+  const far = farSide();
+  const keeps = appKeeps();
+  const eps = sc.eps ?? 1;
+  const lat = sc.lat ?? 75;
+  const jit = sc.jit ?? 0;
+  const refresh = sc.refresh ?? 1;
+  const closeMs = sc.closeMs ?? 2;
+  const docLag = sc.docLag ?? 14;
+  const readMs = sc.readMs ?? 30;
+  bornAnew();
+  const T0 = held.now;
+  const P = [];
+  const due = [];
+  const asks = [];
+  const problems = [];
+  const layout = { A: ['pT'], B: ['pU'] };
+  const blocks = new Map([
+    ['pT', { terminal: 't1' }],
+    ['pU', { terminal: 't2' }],
+  ]);
+  let document = null;
+  let reads = 0;
+  let count = 0;
+  let listedLast = 0;
+  let at = 'pT'; // the pane he is in
+  const written = () => {
+    document = copied({
+      spaces: [
+        {
+          id: 'sp',
+          tabs: Object.entries(layout).map(([id, ids]) => ({
+            id,
+            root: {
+              type: 'row',
+              id,
+              children: ids.map(pane => ({
+                type: 'block',
+                id: pane,
+                content: blocks.get(pane),
+              })),
+            },
+          })),
+        },
+      ],
+    });
+  };
+  const changed = () => due.push({ at: held.now + docLag, f: written });
+  written();
+  globalThis.__spaces = [
+    {
+      id: 'sp',
+      active: true,
+      folder: '/space',
+      ...(sc.machine ? { machine: sc.machine } : {}),
+      tabs: [
+        { id: 'A', active: true },
+        { id: 'B', active: false },
+      ],
+    },
+  ];
+  globalThis.__panes = [
+    { pane: 'pT', terminal: 't1', tab: 'A', cwd: '/term', focused: true },
+    { pane: 'pU', terminal: 't2', tab: 'B', cwd: '/b', focused: false },
+  ];
+  globalThis.__terminals = [
+    { address: 't1', state: 'live', labels: {} },
+    { address: 't2', state: 'live', labels: {} },
+  ];
+  globalThis.__shared = {};
+  // The app's word on where the keyboard is (its list is behind the layout).
+  const focus = name => {
+    const row = globalThis.__panes.find(x => x.pane === name);
+    if (!row) return;
+    for (const other of globalThis.__panes) other.focused = other.pane === name;
+    for (const tab of globalThis.__spaces[0].tabs)
+      tab.active = tab.id === row.tab;
+    globalThis.__focused = {
+      space: 'sp',
+      tab: row.tab,
+      pane: name,
+      terminal: row.terminal ?? null,
+    };
+  };
+  focus('pT');
+  const shown = () => globalThis.__spaces[0].tabs.find(tab => tab.active).id;
+  let stir = 1; // what happened since turns were last given (see `stirred`)
+  const tabOf = name =>
+    Object.keys(layout).find(tab => layout[tab].includes(name));
+  // herdr-core's API as `hc connect` speaks it: the layout document, and nothing else.
+  const farExec = globalThis.__exec;
+  globalThis.__exec = (program, args, options) => {
+    stir += 1;
+    if (program !== 'sh' || !String(args[1]).includes('hc connect'))
+      return farExec(program, args, options);
+    const { method, params } = JSON.parse(args[3]);
+    if (method !== 'doc.get' || params.name !== 'herdr-app' || params.on)
+      throw new Error(`no such call in this app: ${args[3]}`);
+    reads += 1;
+    const t = held.now - T0;
+    const how =
+      sc.unread && t >= sc.unread[0] && t < sc.unread[1] ? sc.unread[2] : null;
+    const said = reply => ({
+      code: 0,
+      stdout: `${JSON.stringify(reply)}\n`,
+      stderr: '',
+    });
+    return new Promise(resolve => {
+      if (how === 'deaf') return;
+      due.push({
+        at: held.now + readMs,
+        f: () =>
+          resolve(
+            said(
+              how === 'throw'
+                ? {
+                    error: {
+                      message: 'the core is away',
+                      data: { kind: 'unavailable' },
+                    },
+                  }
+                : { result: { value: copied(document), version: 1 } }
+            )
+          ),
+      });
+    });
+  };
+  const list = p => {
+    if (p.gone !== null || p.listed !== null) return;
+    p.listed = held.now - T0;
+    globalThis.__panes.push({
+      pane: p.id,
+      mod: 'my-claude',
+      tab: p.tab,
+      focused: false,
+    });
+    if (p.how !== 'start') focus(p.id);
+  };
+  const copyFor = p => {
+    const cx = context();
+    cx.started = true;
+    const v = new MyClaude();
+    globalThis.__props = p.props ?? undefined;
+    Object.assign(p, { v, cx, copy: keeps.copy(p.props) });
+    p.copy.run(() => v.init({}, cx));
+  };
+  // A pane is in the layout, behind `beside` (or last in its tab).
+  const make = (props, tab, how, beside = null) => {
+    const p = {
+      id: `p${(count += 1)}`,
+      kind: kindOf(props),
+      props,
+      tab,
+      how,
+      made: held.now - T0,
+      listed: null,
+      gone: null,
+      by: null,
+      blank: 0,
+      began: false,
+      v: null,
+    };
+    P.push(p);
+    blocks.set(p.id, { mod: 'my-claude', ...(props ? { props } : {}) });
+    const row = layout[tab];
+    row.splice(beside ? row.indexOf(beside) + 1 : row.length, 0, p.id);
+    changed();
+    return p;
+  };
+  // Listed later, not before a pane made earlier, and when the app's list next changes.
+  const lists = p => {
+    let when = Math.max(
+      held.now + lat + (jit ? rand.int(0, jit) : 0),
+      listedLast
+    );
+    if (refresh > 1) when = T0 + Math.ceil((when - T0) / refresh) * refresh;
+    listedLast = when;
+    due.push({ at: when, f: () => list(p) });
+  };
+  const alive = () => P.filter(p => p.gone === null);
+  const close = (name, by) => {
+    const tab = tabOf(name);
+    if (!tab) return;
+    const row = layout[tab];
+    if (at === name)
+      at = row[row.indexOf(name) - 1] ?? row[row.indexOf(name) + 1];
+    row.splice(row.indexOf(name), 1);
+    changed();
+    const listed = globalThis.__panes.find(x => x.pane === name);
+    globalThis.__panes = globalThis.__panes.filter(x => x.pane !== name);
+    if (listed?.focused)
+      focus(globalThis.__panes.findLast(x => x.tab === tab)?.pane);
+    const p = P.find(x => x.id === name);
+    if (!p) return;
+    Object.assign(p, { gone: held.now - T0, by, began: Boolean(p.v?.began) });
+    p.v?.session?.close();
+    p.v?.keyboard.close();
+  };
+  // (a) what the mod names to the app is a pane made with `new` whose copy began nothing.
+  const itsOwn = (name, pane) => {
+    const p = P.find(x => x.id === pane && x.gone === null);
+    if (p && p.kind === 'new' && !p.v?.began) return true;
+    problems.push(
+      `(a) ${name} of ${pane}: ${p ? `a ${p.kind} pane${p.v?.began ? ' that has begun' : ''}` : 'no pane of the mod that is there'}`
+    );
+    return false;
+  };
+  globalThis.__ran = {
+    push([name, args = {}]) {
+      stir += 1;
+      asks.push({ name, args, at: held.now - T0 });
+      const how = sc.fail?.[name.slice(5)];
+      // (He may have closed the pane meanwhile: the app then knows no such pane.)
+      const gone = P.some(p => p.id === args.pane && p.by === 'him');
+      if (!gone) itsOwn(name, args.pane);
+      if (how === 'throw') throw new Error(`${name}: refused`);
+      if (how === 'deaf' || !tabOf(args.pane)) return;
+      if (name === 'pane.split') {
+        const p = make(args.props, tabOf(args.pane), 'split', args.pane);
+        at = p.id;
+        due.push({
+          at: held.now + eps,
+          f: () => {
+            if (p.gone !== null) return;
+            copyFor(p);
+            lists(p);
+          },
+        });
+      }
+      if (name === 'pane.swap') {
+        const target = P.find(p => p.id === args.target);
+        if (
+          target?.props?.from !== args.pane ||
+          tabOf(args.target) !== tabOf(args.pane)
+        )
+          problems.push(
+            `(a) ${args.pane} trades places with ${args.target}, not the pane in its place`
+          );
+        else {
+          const row = layout[tabOf(args.pane)];
+          const [one, other] = [
+            row.indexOf(args.pane),
+            row.indexOf(args.target),
+          ];
+          [row[one], row[other]] = [row[other], row[one]];
+          changed();
+        }
+      }
+      if (name === 'pane.close')
+        due.push({
+          at: held.now + closeMs,
+          f: () => close(args.pane, 'the mod'),
+        });
+    },
+  };
+  // -- what is there before the keys: in the layout, the document and the app's list,
+  // and then their copies are made.
+  const there = [];
+  const pre = Array.isArray(sc.pre)
+    ? sc.pre
+    : Array.from({ length: sc.pre ?? 0 }, (_, n) => ({
+        slot: `pre${n}`,
+        cwd: `/pre${n}`,
+      }));
+  for (const props of pre) there.push(make(props, 'A', 'start'));
+  if (sc.first) there.push(make(null, 'A', 'start'));
+  for (const tab of sc.left ?? [])
+    there.push(make({ new: true }, tab, 'start'));
+  written();
+  for (const p of there) {
+    p.listed = 0;
+    globalThis.__panes.push({
+      pane: p.id,
+      mod: 'my-claude',
+      tab: p.tab,
+      focused: false,
+    });
+  }
+  for (const p of there) copyFor(p);
+  const keys = [...(sc.keys ?? [])];
+  const does = [...(sc.does ?? [])];
+  let wasIn = null;
+  const world = { P, asks, focus, held, T0, layout, alive };
+  const happens = () => {
+    for (;;) {
+      const next = due.findIndex(x => x.at <= held.now);
+      if (next < 0) break;
+      stir += 1;
+      due.splice(next, 1)[0].f();
+    }
+  };
+  // What waits for an answer goes on in turns of the thread. They are given in the
+  // milliseconds in which something happened that can leave such a thing waiting (a
+  // call to the far side or to the app, something of the app's falling due, a key, a
+  // frame, a pane asking to be drawn), and in the few after them: a millisecond in
+  // which nothing happened has nothing to wait for.
+  let awake = 0;
+  let noted = 0;
+  const stirred = () => {
+    const notes = alive().reduce((n, p) => n + (p.cx?.notified ?? 0), 0);
+    if (stir || notes !== noted) awake = 4;
+    stir = 0;
+    noted = notes;
+    if (!awake) return false;
+    awake -= 1;
+    return true;
+  };
+  // In each millisecond: what the app has due, the keys, what he does, the copies'
+  // clocks, what was waiting for an answer, what the app has due by those, the frames.
+  for (let t = 0; t <= (sc.until ?? 6000); t += 1) {
+    happens();
+    while (keys.length && keys[0] <= t) {
+      stir += 1;
+      keys.shift();
+      wasIn ??= at;
+      const p = make({ new: true, ...sc.given }, tabOf(at), 'key', at);
+      at = p.id;
+      copyFor(p);
+      lists(p);
+    }
+    while (does.length && does[0].at <= t) {
+      const { what } = does.shift();
+      stir += 1;
+      if (typeof what === 'function') what(world);
+      if (what === 'closes' && wasIn) close(wasIn, 'him');
+      if (what === 'switches') {
+        focus(shown() === 'A' ? 'pU' : 'pT');
+        at = shown() === 'A' ? layout.A.at(-1) : layout.B.at(-1);
+      }
+      if (what === 'reloads') {
+        const made = alive().filter(p => p.v);
+        for (const p of made) {
+          p.v.session?.close();
+          p.v.keyboard.close();
+        }
+        forgetAll();
+        bornAnew();
+        for (const p of made) copyFor(p);
+      }
+    }
+    for (const p of alive()) {
+      if (p.how === 'split' || !p.v) continue;
+      p.copy.run(() => p.cx.elapse(0));
+    }
+    const turn = stirred();
+    for (let n = 0; turn && n < 12; n += 1) await null;
+    happens();
+    for (let n = 0; (turn || stir) && n < 12; n += 1) await null;
+    for (const p of alive()) {
+      // (Only what is in the tab that is shown is drawn.)
+      if (p.how === 'split' || !p.v || p.listed === null || p.tab !== shown())
+        continue;
+      if (t % 16 === 0) {
+        stir += 1;
+        p.copy.run(() => {
+          p.drawn = p.v.render(p.cx);
+        });
+      }
+      // (c) how long a pane on screen has said and shown nothing.
+      if (p.kind === 'new' && p.v.fresh && !p.v.fresh.left)
+        p.blank = held.now - T0 - (p.how === 'start' ? 0 : p.made);
+    }
+    held.now += 1;
+    if (t % 50 === 0) await turns(8);
+  }
+  await turns();
+  // -- what he ends with
+  const open = alive();
+  for (const p of open) {
+    if (!p.v) continue;
+    const said =
+      p.how === 'split' ? [] : texts(p.copy.run(() => p.v.render(p.cx)));
+    p.line = said.includes(LEFT)
+      ? 'left'
+      : said.includes(SPARE)
+        ? 'spare'
+        : null;
+    p.shows = p.kind === 'slot' ? p.props.slot : p.v.began ? p.v.slot : null;
+    if (p.kind !== 'slot' && !p.line && !p.v.began && p.tab === shown())
+      problems.push(`(c) ${p.id} is blank at the end`);
+  }
+  for (const p of P)
+    if (p.blank > WAIT_MS + (sc.slack ?? 150))
+      problems.push(`(c) ${p.id} was blank for ${p.blank} ms`);
+  for (const p of P)
+    if (p.by === 'the mod' && (p.kind !== 'new' || p.began))
+      problems.push(
+        `(a) the mod closed ${p.id}, a ${p.kind} pane${p.began ? ' that had begun' : ''}`
+      );
+  for (const tab of ['A', 'B']) {
+    const slots = open.filter(p => p.tab === tab && p.shows).map(p => p.shows);
+    for (const slot of new Set(slots)) {
+      const times = slots.filter(s => s === slot).length;
+      if (times > 1)
+        problems.push(
+          `(b) the conversation ${slot} is shown ${times} times in tab ${tab}`
+        );
+    }
+  }
+  const out = {
+    P,
+    open,
+    asks,
+    problems,
+    reads,
+    layout,
+    asked: far.asked,
+    // The keys' panes that are still there (no conversation of their own), the panes
+    // asked for that are, and for each pane made with `new` how many were asked for in
+    // its place.
+    stayed: open.filter(p => p.how === 'key'),
+    got: open.filter(p => p.how === 'split'),
+    places: P.filter(p => p.kind === 'new').map(
+      p => P.filter(other => other.props?.from === p.id).length
+    ),
+    listed: globalThis.__panes.map(x => x.pane),
+  };
+  for (const p of alive()) {
+    p.v?.session?.close();
+    p.v?.keyboard.close();
+  }
+  forgetAll();
+  bornAnew();
+  elsewhere();
+  keeps.restart();
+  keeps.end();
+  for (const name of [
+    '__panes',
+    '__spaces',
+    '__shared',
+    '__props',
+    '__terminals',
+    '__focused',
+    '__ran',
+  ])
+    globalThis[name] = undefined;
+  globalThis.__exec = farExec;
+  return out;
+}
+
+// N keys are N conversations, each in a pane of its own that was asked for once, in the
+// place of the key's own pane, and nothing else changed.
+export function asAsked(assert, out, sc, what) {
+  assert.deepEqual(out.problems, [], what);
+  const keys = sc.keys.length + (sc.left?.length ?? 0);
+  assert.deepEqual(
+    [
+      out.got.length,
+      out.stayed.length,
+      new Set(out.got.map(p => p.shows)).size,
+    ],
+    [keys, 0, keys],
+    `${what}: ${keys} panes made with \`new\`, ${out.got.length} panes with a conversation of their own, ${out.stayed.length} of the keys' own panes still there`
+  );
+  assert.deepEqual(
+    out.places,
+    out.places.map(() => 1),
+    `${what}: one pane asked for in the place of each`
+  );
+  assert.equal(out.open.filter(p => p.kind === 'new').length, 0, what);
+  // (For each: split, swap, close.)
+  assert.equal(out.asks.length, 3 * keys, what);
+  const pre = Array.isArray(sc.pre) ? sc.pre.length : (sc.pre ?? 0);
+  assert.equal(
+    out.open.filter(p => p.how === 'start' && p.kind !== 'new').length,
+    pre + (sc.first ? 1 : 0),
+    what
+  );
+  assert.equal(out.layout.A.includes('pT'), true, what);
+}
+
+// One pane asked for in the place of every pane made with `new`, which is gone; however
+// often the app was asked (where the mod's files were saved in the middle it is asked
+// again for what was not done).
+export function oncePerKey(assert, out, sc, what) {
+  assert.deepEqual(out.problems, [], what);
+  const keys = sc.keys.length + (sc.left?.length ?? 0);
+  assert.deepEqual(
+    out.places,
+    Array(keys).fill(1),
+    `${what}: one pane in the place of each`
+  );
+  assert.deepEqual(
+    [out.got.length, out.open.filter(p => p.kind === 'new').length],
+    [keys, 0],
+    what
+  );
+  assert.equal(new Set(out.got.map(p => p.shows)).size, keys, what);
+}
+
+// The app's delays drawn at random, and the keys: 1 to 10 of them, 20 to 200 ms apart.
+export function drawn(rand, over = {}) {
+  const n = rand.int(1, 10);
+  const keys = [];
+  for (
+    let at = rand.pick([200, 1500]), i = 0;
+    i < n;
+    i += 1, at += rand.int(20, 200)
+  )
+    keys.push(at);
+  return {
+    keys,
+    lat: rand.pick([0, 1, 5, 20, 65, 75, 85, 150, 300, 500]),
+    jit: rand.pick([0, 0, 20]),
+    eps: rand.pick([0, 1, 1, 2, 10, 60]),
+    refresh: rand.pick([1, 1, 16, 50]),
+    docLag: rand.pick([0, 5, 14, 14, 40, 80]),
+    readMs: rand.pick([5, 15, 30, 30, 50, 80]),
+    closeMs: rand.pick([0, 2, 30, 80]),
+    pre: rand.int(0, 3),
+    first: rand() < 0.4,
+    seed: rand.int(1, 1e6),
+    ...over,
+  };
+}

@@ -56,7 +56,8 @@
   smallest fix can break what an earlier pass pinned as right: before you name a fix,
   run the suite's nearest walk or table over it; (6) what the app or Claude Code does
   at a moment the mod does not control; (7) a mutant that lives is a finding of its
-  own kind: 5 of 77 lived in the JS (21T1 to 21T3), and each was a branch a person
+  own kind: 5 of 77 lived in the JS and 6 of 56 in the daemon and the held line (one
+  of them a real fault, 21T3), and each was a branch a person
   can reach. So: a finding needs a state a person can reach and a consequence he would
   meet, CONFIRMED BY RUNNING where the code can be run (a probe under your own folder
   in `/tmp`); "read only" findings are for what cannot be run, and say why; for each
@@ -169,13 +170,15 @@
     by the tab in front; a far machine the app calls unavailable last), `findOwn` and
     `whichPanes` count distinct pane ids; `mod/main.js` `awaitsOwn` / `ownDue` (asks
     at 0, 0.25, 0.75, 1.75, 2.75, 3.75, 4.75 s).
-  - **tests**: `test/t21-box.test.mjs`, `test/t21-rows.test.mjs`, `test/a21-far`,
+  - **tests**: `test/t21-box.test.mjs`, `test/t21-rows.test.mjs`,
+    `test/t21-held.test.mjs`, `test/t21-start.test.mjs`, `test/test_t21.py`, `test/a21-far`,
     `a21-order`, `a21-twins`, `test/d21-held.test.mjs`, `test/test_d21.py` (21); pins
     turned: `pane19-tab` (the back-off), `d20-held` (the held sentences, 21H1's gate),
     `b20-rows` (";" in a sequence diagram), `p20-perf` (20P3: what is kept is what is
     drawn), `test_d19` (no row at the signals), `test_d20` (`WORDS`, `jobs`, the
     `signal_group` stand-ins). The mutation tables of pass 21:
-    `/tmp/p21-tests/mutation-table.tsv` (JS) and the daemon half's in the ledger.
+    `/tmp/p21-tests/mutation-table.tsv` (JS), `/tmp/p21-testsd/mutations.tsv` and
+    `jsmut.tsv` (the daemon and the held line).
   - **the documents**: `MORNING.md`, `PLAN.md`, `FEATURES.md`, `LOG.md` as docs22 left
     them (the ledger's last "docs" note says at which commit).
   - **installed**: the person's Mac has the FOURTEENTH install (2026-11-23 14:46 UTC,
@@ -195,7 +198,7 @@
   own under `/tmp` (`$TMPDIR` is unset: name the folder). Never write under
   `~/.local/state/my-claude`: the person's live panes run the helper from there (8S1).
   Start, use and end a daemon of your own within ONE command. The whole suite is green
-  (node NODE22, python PY22; python takes two to four minutes alone: bound it
+  (node 4373, python 1393; python takes two to four minutes alone: bound it
   with `timeout 540`; its own limit is 480 s): a test that fails is a finding.
 - A test that passes or fails by a few microseconds tells nothing by its count of reruns:
   `test_link11.py`'s "a log that starts over" failed seven runs of eight and passed

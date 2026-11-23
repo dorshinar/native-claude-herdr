@@ -3406,3 +3406,57 @@ After a18's merge (the main session): `staysAs` moved beside `stays` in `mod/kep
 cycle that changed the order the modules load in); the two tests that read it ask
 `kept.js`. Main after the five merges of the pass (box18, split18, d18, a18 and the main
 session's own fixes): lint 0, node 3937, python 1260.
+
+## 18C: thermo (at 50a42e5; probes in /tmp/p18-thermo/)
+
+17C1 to 17C8 hold. Over the five fixes of the day:
+
+- [ ] **18C1 (medium, narrow; ran it)**: `mod/newpane.js` (split18): a tab's `unknown`
+  count never ends unless a pane is found. A copy that goes on by its tab with no
+  document naming its pane sets `unknown: 1` in the tab's record; if he closes that
+  pane first (the SPARE line tells him to), the count stays, through a reload and the
+  app's restart, and the next split key in that tab is taken for the awaited pane: no
+  split is asked; beside the tab's own pane it says SPARE again, in a tab without one
+  it reopens the tab's old conversation instead of a new one. Five variants, all with
+  no command asked. The count is also read as a flag (every unstayed `new` pane of the
+  tab is kept, not `unknown` many).
+- [ ] **18C2 (low-medium; ran it)**: two rules for one fact: split17's `r.kept` (the
+  module's memory, machine-wide) beside split18's `unknown` (kept, per tab). With
+  `kept` false in `taken` every split test and probe passes: no test needs the older
+  rule, and it still wins where both fire.
+- [ ] **18C3 (low)**: `newpane.js`'s state cannot be read from its names: `job.over`
+  takes three words nobody compares; `job.stays`, `over: 'stays'`, kept.js `stays()`
+  and `staysAs` are four things; `Newcomer.left` holds the SPARE line too; `fresh` is a
+  count, an array and `v.fresh`; `(job.over || job.stays)` five times; `comesFrom` is
+  exported and nobody imports it.
+- [ ] **18C4 (low; ran it)**: a leftover of box18 in the scripted send: `words` asks
+  `refused` inside `asPressed`, then `submit({ words: true })` asks it again inside a
+  second `asPressed` in the same step; with the inner check deleted 495 of 495 pass.
+  The comment in `commands.js` ("between the two a paste may land") describes the code
+  before box18.
+- [ ] **18C5 (low)**: four names in `mod/bridge.py` have only tests as callers:
+  `lines_left_out`, `LINES_LOST` (d18 reported them), `cut_holds` (its docstring names
+  callers that call `self.reads(self.cut.fails, …)` instead), `list_files`.
+- [ ] **18C6 (low)**: the conflict rule "read again, four writes at most" is written
+  five times (`agent.js` ×3, `agentabsent.js`, `agentswitch.js`): two loops, two
+  counters across ticks, `probe` with no bound; the literal 3 four times.
+- [ ] **18C7 (low; tests)**: the app's split / swap / close are modelled three times
+  (`stubs/core.mjs`, `splits.mjs`, `a18-both.mjs`) and already differ (a18-both swaps
+  whole blocks, size included); `onMac` is defined in seven test files (536 lines):
+  today's flake fix went into `h17-box` alone.
+- Sizes, not for now: `bridge.py` 9,085 lines (`class Daemon` 3,245), `composer.js`
+  3,599, `newpane.js` 516 (+140 today); `bridge.py` gained 12 `except Exception`.
+
+THE MAIN SESSION'S READING of 18C1 to 18C3 with 18H1, 18A2 and 18A4 (2026-11-23): all
+six come from one choice of split16's: a pane made with `new` that could not be
+replaced "goes on by its tab" and BEGINS a conversation in place. From then the mod
+must remember, across the module's and the app's life, that a pane whose props still
+say `new` is no pane to replace, and no copy is told its own pane: hence `r.kept`,
+`stay`, `unknown`, counts of copies against documents, `staysAs`, `tabsOwn`'s choice.
+The choice buys nothing: the document cannot be read when herdr-core cannot be reached,
+and then no conversation can be started either. WITHOUT it there is nothing to
+remember: a pane made with `new` never holds a conversation; it is replaced, or it
+says that it could not be yet and is replaced when the document is next read (by a
+timer that ends, the next key, a reload, the app's start), for as long as the document
+shows it as `new` with no partner; one with a partner is only closed, as now. Given to
+the fixer new18 as a deletion.

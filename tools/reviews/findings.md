@@ -4523,3 +4523,21 @@ No high, no medium.
   the `else if` there); the dedupe by id written in `findOwn` and `whichPanes` (to
   `ownPanes` after the passes: pinned by `a20-twins`, `a21-twins`); `findOwn`'s four
   outcomes through three returns (pinned; left).
+
+## 21P: performance (at 053db41; probes in /tmp/p21-perf/probes/)
+
+No high, no medium. Measured: the box per key, Enter and landing at 200 KB and 1 MB
+(nothing worse than at 0365371), the keymap with 12 panes, the store per event,
+`heldSaid` (from `everySecond`, not from render), `sourceSize` (not called while a fence
+is open; the count stops the parse before the product is built).
+
+- [x] **21P1 (low; ran)**: `mod/mermaid-layout.js` `sourceSize` asked every ";" of a
+  source already over its length bound: 5 MB of "; " took 273 ms of the frame that drew
+  the row (17 ms before pass 20), once. Fixed: a source large by its length is not asked.
+- [x] **21P2 (low; ran; old)**: `mod/store.js` `unanswered`: every turn's end walked
+  every call of the conversation: a start over 12,000 short turns took 2.4 s, 2.1 s of it
+  there. Fixed: the calls of Claude's own without an answer are kept in a set
+  (`state.open`) and a turn's end walks those: the same replay 0.17 s;
+  `test/t21-rows.test.mjs`.
+- Not got to by the lens: the agent's asks in a scene of 12 panes and 3 machines (read
+  only: no ask repeats without a back-off), `skillSays` with a 1 MB text, the daemon.

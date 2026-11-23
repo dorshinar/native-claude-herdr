@@ -86,3 +86,36 @@ for (const [name, events, status, report] of ORDERS)
     assert.equal(task.status, status);
     assert.equal(task.report ?? null, report);
   });
+
+// 21P2: a turn's end looks at the calls that had no answer, not at every call of the
+// conversation: the same rows as a walk of them all gives.
+test('21P2: a turn\'s end cuts the calls left without an answer, whatever came before', () => {
+  const events = [];
+  const use = (id, parent = null) => ({
+    type: 'assistant',
+    parent_tool_use_id: parent,
+    message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: {} }] },
+  });
+  const answer = id => ({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+  });
+  const result = { type: 'result', subtype: 'success', is_error: false };
+  // Turn 1: answered. Turn 2: one answered, one not. Turn 3: a call of Claude's cut at
+  // the turn's end with the call inside it, and answered a turn late.
+  events.push(use('a1'), answer('a1'), result);
+  events.push(use('b1'), use('b2'), answer('b1'), result);
+  events.push(use('c1'), use('c2', 'c1'), result, answer('c1'), result);
+  const state = run(events);
+  const how = id => state.tools.get(id).state;
+  assert.equal(how('b2'), 'interrupted');
+  assert.notEqual(how('a1'), 'interrupted');
+  assert.notEqual(how('b1'), 'interrupted');
+  assert.equal(how('c2'), 'interrupted');
+  assert.ok(state.tools.get('c1').result);
+  // Every open call of Claude's own without an answer is still known; the answered are not.
+  assert.deepEqual([...state.open].map(call => call.toolId), ['b2']);
+  // As a walk of every call gives.
+  for (const call of state.tools.values())
+    if (!call.parent && !call.result) assert.ok(state.open.has(call), call.toolId);
+});

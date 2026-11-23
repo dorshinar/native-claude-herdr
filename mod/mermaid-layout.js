@@ -85,12 +85,15 @@ export function sourceSize(source) {
   // (Only a flowchart is cut at ";": a sequence diagram's sixty messages, a ";" behind
   // each, are sixty lines.)
   const flowchart = kindOf(text) === 'flowchart';
+  // (A source large by its length alone is not asked about its ";": 5 MB of them took a
+  // quarter of a second of the frame that drew the row.)
+  const long = text.length > LARGE.chars;
   let count = 1;
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
-    if (c === 10 || (flowchart && c === 59 && endsStatement(text, i))) count += 1;
+    if (c === 10 || (flowchart && !long && c === 59 && endsStatement(text, i))) count += 1;
   }
-  let large = count > LARGE.lines || text.length > LARGE.chars;
+  let large = long || count > LARGE.lines;
   if (!large && flowchart) {
     try {
       parseFlowchart(text, LARGE.items);

@@ -19,6 +19,7 @@ export function createState() {
     items: [], // the transcript, top to bottom
     byId: new Map(),
     tools: new Map(), // tool_use id → its row (top level and inside subagents)
+    open: new Set(), // Claude's own calls that had no answer when last looked at (`unanswered`: a turn's end walks these, not every call of the conversation)
     queue: [], // messages sent while Claude works, not started yet
     asks: [], // prompts Claude is blocked on: permission, question, plan
     copied: false, // the conversation was started over as a copy (/fork): said when the copy's Claude Code starts
@@ -655,8 +656,14 @@ function cutShort(call) {
 // for ended with its call: `cutShort`), not a call that stepped aside (it was answered at
 // once), and not one that waits for the person (its card says how that ends).
 function unanswered(state) {
-  for (const call of state.tools.values()) {
-    if (call.parent || call.result || (call.state !== 'pending' && call.state !== 'running')) continue;
+  for (const call of state.open) {
+    // (Answered since, or taken out of the transcript: not looked at again. One that
+    // waits for the person, or was cut, stays: it may wait for an answer again.)
+    if (call.result || state.tools.get(call.toolId) !== call) {
+      state.open.delete(call);
+      continue;
+    }
+    if (call.state !== 'pending' && call.state !== 'running') continue;
     call.state = 'interrupted';
     cutShort(call);
     touch(call);
@@ -739,6 +746,7 @@ function blockRow(state, id, block, parent, at, streaming) {
       parent
     );
     state.tools.set(block.id, row);
+    if (!row.parent && !row.result) state.open.add(row);
     return row;
   }
   if (block.type === 'tool_result' || block.type?.endsWith('_tool_result')) {

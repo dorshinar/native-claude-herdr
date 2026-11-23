@@ -4557,3 +4557,23 @@ is open; the count stops the parse before the product is built).
 8. **Seen, not fixed.** `end_shells` goes by a line's shell for a line that runs (d20's note stands). A job that left the line's group or closed its output is counted by nothing (d19's). `ensure --replace` over a daemon that gives no answer waits ten seconds each time, now once a minute while held.
 9. **For the root documents (not edited).** MORNING: the fifteenth install replaces daemons of the fourteenth's helper and ends what a `!… &` left under them with no word (that helper counts only lines that run); the held line's new words (MORNING.md line 129 and PLAN.md line 286 quote the old ones) and that it is drawn dim with the info sign; the rows he may meet: "…could not be ended with Claude Code: it runs as another user…", the orphan row's new tail, a line named as ``` ``!echo `date` &`` ``` or with "⏎". FEATURES A2: while a job holds the older helper the pane asks once a minute, so the update comes within a minute of the job's end. LOG: `shells_ended` in the slot's file and that `stopping` alone no longer silences the next start; the file is written at a "!" line's start and end and `meta.jobs` names lines that run; `signal_group`'s answer; the rows behind the signals; `fenced` and its copy of the pane's table; an `ensure` answer without `stale` changes nothing in the pane. PLAN's file table: bridge.py `fenced`, `left_stayed`, `HIDDEN`.
 10. **To look at live** (the test app, after the merge). (1) An install over a pane with `!sleep 600 &`: the line over the box in the dim colour with the info sign, its new words; a failure after it ("Not sent…") red with the alert sign. (2) There, `kill` the sleep: the pane is on the new helper within about a minute (the daemon's start time changes), nothing said. (3) `!sleep 40` in the foreground, `kill -9` the daemon, a message: the row "What `!sleep 40` left running may still be running…" behind the conversation. (4) `!sleep 600 &`, then /exit with a Claude Code whose SessionEnd hook sleeps five seconds, `kill -9` the daemon in the first seconds: the next start says the row, the sleep still runs. (5) Only with sudo that asks no password: `!sudo -n sleep 600 &`, /exit: the row "could not be ended…", the end not a second slower. (6) A "!" line with a backtick and one of two lines left running, /exit: each row on one line, the line whole between its backticks.
+
+## Live looks after a21 and d21 (the main session, the test app 0.1.17, main at 5c870f0)
+
+- a21: a split's pane takes a conversation of its own and the keyboard; a reload with two
+  panes in the tab: both drafts stand, the keyboard stays in the pane it was in; `errors`
+  `[]`. (The id `pane.split` answers is not the id `pane.close` takes for that pane: the
+  focused pane's id from the app's status is.)
+- d21: `!sleep 600 &`: the slot's status says `shells: 1`, `jobs: ['sleep 600 &']`; the
+  helper's file changed under it: the line over the box in the dim colour with the info
+  sign, d21's words; the sleep ended by a `kill`: the daemon replaced 20 to 30 s later
+  (its pid and start time changed), the line gone, nothing said. `!sleep 40 #`a`` in the
+  foreground (`jobs` names it while it runs), the daemon ended with `kill -9`, a message:
+  a new daemon, the row "What `` !sleep 40 #`a` `` left running may still be running on
+  Claude's machine, or ended with the pane's helper that held it: that helper was ended
+  from outside, and nothing here ends the command now. If it should not run on, look for
+  its process there and end it yourself." above the message, in the error's colour; the
+  answer came. (The fence's backticks show as written: a one-line row is plain text.)
+  Tab completes (135); `errors` `[]`.
+- Not seen live: a group that takes no signal (another user's process), /exit under a
+  running line with a SessionEnd hook, a far machine whose link hangs (a21's step 3).

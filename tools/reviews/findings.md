@@ -3043,3 +3043,10 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 - Seen, not fixed: PLAN.md's file table lacks `askwords.js`; `pausedIn` still asks "paused" alone; a waiting agent's dot keeps its state's tone; a dropped line does not return if its reason does.
 - To look at live: lines leaving with their card or file; "waiting" on agents' lines; the ring after leaving.
 
+## Left by sl17 (FB6; merged; new tests `sl17-gone` (5), `test_sl17.py` (4))
+- Removed whole: the drawing under the box and `cachedRuns` (composer.js), `refreshStatusLine` and its clock (main.js), the store's `statusLine` and its `statusline` line, tools.js `ansiRuns` and its colours (no other user), the daemon's `run_status_line`, its `statusline` op, `status_line` and `settings_known`, `"b statusline"` among the kept lines; the comments that named it.
+- Kept: the settings sheet's `statusLine` row; `/statusline` among the terminal's own commands: "/statusline sets up the terminal's status line: this pane shows none. …"; the fixtures.
+- Old against new: an old log's `statusline` lines and `statusLine: true` are ignored by the store; an old pane's op gets `{"ok": false, "error": "unknown op 'statusline'"}` at once, which that pane drops.
+- Documents: FEATURES F9 is `n/a` (counts 109 / 7 / 4); MORNING's three places and a line under what changed; a dated section in LOG.md.
+- Seen, not fixed: `usage.input` / `output` / `cacheRead` / `cacheWrite` / `apiMs` in store.js and `modelInUse().id` have no reader left in `mod/`; `tools/trimfixture.py` still names `statusline`.
+

@@ -2,8 +2,8 @@
 // its real Agent AND the real newpane.js, over the fake core of core.mjs (documents with
 // versions, stand-in terminals, the app's lists), plus the app's pane.split / pane.swap /
 // pane.close with the app's list of panes behind the document (as splits.mjs models
-// them). Made by pass 18's agent lens (`/tmp/p18-agent/probes/both.mjs`); imported first
-// and alone, as a16-world.mjs is.
+// them; pane.swap is core.mjs's own). Made by pass 18's agent lens
+// (`/tmp/p18-agent/probes/both.mjs`); imported first and alone, as a16-world.mjs is.
 import { fresh, showTab, world } from './a16-world.mjs';
 
 const { ids } = await import('./core.mjs');
@@ -220,17 +220,8 @@ export function scene(sc = {}) {
       });
       return null;
     }
-    if (name === 'pane.swap') {
-      world.ran.push([name, args]);
-      const a = parentOf(root(), args.pane);
-      const b = parentOf(root(), args.target);
-      if (!a || !b) return null;
-      const i = a.children.findIndex(c => c.id === args.pane);
-      const j = b.children.findIndex(c => c.id === args.target);
-      [a.children[i], b.children[j]] = [b.children[j], a.children[i]];
-      appDid(0);
-      return null;
-    }
+    // (pane.swap among them: the two trade places as core.mjs has it, each place
+    // keeping its size.)
     return inRun(name, args);
   };
   const nameOf = id => P.find(p => p.id === id)?.name ?? id;

@@ -191,53 +191,146 @@ test('born beside one of two native panes of a tab: the conversation of the one 
 });
 
 // -- what cannot be done ---------------------------------------------------------------------------
+// A pane made with `new` never holds a conversation. While it cannot be replaced it says
+// so, two seconds after its copy was made, and it is tried again 4, 8, 16, 32 and 60 s
+// after that copy was made: then no more, and nothing is read any more.
 
-for (const how of ['throw', 'deaf'])
-  test(`the split ${how === 'throw' ? 'is refused' : 'makes no pane, with no word from the app'}: the pane is not closed; two seconds after it was made it goes on by its tab`, async () => {
-    let early = null;
+const YET = 'The new conversation could not be opened yet';
+const NOT = 'The new conversation could not be opened';
+const AGAIN = 'Trying again.';
+// What the first pane says in a frame now, and how often the document was read so far.
+const looks = seen => w => {
+  const [p] = w.P;
+  seen.push([texts(p.copy.run(() => p.v.render(p.cx))), w.reads()]);
+};
+// Each ask of the app, with how many seconds after the key (at 1500) it came.
+const asked = out => out.asks.map(a => [a.name.slice(5), Math.round((a.at - 1500) / 1000)]);
+const nothingBegun = pane =>
+  assert.deepEqual(
+    [pane.v.began, pane.v.ready, pane.v.session, pane.v.composer, pane.v.fresh === null, tabRecord('A')],
+    [false, false, null, null, false, null]
+  );
+
+for (const [how, why] of [
+  ['throw', 'the app refused the split'],
+  ['deaf', 'the app made no pane for it'],
+])
+  test(`the split ${how === 'throw' ? 'is refused' : 'makes no pane, with no word from the app'}: the pane is not closed and begins nothing; two seconds after it was made it says that the new conversation could not be opened yet, and why; the app is asked again five times in the first minute, each time for another slot in the same folder; then the pane says what he can do, and nothing is read any more`, async () => {
+    const seen = [];
     const out = await run({
       keys: [1500],
       fail: { split: how },
-      until: 5000,
-      does: [{ at: 3480, what: w => (early = [w.P[0].v.fresh !== null, w.P[0].v.began]) }],
+      until: 70000,
+      does: [3480, 3560, 61400, 64000, 69900].map(at => ({ at, what: looks(seen) })),
     });
     assert.deepEqual(out.problems, []);
     assert.deepEqual(
-      out.asks.map(a => a.name),
-      ['pane.split'],
-      'asked once, and no close'
+      asked(out),
+      [0, 4, 8, 16, 32, 60].map(s => ['split', s]),
+      'no close, no trade'
     );
-    assert.deepEqual(early, [true, false]);
+    const props = named(out, 'pane.split').map(a => a.props);
+    assert.equal(new Set(props.map(x => x.slot)).size, 6);
+    assert.deepEqual(new Set(props.map(x => `${x.cwd} ${x.from}`)), new Set(['/term p1']));
+    const said = seen.map(([texts]) => texts);
+    assert.deepEqual(said, [
+      [],
+      [`${YET}: ${why}.`, AGAIN],
+      // (The last try is under way, or just failed.)
+      [`${YET}: ${why}.`, AGAIN],
+      [`${NOT}: ${why}.`, SPARE],
+      [`${NOT}: ${why}.`, SPARE],
+    ]);
+    assert.equal(seen[3][1], seen[4][1], 'no read after the last try');
     const [pane] = out.stayed;
-    assert.match(pane.v.slot, MADE_UP);
-    assert.equal(pane.v.began, true);
+    nothingBegun(pane);
+    assert.equal(pane.line, 'spare');
     assert.equal(pane.blank <= 2060, true, `blank for ${pane.blank} ms`);
   });
 
-test('the close fails: the old copy begins no conversation; the app is asked three times in all, the places are traded once, and the pane says that it can be closed', async () => {
-  const out = await run({ keys: [1500], fail: { close: 'deaf' }, until: 9000 });
+test('the close fails: the old copy begins no conversation; the places are traded once; a second later the pane says that it can be closed; the app is asked again to close it five times in the first minute, then no more', async () => {
+  const seen = [];
+  const out = await run({
+    keys: [1500],
+    fail: { close: 'deaf' },
+    until: 70000,
+    does: [3480, 3560, 64000, 69900].map(at => ({ at, what: looks(seen) })),
+  });
   assert.deepEqual(out.problems, []);
-  assert.deepEqual(named(out, 'pane.close'), Array(3).fill({ pane: 'p1' }));
-  assert.equal(named(out, 'pane.split').length, 1);
-  // (A second trade would put this pane back.)
-  assert.equal(named(out, 'pane.swap').length, 1);
+  assert.deepEqual(asked(out), [
+    ['split', 0],
+    // (A second trade would put this pane back.)
+    ['swap', 0],
+    ...[0, 4, 8, 16, 32, 60].map(s => ['close', s]),
+  ]);
+  assert.deepEqual(named(out, 'pane.close'), Array(6).fill({ pane: 'p1' }));
+  assert.deepEqual(
+    seen.map(([texts]) => texts),
+    [[], [LEFT], [LEFT], [LEFT]]
+  );
+  assert.equal(seen[2][1], seen[3][1], 'no read after the last try');
   const [pane] = out.stayed;
-  assert.deepEqual(texts(pane.copy.run(() => pane.v.render(pane.cx))), [LEFT]);
   assert.deepEqual([pane.v.began, pane.v.session, tabRecord('A')], [false, null, null]);
-  // (Nothing is read any more once the app was asked for the last time.)
-  const idle = await run({ keys: [1500], fail: { close: 'deaf' }, until: 30000 });
-  assert.equal(idle.reads < 120, true, `${idle.reads} reads`);
 });
 
-test('the document cannot be read for two seconds: the pane goes on by its tab, or says that it has no conversation of its own where another pane already shows the tab’s; nothing is asked of the app', async () => {
+for (const how of ['throw', 'deaf'])
+  test(`the document cannot be read (${how === 'throw' ? 'herdr-core says no' : 'no answer'}): the pane says so two seconds after it was made, alone in its tab or beside the tab’s own pane; it begins nothing, and nothing is asked of the app; the document is asked for five more times in the first minute, then no more`, async () => {
+    for (const first of [false, true]) {
+      const what = `${how}${first ? ', beside the tab’s pane' : ''}`;
+      const seen = [];
+      const out = await run({
+        keys: [1500],
+        first,
+        unread: [0, 200000, how],
+        until: 70000,
+        does: [3480, 3560, 64000, 69900].map(at => ({
+          at,
+          what: w => {
+            const p = w.P.find(x => x.kind === 'new');
+            seen.push([texts(p.copy.run(() => p.v.render(p.cx))), w.reads()]);
+          },
+        })),
+      });
+      assert.deepEqual([out.problems, out.asks], [[], []], what);
+      const why = "the app's layout could not be read";
+      assert.deepEqual(
+        seen.map(([texts]) => texts),
+        [[], [`${YET}: ${why}.`, AGAIN], [`${NOT}: ${why}.`, SPARE], [`${NOT}: ${why}.`, SPARE]],
+        what
+      );
+      // (In its first two seconds every 60 ms where the core says no, every half second
+      // where it says nothing; then five times.)
+      assert.equal(seen[2][1] - seen[0][1], how === 'throw' ? 6 : 5, what);
+      assert.equal(seen[2][1], seen[3][1], `${what}: no read after the last try`);
+      const [pane] = out.stayed;
+      assert.deepEqual(
+        [pane.line, pane.v.began, pane.v.ready, pane.v.session, pane.v.composer],
+        ['spare', false, false, null, null],
+        what
+      );
+      if (!first) assert.equal(tabRecord('A'), null, what);
+    }
+  });
+
+test('the document can be read again: the pane that waited is replaced at the next try, once, as if the key had just been pressed', async () => {
   for (const how of ['throw', 'deaf']) {
-    const alone = await run({ keys: [1500], unread: [0, 9000, how], until: 5000 });
-    assert.deepEqual([alone.problems, alone.asks], [[], []], how);
-    assert.deepEqual([alone.stayed[0].line, alone.stayed[0].v.began], [null, true], how);
-    const beside = await run({ keys: [1500], first: true, unread: [0, 9000, how], until: 5000 });
-    assert.deepEqual([beside.problems, beside.asks], [[], []], how);
-    const [pane] = beside.stayed;
-    assert.deepEqual([pane.line, pane.v.began, pane.v.session], ['spare', false, null], how);
-    assert.deepEqual(texts(pane.copy.run(() => pane.v.render(pane.cx))), [SPARE]);
+    // (Unread until 7.5 s after the key: the tries 4 s after it find nothing, the one 8 s after it does.)
+    const sc = { keys: [1500], unread: [0, 9000, how] };
+    const out = await run({ ...sc, until: 12000 });
+    asAsked(assert, out, sc, how);
+    assert.deepEqual(asked(out).map(([, s]) => s), [8, 8, 8], how);
+    assert.deepEqual(named(out, 'pane.split')[0].props.cwd, '/term', how);
   }
+});
+
+test('a pane made with `new` and a fixture shows the fixture from the start (main.js `init`): it is no pane to replace, whatever key is pressed beside it', async () => {
+  const sc = { keys: [1500], pre: [{ new: true, fixture: '/f.jsonl' }] };
+  const out = await run({ ...sc, until: 5000 });
+  assert.deepEqual(out.problems, []);
+  assert.deepEqual(
+    out.asks.map(a => `${a.name.slice(5)} ${a.args.pane}`),
+    ['split p2', 'swap p2', 'close p2']
+  );
+  const [shown] = out.open;
+  assert.deepEqual([shown.id, shown.v.began, shown.v.fresh], ['p1', true, null]);
 });

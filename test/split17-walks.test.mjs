@@ -88,7 +88,8 @@ for (let part = 0; part < 6; part += 1)
       const out = await run({ ...sc, until: last + 7000 });
       const what = JSON.stringify(sc);
       assert.deepEqual(out.problems, [], what);
-      if (kind === 'reloads' || kind === 'switches') oncePerKey(assert, out, sc, what);
+      // (Unread for three seconds at most: read at the copies' next try, 4 s after each was made.)
+      if (kind === 'reloads' || kind === 'switches' || kind === 'unread') oncePerKey(assert, out, sc, what);
       if (kind === 'fail' && sc.fail.swap) oncePerKey(assert, out, sc, what);
       if (kind === 'fail' && sc.fail.close) {
         // (The first to be two seconds old says so; the others when they are.)

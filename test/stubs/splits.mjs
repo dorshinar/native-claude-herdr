@@ -17,7 +17,9 @@
 //      whose copy began nothing, nor any copy of it before that one (the mod's files
 //      saved, the app's start: `hadBegun`);
 //  (b) no conversation is shown twice in a tab;
-//  (c) no pane on screen is blank for more than two seconds.
+//  (c) no pane on screen is blank for more than two seconds;
+//  (d) no copy of a pane made with `new` ever begins a conversation, has a session or
+//      shows a box.
 import { farSide } from './far.mjs';
 import { appKeeps } from './keeps.mjs';
 import { context, elsewhere } from './pane.mjs';
@@ -34,6 +36,18 @@ export const LEFT =
   'The new conversation is in the pane beside this one. This pane can be closed.';
 export const SPARE =
   'This pane has no conversation of its own. Close it, or press the key again.';
+// (Its first line, while it is tried again; with what stood in the way after "yet".)
+export const WAITS = /^The new conversation could not be opened yet(: [^.]+)?\.$/;
+// What a pane says of itself in a frame's texts: 'left', 'spare' (it is tried no more),
+// 'waits' (it is tried again), or null.
+export const lineOf = said =>
+  said.includes(LEFT)
+    ? 'left'
+    : said.includes(SPARE)
+      ? 'spare'
+      : said.some(text => WAITS.test(text))
+        ? 'waits'
+        : null;
 export const MADE_UP = /^p[0-9a-f]{12}$/;
 
 export const turns = async (n = 20) => {
@@ -75,6 +89,8 @@ const copied = value => JSON.parse(JSON.stringify(value));
 // → { P: every pane of the mod, open: the ones still there, asks: what the mod asked the
 //     app, problems, reads: how often the document was read, got: the panes asked for
 //     that are there, stayed: the keys' own panes that are, … }
+// The world a function of `does` is given: { P, asks, alive(), closes(id), reads(), sc
+//   (the scenario, which it may change from then on: `fail`, `unread`), … }.
 export async function play(sc) {
   const { held } = sc;
   const rand = seeded(sc.seed ?? 1);
@@ -387,6 +403,8 @@ export async function play(sc) {
     layout,
     alive,
     closes: name => close(name, 'him'),
+    reads: () => reads,
+    sc,
   };
   const happens = () => {
     for (;;) {
@@ -453,7 +471,7 @@ export async function play(sc) {
           });
         }
         for (const p of made) {
-          p.remade = { showed: Boolean(p.v.began || p.v.fresh?.left) };
+          p.remade = { showed: Boolean(p.v.began || p.v.fresh?.line) };
           copyFor(p, what === 'restarts');
         }
       }
@@ -461,6 +479,13 @@ export async function play(sc) {
     for (const p of alive()) {
       if (p.how === 'split' || !p.v) continue;
       p.copy.run(() => p.cx.elapse(0));
+      // (d)
+      const { v } = p;
+      if (p.kind !== 'new' || p.props.fixture || p.holds) continue;
+      if (v.began || v.ready || v.session || v.composer || v.fresh === null) {
+        p.holds = true;
+        problems.push(`(d) ${p.id}, made with \`new\`, began a conversation`);
+      }
     }
     const turn = stirred();
     for (let n = 0; turn && n < 12; n += 1) await null;
@@ -484,7 +509,7 @@ export async function play(sc) {
         if (p.remade.showed) p.since = p.anew;
         p.remade = null;
       }
-      if (p.kind === 'new' && p.v.fresh && !p.v.fresh.left) {
+      if (p.kind === 'new' && p.v.fresh && !p.v.fresh.line) {
         p.since ??= p.how === 'start' ? 0 : p.made;
         p.blank = Math.max(p.blank, held.now - T0 - p.since);
         if (p.anew !== null) p.again = held.now - T0 - p.anew;
@@ -500,11 +525,8 @@ export async function play(sc) {
     if (!p.v) continue;
     const said =
       p.how === 'split' ? [] : texts(p.copy.run(() => p.v.render(p.cx)));
-    p.line = said.includes(LEFT)
-      ? 'left'
-      : said.includes(SPARE)
-        ? 'spare'
-        : null;
+    p.said = said;
+    p.line = lineOf(said);
     p.shows = p.kind === 'slot' ? p.props.slot : p.v.began ? p.v.slot : null;
     if (p.kind !== 'slot' && !p.line && !p.v.began && p.tab === shown())
       problems.push(`(c) ${p.id} is blank at the end`);

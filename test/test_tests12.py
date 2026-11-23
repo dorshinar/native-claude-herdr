@@ -330,8 +330,11 @@ class ACommandSentTheMomentTheSocketIsThere(unittest.TestCase):
 
 
 # A run of the suite, as far as its folder goes: it says where the folder is and which
-# process waits beside it, and stays for as long as the test says.
-A_RUN = "import test_bridge, time; print(test_bridge._RUN, test_bridge._BESIDE.pid, flush=True); time.sleep(float(%r))"
+# process waits beside it, and stays for as long as the test says; one that stays no time
+# ends when the test has looked at the folder and closes its input (it ended before the
+# look once, in a whole run beside another: the folder was gone and the test failed).
+A_RUN = ("import sys, test_bridge, time; print(test_bridge._RUN, test_bridge._BESIDE.pid, flush=True); "
+         "stays = float(%r); time.sleep(stays) if stays else sys.stdin.read()")
 # In python's place for tools/test.sh: it leaves a folder named for the run, says the
 # run's name, and where told to has the script that started it ended.
 LEAVES_A_FOLDER = ('#!/bin/sh\nmkdir "/tmp/mc-t-$MC_TEST_RUN-left" && printf %s "$MC_TEST_RUN" > "$MC_TEST_SAID"\n'
@@ -347,14 +350,17 @@ class WhatARunLeavesInTmp(unittest.TestCase):
 
     def a_run(self, stays, **env):
         environment = dict({k: v for k, v in os.environ.items() if k != "MC_TEST_RUN"}, **dict({"MC_TEST_LIMIT_S": "30"}, **env))
-        run = subprocess.Popen([sys.executable, "-B", "-c", A_RUN % stays], cwd=tb.HERE, env=environment, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+        run = subprocess.Popen([sys.executable, "-B", "-c", A_RUN % stays], cwd=tb.HERE, env=environment, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True)
         self.addCleanup(run.stdout.close)
+        self.addCleanup(run.stdin.close)
         self.addCleanup(run.wait, 10)
         self.addCleanup(run.kill)
         folder, beside = run.stdout.readline().split()
         self.addCleanup(shutil.rmtree, folder, True)
         self.assertTrue(os.path.isdir(folder) and os.path.basename(folder).startswith("mc-t-"), folder)
+        if not stays:
+            run.stdin.close()
         return run, folder, int(beside)
 
     def test_the_folder_goes_when_the_run_is_ended_by_a_signal(self):

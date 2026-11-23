@@ -16,6 +16,7 @@ import { appHome, checking, exec, window as appWindow } from 'herdr';
 
 import {
   COMMANDS,
+  boxKind,
   cardTakes,
   commandNamed,
   keyedOn,
@@ -91,9 +92,11 @@ const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for
 const ENTER_WAITS = 1500;
 // What an Enter that waited says where it sent nothing: the read goes on past that; it
 // is over, and the box is no longer what he pressed Enter on; the paste brought nothing.
+// (Each is said over words, a "/" line and a shell line alike: the next Enter sends the
+// one and runs the others, so none of them says which.)
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
 const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
-const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to send without it.';
+const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
 // Two answers of `boxNow` say the same box.
 const sameBox = (a, b) => a.text === b.text && a.bang === b.bang && a.files === b.files;
 // Where the cursor is in `now`, when it was at `at` in `was` and tokens of the text took
@@ -217,7 +220,7 @@ export class Composer {
     this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed (where each goes in: `marks.landing`)
-    this.underWay = []; // each such paste: { before, after }, the box as it found it and as it left it (`boxNow`; null until it landed): an Enter that waits for them asks (`pressedOn`)
+    this.underWay = []; // each such paste: { before, after, none, into }, the box as it found it and as it left it (`boxNow`; null until it landed), whether the read gave nothing, whether all it gave is in the box: a key that waits for them asks (`pressedOn`)
     this.unsent = null; // the box an Enter that waited sent nothing of, while the line that says so stands (`submit`)
     // The places that ride the box's text (boxmarks.js): which lines are which message's
     // copy (`copies`: [{ uuid, at, end }]; a copy is words that came back into the box
@@ -2082,13 +2085,20 @@ export class Composer {
     // (Where no script is asked the text is in the box before this returns.)
     if (!asked && !this.pasting) return void this.pasted([], text, null, cx);
     const mark = this.search ? null : this.placed().lands(this.range());
-    const job = { before: null, after: null };
+    const job = { before: null, after: null, none: false, into: false };
     this.underWay.push(job);
     const run = async () => {
       const items = asked ? await this.copied() : [];
       job.before = this.boxNow();
       this.pasted(items ?? [], text, mark, cx);
       job.after = this.boxNow();
+      // (For `pressedOn`. Files are in the box where each is attached now, by this paste
+      // or before it: `attach` takes a file once, and refuses some. A text where it
+      // changed the box.)
+      job.none = !items?.length && !text;
+      job.into = items?.length
+        ? items.every(item => this.files.some(f => f.path === item.path))
+        : !sameBox(job.before, job.after);
       // Nothing was read, and the key brought no text (a picture, copied files): nothing
       // went in, and nothing said so.
       if (items === null && !text) {
@@ -2101,7 +2111,11 @@ export class Composer {
       .then(() => {
         if (mark) this.marks.landed(mark);
         this.underWay = this.underWay.filter(other => other !== job);
-        if (this.pasting === done) this.pasting = null;
+        if (this.pasting !== done) return;
+        this.pasting = null;
+        // (A line that stood while a paste was being read, asks.js `answer`: no frame is
+        // sure to follow a paste that brought nothing.)
+        this.v.errorPassed(cx);
       });
     this.pasting = done;
     return done;
@@ -2199,13 +2213,23 @@ export class Composer {
   // that paste: asked when the wait is over. `press`: the box then, when, and the pastes
   // that were under way; `over`: all of them have landed. Answers null where the box is
   // exactly that now: each of those pastes found the box as the one before left it (the
-  // first: as it was at the press), brought something into it, and nothing else has
-  // changed it since; the mark of a shell line is as it was at the press (a paste that
-  // lands before the "!" makes words of the line), and the wait was short. Else the
-  // line to say: NOT_READ where a paste brought nothing (the clipboard could not be
-  // read, or held nothing), STILL_READ where the read goes on, WAS_READ for everything
-  // else (he typed on, emptied the box, made it a shell line, pasted again, took a file
-  // off; the read took seconds).
+  // first: as it was at the press), all it brought is in the box, and nothing else has
+  // changed it since; the box is the kind of thing it was at the press (below), and the
+  // wait was short. Else the line to say: NOT_READ where a paste brought nothing (the
+  // clipboard could not be read, or held nothing), STILL_READ where the read goes on,
+  // WAS_READ for everything else (he typed on, emptied the box, made it a shell line,
+  // pasted again, took a file off; the read took seconds; what was read is not in the
+  // box: a file that was refused, a text that went into the search's field).
+  // The kind (commands.js `boxKind`: words, a "/" line, a shell line): a paste adds to
+  // what he pressed Enter on, and never makes another act of that Enter. He has not
+  // seen what the read brings: a clipboard a web page filled with "/mode bypass",
+  // pasted into the empty box with Enter in the same motion, was carried out a tenth
+  // of a second later (so were "/clear", a project's own command, under a card too);
+  // a paste that lands before the "!" makes words of a shell line. Words pasted into
+  // an empty box, or behind his words, his "/" line or his shell line, go as before.
+  // (NOT_READ by what the read gave, not by a box it left unchanged: a copied file that
+  // was attached already changes nothing, and is in the box he pressed Enter on. That
+  // Enter was told the paste could not be read.)
   pressedOn(press, over) {
     let at = press.box;
     let changed = false;
@@ -2214,8 +2238,8 @@ export class Composer {
       // (Not landed though all are over: it threw, and brought nothing.)
       if (!job.after) unread ||= over;
       else {
-        if (!sameBox(job.before, at)) changed = true;
-        if (sameBox(job.before, job.after)) unread = true;
+        if (!sameBox(job.before, at) || !(job.none || job.into)) changed = true;
+        if (job.none) unread = true;
         at = job.after;
       }
     }
@@ -2223,18 +2247,67 @@ export class Composer {
     if (!over) return STILL_READ;
     const now = this.boxNow();
     const late = Date.now() - press.at > ENTER_WAITS;
-    return changed || late || !sameBox(now, at) || now.bang !== press.box.bang ? WAS_READ : null;
+    const kind = boxKind(now.text) !== boxKind(press.box.text);
+    return changed || late || kind || !sameBox(now, at) ? WAS_READ : null;
   }
 
   // The line of an Enter that waited and sent nothing: it stands while the box is as it
   // is now, and until his next Enter (`submit`). Answers that box; null for an empty one,
-  // which needs no line (nothing is in it that did not go).
+  // which needs no line (nothing is in it that did not go), unless the read goes on:
+  // what he pressed Enter on is still on its way into the box, and lands there unsent.
+  // (Said of nothing, it landed and sat there, and nothing told him his Enter was over.)
   notSent(why, cx) {
     cx.notify();
-    if (this.empty()) return null;
+    if (this.empty() && why !== STILL_READ) return null;
     const box = (this.unsent = this.boxNow());
     this.v.errorWhile(why, () => this.unsent === box && sameBox(this.boxNow(), box));
     return box;
+  }
+
+  // A key that sends the box is for the box of the moment it was pressed, with the
+  // pastes that were under way then, or for nothing (`pressedOn`): the one place that
+  // holds this, for every door that sends from the box (`submit`: Enter, the send
+  // button, Ctrl+Enter; a command that sends the box's words: commands.js `words`).
+  // `act`: what the key does with the box. Carried out where the box is that now, at
+  // once where no paste is under way, and what it answers is answered. Else null:
+  // nothing is sent or run, the box stays as it is, and the line says why.
+  // The wait ended and the box was read anew: a read the app dropped let the Enter go
+  // twelve seconds later, on whatever the box held by then: other words, the paste
+  // alone in a box he had emptied, a "!rm -rf bui" he was still typing (it ran), his
+  // words without the picture that was not read. A key waits no longer than a person
+  // does (ENTER_WAITS) and then says so.
+  // (`act` begins in the very step that asked: of two keys that waited for one paste
+  // the second asks of the box as the first left it. Asked of both before either
+  // acted, the first Enter answered a card with the words and the second sent the
+  // file that stayed, alone, as a message.)
+  async asPressed(cx, act) {
+    if (this.pasting) {
+      const press = { box: this.boxNow(), at: Date.now(), pastes: [...this.underWay] };
+      let over = false;
+      const landed = (async () => {
+        while (this.pasting) await this.pasting;
+        over = true;
+      })();
+      let clock = null;
+      await Promise.race([landed, new Promise(done => (clock = cx.timer.after(ENTER_WAITS, done)))]);
+      clock?.cancel?.();
+      const why = this.pressedOn(press, over);
+      if (why) {
+        const said = this.notSent(why, cx);
+        // (A read that goes on is over later: "is still being read" is said no longer.
+        // Where it brought nothing into the box he pressed Enter on, the line says that
+        // from then on, and what Enter does now.)
+        if (!over && said)
+          landed.then(() => {
+            if (this.unsent !== said || !sameBox(this.boxNow(), said)) return;
+            this.unsent = null;
+            this.v.errorPassed(cx);
+            if (sameBox(said, press.box) && this.pressedOn(press, true) === NOT_READ) this.notSent(NOT_READ, cx);
+          });
+        return null;
+      }
+    }
+    return act();
   }
 
   // Enter. Whatever goes wrong here is said in the box's own line, never lost.
@@ -2269,50 +2342,23 @@ export class Composer {
       if (enter) this.unbroken(cx);
       broke = false;
       stood = this.session.state.asks[0]?.id ?? null;
-      // …and so is the box: what goes is what he pressed Enter on, with the paste in it,
-      // or nothing (`pressedOn`). The wait ended and the box was read anew: a read the
-      // app dropped let the Enter go twelve seconds later, on whatever the box held by
-      // then: other words, the paste alone in a box he had emptied, a "!rm -rf bui" he
-      // was still typing (it ran), his words without the picture that was not read.
-      // The Enter waits no longer than a person does (ENTER_WAITS) and then says so.
-      const press = { box: this.boxNow(), at: Date.now(), pastes: [...this.underWay] };
-      let over = false;
-      const landed = (async () => {
-        while (this.pasting) await this.pasting;
-        over = true;
-      })();
-      let clock = null;
-      await Promise.race([landed, new Promise(done => (clock = cx.timer.after(ENTER_WAITS, done)))]);
-      clock?.cancel?.();
-      const why = this.pressedOn(press, over);
-      if (why) {
-        // Nothing is sent or run, and the box stays as it is.
-        const said = this.notSent(why, cx);
-        // (A read that goes on is over later: "is still being read" is said no longer.
-        // Where it brought nothing into the box he pressed Enter on, the line says that
-        // from then on, and what Enter does now.)
-        if (!over && said)
-          landed.then(() => {
-            if (this.unsent !== said || !sameBox(this.boxNow(), said)) return;
-            this.unsent = null;
-            this.v.errorPassed(cx);
-            if (sameBox(said, press.box) && this.pressedOn(press, true) === NOT_READ) this.notSent(NOT_READ, cx);
-          });
+    }
+    // …and so is the box: what goes is what he pressed Enter on, with the paste in it,
+    // or nothing.
+    return this.asPressed(cx, async () => {
+      if (words && refused(this.v)) {
+        cx.notify();
         return null;
       }
-    }
-    if (words && refused(this.v)) {
-      cx.notify();
-      return null;
-    }
-    try {
-      const sent = await this.submitText(cx, { person, enter: broke, stood });
-      return typeof sent === 'string' ? sent : null;
-    } catch (e) {
-      this.error = `Not sent: ${e?.message ?? e}`;
-      cx.notify();
-      return null;
-    }
+      try {
+        const sent = await this.submitText(cx, { person, enter: broke, stood });
+        return typeof sent === 'string' ? sent : null;
+      } catch (e) {
+        this.error = `Not sent: ${e?.message ?? e}`;
+        cx.notify();
+        return null;
+      }
+    });
   }
 
   // `enter`: the box's own Enter wrote a line break, which is no part of the message.

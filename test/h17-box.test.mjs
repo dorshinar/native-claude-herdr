@@ -414,7 +414,8 @@ test('17H7: a "!" line pressed under a card that goes in the wait still runs: it
 
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
 const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
-const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to send without it.';
+// (18W2: "to go on without it": the next Enter runs a shell line or a "/" line, and sends words.)
+const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
 const NOT_PASTED = 'Not pasted: the clipboard could not be read. Paste again.';
 const HANGS = 13000; // past the deadline of a read the app dropped (12 s)
 const bash = mac => mac.side.asked.filter(a => a.op === 'bash').map(a => a.command);

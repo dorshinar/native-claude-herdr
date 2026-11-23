@@ -84,7 +84,7 @@ class TheListOfAFoldersFilesInTheCache(unittest.TestCase):
         path = os.path.join(a_state(self), "cache", name)
         os.mkfifo(path)
         back, raw = t25.came_back(lambda: bridge.files_raw(cwd, trusted=False), path)
-        self.assertEqual((back, sorted(bridge.names_of(raw or b""))), (True, ["alpha.py", "beta.txt"]))
+        self.assertEqual((back, sorted(tb.names_in(raw or b""))), (True, ["alpha.py", "beta.txt"]))
         # (And kept from then on, in a file of the cache's own where the pipe stood.)
         with open(os.path.join(cwd, "later.md"), "w"):
             pass
@@ -106,7 +106,7 @@ class TheListOfAFoldersFilesInTheCache(unittest.TestCase):
                 his = his_folder(secret=b"his words\nand more of them")
                 stands(path, what, os.path.join(his, "secret"))
                 was = t24.as_it_is(his)
-                self.assertEqual(sorted(bridge.names_of(bridge.files_raw(cwd, max_age=86400, trusted=False))), ["alpha.py", "beta.txt"])
+                self.assertEqual(sorted(tb.names_in(bridge.files_raw(cwd, max_age=86400, trusted=False))), ["alpha.py", "beta.txt"])
                 self.assertEqual(t24.as_it_is(his), was)
                 found = os.lstat(path)
                 self.assertEqual((stat.S_ISREG(found.st_mode), found.st_nlink, stat.S_IMODE(found.st_mode)), (True, 1, 0o600))
@@ -116,7 +116,7 @@ class TheListOfAFoldersFilesInTheCache(unittest.TestCase):
         state = a_state(self)
         os.mkdir(os.path.join(state, "cache", name))
         for _ in range(2):
-            self.assertEqual(sorted(bridge.names_of(bridge.files_raw(cwd, trusted=False))), ["alpha.py", "beta.txt"])
+            self.assertEqual(sorted(tb.names_in(bridge.files_raw(cwd, trusted=False))), ["alpha.py", "beta.txt"])
         self.assertEqual(os.listdir(os.path.join(state, "cache")), [name])
 
     def test_a_list_of_its_own_is_read_as_ever_while_it_is_young(self):
@@ -129,7 +129,7 @@ class TheListOfAFoldersFilesInTheCache(unittest.TestCase):
         self.assertEqual(bridge.files_raw(cwd, trusted=False), first)
         old = time.time() - 300
         os.utime(path, (old, old))
-        self.assertEqual(sorted(bridge.names_of(bridge.files_raw(cwd, trusted=False))), ["alpha.py", "beta.txt", "later.md"])
+        self.assertEqual(sorted(tb.names_in(bridge.files_raw(cwd, trusted=False))), ["alpha.py", "beta.txt", "later.md"])
         # (Not while a cache that is no link is taken for one: nothing would be kept.)
         with open(path, "rb") as f:
             self.assertIn(b"later.md", f.read())
@@ -149,7 +149,7 @@ class ACacheThatIsALink(unittest.TestCase):
     def test_the_list_is_listed_at_every_asking_and_written_nowhere(self):
         cwd, name = a_work_folder()
         his, was = self.linked(**{"%s.%d" % (name, os.getpid()): b"a file of his under the temporary's name", name: b"not/a/list"})
-        self.assertEqual(sorted(bridge.names_of(bridge.files_raw(cwd, max_age=86400, trusted=False))), ["alpha.py", "beta.txt"])
+        self.assertEqual(sorted(tb.names_in(bridge.files_raw(cwd, max_age=86400, trusted=False))), ["alpha.py", "beta.txt"])
         with open(os.path.join(cwd, "later.md"), "w"):
             pass
         self.assertEqual(tb.said(bridge.cmd_files, {"cwd": cwd, "query": "lat"}), {"items": ["later.md"]})

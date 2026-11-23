@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
+import { aMac } from './stubs/mac.mjs';
 import { askingPane, holdClock, keyboardAt, realPane } from './stubs/pane.mjs';
 import { elements, given } from './stubs/tree.mjs';
 
@@ -103,14 +104,8 @@ async function plain(t, sheet = null) {
   }
   return { far, v, cx };
 }
-function onMac(t) {
-  globalThis.__window = { platform: 'macos' };
-  globalThis.__exec = async () => ({ stdout: '', stderr: '', code: 0 });
-  t.after(() => {
-    delete globalThis.__window;
-    delete globalThis.__exec;
-  });
-}
+// A Mac whose programs answer at once (stubs/mac.mjs).
+const onMac = t => void aMac(t);
 
 // -- 15C3: the card's second door ---------------------------------------------------------------------
 

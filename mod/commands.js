@@ -822,10 +822,12 @@ const keyed = run => (v, arg, cx) =>
 // `submit`).
 // They go out in the order the commands came (main.js `inTurn`): what the box holds
 // when its turn comes is what is looked at, and sent.
-// `refused`: why they do not go, said in the pane; false where they may. Asked here,
-// and again by the send itself when it has the box's text in hand (composer.js
-// `submit`, `words`): between the two a paste may land, and what it brought
-// ("!touch …", "/mode bypass") was read as Enter reads the box.
+// `refused`: why they do not go, said in the pane; false where they may. Asked once,
+// by `words`, of the box as the command's turn finds it, a paste that was under way
+// landed (composer.js `asPressed`), and the send begins in that very step: nothing
+// lands between the asking and the send. (What such a paste brought makes no other
+// kind of the box, "!touch …" or "/mode bypass" in a box that was empty: `pressedOn`
+// lets nothing go then.)
 export function refused(v) {
   // (Said of the box as it stands: the line goes when its text is another.)
   const text = v.composer.text();
@@ -869,7 +871,7 @@ export const SCRIPTED = {
   typed: (v, text, cx) =>
     text === null ? undefined : void v.agent.keys.typed(text, cx),
   // send: the box's words, to Claude (`words`).
-  send: one(words((v, cx) => v.composer.submit(cx, { words: true }))),
+  send: one(words((v, cx) => v.composer.submit(cx))),
   // sendnow: as Ctrl+Enter in the box (the words in it, or what waits, reach Claude
   // now). The same words as `send` takes, and no others.
   sendnow: one(words((v, cx) => v.sendNowScripted(cx))),

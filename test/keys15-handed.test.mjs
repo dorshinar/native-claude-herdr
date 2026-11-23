@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
+import { aMac } from './stubs/mac.mjs';
 import {
   askingPane,
   context,
@@ -243,19 +244,8 @@ test("a card's key pressed on a text of the card is the pane's, by the card's ha
 
 // -- a Mac's paste: Cmd+V and Ctrl+V are bound on the pane and on a card ----------------------------
 
-async function onMac(t) {
-  globalThis.__window = { platform: 'macos' };
-  const execs = [];
-  globalThis.__exec = async (...call) => {
-    execs.push(call);
-    return { stdout: '', stderr: '', code: 0 };
-  };
-  t.after(() => {
-    delete globalThis.__window;
-    delete globalThis.__exec;
-  });
-  return execs;
-}
+// A Mac whose programs answer at once (stubs/mac.mjs): those asked, by name.
+const onMac = async t => aMac(t).commands;
 
 test("a Mac's paste in a field of a server's form goes into that field at its cursor, on one line; the box gets nothing", async t => {
   const execs = await onMac(t);

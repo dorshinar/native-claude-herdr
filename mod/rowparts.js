@@ -685,7 +685,7 @@ const WORDS = new Set([
   'xLabel',
   'yLabel',
 ]);
-export function diagramWords(source) {
+function diagramWords(source) {
   // (A large one shows as its source too, until it is asked for, and a long one is not
   // even laid out: mermaid.js.)
   if (sourceSize(source).large) return null;

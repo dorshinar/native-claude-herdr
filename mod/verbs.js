@@ -32,7 +32,7 @@ export const VERBS = [
   "Wrangling", "Zesting", "Zigzagging",
 ];
 
-export const PAST = [
+const PAST = [
   "Baked", "Brewed", "Churned", "Cogitated", "Cooked", "Crunched", "Sautéed", "Worked",
 ];
 

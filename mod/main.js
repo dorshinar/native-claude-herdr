@@ -2364,7 +2364,7 @@ export default class MyClaude extends View {
   // The box's words are sent, and asked for by name when they then wait behind a turn.
   // `person`: he pressed for it himself.
   async sendThenNow(cx, { person }) {
-    const uuid = await this.composer.submit(cx, { person, words: !person });
+    const uuid = await this.composer.submit(cx, { person });
     // (None: nothing went to Claude: a command of the pane, an answer to a card, a send
     // that failed. Not waiting: it opened a turn. Nothing to do.)
     if (uuid && this.session.waiting().some(m => m.uuid === uuid)) await this.sendNow(uuid, cx);

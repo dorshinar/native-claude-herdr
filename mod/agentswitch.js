@@ -2,7 +2,7 @@
 // ends the stand-ins; this says when there are to be none, for whom, and why.
 import { setShared, shared, updates } from 'herdr';
 
-import { backoff } from './agentlists.js';
+import { backoff, rewritten } from './agentlists.js';
 
 // What this app knows of it, for all its panes: { off, app, why, at, machines }.
 // - off, app, why, at: the app's own switch, for every pane. Set when the app could not
@@ -101,25 +101,18 @@ export async function machineOff(core, machine) {
 // A machine's own switch is taken away, where it has one. Another writer of that
 // document that came first (tools/standin-clean.py, another app's `/agent on`) is the
 // document's way of saying "read again": read again, a few times, before the machine
-// counts as not reached.
-async function switchOn(core, machine) {
-  for (let attempt = 0; ; attempt += 1) {
-    const own = await core('doc.get', { name: OWN, on: machine });
+// counts as not reached (agentlists.js `rewritten`).
+const switchOn = (core, machine) =>
+  rewritten(core, OWN, machine, async own => {
     if (!own.value?.agent) return;
     const { agent: _gone, ...rest } = own.value;
-    try {
-      await core('doc.set', {
-        name: OWN,
-        on: machine,
-        value: Object.keys(rest).length ? rest : null,
-        version: own.version,
-      });
-      return;
-    } catch (error) {
-      if (error?.kind !== 'conflict' || attempt >= 3) throw error;
-    }
-  }
-}
+    await core('doc.set', {
+      name: OWN,
+      on: machine,
+      value: Object.keys(rest).length ? rest : null,
+      version: own.version,
+    });
+  });
 
 // `/agent on` and `/agent off`: the app's own switch, for every pane. On: also the own
 // switch of every machine known to be off, and of `here`, the machine of the pane that

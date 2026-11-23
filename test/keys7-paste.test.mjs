@@ -7,86 +7,29 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
+import { onMac as paneOnMac } from './stubs/mac.mjs';
 import { holdClock, realPane } from './stubs/pane.mjs';
 
 const { keysOn } = await import('../mod/commands.js');
 
 holdClock();
 
-const turns = async () => {
-  for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
-};
 const ERROR = 'TypeError: x is undefined';
 
 // A pane on a Mac whose clipboard script answers when the test lets it (`answer(stdout)`,
-// one call for each run of the script, oldest first), or fails (`answer(new Error(…))`).
+// one call for each run of the script, oldest first), or fails (`answer(new Error(…))`):
+// stubs/mac.mjs. Its Enter goes down and is not let go here.
 async function onMac(t) {
-  const far = farSide();
-  const base = globalThis.__exec;
-  const runs = [];
-  globalThis.__window = { platform: 'macos', active: true };
-  // (The app's home: the script is given a file there for a picture.)
-  globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-keys7-paste-`);
-  globalThis.__exec = (cmd, args, options) =>
-    cmd === 'osascript'
-      ? new Promise((resolve, reject) => runs.push({ args, resolve, reject }))
-      : base(cmd, args, options);
-  t.after(() => {
-    rmSync(globalThis.__appHome, { recursive: true, force: true });
-    globalThis.__appHome = undefined;
-    globalThis.__window = undefined;
-    globalThis.__exec = base;
-  });
-  const { v, cx } = await realPane();
-  const c = v.composer;
-  c.input.focus();
-  cx.read_from_clipboard = () => cx.clipboard;
-  const key = keysOn('box', 'macos').find(k => k.keystroke === 'cmd-v');
-  return {
-    v,
-    cx,
-    c,
+  const mac = await paneOnMac(t);
+  const far = mac.side;
+  return Object.assign(mac, {
     far,
-    runs,
-    // Cmd+V with this in the clipboard.
-    async paste(text) {
-      cx.clipboard = text;
-      const alone = !c.pasting;
-      key.run(v, cx);
-      await turns();
-      // (The first one's script is started by now, however slow the disk.)
-      for (let i = 0; alone && i < 500 && !runs.length; i += 1) await turns();
-    },
-    async answer(stdout = '') {
-      // (The script of a paste is started once the folder for its picture is there, and
-      // the one of a second paste once the first landed.)
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      const run = runs.shift();
-      if (stdout instanceof Error) run.reject(stdout);
-      else run.resolve({ code: 0, stdout, stderr: '' });
-      await turns();
-    },
-    // Letters typed in the box: the kit puts each in at the cursor and says so.
-    type(text) {
-      for (const ch of text) {
-        c.input.replace(ch);
-        c.input.say('change', {});
-      }
-    },
-    // The kit's own Enter: its line break at the cursor, then "submit".
-    async enter() {
-      c.input.replace('\n');
-      c.input.say('change', {});
-      c.input.say('submit', {});
-      await turns();
-    },
+    enter: mac.enterDown,
     sent: () => far.asked.filter(a => a.op === 'user').map(a => a.text),
-  };
+  });
 }
 
 test('a send waits for the paste that is under way: the message goes with the pasted text', async t => {

@@ -18,6 +18,37 @@ export const byAge = (a, b) =>
 export const backoff = (first, tries, factor = 2) =>
   Date.now() + Math.min(300000, first * factor ** tries);
 
+// A document of a machine's core (its layout, DOC; its own switch, agentswitch.js) is
+// written on the version it was read with, and a write on an older one is refused
+// ("conflict"): another writer came first, which for a layout is the app at any change
+// of a space or tab. That is the document's way of saying "read again", and no failure
+// of anyone's. The one rule for whoever writes one: read again, WRITES writes in a row
+// at most; the last of them counts as any other failure, and the count begins again.
+export const WRITES = 4;
+// Whether a write that failed is read again for. `met`: how many writes in a row met
+// another writer's change before this one, counted by whoever asks: in one loop
+// (`rewritten`), or from one look to the next (agent.js `settle`, `probe`;
+// agentabsent.js `standFor`).
+export const readAgain = (error, met) =>
+  error?.kind === 'conflict' && met + 1 < WRITES;
+// The loop. `change(doc, met)` is given the document as read, { value, version }, and
+// makes its change of it (it writes, or finds nothing to write): what it answers is
+// answered. Where its write met another writer's change the document is read again and
+// it is asked again; whatever else it throws is thrown, and so is the last of WRITES
+// such writes. `core(method, params)`: herdr-core's API; `doc`: the document, where the
+// caller has read it already.
+export async function rewritten(core, name, machine, change, doc = null) {
+  for (let met = 0; ; met += 1) {
+    doc ??= await core('doc.get', { name, on: machine });
+    try {
+      return await change(doc, met);
+    } catch (error) {
+      if (!readAgain(error, met)) throw error;
+    }
+    doc = null;
+  }
+}
+
 // The make of the script a stand-in runs, by the labels of its terminal (standin.js,
 // MAKE): 0 where none is told, or nothing that reads as one.
 export const makeOf = labels => Number(labels?.[MADE]) || 0;

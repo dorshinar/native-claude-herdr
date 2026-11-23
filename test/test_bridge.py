@@ -439,7 +439,7 @@ class GitInThePersonsFolder(unittest.TestCase):
         if not os.path.exists(self.ran):
             self.skipTest("this git runs no fsmonitor command")
         os.unlink(self.ran)
-        self.assertEqual(bridge.list_files(repo, max_age=0, trusted=True), ["a.txt"])
+        self.assertEqual(names_in(bridge.files_raw(repo, max_age=0, trusted=True)), ["a.txt"])
         self.assertFalse(os.path.exists(self.ran))
 
     def test_names_are_listed_as_they_are_spelled(self):
@@ -451,7 +451,7 @@ class GitInThePersonsFolder(unittest.TestCase):
             open(os.path.join(repo, name), "w").close()
         git("add", "docs")
         bridge.trust_folder(repo)  # git is asked only there
-        names = bridge.list_files(repo, max_age=0)
+        names = names_in(bridge.files_raw(repo, max_age=0))
         self.assertEqual(sorted(names), sorted(["a.txt", "שלום עולם.txt", "docs/קובץ.md", "with space/my file.txt", 'said "so".txt']))
 
         def found(query):
@@ -1715,6 +1715,13 @@ def ranked_as_before(names, query, limit=40):
     return [n for _, _, n in scored[:limit]]
 
 
+def names_in(raw):
+    """A kept list's names as text, both its parts (bridge.two_parts): the tests' own
+    reading of what bridge.files_raw gives. bridge.py makes no such list: it searches the
+    bytes and makes text only of the names it shows."""
+    return [n for part in bridge.two_parts(raw) if part for n in part.decode("utf-8", "replace").split("\n")]
+
+
 def many_names(count, seed=7):
     """File names as a large repository has them, the same ones at every run."""
     import random
@@ -1770,15 +1777,15 @@ class FileSearch(unittest.TestCase):
     def test_a_list_kept_with_its_names_beyond_ascii_apart_answers_the_same(self):
         names = many_names(600) + ["שלום עולם.txt", "docs/קובץ.md", "src/Ünïcode/index.ts", "İndex.tsx"]
         kept = bridge.laid_out([n.encode() for n in names])
-        self.assertEqual(sorted(bridge.names_of(kept)), sorted(names))
+        self.assertEqual(sorted(names_in(kept)), sorted(names))
         self.assertTrue(kept[:kept.rfind(bridge.BEYOND)].isascii())
         for limit in (40, 5):
             for query in self.QUERIES + ["שלום", "קובץ", "docs/ק", "index", "i", "ו"]:
                 self.assertEqual(bridge.search_files(kept, query, limit), ranked_as_before(names, query, limit), (query, limit))
         # Names that cannot be a line, or be said to Claude Code, are left out.
-        self.assertEqual(bridge.names_of(bridge.laid_out([b"a", b"two\nlines", b"bad\xff\xfe", "ק".encode()])), ["a", "ק"])
+        self.assertEqual(names_in(bridge.laid_out([b"a", b"two\nlines", b"bad\xff\xfe", "ק".encode()])), ["a", "ק"])
         for few in ([], [b"a"], ["ק".encode()], ["ק".encode(), b"a/b"]):
-            self.assertEqual(sorted(bridge.names_of(bridge.laid_out(few))), sorted(n.decode() for n in few))
+            self.assertEqual(sorted(names_in(bridge.laid_out(few))), sorted(n.decode() for n in few))
             self.assertEqual(sorted(bridge.search_files(bridge.laid_out(few), "", 40)), sorted(n.decode() for n in few if b"/" not in n))
 
     def test_a_large_repository_is_searched_much_faster_than_before(self):
@@ -1817,7 +1824,7 @@ class FileSearch(unittest.TestCase):
         self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "query": "alpha"})["items"], ["alpha.py", "sub/alpha_test.py"])
         self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "query": ""})["items"], ["alpha.py", "beta.txt"])
         self.assertEqual(said(bridge.cmd_files, {"cwd": cwd, "query": "gm"})["items"], ["sub/deep/gamma.md"])
-        self.assertEqual(sorted(bridge.list_files(cwd)), ["alpha.py", "beta.txt", "sub/alpha_test.py", "sub/deep/gamma.md"])
+        self.assertEqual(sorted(names_in(bridge.files_raw(cwd))), ["alpha.py", "beta.txt", "sub/alpha_test.py", "sub/deep/gamma.md"])
 
 
 class History(unittest.TestCase):
@@ -3182,7 +3189,7 @@ class GitWhereNobodySaidYes(unittest.TestCase):
         if not os.path.exists(self.ran):
             self.skipTest("this git does not fetch what a listing misses")
         os.unlink(self.ran)
-        self.assertEqual(sorted(bridge.list_files(repo, max_age=0, trusted=True)), [".gitignore", "a.txt", "new.txt"])
+        self.assertEqual(sorted(names_in(bridge.files_raw(repo, max_age=0, trusted=True))), [".gitignore", "a.txt", "new.txt"])
         d = a_daemon("p3g1", cwd=repo)
         del d.note_branch  # (the real look: see a_daemon)
         d.note_branch()
@@ -3207,7 +3214,7 @@ class GitWhereNobodySaidYes(unittest.TestCase):
             self.assertEqual(asked, [])
             # Once the person said yes it is git's list (which knows the ignore rules and what is tracked).
             bridge.trust_folder(repo)
-            self.assertEqual(sorted(bridge.list_files(repo, max_age=0)), [".gitignore", "a.txt", "new.txt"])
+            self.assertEqual(sorted(names_in(bridge.files_raw(repo, max_age=0))), [".gitignore", "a.txt", "new.txt"])
             self.assertEqual([argv[0] for argv in asked], ["git"])
         self.assertFalse(os.path.exists(self.ran))
         # The daemon lists where its Claude Code runs: the person said yes there.

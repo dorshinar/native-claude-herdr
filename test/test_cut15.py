@@ -48,7 +48,7 @@ class ACutKeptWithACopyThatHasNotBegun(Rewound):
     def test_what_its_original_goes_on_to_undoes_nothing_here_nor_for_a_terminal(self):
         d = self.rewound("c15a3", fork=True)
         more(self.path, tb.said_by("user", "u3", "a2", "said in the terminal"), tb.said_by("assistant", "a3", "u3", "answered there"))
-        self.assertEqual((d.cut_holds(self.path), d.read_from(self.path)), (True, "a1"))
+        self.assertEqual(d.read_from(self.path), "a1")
         asked, _ = status("c15a3", "--cut")
         self.assertEqual((asked["alive"], asked["start"].get("at"), asked["start"].get("at_end"), asked["start"].get("fork")), (True, "a1", "a2", True))
         self.assertTrue(d.handle({"op": "restart", "resume": True, "reason": "restart"})["ok"])
@@ -119,7 +119,7 @@ class ACutClaudeCodeRefused(unittest.TestCase):
         d = self.three_turns("c15b2", {"a1"})
         self.back_to(d, "u2", "second", 3)
         self.back_to(d, "u3", "third", 4)
-        self.assertEqual((self.cuts(d)[-1], kept(d), d.not_found, d.cut_holds(self.path), d.started[-1].poll()), ("a2", ("a2", "a3"), "a1", True, None))
+        self.assertEqual((self.cuts(d)[-1], kept(d), d.not_found, d.read_from(self.path), d.started[-1].poll()), ("a2", ("a2", "a3"), "a1", "a2", None))
         self.assertEqual((errors(d), shown(d)), ([GONE], ["first", "one", "second", "two"]))
         # The entry it was refused stays refused, asked of the list and of the rewind itself…
         self.assertEqual(d.handle({"op": "rewind", "dry": True, "uuids": ["u2", "u3"]})["kept"], {"u2": False, "u3": True})
@@ -225,7 +225,7 @@ class WhatADaemonWasRefusedAndAStatusDoesNotKnow(Rewound):
         d = self.rewound("c15h1")
         d.not_found = "a1"  # (said by the Claude Code that was told to end the conversation there)
         self.assertTrue(bridge.picked_up(self.path, "a1"))
-        self.assertEqual((d.cut_holds(self.path), d.read_from(self.path)), (False, None))
+        self.assertIsNone(d.read_from(self.path))
         asked, _ = status("c15h1", "--cut")
         self.assertEqual((asked["alive"], asked["start"].get("at")), (True, "a1"))
         # The daemon's next start goes by its own rule.

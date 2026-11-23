@@ -117,30 +117,27 @@ class TheFileSearchOnWhatManyNamesHold(unittest.TestCase):
         names = tb.many_names(20000) + ["Ünï.md", "docs/ö.md"]
         raw = bridge.laid_out([n.encode() for n in names])
         self.assertEqual(bridge.search_files(raw, "", 40), tb.ranked_as_before(names, "", 40))
-        # (A list of names is not made for it: that took longer than the search itself.)
-        with mock.patch.object(bridge, "names_of", side_effect=AssertionError("every name was decoded")):
-            self.assertEqual(bridge.search_files(raw, "", 5), tb.ranked_as_before(names, "", 5))
-            self.assertEqual(bridge.search_files("\n".join(names).encode(), "", 5), tb.ranked_as_before(names, "", 5))
+        # (A list of names is not made for it: that took longer than the search itself.
+        # Counted: text made of every name is a line of Python for each, and more.)
+        for kept in (raw, "\n".join(names).encode()):
+            self.assertEqual(bridge.search_files(kept, "", 5), tb.ranked_as_before(names, "", 5))
+            self.assertLess(tb.steps(lambda: bridge.search_files(kept, "", 5)), len(names))
 
 
 class TheListOfFilesAfterATurn(unittest.TestCase):
-    def test_the_list_is_renewed_at_a_turns_end_and_no_list_of_names_is_built_for_it(self):
+    def test_the_list_is_renewed_at_a_turns_end(self):
         d, claude = tb.running("d4f7")
         for name in ("one.py", "sub/two.py"):
             os.makedirs(os.path.dirname(os.path.join(d.cwd, name)), exist_ok=True)
             open(os.path.join(d.cwd, name), "w").close()
         d.note_branch = lambda: None
-        built = []
-        names_of = bridge.names_of
-        with mock.patch.object(bridge, "names_of", lambda raw: built.append(1) or names_of(raw)):
-            d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
-            cache = os.path.join(tb.STATE_HOME, "my-claude", "cache",
-                                 "files-%s.txt" % bridge.hashlib.sha1(d.cwd.encode()).hexdigest()[:16])
-            self.assertTrue(tb.until(lambda: os.path.exists(cache)))
-            # (The thread that listed them is over once the file stands.)
-            time.sleep(0.05)
-        self.assertEqual(built, [])
-        self.assertEqual(sorted(bridge.list_files(d.cwd, 86400)), ["one.py", "sub/two.py"])
+        d.on_message({"type": "result", "subtype": "success", "num_turns": 1})
+        cache = os.path.join(tb.STATE_HOME, "my-claude", "cache",
+                             "files-%s.txt" % bridge.hashlib.sha1(d.cwd.encode()).hexdigest()[:16])
+        self.assertTrue(tb.until(lambda: os.path.exists(cache)))
+        # (The thread that listed them is over once the file stands.)
+        time.sleep(0.05)
+        self.assertEqual(sorted(tb.names_in(bridge.files_raw(d.cwd, 86400))), ["one.py", "sub/two.py"])
 
 
 class Naps:

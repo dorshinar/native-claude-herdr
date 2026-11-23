@@ -6366,7 +6366,10 @@ class Daemon:
             run = run_read(run_file(path, res.get("runId")))
             if run is None or not run_left_by(run, res["taskId"]):
                 continue
-            content = (e.get("message") or {}).get("content")
+            # (A row's message is an object or none, as said_whole takes it: one that
+            # is a word, in a row that is no message, was asked for its content.)
+            message = e.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
             tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None) \
                 if isinstance(content, list) else None
             said = lambda key: run[key] if isinstance(run.get(key), str) and run[key] else None  # noqa: E731

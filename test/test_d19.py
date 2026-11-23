@@ -21,6 +21,10 @@ row that is looked up among them: `read_history` raised. The door held (the hist
 lost and said, Claude Code started), but with the history went all the daemon knew of
 the schedules Claude Code picks up: it took itself for one that wakes for nothing, was
 put to sleep after half an hour instead of a day, and the schedule with it.
+
+19D4: a workflow's run whose answer is a row that is no message (`system`) with a
+`message` that is a word: what tells the run's rows asked the word for its content, and
+the run's rows were lost with a line said.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
 import ast
@@ -423,6 +427,30 @@ class TheRowsACompactionKept(d18.Conversations):
                 # stands. By it the daemon is given a day unread, and is not replaced.
                 # (The other doors read the file up to a row before the schedule.)
                 self.assertEqual((scheduled, until, said, reaped), (True, ["047932ed"], True, False), door)
+
+
+class TheAnswerOfARunThatIsNoMessage(d18.Conversations):
+    """19D4: its `message` is looked at only where it is an object, as `said_whole` does."""
+
+    SESSION = "sess-d19f"
+
+    def test_the_runs_rows_are_told_whatever_its_message_is(self):
+        for odd in ("x", 5, 1.5, True, ["x"], "", None, {"content": "x"}, {"content": [5, "x", {"type": "tool_result", "tool_use_id": "toolu_2"}]}):
+            for door in ("start", "log over"):
+                where = "%r by %s" % (odd, door)
+                d18.written(self.SESSION, self.cwd, *d18.changed("flow", 12, ("message",), odd))
+                d = self.through(door, where)
+                log = tb.log_of(d)
+                self.assertEqual(d18.not_read(log), [], where)
+                run = [e["d"] for e in log if e["k"] == "c" and e["d"].get("task_id") == "w1" and e["d"].get("type") == "system"]
+                self.assertEqual([line["subtype"] for line in run], ["task_started", "task_progress", "task_updated", "task_notification"], where)
+                self.assertEqual((run[0]["workflow_run"], [row["label"] for row in run[1]["workflow_progress"]]), ("wf_1", ["plan", "look"]), where)
+                # The call it answers is named only where the message names it.
+                named = "toolu_2" if isinstance(odd, dict) and isinstance(odd["content"], list) else None
+                self.assertEqual({line["tool_use_id"] for line in run}, {named}, where)
+                if door == "log over":
+                    self.assertEqual(d18.generation(d), 3, where)
+                self.gone(d)
 
 
 def strict_log(d):

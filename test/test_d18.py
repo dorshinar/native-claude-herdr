@@ -221,12 +221,16 @@ def also():
         yield "lost", 8, ("compactMetadata", "preservedMessages", "uuids"), odd, "start"
     for door in DOORS + MORE_DOORS:
         yield "lost", 8, ("compactMetadata", "preservedMessages", "uuids"), 5, door
+    # A run's answer that is a `system` row (no message, so its message is not looked
+    # at before the run's rows are told): its message one value of each kind, and a
+    # word by a log that starts over. (It raised in what tells the run's rows; closed
+    # where it stood, 19D4.)
+    for odd in EACH_KIND:
+        yield "flow", 12, ("message",), odd, "start"
+    yield "flow", 12, ("message",), "x", "log over"
     # What raises in a reader, and is held at a door: a run's answer whose call is
-    # named by a value nested deep, and one that is a `system` row whose message is a
-    # word (what tells the run's rows raises: that part).
+    # named by a value nested deep (what tells the run's rows raises: that part).
     yield "lines", 12, ("message", "content", 0, "tool_use_id"), DEEP, "start"
-    for door in ("start", "log over"):
-        yield "flow", 12, ("message",), "x", door
 
 
 def also_listed():
@@ -317,6 +321,7 @@ KINDS = {
     "sent_under": {"isinstance(under, str)": "the number a message was sent under"},
     "behind_cut": {"isinstance(e.get('parentUuid'), str)": "a parent behind a cut"},
     "Daemon.history_told": {"isinstance(word, str)": "the title", "isinstance(cost, (int, float))": "the cost", "isinstance(color, str)": "the colour"},
+    "Daemon.replay_workflows": {"isinstance(message, dict)": "the message of a run's answer"},
     "first_text": {"isinstance(message, dict)": "a message's kind", "isinstance(block['text'], str)": "a text's kind"},
     "is_noise_prompt": {"isinstance(text, str)": "a prompt's kind"},
     "session_summary": {"isinstance(e, dict)": "a row's line", "isinstance(e['cwd'], str)": "a row's folder", "isinstance(e['gitBranch'], str)": "a row's branch",
@@ -343,7 +348,7 @@ KINDS = {
 #     It runs only where "a text's kind" is gone, and the list's floor says so then,
 #     by this guard's number.
 STARTS = {
-    "a line that cannot be written": 16, "a part beside the messages": 3, "the rows a compaction kept": 14,
+    "a line that cannot be written": 17, "a part beside the messages": 1, "the rows a compaction kept": 14, "the message of a run's answer": 8,
     "the title": 6, "the cost": 7, "the colour": 7, "a time": 17, "a schedule's id": 18,
     "the number a message was sent under": 20, "a parent behind a cut": 12,
 }

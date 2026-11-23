@@ -33,6 +33,7 @@ import {
   madeElsewhere,
   speakForAbsent,
   standForAbsent,
+  tabsOwn,
 } from './agentabsent.js';
 import { Handover, forgetListed } from './agentkeys.js';
 import {
@@ -609,15 +610,18 @@ export class Agent {
   }
 
   // Finds the pane in a machine's document. A pane opened without props is the mod's pane
-  // of its tab (see identity in main.js); one with a slot of its own is found by it, in
-  // its tab once it knows that, else on any machine.
+  // of its tab (see identity in main.js): one of those the tab's conversation has there
+  // (agentabsent.js `tabsOwn`: not a pane a split key made that holds no conversation,
+  // or is on its way out); one with a slot of its own is found by it, in its tab once it
+  // knows that, else on any machine. (`match`: a pane's props, its id, and the document
+  // of `machine` it is in.)
   async locate() {
     const v = this.view;
     const tab = v.p.tab && v.p.tab !== 'none' ? v.p.tab : null;
     if (!this.ownSlot && !tab) return null;
     const match = this.ownSlot
       ? p => Boolean(p.slot) && slotName(p.slot) === v.slot
-      : p => !p.slot;
+      : (p, id, doc, machine) => !p.slot && tabsOwn(doc, machine, tab).includes(id);
     // By its own name where the pane knows it: two panes of one conversation in one
     // tab are told apart by nothing else. A name that is no such pane (of another
     // conversation, in no layout; for a pane known by its tab, in another tab) is not
@@ -758,7 +762,7 @@ export class Agent {
     if (!isPaneId(bare(name))) return false;
     const found = paneAt(doc.value, MOD, name);
     if (!found) return null;
-    if (!match(found.props)) return false;
+    if (!match(found.props, bare(name), doc.value, machine)) return false;
     if (tab && named(machine, found.tab) !== tab) return false;
     const other = this.holder(name);
     if (other && other.own !== name) {
@@ -805,7 +809,7 @@ export class Agent {
         continue; // a machine that is away has nothing on screen either
       }
       const free = (props, id) => {
-        if (!match(props)) return false;
+        if (!match(props, id, doc.value, machine)) return false;
         const name = named(machine, id);
         if (this.anothersOwn(name)) return false;
         const other = this.holder(name);
@@ -830,7 +834,10 @@ export class Agent {
     }
     // None that no copy holds: the first that matches, shared with the copy that has it.
     for (const [machine, doc] of read) {
-      const found = findPane(doc.value, MOD, { tab, match });
+      const found = findPane(doc.value, MOD, {
+        tab,
+        match: (props, id) => match(props, id, doc.value, machine),
+      });
       if (found && isPaneId(found.pane)) {
         this.at = { machine, ...found };
         return { at: this.at, doc };

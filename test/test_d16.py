@@ -494,7 +494,10 @@ class TheRowsThatChanged(unittest.TestCase):
         self.assertEqual(written(d, end), end)
         self.assertEqual(list(d.lists), ["w2"])
         self.assertWhole(self.told(d, rows + [A(2), A(4)], "w1"), rows + [A(2), A(4)])
-        # Of so many tasks the list is remembered: one before them says its next whole.
+        # Of so many tasks the list is remembered where they have more rows together than
+        # the daemon keeps (17D2: by rows; it was eight lists): one before them says its next whole.
+        bridge.ROWS_KNOWN, kept = 0, bridge.ROWS_KNOWN
+        self.addCleanup(setattr, bridge, "ROWS_KNOWN", kept)
         for n in range(bridge.LISTS_KNOWN):
             self.told(d, rows, "x%d" % n)
         self.assertEqual(len(d.lists), bridge.LISTS_KNOWN)

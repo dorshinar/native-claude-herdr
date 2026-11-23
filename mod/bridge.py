@@ -117,7 +117,10 @@ def opened_read(path, how="rb", linked=False):
     (`linked`: wherever its name leads; a file of another's folder may be a link).
     Never what is no file, and never waiting for one: a pipe under a slot's name
     (`mkfifo`) made whoever opened it wait for its other end, `ensure` and the
-    daemon's start for ever. OSError says so."""
+    daemon's start for ever. OSError says so.
+    A session's file and what a project's folder holds are opened here too
+    (`linked`): Claude's tools write in both places, and a pipe under a
+    conversation's name held a start, a resume, the list of conversations."""
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | (0 if linked else getattr(os, "O_NOFOLLOW", 0)))
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -345,18 +348,23 @@ def main_repo(root):
     """For the root of a linked worktree, the root of the repository it belongs to: Claude
     Code keeps one record of trust for both. `root` itself for anything else. The link is
     believed only when it holds from both ends (the repository names this folder back),
-    or any folder could call itself a worktree of a trusted repository."""
+    or any folder could call itself a worktree of a trusted repository.
+    Each of the three is read only where it is a file (opened_read; wherever its name
+    leads: a `.git` may be a link): a pipe under `.git`, in the folder or in one
+    above it (an unpacked archive can hold one), made the look at the folder's
+    trust wait for ever, and a pane in that folder stood at its start with no
+    question and no word."""
     try:
-        with open(os.path.join(root, ".git"), "r", encoding="utf-8") as f:
+        with opened_read(os.path.join(root, ".git"), "r", linked=True) as f:
             first = f.read(4096).strip()
         if not first.startswith("gitdir:"):
             return root
         link = os.path.normpath(os.path.join(root, first[7:].strip()))
-        with open(os.path.join(link, "commondir"), "r", encoding="utf-8") as f:
+        with opened_read(os.path.join(link, "commondir"), "r", linked=True) as f:
             common = os.path.normpath(os.path.join(link, f.read(4096).strip()))
         if os.path.dirname(link) != os.path.join(common, "worktrees"):
             return root
-        with open(os.path.join(link, "gitdir"), "r", encoding="utf-8") as f:
+        with opened_read(os.path.join(link, "gitdir"), "r", linked=True) as f:
             back = os.path.normpath(os.path.join(link, f.read(4096).strip()))
         if os.path.realpath(back) != os.path.join(os.path.realpath(root), ".git"):
             return root
@@ -667,11 +675,22 @@ def lists_whole(kind, data):
     and its answer to `initialize` or to a reload (the commands the "/" list is made
     of, the models, the agents; known as the pane knows it, by its `commands`). Cut to
     its ends like a tool's long answer, such a list lost its middle without a word,
-    and held a string where the pane reads a command."""
+    and held a string where the pane reads a command.
+
+    And a workflow's word on its phases and agents (`task_progress`: the whole list,
+    or the rows that changed): the pane counts the rows and lays later ones over them,
+    each by its name. Cut to its ends, a run of 4,000 agents read "0/400 agents
+    done", and the rows that were cut out came behind the others when they next
+    changed, out of order. What bounds such a line is where it is made: of a run
+    that goes, the daemon puts a long list into several lines (rows_in_lines); of a
+    run read back, RUN_ROWS rows of a file of RUN_FILE at the most. (A list no rows
+    can be laid over, one with a row that has no name, stays one line however long:
+    past what one answer to the pane carries, the reader says that it left it out,
+    tail.py `left_out`.)"""
     if kind != "c":
         return False
     if data.get("type") == "system":
-        return data.get("subtype") in ("init", "commands_changed")
+        return data.get("subtype") in ("init", "commands_changed", "task_progress")
     if data.get("type") == "control_response":
         outer = data.get("response")
         inner = outer.get("response") if isinstance(outer, dict) else None
@@ -851,7 +870,9 @@ FILE_NAP = 1.0  # seconds between two looks at the session's file (see Daemon.wa
 NEWS_NAP = 0.1  # and for NEWS_SOON seconds after the news of a workflow's end (see Daemon.file_nap)
 NEWS_SOON = 2.0
 RUNS_KNOWN = 200  # of this Claude Code's workflows, the last so many are known by their task
-LISTS_KNOWN = 8  # …and of so many the last list is remembered: what the next is told against (see Daemon.on_task_progress)
+LISTS_KNOWN = 8  # …and of so many the last list is remembered whatever its length: what the next is told against (see Daemon.on_task_progress)
+ROWS_KNOWN = 20000  # …and of more, while all the lists remembered have no more rows than this together
+LIST_LINE = LINE_MOST // 2  # bytes of a workflow's rows in one line of the log: more of them go into the next line (see rows_in_lines)
 
 
 def whole(value):
@@ -905,6 +926,26 @@ def row_named(row):
     if not isinstance(kind, str) or isinstance(index, bool) or not isinstance(index, int) or abs(index) > 2 ** 53:
         return None
     return kind, index
+
+
+def rows_in_lines(rows):
+    """A workflow's rows in the parts that go into the log one line each: in their
+    order, as many to a part as are LIST_LINE bytes at the most, one at the least.
+    A list of 4,000 agents that wait is 1.1 MB and one of 40,000 is 11 MB: more than
+    a line of the log holds uncut (LINE_MOST), and more than one answer to the pane
+    carries (tail.py ANSWER_MOST: such a line never reaches the pane). Each part is a
+    line well under the first, with what else the message says.
+    (A row is measured as json writes it by itself, every letter beyond ASCII
+    spelled out: never less than its bytes in the line.)"""
+    parts, size = [[]], 0
+    for row in rows:
+        length = len(json.dumps(row)) + 1
+        if parts[-1] and size + length > LIST_LINE:
+            parts.append([])
+            size = 0
+        parts[-1].append(row)
+        size += length
+    return parts
 
 
 def run_file(path, run_id):
@@ -1054,6 +1095,9 @@ def when_ms(stamp):
         return None
 
 
+NOT_READ_BACK = "A message of this conversation could not be read back from its file and is missing here; Claude has it all the same."
+
+
 def schedule_word(e, content, calls):
     """What one entry of a session's file says of the session's schedules, or None: the
     answer to a call that makes a schedule or ends one, as (the tool, what it gave, the
@@ -1065,9 +1109,10 @@ def schedule_word(e, content, calls):
     for block in content if isinstance(content, list) else ():
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
-            calls[block.get("id")] = block["name"], loop_command(block)
-        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+        # (A call's id is a word: one that is a list is no key, and raised here.)
+        if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS and isinstance(block.get("id"), str):
+            calls[block["id"]] = block["name"], loop_command(block)
+        elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str) and block["tool_use_id"] in calls:
             tool, command = calls.pop(block["tool_use_id"])
             return tool, e.get("toolUseResult"), command
     return None
@@ -1129,7 +1174,7 @@ def read_history(path, limit=600, leaf=None):
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
     try:
-        f = open(path, "rb")
+        f = opened_read(path, linked=True)
     except OSError:
         return [], extras
     emptied = False
@@ -1157,7 +1202,9 @@ def read_history(path, limit=600, leaf=None):
                     extras[t] = e
                     continue
                 uuid = e.get("uuid")
-                if not uuid or e.get("isSidechain"):
+                # (A row is known by a word: a line whose `uuid` is a list or an object
+                # is none, and raised below, with the start that read the file back.)
+                if not uuid or not isinstance(uuid, str) or e.get("isSidechain"):
                     continue
                 boundary = t == "system" and e.get("subtype") == "compact_boundary"
                 if boundary:
@@ -1201,7 +1248,7 @@ def read_history(path, limit=600, leaf=None):
                     anew[uuid], stored[sent], uuid = sent, uuid, sent
                 elif sent and sent != uuid:
                     again[uuid] = sent
-                parent = e.get("parentUuid") or e.get("logicalParentUuid")
+                parent = next((up for up in (e.get("parentUuid"), e.get("logicalParentUuid")) if up and isinstance(up, str)), None)
                 hangs = links[uuid] = anew.get(parent, parent)
                 parts[uuid] = part
                 # A row behind a compaction that hangs on one before it (the row after a
@@ -1448,10 +1495,18 @@ def lines_back(f, step, most=None):
 
 
 def calls_in(entries):
-    """The ids of the calls Claude made in these entries."""
-    return {block.get("id") for e in entries if e.get("type") == "assistant"
-            for block in [b for b in ((e.get("message") or {}).get("content") or ()) if isinstance(b, dict)]
-            if block.get("type") == "tool_use"}
+    """The ids of the calls Claude made in these entries. Of what a file's lines hold
+    where a message, its blocks or a call's id should be, only what is one counts: a
+    call whose id was a list raised here, and the start that read the conversation
+    back with it."""
+    found = set()
+    for e in entries:
+        message = e.get("message") if e.get("type") == "assistant" else None
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else ():
+            if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+                found.add(block["id"])
+    return found
 
 
 def agent_started(e):
@@ -1460,7 +1515,8 @@ def agent_started(e):
     res = e.get("toolUseResult")
     if not isinstance(res, dict) or not isinstance(res.get("agentId"), str):
         return None
-    content = (e.get("message") or {}).get("content")
+    message = e.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, list):
         return None
     tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None)
@@ -1538,11 +1594,32 @@ def agent_step(raw):
     e = history_line(raw)
     if e is None or e.get("type") not in ("user", "assistant"):
         return None
-    content = (e.get("message") or {}).get("content")
+    # (A line whose `message` is no object is nobody's message: `"message":"x"` raised
+    # here, and none of the agent's steps opened.)
+    message = e.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
     if e["type"] == "user" and not (isinstance(content, list) and any(
             isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
         return None
     return e
+
+
+def step_shown(raw, tool_id):
+    """A line of an agent's file as a page of its steps holds it: (the step as the log
+    has one, its long strings cut; its length), or None for a line that is no step.
+    And for one that cannot be read as a step, whatever it holds: no line stops the
+    others from opening (a value nested two thousand deep is read by json and by
+    nothing that walks it a call for each level)."""
+    try:
+        e = agent_step(raw)
+        if e is None:
+            return None
+        step = shrink(as_logged(e, tool_id), None, STEP_STRING)
+        return step, len(json.dumps(step))
+    except Exception:
+        return None
 
 
 def as_logged(e, tool_id=None):
@@ -1582,7 +1659,9 @@ def agent_history(folder, agent_id, tool_id, depth=0, seen=None, blobs=None, roo
     kept = []
     read = held = 0
     try:
-        with open(path, "rb") as f:
+        # (As a file or not at all, like a page of its steps: a pipe under an agent's
+        # name held the start that picked the conversation up, for good.)
+        with opened_read(path) as f:
             end = f.seek(0, os.SEEK_END)
             for _place, raw in lines_before(f, end, 1 << 18, max(0, end - max(AGENT_TAIL, min(AGENT_READ, room[0])))):
                 read += len(raw) + 1
@@ -1675,16 +1754,15 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None, run=None
                 whole += len(raw) + 1
                 raw = pictures_out(raw)
                 read += len(raw) + 1
-                e = agent_step(raw)
+                shown = step_shown(raw, tool_id)
                 if full:
                     # Whether anything is before a page that is full: a step is, and
                     # the file's first line says that nothing is; looked for so far.
-                    if e is not None or read > STEPS_PEEK:
+                    if shown is not None or read > STEPS_PEEK:
                         break
-                elif e is not None:
-                    step = shrink(as_logged(e, tool_id), None, STEP_STRING)
-                    held += len(json.dumps(step))
-                    steps.append(step)
+                elif shown is not None:
+                    steps.append(shown[0])
+                    held += shown[1]
                     first = place
                     if len(steps) >= limit or held >= STEPS_BYTES:
                         full, read = True, 0
@@ -1886,7 +1964,7 @@ def turn_that_took_in(path, uuid):
     (seen with 2.1.328)."""
     began = ""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with io.TextIOWrapper(opened_read(path, linked=True), encoding="utf-8", errors="replace") as f:
             for line in f:
                 # A cheap look before parsing: a checkpoint's line, or one with the id.
                 if "file-history-snapshot" not in line[:80] and uuid not in line:
@@ -1910,7 +1988,7 @@ def ends_with(path, uuid, most=4 << 20):
     """Whether a session file has that message among its last entries (its last four
     megabytes: the bulky lines of a turn are written before its messages)."""
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             f.seek(0, 2)
             f.seek(max(0, f.tell() - most))
             return uuid.encode("utf-8", "replace") in f.read()
@@ -1922,7 +2000,7 @@ def said_back(path):
     """The entries of a session's file that are of the conversation, from the last one
     back (as read_history takes them: no bookkeeping line, none of an agent's). Read
     from the file's end, only as far as whoever asks goes."""
-    with open(path, "rb") as f:
+    with opened_read(path, linked=True) as f:
         for raw in lines_back(f, 1 << 16):
             if any(t in raw[:60] for t in SKIPPED):
                 continue
@@ -2188,7 +2266,7 @@ class PickedUp:
         self.empty = False  # a checkpoint says that the conversation was emptied
         self.all_kept = self.picked = UNREAD
         try:
-            self.f = open(path, "rb")
+            self.f = opened_read(path, linked=True)
             size = self.f.seek(0, os.SEEK_END)
             self.lines, self.whole = lines_before(self.f, size, 1 << 16), read_whole(size)
         except (OSError, TypeError):
@@ -3284,7 +3362,7 @@ def count_prompts(path, kept=None, most=COUNT_MOST):
     whole."""
     count, place, mark, read = 0, 0, "", 0
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             try:
                 n, at, was = kept
                 if isinstance(n, int) and isinstance(at, int) and 0 < at <= os.fstat(f.fileno()).st_size and marked(f, at) == was:
@@ -3320,7 +3398,7 @@ def session_summary(path):
     head = b""
     tail = b""
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             head = f.read(256 * 1024)
             if st.st_size > 256 * 1024:
                 f.seek(max(256 * 1024, st.st_size - 192 * 1024))
@@ -3425,7 +3503,7 @@ def cmd_prompts(args):
     prompts = []
     seen = set()
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - 4 * 1024 * 1024))
@@ -4940,6 +5018,7 @@ class Daemon:
         self.news_lock = threading.Lock()
         self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
         self.news_until = 0.0  # until then the session's file is looked at often: a workflow just ended (see file_nap)
+        self.look = threading.Event()  # set where the session's file is to be looked at now, not at the nap's end (see watch_file)
         self.lists = {}  # the last list of each workflow that runs, as it stands in the log: see on_task_progress
         self.session_id = opts.get("resume") or None
         self.model = None
@@ -5899,6 +5978,21 @@ class Daemon:
             note = self.note
         else:
             note = lambda kind, **data: put("b", dict(data, type=kind))  # noqa: E731
+        # An entry of a file that cannot be written into the log is passed over by
+        # itself, and said in its place: a call's input nested two thousand deep is
+        # read by json and by nothing that walks a value a call for each level
+        # (shrink), and raised here: the start that picked the conversation up ended
+        # on it, and the conversation could not be opened again.
+        written = put
+
+        def put(kind, data, limit=BIG, t=None):
+            try:
+                return written(kind, data, limit, t)
+            except RecursionError:
+                if kind != "h":
+                    raise
+                return written("b", {"type": "error", "text": NOT_READ_BACK})
+
         path = self.transcript(session_id)
         if not path:
             note("history", session_id=session_id, found=False, count=0)
@@ -6414,6 +6508,11 @@ class Daemon:
                     self.unsaid(unsaid)
         code = proc.wait()
         self.flush_deltas()
+        # Its workflows ended with it, and say no end: the lists they said last go
+        # (see on_task_progress: a list is told against one of the same Claude Code).
+        for task, had in list(self.lists.items()):
+            if had[0][1] is proc:
+                self.lists.pop(task, None)
         if self.heard(proc):
             self.state = "exited"
             self.exit = {"code": code}
@@ -6590,7 +6689,30 @@ class Daemon:
         daemon's start, a log that started over) and under this Claude Code (a pane
         that opens reads from the last start), and while lines are missing from the
         log (one of them may have been a list). tail.py `lists_once` counts on that:
-        it gives a pane that opens a task's last whole list and what follows it."""
+        it gives a pane that opens a task's last whole list and what follows it.
+
+        And of a task whose last list the daemon no longer has. It keeps them by
+        their rows, ROWS_KNOWN in all (a list counts one more than its rows), and
+        forgets the one that spoke longest ago first; never those of the last
+        LISTS_KNOWN that spoke, however long. (It kept eight and no more: nine runs
+        that spoke in turn each found theirs forgotten, and every list of 60 agents
+        went into the log whole, 24.6 MB where eight runs wrote 1.2. By rows, what
+        is held is bounded whatever a run's length and whether its end is ever
+        said: a list goes with the news of its task's end and with its Claude
+        Code's own end, see read_stdout.)
+
+        A list too long for one line, whole or the rows that changed (4,000 agents
+        queued at once), goes into several, written here but for the last: each is
+        this message with a part of the rows (rows_in_lines), the first under the
+        key the one line would have had and the others as rows that changed. Those
+        name no row the pane has, so it puts them behind the others in their order:
+        the list as it was said, whether the pane read along or opens later
+        (lists_once keeps what follows a task's last whole list)."""
+        if "workflow_progress_delta" in msg:
+            # The daemon's own key, and no word of Claude Code's: one that came with the
+            # message went into the log as it came, and the pane laid its rows over
+            # the list.
+            msg = {key: value for key, value in msg.items() if key != "workflow_progress_delta"}
         rows, task = msg.get("workflow_progress"), msg.get("task_id")
         if not isinstance(rows, list) or not isinstance(task, str):
             return msg, False
@@ -6601,13 +6723,23 @@ class Daemon:
         # (Each row as text: 1 and 1.0 and true are one value to python and three to the pane.)
         now = ((self.log.overs, self.proc), names, [repr(row) for row in rows])
         self.lists[task] = now
+        # (Each step by itself: the reader of a Claude Code that ends may take its own out meanwhile.)
+        held = sum(len(one[1]) + 1 for one in list(self.lists.values()))
         for old in list(self.lists)[:-LISTS_KNOWN]:
-            del self.lists[old]
-        if not had or had[0] != now[0] or self.log.short or self.log.dropped or names[:len(had[1])] != had[1]:
+            if held <= ROWS_KNOWN:
+                break
+            held -= len((self.lists.pop(old, None) or now)[1]) + 1
+        whole = not had or had[0] != now[0] or self.log.short or self.log.dropped or names[:len(had[1])] != had[1]
+        changed = rows if whole else [row for n, row in enumerate(rows) if n >= len(had[2]) or now[2][n] != had[2][n]]
+        parts = rows_in_lines(changed)
+        if whole and len(parts) == 1:
             return msg, False
-        changed = [row for n, row in enumerate(rows) if n >= len(had[2]) or now[2][n] != had[2][n]]
-        return {("workflow_progress_delta" if key == "workflow_progress" else key): (changed if key == "workflow_progress" else value)
-                for key, value in msg.items() if key != "workflow_progress" or changed}, False
+        lines = [{("workflow_progress" if whole and not n else "workflow_progress_delta") if key == "workflow_progress" else key:
+                  part if key == "workflow_progress" else value
+                  for key, value in msg.items() if key != "workflow_progress" or part} for n, part in enumerate(parts)]
+        for line in lines[:-1]:
+            self.log.append("c", line)
+        return lines[-1], False
 
     def on_task_notification(self, msg):
         """The news that a task ended. A workflow's says how it ended and not what it
@@ -6625,7 +6757,9 @@ class Daemon:
             if result:
                 msg = dict(msg, workflow_result=result)
         if known:
+            # (In this order: a watcher the word wakes takes its next nap by the time.)
             self.news_until = time.time() + NEWS_SOON
+            self.look.set()
         return msg, False
 
     def file_nap(self, now=None):
@@ -6635,7 +6769,9 @@ class Daemon:
         seen live) and Claude's answer to it follows on the stream, so with a second's
         nap the line of the end could land inside that answer, where a conversation read
         back has it before. Bounded: twenty looks, each the file's size, then a second
-        again."""
+        again. The news also ends the nap that is under way (`look`): that one is a
+        second long, and slept out, it brought the line 0.13 to 0.98 s after the news
+        whatever the naps after it were."""
         return NEWS_NAP if (time.time() if now is None else now) < self.news_until else FILE_NAP
 
     def flow_returned(self, run_id, task_id):
@@ -7148,7 +7284,9 @@ class Daemon:
         offset = 0
         nap = FILE_NAP
         while not self.stopping:
-            time.sleep(nap)
+            # (A nap the news of a workflow's end cuts short: see file_nap.)
+            self.look.wait(nap)
+            self.look.clear()
             nap = self.file_nap()
             try:
                 if not self.session_id or not (self.proc and self.proc.poll() is None):

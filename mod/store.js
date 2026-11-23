@@ -3210,10 +3210,13 @@ function agentEntry(row, id) {
   // One started in the background has its answer at once (a note for Claude): its task
   // says whether it still runs. One that Claude waits for runs until it answers.
   const detached = Boolean(answer?.isAsync);
-  // (One that was paused has ended, whichever way it was started: tasks.js.)
+  // (One whose task has ended has ended, whichever way it was started and by whatever
+  // word: tasks.js `taskRuns`, the one rule. It asked of the pause alone, and an agent
+  // whose task had failed or was stopped read "running" until its call answered.)
+  const over = Boolean(task) && !taskRuns(task.status);
   const running = detached
-    ? Boolean(task) && taskRuns(task.status)
-    : !row.result && (row.state === 'running' || row.state === 'pending') && !taskPaused(task?.status);
+    ? Boolean(task) && !over
+    : !row.result && (row.state === 'running' || row.state === 'pending') && !over;
   // Cut short (its turn was stopped, or its process ended): "stopped" where something
   // shows that it ran, a task or a step of its own. With neither there is no telling
   // (the call may have been cut while it was written or waited): the word its row has.
@@ -3236,7 +3239,7 @@ function agentEntry(row, id) {
     running,
     status: running
       ? 'running'
-      : task && !taskRuns(task.status)
+      : over
         ? task.status
         : detached && !task
           ? null

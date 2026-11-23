@@ -914,9 +914,10 @@ function describeCall(row, cwd, home) {
         (row.children ?? []).filter(c => c.kind === 'tool').length;
       const parts = [];
       if (detached && !ended) parts.push('background');
-      // (One Claude waits for says how it ended by its row's own mark, but for a pause:
-      // that is no answer of the call.)
-      else if (ended === 'paused' || (detached && ended !== 'finished')) parts.push(ended);
+      // (One Claude waits for says how it ended by its row's own mark, once its call has
+      // its answer. Until then its task's word says it, whichever it is, as "Background
+      // work" has it: store.js `agentEntry`. A pause brings no answer at all.)
+      else if (ended && ended !== 'finished' && (detached || !row.result)) parts.push(ended);
       if (uses) parts.push(plural(uses, 'tool use'));
       if (s?.totalTokens ?? task?.usage?.total_tokens)
         parts.push(

@@ -102,12 +102,12 @@ test('a send that failed and that the log never gave back is still the same mess
   assert.notEqual(s.sendsAs(message('hello')), uuid);
   // A "!" line likewise: remembered when it got no answer, forgotten when it ran.
   fails = true;
-  await assert.rejects(s.shell('!ls -la'), /no answer/);
+  await assert.rejects(s.line('!ls -la').sent, /no answer/);
   const line = unsent(s)?.uuid;
   assert.equal(unsent(s)?.text, '!ls -la');
   assert.equal(s.sendsAs({ text: '!ls -la' }), line);
   fails = false;
-  await s.shell('!ls -la');
+  await s.line('!ls -la').sent;
   assert.equal(unsent(s), null);
   assert.notEqual(s.sendsAs({ text: '!ls -la' }), line);
 });

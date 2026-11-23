@@ -89,7 +89,7 @@ dorshinar-mac (Herdr app)                      Claude's machine (cloudtop, or th
 | `mod/tools.js` | what each tool call says on its row (pure) |
 | `mod/rowparts.js` | what each row shows, part by part, and what unfolds it (pure): the transcript draws from it, find reads it |
 | `mod/workflow.js` | a workflow's pure rules: how each agent of a run stands and what its line says, the groups by phase, the counts, the outcome, what the run returned (reads only `format.js` and `tasks.js`) |
-| `mod/tasks.js` | whether a task has ended, asked in one place (`taskRuns`); a paused task has not ended (`taskPaused`) |
+| `mod/tasks.js` | whether a task has ended, asked in one place (`taskRuns`); a paused task has ended, with its own word (`taskPaused`) |
 | `mod/rowviews.js` | each row as a view of its own, drawn again only when its row changed; made and released by a timer after a frame, never inside one |
 | `mod/scroll.js` | where the view stands: the window of rows, following the end, the scroll keys (pure; the kit has no scroll position) |
 | `mod/boxmarks.js` | the places that ride the box's text: which lines are which message's copy, where returned messages end, where a paste lands (pure; one mover for every change) |

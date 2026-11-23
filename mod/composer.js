@@ -941,13 +941,6 @@ export class Composer {
     return this.bang && !this.input.value().trim();
   }
 
-  // Whether the box shows a shell line (the mark, "shell command"). What it holds is
-  // a command for the shell and no word of his to Claude: not the answer to a card
-  // (`submitText`), and not what goes with a card's "no" (`forNo`).
-  shell() {
-    return modeOf(this.text()) === 'bash';
-  }
-
   // The words that go with a card's "no" (Esc, its button, its digit; asks.js `answer`):
   // what Enter here would give the card (commands.js `cardTakes`), written out. '' where
   // Enter would do another thing with the box: a "/" line, a shell line, earlier prompts

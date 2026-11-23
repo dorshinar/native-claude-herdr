@@ -56,8 +56,8 @@ What you asked for:
     button says so, and the steps say that they are as of the last read that worked. A
     running agent that has written nothing yet reads "Nothing written yet: the agent
     has only begun."
-  - A run that Claude Code holds says "paused", on its row and in "Background work". Its
-    agents stand as they stood and no clock counts. (By tests: no real run was paused.)
+  - A paused run has ended, with its own word: "paused", on its row and in "Background
+    work", where it has no Stop. Its agents read stopped. (By tests: no real run was paused.)
   - A run that was started again (resumed) shows its own result. The first run's row
     keeps its own answer.
   - Also: a run's clocks go on while Claude rests or a card waits; the line of the

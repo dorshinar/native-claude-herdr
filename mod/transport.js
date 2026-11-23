@@ -2467,10 +2467,6 @@ export class Session extends Deadlines {
     return entry;
   }
 
-  async shell(text) {
-    await this.line(text).sent;
-  }
-
   // An entry of the ledger on its way to the daemon, a message or a "!" line (`cmd`:
   // the command that carries it; `how`: what its sender says of it, see `send`): its
   // uuid once the daemon has it. The one writer of `answer`.

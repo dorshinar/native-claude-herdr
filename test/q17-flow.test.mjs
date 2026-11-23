@@ -171,7 +171,7 @@ function running() {
 
 // -- 17Q2, 17B2 -----------------------------------------------------------------------------------
 
-test('17Q2: "paused" is an end, and the one word that is held: tasks.js', () => {
+test('17Q2: "paused" is an end, by a word of its own: tasks.js', () => {
   assert.equal(taskRuns('paused'), false);
   assert.equal(taskPaused('paused'), true);
   for (const word of [undefined, '', 'pending', 'running'])
@@ -195,6 +195,7 @@ test('17Q2: a pause as 2.1.328 writes it ends the run: "paused" on its row, no c
   const d = w.said('t1');
   assert.equal(d.meta, '1/6 agents done · 1 failed · 1 blocked · paused');
   assert.equal(d.running, false, 'ended');
+  assert.equal(d.error, '', 'and no failure');
   assert.equal(d.since, null);
   assert.equal(d.paused, undefined, 'no state of its own: an end, by its word');
   assert.equal(
@@ -376,6 +377,8 @@ test('17Q2 drawn: a paused run in "Background work": "paused", no clock, no Stop
     texts(v.header(theme)).filter(text => / running$/.test(text));
   // While it runs: a clock in its line, Stop, the header's count, a spinner on the row.
   assert.equal(w.clocks().length, 1);
+  assert.equal(w.sheet().includes('paused'), false);
+  assert.deepEqual([...v.kept.tasks.clocks.keys()], [`list:${TASK}`]);
   assert.ok(w.can(`${v.key}-task-stop-0`));
   assert.deepEqual(header(), ['1 running']);
   assert.deepEqual(w.glyphs(), ['spinner.svg']);

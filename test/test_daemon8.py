@@ -172,9 +172,10 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
     nothing stood; from the first wake-up on it believed "a schedule" for a day from each
     time it came, whatever that was (4V2). What stands is what Claude Code said in the
     answers of the schedule calls, which the session's file keeps: a schedule for one time
-    until that time (`nextFireAt`), one that comes again until Claude Code ends it, thirty
-    days after it was made where its answer names no other age (19Q1: seven until
-    2.1.328), a loop's wake-up until the time it is set for (`scheduledFor`).
+    until that time (`nextFireAt`), one that comes again until Claude Code ends it, seven
+    days after it was made where its answer names no other age (2.1.328's answers, as
+    all here are; 19Q1, 20Q1: test_d19.py, test_d20.py), a loop's wake-up until the time
+    it is set for (`scheduledFor`).
     A wake-up of a schedule that is none of these holds nothing: it is one the folder's
     own file keeps (made in another conversation: it outlives a restart by Claude Code's
     own word), or the one word about schedules that were missed."""
@@ -195,18 +196,20 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
         now = bridge.now_ms()
         d = self.picked_up("d8v2a", Kept().call("toolu_c1", "CronCreate", every("66a33419", nextFireAt=now - HOUR + 60000.5), now - HOUR, cron="* * * * *"))
         self.assertEqual((d.wakes.until, d.wakes.scheduled, d.meta()["scheduled"], self.at_rest(d)),
-                         ({"66a33419": now - HOUR + 30 * DAY}, True, True, (False, False)))
+                         ({"66a33419": now - HOUR + 7 * DAY}, True, True, (False, False)))
         # Its wake-up is one the daemon knows: nothing more is believed for it.
         d.on_message(t7.woke("schedule_wakeup"))
-        self.assertEqual(d.wakes.until, {"66a33419": now - HOUR + 30 * DAY})
+        self.assertEqual(d.wakes.until, {"66a33419": now - HOUR + 7 * DAY})
         # A conversation with no schedule holds nothing.
         self.assertEqual(self.at_rest(self.picked_up("d8v2a2", Kept().said(3))), (True, True))
 
     def test_each_until_the_time_claude_code_gave_it(self):
         now = bridge.now_ms()
         for name, kept, wakes in (
-                ("one that comes again, made thirty-one days ago", Kept().call("toolu_c1", "CronCreate", every("aa"), now - 31 * DAY), {"aa": now - DAY}),
-                ("one that comes again, made twenty-nine days ago", Kept().call("toolu_c1", "CronCreate", every("aa"), now - 29 * DAY), {"aa": now + DAY}),
+                ("one that comes again, made eight days ago", Kept().call("toolu_c1", "CronCreate", every("aa"), now - 8 * DAY), {"aa": now - DAY}),
+                ("one that comes again, made six days ago", Kept().call("toolu_c1", "CronCreate", every("aa"), now - 6 * DAY), {"aa": now + DAY}),
+                ("one whose answer names thirty days, made twenty-nine days ago",
+                 Kept().call("toolu_c1", "CronCreate", every("aa", maxAgeMs=30 * DAY), now - 29 * DAY), {"aa": now + DAY}),
                 ("one for a time that is to come", Kept().call("toolu_c1", "CronCreate", once("bb", now + HOUR), now - 9 * DAY), {"bb": now + HOUR}),
                 ("one for a time that has passed", Kept().call("toolu_c1", "CronCreate", once("bb", now - HOUR), now - DAY), {"bb": now - HOUR})):
             d = self.picked_up("d8v2b%d" % len(tb.MADE), kept)
@@ -217,12 +220,12 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
         two = Kept().call("toolu_c1", "CronCreate", every("aa"), now - HOUR).call("toolu_c2", "CronCreate", every("bb"), now - HOUR // 2)
         d = self.picked_up("d8v2c1", Kept().call("toolu_c1", "CronCreate", every("aa"), now - HOUR).call("toolu_c2", "CronCreate", every("bb"), now - HOUR // 2)
                            .call("toolu_d1", "CronDelete", {"id": "aa"}, now - 60000))
-        self.assertEqual(d.wakes.until, {"bb": now - HOUR // 2 + 30 * DAY})
+        self.assertEqual(d.wakes.until, {"bb": now - HOUR // 2 + 7 * DAY})
         # The list is all that stands; one it names that was known keeps the time it had.
         listed = {"jobs": [{"id": "bb", "cron": "* * * * *", "prompt": "p", "recurring": True, "nextFireAt": now + 60000},
                            {"id": "cc", "cron": "30 14 28 2 *", "prompt": "p", "durable": False, "nextFireAt": now + 5 * HOUR}]}
         d = self.picked_up("d8v2c2", two.call("toolu_l1", "CronList", listed, now - 60000))
-        self.assertEqual(d.wakes.until, {"bb": now - HOUR // 2 + 30 * DAY, "cc": now + 5 * HOUR})
+        self.assertEqual(d.wakes.until, {"bb": now - HOUR // 2 + 7 * DAY, "cc": now + 5 * HOUR})
         # (A loop's next wake-up is not picked up with the conversation: see test_daemon9b.py.)
         # A call that failed gave no such answer.
         self.assertEqual(self.picked_up("d8v2c6", Kept().call("toolu_c1", "CronCreate", "Error: invalid cron", now)).wakes.until, {})
@@ -239,7 +242,7 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
         # One made long before the entries that are read back for the pane still stands.
         kept = Kept().call("toolu_c1", "CronCreate", every("aa"), now - HOUR).said(700)
         d = self.picked_up("d8v2d3", kept)
-        self.assertEqual((d.wakes.until, tb.notes(d, "history_begin")[-1]["count"]), ({"aa": now - HOUR + 30 * DAY}, 601))
+        self.assertEqual((d.wakes.until, tb.notes(d, "history_begin")[-1]["count"]), ({"aa": now - HOUR + 7 * DAY}, 601))
 
     def test_a_restart_on_the_same_conversation_keeps_them_and_a_new_conversation_has_none(self):
         talk = t4.Talk("d8v2e")
@@ -276,13 +279,13 @@ class ASchedulePickedUpWithItsConversation(unittest.TestCase):
         d.on_message(t7.woke("schedule_wakeup"))
         self.assertEqual(d.wakes.until, {"loop": at})
 
-    def test_a_schedule_that_comes_again_is_over_thirty_days_after_it_was_made_whoever_lists_it(self):
+    def test_a_schedule_that_comes_again_is_over_seven_days_after_it_was_made_whoever_lists_it(self):
         d, _ = tb.running("d8v2g")
         made = bridge.now_ms()
         d.on_message(t7.call("CronCreate", "toolu_c1", cron="*/5 * * * *", prompt="check"))
         d.on_message(t7.answered("toolu_c1", every("ab12cd34", nextFireAt=made + 300000)))
         until = d.wakes.until["ab12cd34"]
-        self.assertLess(abs(until - (made + 30 * DAY)), 2000)
+        self.assertLess(abs(until - (made + 7 * DAY)), 2000)
         with mock.patch.object(bridge, "now_ms", lambda: made + 3 * DAY):
             d.on_message(t7.call("CronList", "toolu_l1"))
             d.on_message(t7.answered("toolu_l1", {"jobs": [{"id": "ab12cd34", "cron": "*/5 * * * *", "prompt": "check", "recurring": True, "nextFireAt": made + 3 * DAY + 300000},

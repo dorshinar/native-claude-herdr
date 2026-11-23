@@ -80,9 +80,17 @@ FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is do
 FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
 WAKE_LATE_S = 10 * 60  # a wake-up that has not come this long after the time it was set for is not coming
 # How long Claude Code keeps a schedule that comes again and again, where the answer
-# that made it names no age of its own: 30 days since 2.1.330 (`recurringMaxAgeMs`:
-# 2592000000), 7 days before (2.1.328: 604800000). See schedule_age.
-SCHEDULE_AGE_S = 30 * 24 * 3600
+# that made it names no age of its own: 7 days (604800000), in 2.1.328 and in 2.1.330
+# alike (there an absent `maxAgeMs` is that number: `let{maxAgeMs:s=B}=e`). 2.1.330
+# names the age of every such job in its answer (30 days, 2592000000, where nobody set
+# another), so an answer that names none is one 2.1.328 wrote. See schedule_age.
+SCHEDULE_AGE_S = 7 * 24 * 3600
+# …and how long one is held here whose age is not known or is none: "never" (an age of
+# 0), and a job first heard of in a list, which names no age (2.1.330's 30 days).
+SCHEDULE_HELD_S = 30 * 24 * 3600
+# …and no age that is named holds longer than this, a year (365 days): an age of 1e18
+# held the daemon that knew of the schedule for ever, as "never" would.
+SCHEDULE_MOST_S = 365 * 24 * 3600
 
 
 def now_ms():
@@ -1247,17 +1255,23 @@ def a_name(value):
     return value if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "" else None
 
 
-def schedule_age(said):
+def schedule_age(said, listed=False):
     """For how long (ms) a schedule that comes again and again stands, from when it was
     made, as the answer that made it says: `maxAgeMs` (since 2.1.330: "Age at which a
     recurring job ends; 0 = never"), which Claude Code arms it by again when it picks
-    the conversation up. An answer that names none (2.1.328's; a list's job), or no
-    age (a word), is given the default. So is "never": a schedule nobody ends would
-    hold the daemon that knows of it for good, and one that is ended where the daemon
-    does not hear of it never lets go; after the default it holds nothing here,
-    though Claude Code may come for it still (the next message starts it again)."""
-    age = a_time(said.get("maxAgeMs"))
-    return age if age and age > 0 else SCHEDULE_AGE_S * 1000
+    the conversation up; a year at the most (SCHEDULE_MOST_S). An answer that names
+    none is 2.1.328's: seven days, as Claude Code itself takes an age that is absent
+    (SCHEDULE_AGE_S; held thirty, the daemon stood for a schedule Claude Code had
+    ended). Thirty days (SCHEDULE_HELD_S) where the age is not known: a job of a list
+    (`listed`), which names none, and an age that is no age (a word). And for "never":
+    a schedule nobody ends would hold the daemon that knows of it for good, and one
+    that is ended where the daemon does not hear of it never lets go; after that time
+    it holds nothing here, though Claude Code may come for it still (the next message
+    starts it again)."""
+    if "maxAgeMs" not in said:
+        return (SCHEDULE_HELD_S if listed else SCHEDULE_AGE_S) * 1000
+    age = a_time(said["maxAgeMs"])
+    return min(age, SCHEDULE_MOST_S * 1000) if age and age > 0 else SCHEDULE_HELD_S * 1000
 
 
 def schedule_word(e, content, calls):
@@ -5134,7 +5148,7 @@ class Wakes:
             loop = self.until.get("loop")
             listed = [job for job in result["jobs"] if isinstance(job, dict) and a_name(job.get("id"))]
             its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
-            self.until = {job["id"]: (self.until.get(job["id"]) or now + schedule_age(job)) if job.get("recurring")
+            self.until = {job["id"]: (self.until.get(job["id"]) or now + schedule_age(job, listed=True)) if job.get("recurring")
                           else a_time(job.get("nextFireAt")) or now + FORGOTTEN_S * 1000
                           for job in listed if job["id"] != its}
             if its:

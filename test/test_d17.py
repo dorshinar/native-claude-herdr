@@ -39,6 +39,12 @@ field that reader touches takes every odd shape, in every line of an agent's fil
 the steps Claude Code wrote still open: by the command's own door, with and without a
 run, and at a resume.
 
+Found by that fuzz, asked of the conversation's own file: a line whose `uuid` is a list, a
+call's answer whose `tool_use_id` is one, and a value nested two thousand deep each raised
+in the start that read the conversation back (`read_history`, `schedule_word`, `shrink`
+under `replay_history`): no Claude Code was started, and the conversation could not be
+opened again. Such a line is passed over; one that cannot be written is said in its place.
+
 Hardening (17S): `workflow_progress_delta` is the daemon's own key. One that Claude Code's
 own `task_progress` came with went into the log as it came, and the pane laid its rows
 over the list. It is taken out before anything is decided.
@@ -886,6 +892,67 @@ class AnOddLineAmongAnAgentsSteps(unittest.TestCase):
             self.assertTrue(d.spawn(d.session_id))
         steps = [e["d"].get("uuid") for e in tb.log_of(d) if e["k"] == "h" and e["d"].get("parent_tool_use_id")]
         self.assertTrue(set(line["uuid"] for line in self.LINES[3:]) <= set(steps), steps)
+
+
+class AnOddLineInTheConversationsFile(unittest.TestCase):
+    """What 17S3's fuzz found at a resume: `read_history`, `schedule_word`, `replay_history`."""
+
+    DEEP = ODD[-1]
+
+    def a_conversation(self, slot, lines, agent=()):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.addCleanup(shutil.rmtree, cwd, True)
+        path = tb.transcript("sess-" + slot, cwd, lines)
+        f1.agent_file(path, "aa11bb", f1.steps_of("aa11bb") + list(agent))
+        return tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot), cwd
+
+    def test_a_value_nested_two_thousand_deep_and_the_conversation_still_opens(self):
+        deep = {"type": "assistant", "uuid": "deep-1", "parentUuid": "a2",
+                "message": {"id": "m-deep", "role": "assistant", "content": [{"type": "tool_use", "id": "toolu_deep", "name": "Bash", "input": {"x": self.DEEP}}]}}
+        for slot, lines, agent in (("d17p", f1.CONVERSATION + [deep], ()), ("d17q", f1.CONVERSATION, [dict(deep, isSidechain=True)])):
+            d, _ = self.a_conversation(slot, lines, agent)
+            with mock.patch.object(bridge, "holder_of", lambda session: None):
+                self.assertTrue(d.spawn(d.session_id), slot)
+            self.assertEqual(len(d.started), 1, slot)
+            told = [e["d"].get("uuid") for e in tb.log_of(d) if e["k"] == "h"]
+            self.assertEqual(told, ["u1", "a1", "u2", "a2", "aa11bb-t", "aa11bb-c", "aa11bb-r", "aa11bb-a"], slot)
+            # Said once, where the line would have stood: behind the conversation, or behind the agent's steps.
+            log = tb.log_of(d)
+            said = [n for n, e in enumerate(log) if e["k"] == "b" and e["d"].get("type") == "error" and e["d"].get("text") == bridge.NOT_READ_BACK]
+            self.assertEqual(len(said), 1, slot)
+            self.assertEqual(log[said[0] - 1]["d"].get("uuid"), "a2" if slot == "d17p" else "aa11bb-a")
+            self.assertIn("could not be read back", bridge.NOT_READ_BACK)
+
+    def test_every_field_in_every_odd_shape_and_the_other_messages_are_read_back(self):
+        d, cwd = self.a_conversation("d17r", f1.CONVERSATION)
+        good = [line["uuid"] for line in f1.CONVERSATION]
+        tried = 0
+        for n, line in enumerate(f1.CONVERSATION):
+            for at in places(line):
+                for odd in ODD:
+                    tried += 1
+                    changed = with_at(line, at, odd)
+                    more = dict(changed, uuid="odd-line", parentUuid=good[-1]) if isinstance(changed, dict) else changed
+                    for lines, others in ((f1.CONVERSATION[:n] + [changed] + f1.CONVERSATION[n + 1:], None),
+                                          (f1.CONVERSATION + [more], good)):
+                        tb.transcript("sess-d17r", cwd, lines)
+                        where = "line %d, %r = %.40r" % (n, at, odd)
+                        before = d.log.size
+                        try:
+                            d.replay_history("sess-d17r")
+                        except Exception as e:
+                            self.fail("%s: %r" % (where, e))
+                        with open(d.log.path, "rb") as f:
+                            f.seek(before)
+                            told = [json.loads(raw) for raw in f.read().split(b"\n") if raw]
+                        self.assertEqual((told[0]["d"]["type"], told[-1]["d"]["type"]), ("history_begin", "history_end"), where)
+                        # Where the odd line is one more at the file's end, every message is
+                        # read back. (Changed in its place, a line may take what hangs on it
+                        # along: the reading comes to its end, and says so.)
+                        got = [e["d"].get("uuid") for e in told if e["k"] == "h"]
+                        if others is not None:
+                            self.assertEqual([u for u in got if u in others], others, where)
+        self.assertGreater(tried, 500)
 
 
 def types_of_a_log():

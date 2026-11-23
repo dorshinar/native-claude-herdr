@@ -1095,6 +1095,9 @@ def when_ms(stamp):
         return None
 
 
+NOT_READ_BACK = "A message of this conversation could not be read back from its file and is missing here; Claude has it all the same."
+
+
 def schedule_word(e, content, calls):
     """What one entry of a session's file says of the session's schedules, or None: the
     answer to a call that makes a schedule or ends one, as (the tool, what it gave, the
@@ -1106,9 +1109,10 @@ def schedule_word(e, content, calls):
     for block in content if isinstance(content, list) else ():
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS:
-            calls[block.get("id")] = block["name"], loop_command(block)
-        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+        # (A call's id is a word: one that is a list is no key, and raised here.)
+        if block.get("type") == "tool_use" and block.get("name") in SCHEDULE_CALLS and isinstance(block.get("id"), str):
+            calls[block["id"]] = block["name"], loop_command(block)
+        elif block.get("type") == "tool_result" and isinstance(block.get("tool_use_id"), str) and block["tool_use_id"] in calls:
             tool, command = calls.pop(block["tool_use_id"])
             return tool, e.get("toolUseResult"), command
     return None
@@ -1198,7 +1202,9 @@ def read_history(path, limit=600, leaf=None):
                     extras[t] = e
                     continue
                 uuid = e.get("uuid")
-                if not uuid or e.get("isSidechain"):
+                # (A row is known by a word: a line whose `uuid` is a list or an object
+                # is none, and raised below, with the start that read the file back.)
+                if not uuid or not isinstance(uuid, str) or e.get("isSidechain"):
                     continue
                 boundary = t == "system" and e.get("subtype") == "compact_boundary"
                 if boundary:
@@ -1242,7 +1248,7 @@ def read_history(path, limit=600, leaf=None):
                     anew[uuid], stored[sent], uuid = sent, uuid, sent
                 elif sent and sent != uuid:
                     again[uuid] = sent
-                parent = e.get("parentUuid") or e.get("logicalParentUuid")
+                parent = next((up for up in (e.get("parentUuid"), e.get("logicalParentUuid")) if up and isinstance(up, str)), None)
                 hangs = links[uuid] = anew.get(parent, parent)
                 parts[uuid] = part
                 # A row behind a compaction that hangs on one before it (the row after a
@@ -5972,6 +5978,21 @@ class Daemon:
             note = self.note
         else:
             note = lambda kind, **data: put("b", dict(data, type=kind))  # noqa: E731
+        # An entry of a file that cannot be written into the log is passed over by
+        # itself, and said in its place: a call's input nested two thousand deep is
+        # read by json and by nothing that walks a value a call for each level
+        # (shrink), and raised here: the start that picked the conversation up ended
+        # on it, and the conversation could not be opened again.
+        written = put
+
+        def put(kind, data, limit=BIG, t=None):
+            try:
+                return written(kind, data, limit, t)
+            except RecursionError:
+                if kind != "h":
+                    raise
+                return written("b", {"type": "error", "text": NOT_READ_BACK})
+
         path = self.transcript(session_id)
         if not path:
             note("history", session_id=session_id, found=False, count=0)

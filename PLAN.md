@@ -186,8 +186,11 @@ restart; nothing is in flight: no subagent runs, no worktree is left):**
   FB5 rebuilt on the app's layout document (`mod/newpane.js`: a pane with `new` is found in
   the document, not guessed), FB6 (the status line under the box is removed, at Dor's word),
   `mod/askwords.js` (cut from `asks.js`).
-- NEXT, in this order: (1) read the result of the whole run of both suites that was going
-  when the session stopped (run them again: `tools/test.sh node`, `timeout 540 tools/test.sh
+- The whole run that was going at the stop ended: lint 0, node 3,737 of 3,737, python 1,229
+  with ONE failure: `test_tests12.WhatARunLeavesInTmp.test_a_run_that_ends_by_itself…` (its
+  `a_run(0)` child can end before the test looks at the folder: a17 saw the same once; a test
+  that depends on timing, not a defect of the code: to mend first, by the tests lens' rules).
+- NEXT, in this order: (1) mend that test and run both suites again (run them: `tools/test.sh node`, `timeout 540 tools/test.sh
   py`, `tools/lint.sh`; the last green run before c17 and sl17 merged was node 3,676, python
   1,221); (2) a look in the sandbox app at what c17 and sl17 changed (a line above the box
   leaves with its card; no status line under the box; "waiting" on a waiting run's agents);

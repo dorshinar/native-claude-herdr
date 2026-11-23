@@ -145,11 +145,13 @@ async function onMac(t, ops = {}) {
   });
   const base = globalThis.__exec;
   const runs = [];
+  let keyed = 0; // pastes keyed, and the scripts asked for them (`asked`)
+  let scripts = 0;
   globalThis.__window = { platform: 'macos', active: true };
   globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-h17-box-`);
   globalThis.__exec = (cmd, args, options) =>
     cmd === 'osascript'
-      ? new Promise((resolve, reject) => runs.push({ args, resolve, reject }))
+      ? new Promise((resolve, reject) => ((scripts += 1), runs.push({ args, resolve, reject })))
       : base(cmd, args, options);
   const { v, cx } = await realPane();
   t.after(() => {
@@ -170,7 +172,18 @@ async function onMac(t, ops = {}) {
     cx,
     c,
     side,
+    // Every paste keyed so far has asked its script. A read makes a real folder first
+    // (`fs.mkdir`), so the script of a paste keyed behind another is asked some real
+    // time after the first is over, and after its own deadline too where the test let
+    // thirteen seconds pass at once: left in `runs`, it was answered in place of a
+    // later paste's, whose read then got '' (the walk failed about once in a hundred
+    // seeds, on another seed each run).
+    async asked() {
+      for (let i = 0; i < 5000 && scripts < keyed; i += 1) await turns();
+      assert.equal(scripts, keyed, 'every paste asked its script');
+    },
     async paste(text) {
+      keyed += 1;
       cx.clipboard = text;
       key.run(v, cx);
       await turns();
@@ -677,6 +690,7 @@ for (const seed of SEEDS)
         else await mac.passes(HANGS);
       }
       assert.equal(c.pasting, null);
+      await mac.asked();
       mac.runs.splice(0);
       await cx.settle();
       await turns();

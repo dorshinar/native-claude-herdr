@@ -112,7 +112,10 @@ async function onMac(
       box('cmd-v').run(v, cx);
       await turns();
       for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      assert.ok(c.pasting, 'a paste is under way');
+      // (One read at a time here, and its script asked before the test goes on: the
+      // read makes a real folder first, and a script asked late is taken by whichever
+      // pane a test made next.)
+      assert.ok(c.pasting && runs.length === 1, 'a paste is under way, its script asked');
     },
     // The script answers (`out`: what it prints; an Error: it fails): the paste lands.
     async lands(out = '') {

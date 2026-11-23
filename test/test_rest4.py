@@ -129,13 +129,15 @@ def long_talk(prompts=4, size=200 * 1024, compact=False):
 
 
 class Reads:
-    """bridge.py's `open`, with what was read of each file through it counted (in bytes)."""
+    """bridge.py's `opened_read` (17S1: a conversation's file is opened by it, no longer
+    by `open`), with what was read of each file through it counted (in bytes)."""
 
     def __init__(self):
         self.count = 0
+        self.real = bridge.opened_read
 
-    def __call__(self, path, mode="r", *more, **how):
-        f = open(path, mode, *more, **how)
+    def __call__(self, path, mode="rb", *more, **how):
+        f = self.real(path, mode, *more, **how)
         if "b" not in mode or "r" not in mode:
             return f
         reads = self
@@ -190,7 +192,7 @@ class EarlierConversations(unittest.TestCase):
     def listed(self, name="talk"):
         """One listing, as the pane asks for it: (what it says of that conversation, the bytes it read of the files)."""
         reads = Reads()
-        with mock.patch.object(bridge, "open", reads, create=True):
+        with mock.patch.object(bridge, "opened_read", reads):
             got = t5.ran("sessions", "--cwd", self.cwd)["sessions"]
         return next(x for x in got if x["id"] == name), reads.count
 
@@ -244,7 +246,7 @@ class EarlierConversations(unittest.TestCase):
             self.file(long_talk(4), name)
         with mock.patch.object(bridge, "COUNT_ALL", 2 * 1024 * 1024):
             reads = Reads()
-            with mock.patch.object(bridge, "open", reads, create=True):
+            with mock.patch.object(bridge, "opened_read", reads):
                 got = t5.ran("sessions", "--cwd", self.cwd)["sessions"]
             self.assertLess(reads.count, 2 * 1024 * 1024 + 2 * 200 * 1024 + 3 * (256 + 192) * 1024 + 4096)
             # One was counted to its end, one as far as the listing's share went; the

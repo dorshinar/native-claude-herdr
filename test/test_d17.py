@@ -1,4 +1,5 @@
 """17D1, 17D2, 17B1: the daemon and a workflow's end, its lists in memory, its long lists.
+17S1, 17S2, 17S3: a pipe where the daemon reads a file; an odd line among a file's lines.
 
 17D1. The message that tells Claude a workflow's end is in the session's file 77 ms after
 the news (seen live), and the daemon's watcher slept out the second it was in the middle

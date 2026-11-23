@@ -386,14 +386,14 @@ class AgentsStepsWithinBounds(unittest.TestCase):
                      dict(f1.answer("aa11bb-ir%d" % n, "aa11bb-ic%d" % n, "toolu_again%d" % n, "Again.", agentId="aa11bb"), isSidechain=True)]
         f1.agent_file(path, "aa11bb", loop)
         reads = []
-        real = open
+        real = bridge.opened_read  # (17S2: an agent's file is opened by it, no longer by `open`)
 
         def opened(file, *how, **more):
             if str(file).endswith("agent-aa11bb.jsonl"):
                 reads.append(file)
             return real(file, *how, **more)
 
-        with mock.patch("builtins.open", opened):
+        with mock.patch.object(bridge, "opened_read", opened):
             got = bridge.agent_history(os.path.splitext(path)[0], "aa11bb", "toolu_agent")
         self.assertEqual((len(reads), len(got)), (1, 10))
 

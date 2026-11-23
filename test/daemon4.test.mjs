@@ -24,7 +24,6 @@ talk.turn()
 talk.says({"type": "system", "subtype": "status", "status": None, "permissionMode": "plan"},
           {"type": "system", "subtype": "background_tasks_changed", "tasks": [{"id": "t9", "ambient": True}]},
           {"type": "prompt_suggestion", "suggestion": "ask a third"})
-d.note("statusline", text="main | 12%")
 old = open(d.log.path, encoding="utf-8").read()
 with t.quiet():
     assert d.log_over()
@@ -61,7 +60,6 @@ const stands = state => ({
   commands: state.commands,
   models: state.models,
   settings: state.settings,
-  statusLine: state.statusLine,
   suggestion: state.suggestion,
   background: state.background,
   run: [state.run.state, state.run.status, state.run.spawnedAt, state.run.since, state.run.streaming],

@@ -323,32 +323,6 @@ test('elicitation: fields of a requested schema and the answer they make', async
   );
 });
 
-test('terminal colours become runs', async () => {
-  const tools = await import('../mod/tools.js');
-  const runs = tools.ansiRuns(
-    '\x1b[38;5;141mA\x1b[1m\x1b[38;5;75mB\x1b[0m \x1b]8;;https://x.y\x07\x1b[32mlink\x1b[0m\x1b]8;;\x07\x1b[2Kend'
-  );
-  assert.deepEqual(
-    runs.map(r => [r.text, r.fg, r.bold, r.link]),
-    [
-      ['A', '#af87ff', false, null],
-      ['B', '#5fafff', true, null],
-      [' ', null, false, null],
-      ['link', 'ansi2', false, 'https://x.y'],
-      ['end', null, false, null],
-    ]
-  );
-  assert.equal(tools.ansiRuns('plain').length, 1);
-  // `tput sgr0` ends its colours with a character set switch: no "(B" is left behind.
-  assert.deepEqual(
-    tools.ansiRuns('\x1b[32mok\x1b(B\x1b[m done').map(r => [r.text, r.fg]),
-    [
-      ['ok', 'ansi2'],
-      [' done', null],
-    ]
-  );
-});
-
 test('a folder argument after /cd or /add-dir is found; other text is not', async () => {
   const input = await import('../mod/input.js');
   assert.deepEqual(input.folderArgAt('/cd ~/Co', 8), { start: 4, query: '~/Co', dir: true });

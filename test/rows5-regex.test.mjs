@@ -29,7 +29,6 @@ import {
 } from '../mod/markdown.js';
 import { bodyParts, inColumns, rowTexts } from '../mod/rowparts.js';
 import {
-  ansiRuns,
   deniedReason,
   describe,
   errorText,
@@ -220,7 +219,6 @@ const READERS = {
   stripAnsi,
   unhidden,
   baseName,
-  ansiRuns,
   inColumns,
   mcpName: t => mcpName(`mcp__${t}`),
   errorText: t => errorText(call('Bash', t)),

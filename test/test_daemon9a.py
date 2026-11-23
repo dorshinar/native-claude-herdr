@@ -571,7 +571,7 @@ class ALookAtHowThingsStand(unittest.TestCase):
         self.assertEqual((d.last_read, d.detached_at), (1000.0, 2000.0))
         # Whatever else the pane sends is the pane, looking.
         before = time.time()
-        d.handle({"op": "statusline", "input": {}})
+        d.handle({"op": "interrupt"})
         self.assertEqual((d.last_read >= before, d.detached_at), (True, None))
         # (And the pane's own word that it closed.)
         d.last_read = 1000.0

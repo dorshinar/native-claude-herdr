@@ -776,6 +776,9 @@ export function terminalOnly(name, account) {
       : `/${name} needs a claude.ai login. With one, it opens in /terminal.`;
   if (needs === 'anthropic' && account?.apiProvider && account.apiProvider !== 'firstParty')
     return `/${name} needs a login at Anthropic; this conversation has none.`;
+  // (The pane draws no status line: the command is for the terminal's.)
+  if (name === 'statusline')
+    return "/statusline sets up the terminal's status line: this pane shows none. /terminal continues this conversation there.";
   return `/${name} opens a screen in the terminal. /terminal continues this conversation there.`;
 }
 

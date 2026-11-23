@@ -61,7 +61,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { baseName, cost, duration, homeOf, modelName, oneLine, shortPath, tokens, unhidden } from './format.js';
+import { baseName, cost, duration, homeOf, oneLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
@@ -75,7 +75,6 @@ import {
   cutOut,
   isBusy,
   lastOf,
-  modelInUse,
   tasksShown,
 } from './store.js';
 import { Quote, quoteChip } from './quote.js';
@@ -258,10 +257,6 @@ export default class MyClaude extends View {
     this.published = undefined; // the word last said of the pane to Herdr (undefined: none, say it again)
     this.held = []; // notifications asked for later, until they are due
     this.toasted = 0; // how many of the conversation's notifications were dealt with
-    this.statusDue = false; // the status line is to be asked for again by the clock
-    this.statusAsked = 0; // when the person's status line was last asked for
-    this.statusContext = null; // …and for which fill of the context
-    this.statusPlace = null; // …folder, branch and model
     this.warmed = false; // the folder's file list was read ahead of the first "@"
     // -- what its clock keeps
     this.thawAsked = 0; // when a daemon found stopped was last asked whether it goes on
@@ -458,7 +453,6 @@ export default class MyClaude extends View {
     // (Said every second: who speaks for the pane, itself or its stand-in, changes
     // without a word from the log.)
     this.publish(this.standing());
-    if (this.statusDue) this.refreshStatusLine();
     this.watchLoop(cx);
     if (!this.p.fixture) this.lookAgain(looking, cx);
     if (this.sheet) sheetTick(this, cx);
@@ -992,19 +986,6 @@ export default class MyClaude extends View {
       this.trustAsked = s.run.untrusted;
       this.trustQuestion(s.run.untrusted, cx, this.keyboardFree());
     }
-    // The person's status line is asked for again when a turn ends, and once at the start.
-    if (
-      s.settings?.statusLine &&
-      !busy &&
-      (this.was.busy ||
-        !this.statusAsked ||
-        this.statusContext !== s.usage.context ||
-        this.statusPlace !== `${s.session.cwd}|${s.session.branch}|${s.settings?.model}`)
-    ) {
-      this.statusContext = s.usage.context;
-      this.statusPlace = `${s.session.cwd}|${s.session.branch}|${s.settings?.model}`;
-      this.refreshStatusLine();
-    }
     const ask = s.asks[0]?.id ?? null;
     // What a pane reads when it opens (a snapshot, a resumed history) is not news.
     const settled = Date.now() - (this.session.snapshotAt ?? 0) > 3000;
@@ -1071,57 +1052,6 @@ export default class MyClaude extends View {
     } catch {
       // Not worth breaking the pane for.
     }
-  }
-
-  // Runs the person's statusLine command on Claude's machine with what Claude Code would
-  // tell it; its answer comes back through the log (state.statusLine).
-  refreshStatusLine() {
-    if (this.p.fixture || checking()) return;
-    // Not more often than every few seconds: one that comes too soon is kept for the clock.
-    this.statusDue = Date.now() - this.statusAsked < 2500;
-    if (this.statusDue) return;
-    this.statusAsked = Date.now();
-    const s = this.session.state;
-    const u = s.usage;
-    // (Before the first turn the session has not said its model: the one asked for stands in.)
-    const { id, entry: known } = modelInUse(s, this.p.opts?.model);
-    const display =
-      known?.displayName && known.displayName !== 'Default'
-        ? known.displayName
-        : modelName(id);
-    const used = u.window ? Math.round((u.context / u.window) * 100) : 0;
-    const folder = this.cwd;
-    const input = {
-      session_id: s.session.id ?? undefined,
-      cwd: folder ?? undefined,
-      workspace: folder ? { current_dir: folder, project_dir: folder } : undefined,
-      model: { id, display_name: display },
-      version: s.session.version ?? undefined,
-      output_style: { name: s.session.outputStyle ?? 'default' },
-      cost: {
-        total_cost_usd: u.cost ?? 0,
-        total_api_duration_ms: u.apiMs ?? 0,
-      },
-      context_window: {
-        context_window_size: u.window || null,
-        used_percentage: used,
-        remaining_percentage: 100 - used,
-        total_input_tokens: (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0),
-        total_output_tokens: u.output ?? 0,
-        current_usage: u.context
-          ? {
-              input_tokens: u.context,
-              output_tokens: u.output ?? 0,
-              cache_creation_input_tokens: 0,
-              cache_read_input_tokens: 0,
-            }
-          : null,
-      },
-      effort: s.session.effort ? { level: s.session.effort } : undefined,
-      permission_mode: s.session.mode ?? undefined,
-    };
-    // Never wakes a sleeping conversation: its last status line is in the log already.
-    this.session.send({ op: 'statusline', input }, 15000).catch(() => {});
   }
 
   // Herdr knows the status of agents in terminals, not of a mod pane. So that a sidebar

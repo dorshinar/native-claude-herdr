@@ -13,7 +13,7 @@ class TheLastWord(unittest.TestCase):
         # A thread that asked git for the branch before the stop and got its answer after.
         d.branch = None
         d.note("branch", name="late")
-        d.note("status_line", text="late")
+        d.note("stderr", text="late")
         self.assertEqual(tb.kinds(d)[-1], "bridge_exit")
         self.assertEqual(tb.kinds(d).count("bridge_exit"), 1)
 

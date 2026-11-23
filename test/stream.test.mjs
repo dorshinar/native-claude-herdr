@@ -731,19 +731,6 @@ test('a copy closing, or silence, starts no sleeping conversation', async () => 
   }
 });
 
-test('the status line is asked of a daemon that runs, and never starts one for it', async () => {
-  const far = farSide({ daemon: 'dead' });
-  const { v } = await realPane();
-  v.session.state.settings = {
-    statusLine: { type: 'command', command: 'my-status' },
-  };
-  v.changed();
-  await until('it was asked', () => far.sent().includes('statusline'));
-  await settled();
-  assert.equal(far.started(), false);
-  assert.deepEqual(far.sent(), ['statusline']);
-});
-
 test('a pane that closes tells its daemon nobody is looking, and never starts one to say so', async () => {
   const far = farSide({ daemon: 'dead' });
   const { v, cx } = await realPane();

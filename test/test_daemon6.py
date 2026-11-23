@@ -629,7 +629,7 @@ class WhatALogThatStartsOverKeeps(unittest.TestCase):
         d = talk.d
         talk.turn()
         d.log.written -= 60
-        d.note("statusline", text="just now")
+        d.note("branch", name="just now")
         self.assertFalse(d.log_over())
         d.log.written -= 60
         self.assertTrue(d.log_over())

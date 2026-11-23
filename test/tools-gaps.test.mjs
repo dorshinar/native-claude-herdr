@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { cut } from '../mod/format.js';
-import { ansiRuns, deniedReason, diffLines, diffStats, mcpName } from '../mod/tools.js';
+import { deniedReason, diffLines, diffStats, mcpName } from '../mod/tools.js';
 
 test('a diff reads on past "\\ No newline at end of file"', () => {
   const row = {
@@ -49,18 +49,6 @@ test("a call the person refused has no reason of Claude Code's: their own words 
   assert.equal(deniedReason({ state: 'denied', deniedBy: 'userAbort', deniedWhy: 'stop' }), '');
   assert.equal(deniedReason({ state: 'denied', deniedBy: 'rule', deniedWhy: '' }), 'Refused by a permission rule');
   assert.equal(deniedReason({ state: 'done', deniedBy: 'rule' }), '');
-});
-
-test('"default colour" ends a colour and nothing else', () => {
-  const runs = ansiRuns('\x1b[1;31mred and bold\x1b[39mbold only\x1b[0mplain');
-  assert.deepEqual(
-    runs.map(run => [run.text, run.fg, run.bold]),
-    [
-      ['red and bold', 'ansi1', true],
-      ['bold only', null, true],
-      ['plain', null, false],
-    ]
-  );
 });
 
 test('a text of exactly as many characters as fit is left whole', () => {

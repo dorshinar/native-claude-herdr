@@ -1644,7 +1644,8 @@ export class Asks {
     this.whole = null; // what the card on show is tall beside its body, when not snug
     this.down = null; // a key that may still be down: { key, at, sure } (see `pressed`)
     this.out = new Set(); // the asks whose answer is on its way (`respond`): what their cards hold stays
-    this.back = null; // the words of an answer that did not get through, as given back to the box: { toolId, words, said, line } (`wordsBack`)
+    this.back = null; // the words of an answer that did not get through, as given back to the box: { toolId, words, said } (`wordsBack`)
+    this.home = null; // the line last said of words that are back in the box, and the words: { line, texts } (`backSays`)
     this.lost = null; // the answer that last failed with no card coming back, and what was said of it: { id, line } (`respond`)
     this.words = new Map(); // ask id → the words the box gave its card, each kept beside the draft until they arrived or are in the box again: [{ kept, taken, said, at }] (`wordsUsed`)
     this.wordsSeq = 0; // the number of the last of them
@@ -2183,15 +2184,44 @@ export class Asks {
       { kept, taken, said, at, toolId: ask.toolId ?? null },
     ]);
     c.clearText(cx);
-    if (c.files.length) this.v.error = 'What is attached stays in the box: an answer is words only';
+    // (Said of the files: it goes when the last of them is taken off or sent.)
+    if (c.files.length)
+      this.v.errorWhile('What is attached stays in the box: an answer is words only', () => c.files.length > 0);
     // (And went with no answer: a further Enter under a card whose every question has
     // one puts the new words in the first one's place. The words it had are nowhere
     // else, so they are the box's again, and a line says why they are there.)
     for (const w of replaced) c.giveBack(w.taken, cx);
-    if (replaced.length)
-      this.v.error =
-        'Your new words replaced the answer typed for the first question: the earlier words are back in the box.';
+    for (const w of replaced)
+      this.backSays(
+        'Your new words replaced the answer typed for the first question: the earlier words are back in the box.',
+        w.taken.text
+      );
     return taken;
+  }
+
+  // A line above the box that speaks of a card stands while that card is the one above
+  // the box, and goes with it, whoever answers it and however (main.js `errorWhile`).
+  // The one place for such a line: said plainly, it stood on over a card that was
+  // answered until the next turn began ("Pick an answer for every question first"
+  // after the answer went). `also`: …and only while this holds too.
+  cardSays(ask, text, also = null) {
+    const { id } = ask;
+    this.v.errorWhile(text, () => this.session.state.asks[0]?.id === id && (!also || also()));
+  }
+
+  // …and one that speaks of words that are back in the box: while the box shows them
+  // (composer.js `shown`, as its own "Back in the box" asks), typed at or not. Said
+  // once more of further words (several answers typed on one card come home one by
+  // one), it stands while any of them is there.
+  backSays(line, words) {
+    const c = this.v.composer;
+    const further = this.home?.line === line && this.v.error === line;
+    const texts = [...(further ? this.home.texts : []), words];
+    this.home = { line, texts };
+    this.v.errorWhile(
+      line,
+      c.byText(() => texts.some(text => c.shown({ text })))
+    );
   }
 
   // The words a card had from the box are kept beside the draft no longer: its answer
@@ -2249,17 +2279,16 @@ export class Asks {
     if (!s.asks.some(a => a.id === ask.id)) {
       const lost = this.lost?.id === ask.id ? this.lost.line : null;
       // (No such line, and no card: the log shows an answer, `respond`.)
-      if (form && !lost)
-        this.v.error =
-          'This question was answered, perhaps not by this form. What you typed in it is back in the box: look above before sending it.';
-      else
-        this.v.error = `${lost ?? NO_LONGER_WAITS} ${form ? 'What you typed in the form is' : 'Your words are'} back in the box.`;
+      this.backSays(
+        form && !lost
+          ? 'This question was answered, perhaps not by this form. What you typed in it is back in the box: look above before sending it.'
+          : `${lost ?? NO_LONGER_WAITS} ${form ? 'What you typed in the form is' : 'Your words are'} back in the box.`,
+        taken.text
+      );
     }
     // (Remembered: the log may yet show that the answer arrived, `settleWords`. Not of a
     // form: what the log shows of its answer was asked above.)
-    if (!form)
-      this.back =
-        tool && words ? { toolId: ask.toolId, words: taken.text, said: words, line: this.v.error } : null;
+    if (!form) this.back = tool && words ? { toolId: ask.toolId, words: taken.text, said: words } : null;
     cx.notify();
   }
 
@@ -2294,8 +2323,8 @@ export class Asks {
       const opened = Boolean(rest) && c.opens(c.text(), rest);
       if (rest) c.setText(opened ? `\n${rest}` : rest, cx);
       else c.clearText(cx);
+      // (The line that said they were back goes with them: `backSays`.)
       if (opened) c.sayOpened();
-      if (back.line && this.v.error === back.line) this.v.error = null;
       cx.notify();
     });
   }
@@ -2341,7 +2370,8 @@ export class Asks {
       // answer arrived all the same and only its reply was lost, or Claude Code waits
       // no more).
       if (!over && reopenAsk(this.session.state, ask)) {
-        this.v.error = `Answer not sent: ${e?.message ?? e}. The question is open again: answer it once more.`;
+        // (Until it is answered once more, by whom and whenever.)
+        this.cardSays(ask, `Answer not sent: ${e?.message ?? e}. The question is open again: answer it once more.`);
         // The words of a "no" that did not get through are the call's no longer: the
         // answer that follows says its own, or none (they would stay on its row, as
         // what the person said, under a plain "no").
@@ -2426,7 +2456,12 @@ export class Asks {
   async submitQuestions(ask, cx) {
     const st = this.state(ask);
     if (!questionsAnswered(ask, st.picked, st.other)) {
-      this.v.error = 'Pick an answer for every question first';
+      // (While the card waits and a question of it has no answer.)
+      this.cardSays(
+        ask,
+        'Pick an answer for every question first',
+        () => !questionsAnswered(ask, st.picked, st.other)
+      );
       cx.notify();
       return false;
     }
@@ -2444,19 +2479,13 @@ export class Asks {
     if (isForm(ask)) {
       // A form is answered in its own fields: the words stay in the box. (The line
       // while the form waits: it stood on over a form that was sent or cancelled.)
-      this.v.errorWhile(
-        'Fill in the form above first (Esc cancels it)',
-        () => this.session.state.asks[0]?.id === ask.id
-      );
+      this.cardSays(ask, 'Fill in the form above first (Esc cancels it)');
       return cx.notify();
     }
     if (!noSays(ask)) {
       // Nor does a server's request that is no form take words, with a yes or a "no":
       // they stay in the box, and the line stays while its card waits.
-      this.v.errorWhile(
-        'Not sent: the card above takes no words. Accept or decline it first (Esc declines it).',
-        () => this.session.state.asks[0]?.id === ask.id
-      );
+      this.cardSays(ask, 'Not sent: the card above takes no words. Accept or decline it first (Esc declines it).');
       return cx.notify();
     }
     if (ask.kind === 'question') {

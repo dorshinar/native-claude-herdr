@@ -1658,7 +1658,8 @@ export default class MyClaude extends View {
       return cx.notify();
     }
     if (isBusy(this.session.state)) {
-      this.error = 'Claude is working: /cd when the turn has ended';
+      // (Said of the turn: it goes when the turn has ended, not when the next begins.)
+      this.errorWhile('Claude is working: /cd when the turn has ended', () => isBusy(this.session.state));
       return cx.notify();
     }
     // (Closed, not only dropped: after "Trust and move" by Enter the keyboard is on it.)
@@ -2354,10 +2355,14 @@ export default class MyClaude extends View {
     // A Claude Code that does not know the request would stop the turn: that is Stop's.
     // (A recorded conversation has nobody to ask, and nothing is said of it, as of a send.)
     if (!this.sendsNow()) {
+      // (Said of what waits: it goes when the turn took it, or he cancelled it.)
       if (!this.session.recorded)
-        this.error = this.session.stale
-          ? 'Send now comes when this turn ends: the conversation was started before the pane was updated'
-          : 'This Claude Code has no Send now: the message waits for the turn to end';
+        this.errorWhile(
+          this.session.stale
+            ? 'Send now comes when this turn ends: the conversation was started before the pane was updated'
+            : 'This Claude Code has no Send now: the message waits for the turn to end',
+          () => waits().length > 0
+        );
       return void cx.notify();
     }
     // A command waits too: asked now, Claude Code would stop the turn (`commandWaits`).

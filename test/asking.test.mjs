@@ -125,7 +125,6 @@ test('a card of two questions sends nothing until both are answered and Enter is
   assert.equal(v.session.state.asks.length, 1);
   // The other one picked: still the person's Enter that sends, pressed anew.
   letGo(pane, 'enter');
-  v.error = null;
   v.asks.pickOption(ask, 1, 0, cx);
   await cx.settle();
   assert.deepEqual(answers(far), []);

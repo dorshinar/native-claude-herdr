@@ -700,7 +700,9 @@ export class Agent {
         this.awaited = own;
         return null;
       }
-      this.notOwn = own;
+      // (Not a name the read took back, `findOwn`: it may be this pane's all the same,
+      // and a press may yet say so.)
+      if (this.own === own) this.notOwn = own;
     }
     const found = await this.findIn(tab, slot);
     if (found || !tab || !this.ownSlot) return found;
@@ -822,6 +824,17 @@ export class Agent {
     if (!ownPanes(doc.value, slot, found.tab).some(p => p.pane === bare(name)))
       return false;
     if (tab && named(machine, found.tab) !== tab) return false;
+    // The document's own word for it (main.js `whoAmI`: the one pane this copy can be,
+    // as `whichPanes` counts them) holds only while the document has one such pane. It
+    // has more now: the name is taken back, and the pane is found as one that knows no
+    // name (`findIn` shares such panes out among the copies). (One read made the name
+    // for good: a second pane opened with a slot another pane has read the document
+    // before its own block was in it, and went by the other pane's name from then on.)
+    const alike = ownPanes(doc.value, slot, slot ? null : found.tab);
+    if (alike.length > 1 && this.view.keyboard?.sure) {
+      this.view.keyboard.unsure();
+      return false;
+    }
     const other = this.holder(name);
     if (other && other.own !== name) {
       if (other.busy)

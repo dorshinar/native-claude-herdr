@@ -10,11 +10,10 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
+import { onMac as paneOnMac } from './stubs/mac.mjs';
 import {
   askingPane,
   holdClock,
@@ -121,40 +120,11 @@ test('6T3 words that come back from a "no" that did not get through: the kept pa
   assert.equal(kept.get('draft:t'), typed);
 });
 
-// A pane on a Mac whose clipboard script never answers.
+// A pane on a Mac whose clipboard script never answers (stubs/mac.mjs). `asked`: the
+// programs asked of the Mac, by name.
 async function onMac(t) {
-  farSide();
-  const base = globalThis.__exec;
-  const home = mkdtempSync(`${tmpdir()}/mc-keep12-late-`);
-  globalThis.__window = { platform: 'macos', active: true };
-  globalThis.__appHome = home;
-  const asked = [];
-  globalThis.__exec = (cmd, args, options) => {
-    asked.push(cmd);
-    return cmd === 'osascript'
-      ? new Promise(() => {})
-      : base(cmd, args, options);
-  };
-  const { v, cx } = await realPane();
-  t.after(() => {
-    v.session.close();
-    rmSync(home, { recursive: true, force: true });
-    globalThis.__appHome = undefined;
-    globalThis.__window = undefined;
-    globalThis.__exec = base;
-  });
-  return {
-    v,
-    cx,
-    c: v.composer,
-    asked,
-    async seconds(n) {
-      for (let i = 0; i < n; i += 1) {
-        cx.elapse(1000);
-        await settled();
-      }
-    },
-  };
+  const mac = await paneOnMac(t, { lost: ['osascript'] });
+  return Object.assign(mac, { asked: mac.commands });
 }
 
 test('7R6 a paste of a picture or files whose clipboard read never answers says that nothing was pasted', async t => {

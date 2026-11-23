@@ -20,12 +20,11 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs from 'node:fs';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
-import { holdClock, letGo, logged, realPane, released } from './stubs/pane.mjs';
+import { onMac as paneOnMac } from './stubs/mac.mjs';
+import { holdClock, logged, released } from './stubs/pane.mjs';
 import { click, given } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
@@ -49,10 +48,6 @@ const ERROR = 'TypeError: x is undefined';
 const NOTES = '/Users/x/notes.txt';
 const copied = (...paths) => paths.map(path => `file\t${path}\n`).join('');
 
-const keys = (c, text) => {
-  c.input.replace(text);
-  c.input.say('change', {});
-};
 const turns = async () => {
   for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
 };
@@ -64,90 +59,37 @@ const line = (fixture, s) =>
       .find(l => l.startsWith(`{"s":${s},`))
   ).d;
 
-// A pane on a Mac whose clipboard script answers when the test lets it (as
-// h17-box.test.mjs has it). `fixture`, `until`: a recording to stand in, at its card;
-// `request`: what the test adds to that card's request.
+// A pane on a Mac whose clipboard script answers when the test lets it
+// (stubs/mac.mjs), with the doors and the cards of these tests. `fixture`, `until`: a
+// recording to stand in, at its card; `request`: what the test adds to that card's
+// request.
+// (A test of the table makes many panes: each has its own home, and the last one's
+// stand-ins are the ones in place until the test is over.)
 async function onMac(
   t,
   { fixture = null, until = Infinity, request = null } = {}
 ) {
-  const side = farSide({
-    ops: { respond: { ok: true }, user: { ok: true }, bash: { ok: true } },
+  const mac = await paneOnMac(t, {
+    far: {
+      ops: { respond: { ok: true }, user: { ok: true }, bash: { ok: true } },
+    },
+    pane: fixture ? { fixture, until } : {},
   });
-  const far = globalThis.__exec;
-  const runs = [];
-  const home = mkdtempSync(`${tmpdir()}/mc-box18-`);
-  globalThis.__window = { platform: 'macos', active: true };
-  globalThis.__appHome = home;
-  globalThis.__exec = (cmd, args, options) =>
-    cmd === 'osascript'
-      ? new Promise((resolve, reject) => runs.push({ args, resolve, reject }))
-      : far(cmd, args, options);
-  const { v, cx } = await realPane(fixture ? { fixture, until } : {});
-  // (A test of the table makes many panes: each has its own home, and the last one's
-  // stand-ins are the ones in place until the test is over.)
-  t.after(() => {
-    v.session.close();
-    rmSync(home, { recursive: true, force: true });
-    globalThis.__appHome = undefined;
-    globalThis.__window = undefined;
-    globalThis.__exec = far;
-  });
+  const { v, cx, side, runs } = mac;
   if (request) Object.assign(v.session.state.asks[0].request, request);
-  const c = v.composer;
-  c.prompts = [];
-  c.input.focus();
-  cx.read_from_clipboard = () => cx.clipboard;
   const box = name => keysOn('box', 'macos').find(k => k.keystroke === name);
+  const pasted = mac.paste;
   let cards = 0;
-  const mac = {
-    v,
-    cx,
-    c,
-    side,
-    runs,
+  return Object.assign(mac, {
     // ⌘V with `text` on the clipboard ('': a picture or copied files, no text).
     async paste(text) {
-      cx.clipboard = text;
-      box('cmd-v').run(v, cx);
-      await turns();
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
+      await pasted(text);
       // (One read at a time here, and its script asked before the test goes on: the
       // read makes a real folder first, and a script asked late is taken by whichever
       // pane a test made next.)
-      assert.ok(c.pasting && runs.length === 1, 'a paste is under way, its script asked');
+      assert.ok(runs.length === 1, 'its script asked');
     },
-    // The script answers (`out`: what it prints; an Error: it fails): the paste lands.
-    async lands(out = '') {
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      const run = runs.shift();
-      if (out instanceof Error) run.reject(out);
-      else run.resolve({ code: 0, stdout: out, stderr: '' });
-      await turns();
-      // (While another paste is still being read, a key that waits has not ended.)
-      if (!c.pasting) await cx.settle();
-    },
-    // Time passes, the script still silent.
-    async passes(ms) {
-      cx.elapse(ms);
-      await turns();
-    },
-    // The box's text set by the person (all selected and typed over), the cursor at its end.
-    put(text) {
-      c.setValue(text);
-      c.setRange({ start: text.length, end: text.length });
-      c.changed(cx, { person: true });
-    },
-    type(text) {
-      for (const ch of text) keys(c, ch);
-    },
-    // The doors that send from the box.
-    async enter() {
-      keys(c, '\n');
-      c.input.say('submit', {});
-      await turns();
-      letGo(v, cx, 'enter');
-    },
+    // The doors that send from the box (its own Enter: `enter`).
     async button() {
       click(v.render(cx), `${v.key}-send`, cx);
       await turns();
@@ -233,8 +175,7 @@ async function onMac(
                 ? `control: ${JSON.stringify(a.request)}`
                 : `${a.op ?? a.verb ?? 'asked'}: ${JSON.stringify(a)}`
       ),
-  };
-  return mac;
+  });
 }
 
 // -- 18H2 -----------------------------------------------------------------------------------------

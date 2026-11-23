@@ -10,15 +10,13 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs from 'node:fs';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
-import { holdClock, letGo, logged, realPane } from './stubs/pane.mjs';
+import { onMac as paneOnMac } from './stubs/mac.mjs';
+import { holdClock, logged } from './stubs/pane.mjs';
 
 await import('../mod/main.js');
-const { keysOn } = await import('../mod/commands.js');
 
 holdClock();
 
@@ -54,67 +52,13 @@ const CARDS = {
   }),
 };
 
-// A pane on a Mac whose clipboard script answers when the test lets it (as
-// keys7-paste.test.mjs has it), at rest, with no card.
+// A pane on a Mac whose clipboard script answers when the test lets it
+// (stubs/mac.mjs), at rest, with no card; and the cards of these tests.
 async function onMac(t, far = {}) {
-  const side = farSide(far);
-  const base = globalThis.__exec;
-  const runs = [];
-  globalThis.__window = { platform: 'macos', active: true };
-  globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-r16-paste-`);
-  globalThis.__exec = (cmd, args, options) =>
-    cmd === 'osascript'
-      ? new Promise((resolve, reject) => runs.push({ args, resolve, reject }))
-      : base(cmd, args, options);
-  const { v, cx } = await realPane();
-  t.after(() => {
-    v.session.close();
-    rmSync(globalThis.__appHome, { recursive: true, force: true });
-    globalThis.__appHome = undefined;
-    globalThis.__window = undefined;
-    globalThis.__exec = base;
-  });
-  const c = v.composer;
-  c.prompts = [];
-  c.input.focus();
-  cx.read_from_clipboard = () => cx.clipboard;
-  const key = keysOn('box', 'macos').find(k => k.keystroke === 'cmd-v');
+  const mac = await paneOnMac(t, { far });
+  const { v, cx, side } = mac;
   let cards = 0;
-  const mac = {
-    v,
-    cx,
-    c,
-    side,
-    runs,
-    // Cmd+V with this in the clipboard: the script is started and has not answered.
-    async paste(text) {
-      cx.clipboard = text;
-      key.run(v, cx);
-      await turns();
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      assert.ok(c.pasting, 'a paste is under way');
-    },
-    // The script answers: the paste lands.
-    async lands() {
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      runs.shift().resolve({ code: 0, stdout: '', stderr: '' });
-      await turns();
-      await cx.settle();
-    },
-    type(text) {
-      for (const ch of text) {
-        c.input.replace(ch);
-        c.input.say('change', {});
-      }
-    },
-    // The box's own Enter: its line break at the cursor, then "submit". Let go after.
-    async enter() {
-      c.input.replace('\n');
-      c.input.say('change', {});
-      c.input.say('submit', {});
-      await turns();
-      letGo(v, cx, 'enter');
-    },
+  return Object.assign(mac, {
     // A card arrives; answers its id.
     arrives(kind) {
       const d = CARDS[kind]();
@@ -142,8 +86,7 @@ async function onMac(t, far = {}) {
       side.asked
         .filter(a => a.op === 'user' || a.op === 'bash')
         .map(a => a.text ?? `!${a.command}`),
-  };
-  return mac;
+  });
 }
 
 // "fix this error: ⌘V ⏎": the words typed, the paste keyed, Enter pressed while the

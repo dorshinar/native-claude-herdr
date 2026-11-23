@@ -12,22 +12,19 @@
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
-import fs, { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs from 'node:fs';
 import test from 'node:test';
 
-import { farSide } from './stubs/far.mjs';
+import { onMac as paneOnMac } from './stubs/mac.mjs';
 import {
   askingPane,
   holdClock,
   letGo,
   logged,
-  realPane,
 } from './stubs/pane.mjs';
 import { click, ids } from './stubs/tree.mjs';
 
 await import('../mod/main.js');
-const { keysOn } = await import('../mod/commands.js');
 const { BoxMarks } = await import('../mod/boxmarks.js');
 
 holdClock();
@@ -137,90 +134,17 @@ const permission = () =>
       .find(line => line.startsWith('{"s":86,'))
   ).d;
 
-// A pane on a Mac whose clipboard script answers when the test lets it (as
-// r16-paste.test.mjs has it), at rest, with no card.
+// A pane on a Mac whose clipboard script answers when the test lets it (stubs/mac.mjs),
+// at rest, with no card; and the cards of these tests.
 async function onMac(t, ops = {}) {
-  const side = farSide({
-    ops: { respond: { ok: true }, user: { ok: true }, bash: { ok: true }, ...ops },
+  const mac = await paneOnMac(t, {
+    far: {
+      ops: { respond: { ok: true }, user: { ok: true }, bash: { ok: true }, ...ops },
+    },
   });
-  const base = globalThis.__exec;
-  const runs = [];
-  let keyed = 0; // pastes keyed, and the scripts asked for them (`asked`)
-  let scripts = 0;
-  globalThis.__window = { platform: 'macos', active: true };
-  globalThis.__appHome = mkdtempSync(`${tmpdir()}/mc-h17-box-`);
-  globalThis.__exec = (cmd, args, options) =>
-    cmd === 'osascript'
-      ? new Promise((resolve, reject) => ((scripts += 1), runs.push({ args, resolve, reject })))
-      : base(cmd, args, options);
-  const { v, cx } = await realPane();
-  t.after(() => {
-    v.session.close();
-    rmSync(globalThis.__appHome, { recursive: true, force: true });
-    globalThis.__appHome = undefined;
-    globalThis.__window = undefined;
-    globalThis.__exec = base;
-  });
-  const c = v.composer;
-  c.prompts = [];
-  c.input.focus();
-  cx.read_from_clipboard = () => cx.clipboard;
-  const key = keysOn('box', 'macos').find(k => k.keystroke === 'cmd-v');
+  const { v, cx, side } = mac;
   let cards = 0;
-  const mac = {
-    v,
-    cx,
-    c,
-    side,
-    // Every paste keyed so far has asked its script. A read makes a real folder first
-    // (`fs.mkdir`), so the script of a paste keyed behind another is asked some real
-    // time after the first is over, and after its own deadline too where the test let
-    // thirteen seconds pass at once: left in `runs`, it was answered in place of a
-    // later paste's, whose read then got '' (the walk failed about once in a hundred
-    // seeds, on another seed each run).
-    async asked() {
-      for (let i = 0; i < 5000 && scripts < keyed; i += 1) await turns();
-      assert.equal(scripts, keyed, 'every paste asked its script');
-    },
-    async paste(text) {
-      keyed += 1;
-      cx.clipboard = text;
-      key.run(v, cx);
-      await turns();
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      assert.ok(c.pasting, 'a paste is under way');
-    },
-    // The script answers (`out`: what it prints; an Error: it fails): the paste lands.
-    async lands(out = '') {
-      for (let i = 0; i < 500 && !runs.length; i += 1) await turns();
-      const run = runs.shift();
-      if (out instanceof Error) run.reject(out);
-      else run.resolve({ code: 0, stdout: out, stderr: '' });
-      await turns();
-      // (While another paste is still being read, an Enter that waits has not ended.)
-      if (!c.pasting) await cx.settle();
-    },
-    // Time passes, the script still silent.
-    async passes(ms) {
-      cx.elapse(ms);
-      await turns();
-    },
-    // The box's text set by the person (all selected and typed over), the cursor at its end.
-    put(text) {
-      c.setValue(text);
-      c.setRange({ start: text.length, end: text.length });
-      c.changed(cx, { person: true });
-    },
-    runs,
-    type(text) {
-      for (const ch of text) keys(c, ch);
-    },
-    async enter() {
-      keys(c, '\n');
-      c.input.say('submit', {});
-      await turns();
-      letGo(v, cx, 'enter');
-    },
+  return Object.assign(mac, {
     // A permission card arrives; answers its id.
     arrives() {
       const d = permission();
@@ -250,8 +174,7 @@ async function onMac(t, ops = {}) {
       side.asked
         .filter(a => a.op === 'user' || a.op === 'bash')
         .map(a => a.text ?? `!${a.command}`),
-  };
-  return mac;
+  });
 }
 
 // A card stands and has for a while; under it "no, fix this first: ⌘V ⏎": Enter pressed

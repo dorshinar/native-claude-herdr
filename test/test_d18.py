@@ -369,7 +369,7 @@ class Counted:
     there and of another kind."""
 
     def __init__(self):
-        self.ran, self.case, self.was = {}, None, []
+        self.ran, self.case, self.was, made = {}, None, [], []
         with open(bridge.__file__, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         for name in sorted(set(EXCEPTS) | set(KINDS)):
@@ -391,10 +391,12 @@ class Counted:
                 self.ran[guard] = []
                 looks[0].func, looks[0].args = ast.Name("_d18_met", ast.Load()), [ast.Constant(guard)] + looks[0].args
             ast.fix_missing_locations(node)
-            made = self.code_of(compile(ast.Module([node], []), bridge.__file__, "exec"), node)
-            self.was.append((fn, fn.__code__))
-            fn.__code__ = made
+            made.append((fn, self.code_of(compile(ast.Module([node], []), bridge.__file__, "exec"), node)))
+        # (Once every guard is found: where one is not, no function runs as counted.)
         bridge._d18_ran, bridge._d18_met = self.runs, self.meets
+        for fn, code in made:
+            self.was.append((fn, fn.__code__))
+            fn.__code__ = code
 
     @classmethod
     def code_of(cls, code, node):

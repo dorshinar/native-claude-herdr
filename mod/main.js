@@ -192,7 +192,7 @@ export default class MyClaude extends View {
     this.composer = null; // the box (composer.js)
     this.agent = null; // the pane's place among Herdr's agents (agent.js)
     this.care = null; // until it starts: what speaks for the stand-ins of panes that do not run (agent.js `Caretaker`)
-    this.fresh = null; // a pane a split key made, while it replaces itself by one with a slot of its own (newpane.js)
+    this.fresh = null; // a pane a split key made, for as long as it is there: it holds no conversation (newpane.js)
     this.madeAt = Date.now(); // when this copy was made (`early`)
     this.marks = { made: this.madeAt }; // when it came to each step of its opening (`opening`)
     this.seenAt = 0; // when a pane that has not started was last drawn (`seen`)
@@ -278,9 +278,8 @@ export default class MyClaude extends View {
       // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
       this.care = new Caretaker();
       const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
-      // A pane a split key made (`new`) first replaces itself by one with a slot of its
-      // own, and begins nothing; where it cannot, it goes on from here as any pane
-      // without props (newpane.js).
+      // A pane a split key made (`new`) is replaced by one with a slot of its own, and
+      // begins nothing, ever: where it cannot be replaced yet it says so (newpane.js).
       if (given.new) this.fresh = new Newcomer(this, given, cx);
     }
   }
@@ -2750,8 +2749,8 @@ export default class MyClaude extends View {
     if (!this.marks.stood && !this.marks.away && !this.marks.gave)
       this.marks.frames = (this.marks.frames ?? 0) + 1;
     if (!this.ready) {
-      // (A pane a split key made, replacing itself: it looks for no tab yet.)
-      if (this.fresh) return this.fresh.draw(t, cx);
+      // (A pane a split key made: it looks for no tab, and begins nothing.)
+      if (this.fresh) return this.fresh.draw(t);
       this.seen = Date.now();
       this.marks.frame ??= this.seen;
       this.lookSoon(cx);

@@ -75,7 +75,7 @@ export function showTab(tab) {
 // its end: `fixture` up to the line numbered `until`.
 export function pane(n, { slot = 't', fixture = null, until = Infinity } = {}) {
   const at = world.open(null, n, { props: { slot } });
-  world.paneProps = {};
+  world.paneProps = null;
   const cx = context();
   const v = new MyClaude();
   v.init({}, cx);

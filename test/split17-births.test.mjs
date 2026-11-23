@@ -105,20 +105,20 @@ for (const refresh of [1, 16, 50])
       assert.equal(runs, 18);
     });
 
-test('17R4: a pane that gets no conversation of its own, beside the pane that shows the tab’s: it begins nothing and says so; alone, it is the tab’s pane', async () => {
-  // (The split fails: what is left to the copy is its tab.)
+test('17R4: a pane that gets no conversation of its own begins nothing and says so: beside the pane that shows the tab’s, alone in its tab, and two of them in one tab', async () => {
+  // (The split fails: no pane made with `new` goes on by its tab.)
+  const waiting = (pane, what) =>
+    assert.deepEqual([pane.line, pane.shows, pane.v.began, pane.v.session], ['waits', null, false, null], what);
   const beside = await run({ keys: [1500], first: true, fail: { split: 'throw' } });
   assert.deepEqual(beside.problems, []);
-  const [pane] = beside.stayed;
-  assert.deepEqual([pane.line, pane.shows, pane.v.began, pane.v.session], ['spare', null, false, null]);
+  waiting(beside.stayed[0], 'beside the tab’s pane');
   const alone = await run({ keys: [1500], fail: { split: 'throw' } });
   assert.deepEqual(alone.problems, []);
-  assert.deepEqual([alone.stayed[0].line, alone.stayed[0].v.began], [null, true]);
-  // Two that get none, and no pane of the tab before them: the first is the tab's pane,
-  // the second says the line.
+  waiting(alone.stayed[0], 'alone');
   const two = await run({ keys: [1500, 1900], fail: { split: 'deaf' }, until: 6000 });
   assert.deepEqual(two.problems, []);
-  assert.deepEqual(two.stayed.map(p => p.line).sort(), [null, 'spare']);
+  assert.equal(two.stayed.length, 2);
+  for (const pane of two.stayed) waiting(pane, 'two');
 });
 
 for (const [docLag, readMs, eps] of [
@@ -156,25 +156,21 @@ test('the mod’s files are saved twice in the middle of a held key: one pane in
   }
 });
 
-test('the document cannot be read for a while, then is: the panes are replaced then; not read for two seconds: the copies went on by their tab, and what the document says afterwards closes none of them, while a key after that is replaced', async () => {
+test('the document cannot be read for a while, then is: the panes are replaced then; not read for two seconds: the copies say that they wait, and are replaced at their next try, as a key after that is', async () => {
   for (const how of ['throw', 'deaf']) {
     const sc = { keys: [1500, 1540], first: true, unread: [1400, 2600, how] };
     const out = await run({ ...sc, until: 6000 });
     asAsked(assert, out, sc, `${how}, for 1.2 s`);
     const late = { keys: [1500, 1540, 6000], first: true, unread: [1400, 4200, how] };
-    const kept = await run({ ...late, until: 9000 });
-    assert.deepEqual(kept.problems, [], how);
-    // The two that waited in vain say that they have none (the tab's pane is there);
-    // the third has its own.
-    assert.deepEqual(
-      kept.stayed.map(p => [p.made, p.line, p.v.began]),
-      [
-        [1500, 'spare', false],
-        [1540, 'spare', false],
-      ],
-      how
-    );
-    assert.deepEqual(kept.places, [0, 0, 1], how);
-    assert.equal(kept.asks.length, 3, how);
+    const lines = [];
+    const out2 = await run({
+      ...late,
+      until: 9000,
+      does: [{ at: 5400, what: w => lines.push(...w.P.filter(p => p.kind === 'new').map(p => [p.v.fresh.line?.split('\n')[1], p.v.began])) }],
+    });
+    // (Four seconds after the first of them was made: the document is read, and both go.)
+    assert.deepEqual(lines, Array(2).fill(['Trying again.', false]), how);
+    asAsked(assert, out2, late, `${how}, for 2.8 s`);
+    assert.deepEqual(out2.asks.map(a => a.at >= 5500).slice(0, 6), Array(6).fill(true), how);
   }
 });

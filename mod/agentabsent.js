@@ -22,10 +22,9 @@ import {
   standIns,
 } from './agentlists.js';
 import { agentSwitch } from './agentswitch.js';
-import { staysAs, tabRecord } from './kept.js';
+import { tabRecord } from './kept.js';
 import {
   bare,
-  findPane,
   isPaneId,
   linesFor,
   machineOf,
@@ -93,41 +92,13 @@ export function absentLetGo(agent) {
 // with no copy of its own): the pane's own copy then starts none, and finds this one.
 export const madeElsewhere = name => Boolean(making) && makingFor === name;
 
-// The panes of a tab that its conversation has in a document, as that machine names
-// them: a pane opened without a slot is known by its tab (main.js `identity`). Not every
-// pane without a slot is one. A pane a split key made (`new`: newpane.js) is none while
-// it is being replaced, and none once its place was taken and the app left it open
-// ('left': it holds no conversation). One that went on by its tab ('tab') shows the
-// tab's conversation, or says that it has none because another pane shows it: no id
-// says which. So such a pane counts only in a tab with no pane opened without props
-// (there that pane shows the conversation), and of several only one does: one
-// conversation is in Herdr's list once, and one pane hears for it. That one is the pane
-// a copy that runs holds, else the one a stand-in lives for, else the first: so it
-// stays the same pane while panes come to stay beside it and when every copy is made
-// anew. (The copy that shows the conversation takes it for its own, whichever of them
-// it is drawn in: what it tells is the conversation's, and its own box takes the
-// keyboard from the stand-in.)
-export function tabsOwn(doc, machine, tab) {
-  const plain = [];
-  const kept = [];
-  findPane(doc, MOD, {
-    tab,
-    match: (props, id) => {
-      if (props.slot) return false;
-      if (!props.new) plain.push(id);
-      else if (staysAs(named(machine, id)) === 'tab') kept.push(id);
-      return false;
-    },
-  });
-  if (plain.length || kept.length < 2) return plain.length ? plain : kept;
-  const held = new Set([...copies].filter(c => !c.closed).map(c => c.paneId));
-  const stood = new Set(standIns({ machine }).map(s => s.pane));
-  const one =
-    kept.find(id => held.has(named(machine, id))) ??
-    kept.find(id => stood.has(id)) ??
-    kept[0];
-  return [one];
-}
+// True for a pane of its tab's conversation, by the props it was opened with: a pane
+// opened without a slot is known by its tab (main.js `identity`). Not one a split key
+// made (`new`: newpane.js): that pane holds no conversation, for as long as it is
+// there (it is replaced by a pane with a slot of its own, or says that it could not be
+// yet). So nothing stands for it (`standFor`), and no copy known by its tab takes its
+// block for its own (agent.js `locate`).
+export const tabsOwn = props => !props.slot && !props.new;
 
 // Whether a pane has a copy of its own that looks after its stand-in. `name`, `tab`:
 // the pane and its tab as the app names them; `slot`: its conversation.
@@ -434,15 +405,8 @@ async function standFor(agent, { pane: name, tab }, record) {
   const doc = await agent.core('doc.get', { name: DOC, on: machine });
   const at = paneAt(doc.value, MOD, pane);
   if (!at || at.props.fixture || at.props.agent === false) return never();
-  // A pane a split key made is stood for only where it is the tab's conversation's
-  // (`tabsOwn`). One that was left holds none, for good. One that is being replaced, or
-  // that another pane of its tab comes before, is looked at again: newpane.js closes
-  // the first within a moment (a stand-in started for it was nobody's), and either may
-  // yet come to be the tab's.
-  if (!at.props.slot && !tabsOwn(doc.value, machine, at.tab).includes(pane)) {
-    if (staysAs(name) === 'left') never();
-    return;
-  }
+  // Nor a pane a split key made: it holds no conversation (`tabsOwn`).
+  if (!at.props.slot && !tabsOwn(at.props)) return never();
   const slot = slotName(at.props.slot ?? record?.slot ?? '');
   if (!slot) {
     // A pane opened without a slot is known by its tab. It has not told what it goes by

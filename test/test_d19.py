@@ -34,6 +34,12 @@ is tried at the next look.
 19D6: what a guard says of what it caught (`%r`) names the kind and no place: where it
 was raised goes to the daemon's terminal beside it (stderr), its last frames, and to no
 line of the log.
+
+19Q1: a schedule that comes again and again lives 30 days by default since Claude Code
+2.1.330 (7 before), and the answer that made it names its age (`maxAgeMs`; 0: never). The
+daemon gave every one seven days: from day 7 on it took itself for one that wakes for
+nothing while Claude Code still came for the schedule, was put to sleep half an hour
+after its tab was last shown, and the schedule with it.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
 import ast
@@ -55,6 +61,8 @@ from unittest import mock
 import test_bridge as tb
 import test_d17 as d17
 import test_d18 as d18
+import test_daemon7 as t7
+import test_daemon8 as t8
 import test_feat1 as f1
 from test_daemon9a import OLD, a_command_that_waits, let_go
 
@@ -412,8 +420,13 @@ class TheRowsACompactionKept(d18.Conversations):
     def test_by_every_door_the_history_is_there_and_the_schedule_is_known(self):
         def by(door, lines, run):
             """What that door leaves of the file: the rows shown, what was said of the
-            reading, which log it is, and the schedules the daemon knows."""
+            reading, which log it is, and the schedules the daemon knows (on the day
+            the file's rows were written: a schedule has an age)."""
             d18.written(self.SESSION, self.cwd, lines, run)
+            with mock.patch.object(bridge, "now_ms", lambda: bridge.when_ms(d18.T(120))):
+                return told(door)
+
+        def told(door):
             d = self.through(door, door)
             log = tb.log_of(d)
             left = (d18.shown(log), d18.not_read(log), d.unread, d18.generation(d), d.wakes.scheduled, sorted(d.wakes.until), d.meta()["scheduled"],
@@ -664,6 +677,137 @@ class WhereItWasRaised(d18.Conversations):
         where = err.getvalue()
         self.assertIn("was passed over: TypeError", where)
         self.assertEqual((where.count("Traceback (most recent call last):"), where.count("in cmd_sessions")), (1, 1), where)
+
+
+class TheAgeOfAScheduleThatComesAgain(unittest.TestCase):
+    """19Q1: by the answer that made it, and thirty days where that names none."""
+
+    HOUR, DAY = t8.HOUR, t8.DAY
+    # CronCreate's answer as 2.1.330 gives it (the lens' probe).
+    ANSWER = {"id": "0a1b2c3d", "humanSchedule": "every hour", "recurring": True, "durable": False, "maxAgeMs": 2592000000}
+
+    def held(self, answer, made, tool="CronCreate"):
+        wakes = bridge.Wakes()
+        wakes.schedule_said(tool, answer, at=made)
+        return wakes
+
+    def on_day(self, wakes, made, day):
+        """Whether the session is taken to wake by itself that many days after `made`,
+        and whether its daemon is put to sleep 45 minutes after its tab was last shown."""
+        with mock.patch.object(bridge, "now_ms", lambda: made + int(day * self.DAY)):
+            scheduled = wakes.scheduled
+        return scheduled, bridge.should_reap(45 * 60, "idle", None, 0, scheduled, None)
+
+    def test_the_default_is_thirty_days(self):
+        self.assertEqual(bridge.SCHEDULE_AGE_S * 1000, 2592000000)
+
+    def test_the_age_the_answer_names(self):
+        made = bridge.now_ms()
+        for said, age in ((2592000000, 30 * self.DAY), (604800000, 7 * self.DAY), (3600000, self.HOUR), (10.5 * self.DAY, 10.5 * self.DAY),
+                          (400 * self.DAY, 400 * self.DAY)):
+            self.assertEqual(self.held(dict(self.ANSWER, maxAgeMs=said), made).until, {"0a1b2c3d": made + age}, said)
+        # "Never", a word, anything that is no age, and an answer that names none (2.1.328's): the default.
+        for said in (0, 0.0, "2592000000", "never", None, True, False, -5, [5], {"ms": 5}, float("nan"), float("inf"), json.loads("1e999")):
+            self.assertEqual(self.held(dict(self.ANSWER, maxAgeMs=said), made).until, {"0a1b2c3d": made + 30 * self.DAY}, repr(said))
+        missing = {key: value for key, value in self.ANSWER.items() if key != "maxAgeMs"}
+        self.assertEqual(self.held(missing, made).until, {"0a1b2c3d": made + 30 * self.DAY})
+        self.assertEqual([bridge.schedule_age(said) for said in ({}, {"maxAgeMs": 0}, {"maxAgeMs": 1}, {"maxAgeMs": 5000})], [30 * self.DAY, 30 * self.DAY, 1, 5000])
+        # One for a single time has no age: until its time, as before.
+        once = {"id": "0a0a0a0a", "recurring": False, "nextFireAt": made + 5 * self.HOUR, "maxAgeMs": 2592000000}
+        self.assertEqual(self.held(once, made).until, {"0a0a0a0a": made + 5 * self.HOUR})
+
+    def test_the_lens_walk(self):
+        made = bridge.now_ms()
+        kept, reaped = (True, False), (False, True)
+        for name, answer, days in (
+                ("2.1.330's answer", self.ANSWER, ((1, kept), (6.9, kept), (7.1, kept), (8, kept), (29.9, kept), (30.1, reaped))),
+                ("an answer that names no age", {"id": "0a1b2c3d", "recurring": True}, ((6.9, kept), (7.1, kept), (29.9, kept), (30.1, reaped))),
+                ("never", dict(self.ANSWER, maxAgeMs=0), ((6.9, kept), (7.1, kept), (29.9, kept), (30.1, reaped))),
+                ("seven days by its own word", dict(self.ANSWER, maxAgeMs=604800000), ((6.9, kept), (7.1, reaped), (29.9, reaped))),
+                ("sixty days by its own word", dict(self.ANSWER, maxAgeMs=60 * self.DAY), ((30.1, kept), (59.9, kept), (60.1, reaped)))):
+            wakes = self.held(answer, made)
+            self.assertEqual([(day, self.on_day(wakes, made, day)) for day, _how in days], list(days), name)
+
+    def test_a_list_after_it_keeps_the_time_and_one_first_heard_of_there_has_the_default(self):
+        made = bridge.now_ms()
+        wakes = self.held(dict(self.ANSWER, maxAgeMs=10 * self.DAY), made)
+        listed = {"jobs": [{"id": "0a1b2c3d", "cron": "0 * * * *", "prompt": "x", "recurring": True, "nextFireAt": made + 8 * self.DAY},
+                           {"id": "77777777", "cron": "0 9 * * *", "prompt": "p", "recurring": True, "nextFireAt": made + 9 * self.DAY},
+                           {"id": "88888888", "cron": "0 9 * * *", "prompt": "p", "recurring": True, "maxAgeMs": 2 * self.DAY},
+                           {"id": "99999999", "cron": "0 9 * * *", "prompt": "p", "recurring": True, "maxAgeMs": 0}]}
+        wakes.schedule_said("CronList", listed, at=made + 8 * self.DAY)
+        self.assertEqual(wakes.until, {"0a1b2c3d": made + 10 * self.DAY, "77777777": made + 38 * self.DAY, "88888888": made + 10 * self.DAY,
+                                       "99999999": made + 38 * self.DAY})
+        self.assertEqual([self.on_day(wakes, made, day)[0] for day in (9.9, 10.1, 37.9, 38.1)], [True, True, True, False])
+        # The lens' own: first heard of in a list on day 8, with the age of the answer.
+        wakes = self.held({"jobs": [dict(self.ANSWER, cron="0 * * * *", prompt="x")]}, made + 8 * self.DAY, "CronList")
+        self.assertEqual(wakes.until, {"0a1b2c3d": made + 38 * self.DAY})
+
+    def test_on_the_wire(self):
+        d, _claude = tb.running("d19q1a")
+        d.state = "idle"
+        made = bridge.now_ms()
+        d.on_message(t7.call("CronCreate", "toolu_c1", cron="0 * * * *", prompt="check"))
+        d.on_message(t7.answered("toolu_c1", dict(self.ANSWER, nextFireAt=made + self.HOUR)))
+        self.assertLess(abs(d.wakes.until["0a1b2c3d"] - (made + 30 * self.DAY)), 2000)
+        with mock.patch.object(bridge, "now_ms", lambda: made + 8 * self.DAY):
+            self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"], d.rests()), (True, True, False))
+            # A list on day 8 names it and one more: the time held, and the default.
+            d.on_message(t7.call("CronList", "toolu_l1"))
+            d.on_message(t7.answered("toolu_l1", {"jobs": [{"id": "0a1b2c3d", "cron": "0 * * * *", "prompt": "check", "recurring": True},
+                                                           {"id": "77777777", "cron": "0 9 * * *", "prompt": "p", "recurring": True}]}))
+        self.assertLess(abs(d.wakes.until["0a1b2c3d"] - (made + 30 * self.DAY)), 2000)
+        self.assertEqual(d.wakes.until["77777777"], made + 38 * self.DAY)
+        with mock.patch.object(bridge, "now_ms", lambda: made + 31 * self.DAY):
+            self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"]), (True, True))
+            d.on_message(t7.call("CronDelete", "toolu_d1", id="77777777"))
+            d.on_message(t7.answered("toolu_d1", {"id": "77777777"}))
+            self.assertEqual((d.wakes.scheduled, d.meta()["scheduled"], d.rests()), (False, False, True))
+
+    def picked_up(self, slot, kept, lines=()):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.addCleanup(shutil.rmtree, cwd, True)
+        self.addCleanup(shutil.rmtree, os.path.join(bridge.projects_root(), bridge.project_slug(cwd)), True)
+        tb.transcript("sess-" + slot, cwd, list(lines) + kept.entries)
+        with mock.patch.object(bridge, "holder_of", lambda session: None):
+            d = tb.a_daemon(slot, cwd=cwd, resume="sess-" + slot)
+            self.assertTrue(d.spawn(d.session_id))
+        return d
+
+    def test_a_conversation_picked_up_reads_the_age_from_its_rows(self):
+        now = bridge.now_ms()
+        for n, (name, answer, made, until) in enumerate((
+                ("2.1.330's, made eight days ago", self.ANSWER, now - 8 * self.DAY, now + 22 * self.DAY),
+                ("2.1.330's, made thirty-one days ago", self.ANSWER, now - 31 * self.DAY, now - self.DAY),
+                ("one of sixty days, made forty days ago", dict(self.ANSWER, maxAgeMs=60 * self.DAY), now - 40 * self.DAY, now + 20 * self.DAY),
+                ("one of two days, made three days ago", dict(self.ANSWER, maxAgeMs=2 * self.DAY), now - 3 * self.DAY, now - self.DAY),
+                ("never, made eight days ago", dict(self.ANSWER, maxAgeMs=0), now - 8 * self.DAY, now + 22 * self.DAY),
+                ("an age that is a word, made eight days ago", dict(self.ANSWER, maxAgeMs="x"), now - 8 * self.DAY, now + 22 * self.DAY),
+                ("2.1.328's, made eight days ago", {"id": "0a1b2c3d", "recurring": True, "durable": False}, now - 8 * self.DAY, now + 22 * self.DAY))):
+            d = self.picked_up("d19q1b%d" % n, t8.Kept().call("toolu_c1", "CronCreate", answer, made, cron="0 * * * *"))
+            stands = until > now
+            self.assertEqual((d.wakes.until, d.wakes.scheduled, d.meta()["scheduled"], d18.not_read(tb.log_of(d))), ({"0a1b2c3d": until}, stands, stands, []), name)
+            # By it the daemon is given a day unread, and no newer build replaces it.
+            d.state = "idle"
+            self.assertEqual((bridge.should_reap(45 * 60, d.state, d.pending, d.background, d.wakes.scheduled, None, d.shells_held()), d.rests()),
+                             (not stands, not stands), name)
+            tb.put_away()
+
+    def test_both_ends_a_file_whose_reading_raised_and_a_schedule_past_its_seventh_day(self):
+        # (19D3 with it: the rows a compaction kept named by a number, in the file
+        # before the schedule's rows. Either defect alone left the daemon knowing no
+        # schedule.)
+        now = bridge.now_ms()
+        lost, _run = d18.changed("lost", 8, ("compactMetadata", "preservedMessages", "uuids"), 5)
+        kept = t8.Kept()
+        kept.entries = []
+        kept.add(tb.said_by("user", "u9", None), parent="a4").call("toolu_c9", "CronCreate", self.ANSWER, now - 8 * self.DAY, cron="0 * * * *")
+        # (The file's own rows have a day of their own: their schedule is long over or
+        # stands, by the day this runs; the one made eight days ago is what is asked.)
+        d = self.picked_up("d19q1c", kept, [line for line in lost if line.get("type") != "last-prompt"])
+        self.assertEqual(d18.not_read(tb.log_of(d)), [])
+        self.assertEqual((d.wakes.until.get("0a1b2c3d"), d.wakes.scheduled, d.meta()["scheduled"]), (now + 22 * self.DAY, True, True))
+        self.assertFalse(bridge.should_reap(45 * 60, "idle", d.pending, d.background, d.wakes.scheduled, None, d.shells_held()))
 
 
 def strict_log(d):

@@ -522,7 +522,7 @@ class ALoopsWakeUpAfterAStart(unittest.TestCase):
         now = bridge.now_ms()
         kept = t8.Kept().call("toolu_c1", "CronCreate", t8.every("aa"), now - t8.HOUR).call("toolu_w1", "ScheduleWakeup", {"scheduledFor": now + 60000}, now - 60000)
         d = self.picked_up("d9q4b", kept.call("toolu_c2", "CronCreate", t8.once("bb", now + t8.HOUR), now - 30000))
-        self.assertEqual((d.wakes.until, d.wakes.scheduled, self.at_rest(d)), ({"aa": now - t8.HOUR + 7 * t8.DAY, "bb": now + t8.HOUR}, True, (False, False)))
+        self.assertEqual((d.wakes.until, d.wakes.scheduled, self.at_rest(d)), ({"aa": now - t8.HOUR + 30 * t8.DAY, "bb": now + t8.HOUR}, True, (False, False)))
 
     def test_while_the_claude_code_that_set_it_runs_it_stands_and_a_restart_ends_it(self):
         talk = t4.Talk("d9q4c")

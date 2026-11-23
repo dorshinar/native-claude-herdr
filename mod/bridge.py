@@ -79,7 +79,10 @@ DETACHED_REAP_S = 5 * 60  # the same, after the pane said it closed
 FORGOTTEN_S = 24 * 3600  # nobody read the log for a day: stop whatever it is doing
 FROZEN_S = 20  # a daemon looks at the clock every second: this long between two looks, and it did not run
 WAKE_LATE_S = 10 * 60  # a wake-up that has not come this long after the time it was set for is not coming
-SCHEDULE_AGE_S = 7 * 24 * 3600  # Claude Code ends a schedule that comes again and again after a week
+# How long Claude Code keeps a schedule that comes again and again, where the answer
+# that made it names no age of its own: 30 days since 2.1.330 (`recurringMaxAgeMs`:
+# 2592000000), 7 days before (2.1.328: 604800000). See schedule_age.
+SCHEDULE_AGE_S = 30 * 24 * 3600
 
 
 def now_ms():
@@ -1229,6 +1232,19 @@ def a_name(value):
     """A schedule's id as a file or the wire says one (a word, or a number), or None:
     what is kept under it is kept by it, and a list is no key."""
     return value if isinstance(value, (str, int)) and not isinstance(value, bool) and value != "" else None
+
+
+def schedule_age(said):
+    """For how long (ms) a schedule that comes again and again stands, from when it was
+    made, as the answer that made it says: `maxAgeMs` (since 2.1.330: "Age at which a
+    recurring job ends; 0 = never"), which Claude Code arms it by again when it picks
+    the conversation up. An answer that names none (2.1.328's; a list's job), or no
+    age (a word), is given the default. So is "never": a schedule nobody ends would
+    hold the daemon that knows of it for good, and one that is ended where the daemon
+    does not hear of it never lets go; after the default it holds nothing here,
+    though Claude Code may come for it still (the next message starts it again)."""
+    age = a_time(said.get("maxAgeMs"))
+    return age if age and age > 0 else SCHEDULE_AGE_S * 1000
 
 
 def schedule_word(e, content, calls):
@@ -5067,8 +5083,8 @@ class Wakes:
         """What the answer to a call that makes a schedule or ends one says the session
         will wake for. An answer that is no such thing (the call failed: its error's
         words) changes nothing. `at`: when the answer was given, for one read from the
-        session's file (a schedule that comes again is ended seven days after it was
-        made, whenever the daemon hears of it). Of what the answer holds, a time
+        session's file (a schedule that comes again is ended at its age after it was
+        made, whenever the daemon hears of it: see schedule_age). Of what the answer holds, a time
         counts where it is a number and an id where it is a word or a number (a_time,
         a_name): the answer may be a file's."""
         if not isinstance(result, dict):
@@ -5083,16 +5099,17 @@ class Wakes:
                 self.until["loop"] = result["scheduledFor"]
         elif tool == "CronCreate" and a_name(result.get("id")):
             # One that comes again and again, until it is cancelled or Claude Code ends
-            # it; one for a single time, until that time (a day, where it names none).
-            self.until[result["id"]] = now + SCHEDULE_AGE_S * 1000 if result.get("recurring") else a_time(result.get("nextFireAt")) or now + FORGOTTEN_S * 1000
+            # it, at the age its answer names; one for a single time, until that time
+            # (a day, where it names none).
+            self.until[result["id"]] = now + schedule_age(result) if result.get("recurring") else a_time(result.get("nextFireAt")) or now + FORGOTTEN_S * 1000
         elif tool == "CronDelete":
             self.until.pop(a_name(result.get("id")), None)
             if result.get("endedLoopWakeup"):
                 self.until.pop("loop", None)
         elif tool == "CronList" and isinstance(result.get("jobs"), list):
             # All that stands, a loop's wake-up among it. One that comes again keeps the
-            # time it had: the list does not say when it was made, and one that the
-            # daemon first hears of here was made seven days before at the most.
+            # time it had: the list does not say when it was made, nor its age, and one
+            # that the daemon first hears of here was made that age before at the most.
             # The loop's wake-up is listed as a schedule for one time, under a number of
             # its own and with the time it is set for (2.1.328): it stays the loop's.
             # Under its number the daemon no longer knew it for a loop's, held on after
@@ -5100,7 +5117,7 @@ class Wakes:
             loop = self.until.get("loop")
             listed = [job for job in result["jobs"] if isinstance(job, dict) and a_name(job.get("id"))]
             its = next((job["id"] for job in listed if loop and not job.get("recurring") and job.get("nextFireAt") == loop), None)
-            self.until = {job["id"]: (self.until.get(job["id"]) or now + SCHEDULE_AGE_S * 1000) if job.get("recurring")
+            self.until = {job["id"]: (self.until.get(job["id"]) or now + schedule_age(job)) if job.get("recurring")
                           else a_time(job.get("nextFireAt")) or now + FORGOTTEN_S * 1000
                           for job in listed if job["id"] != its}
             if its:

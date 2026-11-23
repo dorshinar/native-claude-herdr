@@ -23,7 +23,6 @@ import {
   keysOn,
   namesCommand,
   reads,
-  refused,
   runsHere,
   runsTyped,
   saidHere,
@@ -2317,9 +2316,9 @@ export class Composer {
   // `enter`: it is the box's own Enter, which wrote its line break into the text.
   // Answers the uuid of the message that went to Claude, null when none did: a command
   // of the pane, an answer to a card, a list's pick, a send that failed.
-  // `words`: a command sends the box's words, and only words (commands.js `refused`):
-  // asked here of the box as it stands when it goes, a paste under way landed.
-  async submit(cx, { person = false, enter = false, words = false } = {}) {
+  // (Which words a command may send is asked at the command's own door, in the step
+  // that calls this: commands.js `words`, `refused`.)
+  async submit(cx, { person = false, enter = false } = {}) {
     // (The line of an Enter that waited and sent nothing goes with the next Enter: its
     // `stays` asks for this.)
     this.unsent = null;
@@ -2346,10 +2345,6 @@ export class Composer {
     // …and so is the box: what goes is what he pressed Enter on, with the paste in it,
     // or nothing.
     return this.asPressed(cx, async () => {
-      if (words && refused(this.v)) {
-        cx.notify();
-        return null;
-      }
       try {
         const sent = await this.submitText(cx, { person, enter: broke, stood });
         return typeof sent === 'string' ? sent : null;

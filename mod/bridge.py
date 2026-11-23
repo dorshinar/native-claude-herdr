@@ -117,7 +117,10 @@ def opened_read(path, how="rb", linked=False):
     (`linked`: wherever its name leads; a file of another's folder may be a link).
     Never what is no file, and never waiting for one: a pipe under a slot's name
     (`mkfifo`) made whoever opened it wait for its other end, `ensure` and the
-    daemon's start for ever. OSError says so."""
+    daemon's start for ever. OSError says so.
+    A session's file and what a project's folder holds are opened here too
+    (`linked`): Claude's tools write in both places, and a pipe under a
+    conversation's name held a start, a resume, the list of conversations."""
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | (0 if linked else getattr(os, "O_NOFOLLOW", 0)))
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -345,18 +348,23 @@ def main_repo(root):
     """For the root of a linked worktree, the root of the repository it belongs to: Claude
     Code keeps one record of trust for both. `root` itself for anything else. The link is
     believed only when it holds from both ends (the repository names this folder back),
-    or any folder could call itself a worktree of a trusted repository."""
+    or any folder could call itself a worktree of a trusted repository.
+    Each of the three is read only where it is a file (opened_read; wherever its name
+    leads: a `.git` may be a link): a pipe under `.git`, in the folder or in one
+    above it (an unpacked archive can hold one), made the look at the folder's
+    trust wait for ever, and a pane in that folder stood at its start with no
+    question and no word."""
     try:
-        with open(os.path.join(root, ".git"), "r", encoding="utf-8") as f:
+        with opened_read(os.path.join(root, ".git"), "r", linked=True) as f:
             first = f.read(4096).strip()
         if not first.startswith("gitdir:"):
             return root
         link = os.path.normpath(os.path.join(root, first[7:].strip()))
-        with open(os.path.join(link, "commondir"), "r", encoding="utf-8") as f:
+        with opened_read(os.path.join(link, "commondir"), "r", linked=True) as f:
             common = os.path.normpath(os.path.join(link, f.read(4096).strip()))
         if os.path.dirname(link) != os.path.join(common, "worktrees"):
             return root
-        with open(os.path.join(link, "gitdir"), "r", encoding="utf-8") as f:
+        with opened_read(os.path.join(link, "gitdir"), "r", linked=True) as f:
             back = os.path.normpath(os.path.join(link, f.read(4096).strip()))
         if os.path.realpath(back) != os.path.join(os.path.realpath(root), ".git"):
             return root
@@ -1162,7 +1170,7 @@ def read_history(path, limit=600, leaf=None):
     extras = {}
     skip = BESIDE + (b'"type":"last-prompt"',)
     try:
-        f = open(path, "rb")
+        f = opened_read(path, linked=True)
     except OSError:
         return [], extras
     emptied = False
@@ -1919,7 +1927,7 @@ def turn_that_took_in(path, uuid):
     (seen with 2.1.328)."""
     began = ""
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as f:
+        with io.TextIOWrapper(opened_read(path, linked=True), encoding="utf-8", errors="replace") as f:
             for line in f:
                 # A cheap look before parsing: a checkpoint's line, or one with the id.
                 if "file-history-snapshot" not in line[:80] and uuid not in line:
@@ -1943,7 +1951,7 @@ def ends_with(path, uuid, most=4 << 20):
     """Whether a session file has that message among its last entries (its last four
     megabytes: the bulky lines of a turn are written before its messages)."""
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             f.seek(0, 2)
             f.seek(max(0, f.tell() - most))
             return uuid.encode("utf-8", "replace") in f.read()
@@ -1955,7 +1963,7 @@ def said_back(path):
     """The entries of a session's file that are of the conversation, from the last one
     back (as read_history takes them: no bookkeeping line, none of an agent's). Read
     from the file's end, only as far as whoever asks goes."""
-    with open(path, "rb") as f:
+    with opened_read(path, linked=True) as f:
         for raw in lines_back(f, 1 << 16):
             if any(t in raw[:60] for t in SKIPPED):
                 continue
@@ -2221,7 +2229,7 @@ class PickedUp:
         self.empty = False  # a checkpoint says that the conversation was emptied
         self.all_kept = self.picked = UNREAD
         try:
-            self.f = open(path, "rb")
+            self.f = opened_read(path, linked=True)
             size = self.f.seek(0, os.SEEK_END)
             self.lines, self.whole = lines_before(self.f, size, 1 << 16), read_whole(size)
         except (OSError, TypeError):
@@ -3317,7 +3325,7 @@ def count_prompts(path, kept=None, most=COUNT_MOST):
     whole."""
     count, place, mark, read = 0, 0, "", 0
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             try:
                 n, at, was = kept
                 if isinstance(n, int) and isinstance(at, int) and 0 < at <= os.fstat(f.fileno()).st_size and marked(f, at) == was:
@@ -3353,7 +3361,7 @@ def session_summary(path):
     head = b""
     tail = b""
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             head = f.read(256 * 1024)
             if st.st_size > 256 * 1024:
                 f.seek(max(256 * 1024, st.st_size - 192 * 1024))
@@ -3458,7 +3466,7 @@ def cmd_prompts(args):
     prompts = []
     seen = set()
     try:
-        with open(path, "rb") as f:
+        with opened_read(path, linked=True) as f:
             f.seek(0, 2)
             size = f.tell()
             f.seek(max(0, size - 4 * 1024 * 1024))

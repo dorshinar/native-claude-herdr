@@ -21,11 +21,20 @@ each a part of the rows (`rows_in_lines`): the first as the one line would have 
 the others as rows that changed, which the pane puts behind the others. Read here
 through the real tail.py, a pane that opens and one that reads along; the store itself
 is asked in d17-lists.test.mjs.
+
+17S1. A pipe under `.git` in a folder or in one above it (an unpacked archive can hold
+one) made the look at the folder's trust wait for ever: the pane stood at its start with
+no question and no word. And a pipe under a conversation's name held a resume, and the
+list of the folder's conversations. Whatever the daemon reads of a project's folder or of
+Claude Code's files is opened only where it is a file (`opened_read`). With real pipes
+here, each asking on a thread that is given five seconds (`within`): what waits fails
+its test, and is let go.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d17.py' -v
 """
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -520,6 +529,169 @@ class ALongList(unittest.TestCase):
         self.assertEqual(json.loads(line)["d"]["workflow_progress"], [bridge.plain_row(row) for row in rows])
         out, _ = t16.read_through(d.log.path)
         self.assertEqual(t16.lists_held(out)[wf.TASK], [bridge.plain_row(row) for row in rows])
+
+
+class APipeWhereAFileIsRead(unittest.TestCase):
+    """17S1: `.git` and its files, and a conversation's file, where each is a pipe."""
+
+    def within(self, work, *pipes, seconds=5):
+        """What `work` answers, asked on a thread of its own. One that still waits after
+        so long fails the test; the pipes it may wait on are then opened from their
+        other end, so that nothing of the test is left waiting."""
+        out = {}
+
+        def run():
+            try:
+                out["answer"] = work()
+            except BaseException as e:
+                out["raised"] = e
+
+        asked = threading.Thread(target=run, daemon=True)
+        asked.start()
+        asked.join(seconds)
+        if asked.is_alive():
+            for pipe in pipes:
+                try:
+                    os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+            asked.join(5)
+            self.fail("still waiting after %d s" % seconds)
+        if "raised" in out:
+            raise out["raised"]
+        return out["answer"]
+
+    def folder(self):
+        made = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-cwd-"))
+        self.addCleanup(shutil.rmtree, made, True)
+        return made
+
+    def test_a_pipe_under_git_in_the_folder_or_above_it(self):
+        cwd = self.folder()
+        pipe = os.path.join(cwd, ".git")
+        os.mkfifo(pipe)
+        sub = os.path.join(cwd, "sub", "deeper")
+        os.makedirs(sub)
+        env = {"CLAUDE_CONFIG_DIR": tb.CLAUDE_HOME}
+        self.assertEqual(self.within(lambda: bridge.main_repo(cwd), pipe), cwd)
+        for at, named in ((cwd, None), (sub, cwd)):
+            self.assertIsNone(self.within(lambda: bridge.trusted_by(at, env), pipe), at)
+            self.assertEqual(self.within(lambda: bridge.repository_of(at), pipe), named, at)
+            self.assertEqual(self.within(lambda: bridge.trust_key(at), pipe), cwd, at)
+        # A yes for the folder holds for it and below it, as for any repository's root.
+        self.assertTrue(bridge.trust_folder(cwd))
+        for at in (cwd, sub):
+            self.assertEqual(self.within(lambda: bridge.trusted_by(at, env), pipe), cwd, at)
+
+    def a_worktree(self):
+        """A linked worktree made by hand, as git lays one out: (the repository, the
+        worktree, the folder in the repository's .git that is the worktree's own)."""
+        root = self.folder()
+        main, tree = os.path.join(root, "main"), os.path.join(root, "tree")
+        own = os.path.join(main, ".git", "worktrees", "tree")
+        os.makedirs(own)
+        os.makedirs(tree)
+        for path, words in ((os.path.join(tree, ".git"), "gitdir: %s\n" % own), (os.path.join(own, "commondir"), "../..\n"),
+                            (os.path.join(own, "gitdir"), os.path.join(tree, ".git") + "\n")):
+            with open(path, "w") as f:
+                f.write(words)
+        return main, tree, own
+
+    def test_a_pipe_where_a_worktree_names_its_repository(self):
+        for name in ("commondir", "gitdir"):
+            main, tree, own = self.a_worktree()
+            pipe = os.path.join(own, name)
+            os.unlink(pipe)
+            os.mkfifo(pipe)
+            self.assertEqual(self.within(lambda: bridge.main_repo(tree), pipe), tree, name)
+            self.assertEqual(self.within(lambda: bridge.trust_key(tree), pipe), tree, name)
+
+    def test_what_is_a_file_is_read_as_it_was(self):
+        # A worktree by hand, and its repository; through a link under `commondir` too.
+        main, tree, own = self.a_worktree()
+        self.assertEqual(bridge.main_repo(tree), main)
+        self.assertEqual(bridge.main_repo(main), main)  # (its .git is a folder)
+        os.rename(os.path.join(own, "commondir"), os.path.join(own, "kept"))
+        os.symlink("kept", os.path.join(own, "commondir"))
+        self.assertEqual(bridge.main_repo(tree), main)
+        # A submodule's .git is a file that names a folder with no `commondir`: its own root.
+        sub = os.path.join(main, "sub")
+        os.makedirs(os.path.join(main, ".git", "modules", "sub"))
+        os.makedirs(sub)
+        with open(os.path.join(sub, ".git"), "w") as f:
+            f.write("gitdir: ../.git/modules/sub\n")
+        self.assertEqual(bridge.main_repo(sub), sub)
+        self.assertEqual(bridge.repository_of(os.path.join(main, "src")), main)
+        # A .git that is a link to a folder.
+        linked = self.folder()
+        os.symlink(os.path.join(main, ".git"), os.path.join(linked, ".git"))
+        self.assertEqual(bridge.main_repo(linked), linked)
+        # And git's own: a worktree it made names its repository.
+        apart = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        repo = os.path.join(self.folder(), "repo")
+        os.makedirs(repo)
+
+        def git(*args):
+            return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                                  capture_output=True, text=True, timeout=20, env=apart)
+
+        if git("init", "-q").returncode != 0 or git("commit", "-q", "--allow-empty", "-m", "first").returncode != 0:
+            self.skipTest("no git here")
+        beside = os.path.join(os.path.dirname(repo), "beside")
+        self.assertEqual(git("worktree", "add", "-q", beside).returncode, 0)
+        self.assertEqual(bridge.main_repo(beside), repo)
+        self.assertEqual(bridge.repository_of(beside), repo)
+
+    def test_a_daemon_started_there_asks_whether_the_folder_is_trusted(self):
+        for n, inside in enumerate(("", "sub")):
+            root = self.folder()
+            pipe = os.path.join(root, ".git")
+            os.mkfifo(pipe)
+            cwd = os.path.join(root, inside) if inside else root
+            os.makedirs(cwd, exist_ok=True)
+            d = tb.a_daemon("d17k%d" % n, cwd=cwd, trusted=False)
+            self.assertTrue(self.within(lambda: d.spawn(None), pipe))
+            self.assertEqual((d.state, d.wants_trust, d.started), ("stopped", True, []))
+            self.assertEqual([(note["cwd"], note["root"]) for note in tb.notes(d, "untrusted")], [(cwd, root if inside else None)])
+            # The person's yes, through the command's own door: Claude Code starts.
+            self.assertEqual(self.within(lambda: d.handle({"op": "trust", "cwd": root}), pipe), {"ok": True})
+            self.assertEqual((len(d.started), d.wants_trust), (1, None))
+
+    def test_a_pipe_under_a_conversations_name(self):
+        cwd = self.folder()
+        pipe = tb.transcript("sess-d17pipe", cwd, [])
+        os.unlink(pipe)
+        os.mkfifo(pipe)
+        ask = lambda work: self.within(work, pipe)  # noqa: E731
+        self.assertEqual(ask(lambda: bridge.read_history(pipe)), ([], {}))
+        self.assertIsNone(ask(lambda: bridge.ends_at(pipe)))
+        self.assertIsNone(ask(lambda: bridge.turn_that_took_in(pipe, "u1")))
+        self.assertFalse(ask(lambda: bridge.ends_with(pipe, "u1")))
+        self.assertFalse(ask(lambda: bridge.went_on_from(pipe, "u1")))
+        self.assertEqual(ask(lambda: bridge.count_prompts(pipe)), ([0, 0, ""], True, 0))
+        self.assertEqual(sorted(ask(lambda: bridge.session_summary(pipe))), ["id", "mtime", "path", "size"])
+        # The list of the folder's conversations, which the pane asks for before any
+        # daemon is there: the others are listed.
+        tb.transcript("sess-d17file", cwd, [tb.said_by("user", "u1", None, "the first prompt"), tb.said_by("assistant", "a1", "u1")])
+        listed = ask(lambda: tb.said(bridge.cmd_sessions, {"cwd": cwd}))
+        self.assertEqual([one["id"] for one in listed["sessions"]], ["sess-d17file"])
+        # A daemon picks the conversation up: its start comes back, with nothing read.
+        d = tb.a_daemon("d17l", cwd=cwd, resume="sess-d17pipe")
+        with mock.patch.object(bridge, "holder_of", lambda session: None):
+            self.assertTrue(ask(lambda: d.spawn(d.session_id)))
+        self.assertEqual(len(d.started), 1)
+        self.assertEqual([e for e in tb.log_of(d) if e["k"] == "h"], [])
+
+    def test_a_pipe_where_claude_code_keeps_the_prompts_typed_before(self):
+        home = self.folder()
+        pipe = os.path.join(home, "history.jsonl")
+        os.mkfifo(pipe)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": home}):
+            self.assertEqual(self.within(lambda: tb.said(bridge.cmd_prompts, {"cwd": home}), pipe)["prompts"], [])
+            os.unlink(pipe)
+            with open(pipe, "w") as f:
+                f.write(json.dumps({"display": "said before", "project": home, "timestamp": 5}) + "\n")
+            self.assertEqual(tb.said(bridge.cmd_prompts, {"cwd": home})["prompts"], ["said before"])
 
 
 def types_of_a_log():

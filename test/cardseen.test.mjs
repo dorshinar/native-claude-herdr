@@ -541,9 +541,52 @@ test('18P1: the rows of a long line are the same as when a blank was looked for 
     }
     for (const max of [240, 7, 60]) assert.deepEqual(cardRows([line], max), old([line], max), JSON.stringify([i, max]));
   }
-  // (A megabyte of base64 on one line took 1.7 s; it takes a millisecond or two.)
-  const began = performance.now();
-  const rows = cardRows(['QUJD'.repeat(262144)]);
-  assert.equal(rows.length, Math.ceil(1048576 / 240));
-  assert.ok(performance.now() - began < 400, `${performance.now() - began} ms`);
+  // A megabyte of base64 on one line took 1.7 s: every row looked for a blank back to
+  // the line's start. Held by a count, not by a clock (18T16): the line is given as a
+  // stand-in that answers what `cardRows` asks of a string (its length, one character,
+  // one code unit, a slice; `lastIndexOf` too, as the old rule asked it) and counts
+  // every character looked at. A row looks at its last quarter and at the code unit
+  // behind its end, and no further: past that the stand-in throws, so a rule that walks
+  // the line fails here at once instead of running for minutes.
+  const counting = (text, most) => {
+    let looked = 0;
+    const look = n => {
+      looked += n;
+      if (looked > most) throw new Error(`${looked} characters looked at: more than ${most}`);
+    };
+    const asked = {
+      length: () => text.length,
+      slice: () => (from, to) => text.slice(from, to),
+      charCodeAt: () => at => (look(1), text.charCodeAt(at)),
+      lastIndexOf: () => (sign, from) => {
+        const at = text.lastIndexOf(sign, from);
+        look(from - Math.max(at, 0) + 1);
+        return at;
+      },
+    };
+    const line = new Proxy(
+      {},
+      {
+        get: (_, key) =>
+          typeof key === 'string' && /^\d+$/.test(key) ? (look(1), text[key]) : asked[key]?.(),
+      }
+    );
+    return { line, looked: () => looked };
+  };
+  const base64 = 'QUJD'.repeat(262144);
+  const count = Math.ceil(1048576 / 240);
+  const most = count * (240 / 4 + 1);
+  const mega = counting(base64, most);
+  const rows = cardRows([mega.line]);
+  assert.equal(rows.length, count);
+  assert.ok(mega.looked() > count && mega.looked() <= most, `${mega.looked()} characters looked at for ${count} rows`);
+  assert.deepEqual(rows, cardRows([base64]), 'the stand-in is broken as the string is');
+  // The same bound for a line whose only blanks are in its first row, and for one with a
+  // blank in every row's last quarter (found at once: fewer still).
+  for (const text of [`a b c ${'x'.repeat(100000)}`, 'word '.repeat(20000)]) {
+    const plain = cardRows([text]);
+    const one = counting(text, plain.length * (240 / 4 + 1));
+    assert.deepEqual(cardRows([one.line]), plain);
+    assert.ok(one.looked() > 0);
+  }
 });

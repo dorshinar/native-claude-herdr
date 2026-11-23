@@ -3997,3 +3997,168 @@ UTC); stopped and resumed by the main session at 20:15 UTC, nothing lost.
 - The Mac has not answered since about 15:00 UTC: the fifteenth install waits.
 
 # Pass 20 (2026-11-23; over pass 19's fixes: pane19, d19, the main session's 19H1 / 19B1 / 19S1 to 19S4; the brief: `tools/reviews/pass20.md`; main at 0365371 and after: node 4190, python 1329, lint 0)
+
+## 20H: bugs-pane, 20S: security (both at b57c960; probes in /tmp/p20-pane/, /tmp/p20-sec/)
+
+Not clean: 20S1 medium by class (narrow), 20H2 medium (narrow), lows. 19S4, 19S2, 19S3
+hold; 19S1 holds for every selection but one that is exactly one line break.
+
+- [x] **20S1 = 20H4 (medium by class; ran, and SEEN LIVE in the test app)**:
+  `mod/composer.js` `changed` / `unbroken` / `submitText`: Enter over a selection that
+  is exactly one line break changes nothing in the text, `typed` did not move, and
+  `typed[0]`, the text before his LAST EDIT, was taken for the box before the Enter:
+  "!echo x [y] z", Shift+Enter over "y", the break selected, Enter: `echo x y z` ran
+  (live). With a paste under way the paste landed in front of the break ("!echo
+  a⏎touch b": both lines ran). Live facts found for it (0.1.17, an event log written
+  from the test app's copy): for every Enter the field says "change" BEFORE "submit",
+  in the same millisecond, and it says "change" also where the text is as it was.
+  Fixed by the main session: a change of his that leaves the text as it is makes
+  `typed` that text twice (`rewrote`); `unbroken` selects the rewritten break again.
+- [x] **20H2 (medium, narrow; ran; older than 19S1)**: `unbroken` counted the box put
+  back as a text put in its place (`setText`): a token the break had touched lost its
+  paste ("could not be read", then "is only these words"). Now counted as his own
+  undo, as `submitText` does.
+- [x] **20S2 = 20H3 (low; ran)**: `mod/boxmarks.js` `behind`: two ⌘V over one
+  selection: the second landed inside the first, or before the text's start. A later
+  mark at that place now starts behind all that went in, and its end is where the
+  edit left it.
+- [x] **20S3 (low; ran)**: `pressedOn`: a file pasted into a "/" line or a shell line
+  made words for Claude of it ("!cat" went to Claude with the file). Such a paste now
+  stops the Enter (17R1's walk: its oracle turned for a shell line with a file).
+- [x] **20S4 (low) = 20Q2**: the skill card showed the name the call asked for, never
+  the skill that loads (`mcp_skill.name`; Claude Code finds a skill by name, shown name
+  or alias). "Loads "…"." where the two differ, as a warning; "Text from the server:
+  "…"" for `server_description`, as Claude Code's own dialog has it.
+- [x] **20H5, 20H6 = 20R3, 20R4 (low; ran)**: `mod/keymap.js`: the later binding hung
+  on the one pane that heard first (closed: nobody bound again): each pane keeps a
+  timer of its own, the binding made once; an empty answer ended a pane's watch for
+  good: asked for again after 30 s; the folder named with a slash at its end is the
+  folder.
+- [-] **20H1 = 20R1 (medium in the model; NOT so live)**: "the context meter after a
+  restart takes a lower count". Looked at in the test slot's own log: the count asked
+  at the pick-up was 56,953, the same the meter had (28% of 200,000); what changed is
+  the WINDOW: the new Claude Code process says `maxTokens` 1,000,000 for this model,
+  at the pick-up and again after a turn (78,952 of 1,000,000), and its results say
+  `contextWindow` 1,000,000 where the process before it said 200,000. The meter shows
+  what Claude Code says; the lenses' lower count was their stand-in's. No change.
+- [ ] **20S5 (low hardening)**: `mod/bridge.py` `raised_at` writes an exception's
+  message raw to stderr (an ESC byte passes; `say` beside it uses `%r`). → d20.
+- On `addedTo` (asked of the lens): a replacement that reads as a pure insertion gives
+  the same text as a real insertion there: no wider. "/m" + "ode bypass" goes (his
+  type, paste and press, blind): left, as pass 18 left "/mode " + "bypass". A line
+  break in a paste behind a shell line runs the second line: as its twin.
+- Sound (ran): words: 22 selection shapes × 8 doors against their twin; lines: 27 × 8
+  (392 cells); the box table of the pane lens: 575 cells (331 the same, 224 held with
+  the right line, 20 differing: 20H2 12, 20H4 6, 2 a token one character off); the
+  card: the warning neither hidden nor faked, "Always allow" saves one rule, shown
+  whole; `session_named` and every id to argv; a null in every numeric place of 24
+  fixtures: no decision changed; frames carry no locals; `keysWatched`: 5,000 hostile
+  answers, 2 binds.
+- The security lens' own departures: its daemon probe ended its own `setsid sleep 41`
+  by a pid from `pgrep`; a rerun of pass 19's probe rewrote
+  `/tmp/p19-sec/kind.out.json`, outside its folder.
+
+## 20A: agent (at b57c960; probes in /tmp/p20-agent/src/test/p20-*.test.mjs)
+
+No high, no medium; pass 19's five fixes hold in the model.
+
+- [ ] **20A1 (low; ran)**: `mod/agent.js` `docsFor`: a copy with a slot of its own that
+  does not know its tab yet asks Claude's machine's document first: with a far machine
+  the keyboard reaches the box only after the far core's answer (P1 + R in a tab and
+  the far link hanging: no box has it for 20 s). The fact that exists: `panes()` names
+  every native pane with its machine prefix. → a20.
+- [ ] **20A2 (low; ran in the model, not at the lag seen live)**: `mod/main.js`
+  `whoAmI`, `mod/keyboard.js` `known`: a second pane opened with a slot another pane
+  has can read the document before its own block is in it and take the other's name
+  for good. → a20.
+- [ ] **20A3 (low; read only)**: `mod/newpane.js` `LAND_MS`: "a full second after the
+  module loaded" where a fact exists (a key's pane is not in `panes()` while its
+  `init` runs; a pane from before the load is listed at every `init`). → a20.
+- Sound (ran): 12 cells outside pane19's table (a jump to the other pane's agent 300
+  to 9000 ms after a save, both ways; R closed with the keyboard in it); the three not
+  seen live give in the model what a person should see; `ownPanes`' shapes.
+
+## 20D: bugs-daemon (at b57c960; probes in /tmp/p20-daemon/probes/)
+
+- [ ] **20D1 (medium; ran; a knock-on of 19D1)**: an install leaves a pane whose
+  daemon holds a "!" line's job on the OLDER helper for as long as the job lives, and
+  nothing says so: `ensure` answers `stale: True, shells: 1`; no `mod/*.js` reads
+  `shells`; Send now's sentence ("comes when this turn ends") is false there. → d20.
+- [ ] **20D2 (low; ran)**: `end_shells` writes "ended" and sends one SIGTERM: a job
+  that ignores it lives on under a row that says it ended. → d20.
+- [ ] **20D3 (low; ran)**: `schedule_age` has no upper bound (`maxAgeMs` 1e18). → d20.
+- Sound (ran): 19D1 by real jobs; pid reuse not reachable; `as_json` (values, cost: a
+  5 MB line 0.03 → 0.05 s; 4,941 numeric places as null through the reducer); the
+  guards (197,904 + 55,440 calls, 5,852 daemon starts); 19Q1's and 19S5's tables.
+
+## 20R: robustness (at b57c960; probes in /tmp/p20-robust/)
+
+- 20R1 = 20H1 (declined above, by the live log). 20R3, 20R4 = 20H6 (fixed above).
+- [ ] **20R2 (low; ran)**: a daemon holding a job, ended by SIGKILL: the job runs on,
+  owned by nobody; the next daemon on the slot says `shells: 0` and no word of it,
+  though the slot's state file said 1. → d20.
+- Sound (ran): one watch loop per started copy, stranded and not piling up at a
+  reload; the daemon's ends with a job held (install: not replaced, job runs on;
+  /exit, SIGTERM, hand-over: the note, the job ended); the old helper against the new
+  pane and the reverse (additive).
+
+## 20W: words-and-docs (at 78042b1; probes in /tmp/p20-words/)
+
+- [x] **20W1 (low; ran)**: `WAS_READ` said only "Press Enter again." where the box
+  now holds what the paste made: "Not sent: the paste was still being read. Look at
+  the box, then press Enter again."
+- [x] **20W2, 20W3, 20W4 (low; ran the card)**: the skill card said the server and
+  version twice; "MCP server" over Claude Code's "the connector"; a hidden character
+  in a server's name with its backslash doubled. The pane's own line is drawn only for
+  what Claude Code's sentence does not hold, says "the server", and is quoted first and
+  written out after; the heading is "Load this skill?".
+- [ ] **20W5 to 20W10 (low; the documents)**: H8's "until each conversation has a
+  title"; the resting daemon's rule without the day; times ahead of their commits;
+  four of pass 19's fixes with no line; "(a job that never ages: 30 days)"; "after a
+  reload both boxes look focused" as of the installed build. And what a person would
+  not find: what "the Mac stopped answering" means for him, and the one command to
+  install by himself. → docs21, with the lines this pass changed on screen.
+- 19D1's weight is medium-low in its entry and medium in the closing summary: the
+  entry stands; the summary's "19D1 medium" should read medium-low.
+
+## 20Q: protocol (at 78042b1; probes in /tmp/p20-proto/)
+
+- [ ] **20Q1 (low; ran)**: 19Q1's default rests on a false claim: an answer that names
+  no `maxAgeMs` lives SEVEN days in 2.1.330 too (`let{maxAgeMs:s=B}=e`, B 604800000);
+  2.1.330 always names the age for a recurring job, so the default is reached only by
+  an answer 2.1.328 wrote: such a job is now held 30 days where Claude Code arms 7. An
+  answer with no `maxAgeMs`: 7 days; 30 for 0 and for a job first heard of in a
+  CronList. → d20.
+- 20Q2 = 20S4 (fixed above).
+- Facts: CronCreate's structured result `{id, humanSchedule, recurring, durable,
+  nextFireAt?, maxAgeMs?, otherOneShots?}` (the config's value at creation); the skill
+  ask: `description` is `$co`'s sentence, `NAi`'s goes to no `can_use_tool` field,
+  `permission_suggestions` one rule `Skill(<name>@sha256:<64 hex>)` to `userSettings`;
+  `--resume [value]` takes the next word only if it is no dash-word: `session_named`
+  refuses before; the daemon never writes to Claude Code through `as_json`; the two
+  "new error values" are `api_error` values (`named_profile_unusable`,
+  `oauth_refresh_store_refused`), the `error` enum is the same 13.
+
+## 20C: thermo (at 78042b1; probes in /tmp/p20-thermo/)
+
+Clean by the pass's bar (no wrong behaviour a person meets); six places one would hide.
+
+- [-] **20C1**: Enter's break is taken out in two ways (`unbroken` while a paste is
+  under way; `submitText` with `messageOnEnter` otherwise, and a `setText` at each
+  early return). The refactor (every Enter through `unbroken`) ran as a mutant with two
+  real reds: a change of its own, not beside a pass's fixes.
+- [~] **20C2**: "which pane am I": one function, four readers, four stores, and
+  constants that repeat each other. The one reader per machine: not now (pane19's 82
+  cells are the net). Now: `awaitsOwn` asked 42 times in 5 s with the core saying no:
+  it backs off or reuses `whoAmI`'s answer. → a20.
+- [-] **20C3**: `mod/keymap.js`: two mechanisms and four timing numbers for one fact.
+  Its two narrow holes are fixed (20H5, 20H6). The smaller true thing (keys.json's
+  mtime on the one-second clock) needs `fs.stat` in the kit's runtime and a live look
+  of its own: after a clean pass.
+- [x] **20C4**: `pressedOn`'s `late` decided only a tie and no test held it: deleted.
+  [-] one predicate per paste, and `were` / `spans` as one memory: not now.
+- [ ] **20C5**: `mod/standin.js` `findPane` with one caller left, used as a loop; in
+  `mod/bridge.py` "what a line left still runs" three ways and "begins with a dash"
+  twice; `test_d18.py`'s exact guard counts. → a20, d20.
+- [-] **20C6**: the card's chain of nine arms beside `DRAWN`: a table when the next
+  arm comes.

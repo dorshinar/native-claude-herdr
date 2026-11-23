@@ -3,58 +3,46 @@
 //
 // A pane opened without a slot is known by its tab (main.js `identity`): a second one in
 // the same tab shows the first one's conversation, and no pane can change its own props.
-// So a copy opened with `new` begins no conversation and starts no daemon. It finds out
-// which pane it is, makes up what a new pane goes by (a slot; the folder and the machine
-// of the pane the person was in) and replaces itself by a pane with those props spelled
-// out: it splits that pane off its own and closes its own. The new one takes its whole
-// place and has the keyboard, and it is a pane with a slot of its own from then on, at
-// every later start of the app too.
+// So a copy opened with `new` begins no conversation and starts no daemon. Such a pane is
+// replaced by a pane with what a new pane goes by spelled out in its props (a slot; the
+// folder and the machine of the pane the person was in): that pane is split off it, and
+// it is closed. The new one takes its whole place and has the keyboard, and it is a pane
+// with a slot of its own from then on, at every later start of the app too.
 //
-// What the app says of a pane's birth (seen live, 0.1.16): a copy's props do not name its
-// pane. While its `init` runs the pane is not in `panes()` yet and the pane the person was
-// in is still the focused one; some milliseconds later the new pane is listed, and has
-// the keyboard. When the mod's files are saved, or the app starts, every copy is made
-// anew and finds its pane listed already (seen at a save; at the app's start it is not
-// sure). Copies share what a module holds. What a copy asked its clock for stops when
-// its pane is gone.
-// So a copy with `new` that was listed at its `init` (the app brought back one whose
-// replacement failed) is never told its pane, and has no conversation of its own: it
-// goes on as any pane without props does, by its tab, or says that it has none where
-// another pane already shows the tab's (`Newcomer.byItsTab`). Nothing stays blank, and no
-// conversation is made up at each start.
-// What is taken for such a copy's pane is closed, so nothing is guessed (`tell`): a
-// wrong guess would close another conversation's pane, and what is kept for its box.
-// A held key makes several at once (seen live: a pane is listed 65 to 85 ms after its
-// copy was made, a key repeats every 30 to 50 ms, and the pane asked for in a copy's
-// place is made a millisecond after the ask): what tells them apart is the order the
-// copies were made in, which the module knows exactly (every copy's `init` runs in it:
-// `arrived`), against the order the app lists their panes in. That the app lists no pane
-// before one it made earlier is taken from it, and that of panes listed together the one
-// made last has the keyboard: neither was seen for two at once.
+// A copy's props do not name its pane, and the app's list of panes says nothing of a
+// pane's props (seen live, 0.1.16; a pane is not even in that list while its `init`
+// runs). The machine's layout document does: every pane's block with its id and the
+// props it was made with (seen live: a pane split with `new` was in it 14 ms after the
+// split's command returned). So nothing is told apart, by time or by order: a pane made
+// with `new` has no state of its own, any copy may replace any such pane, and the panes
+// to replace are the document's blocks of this mod whose props have `new` and no slot
+// (`taken`). What is closed is named by the document as such a pane, at every command.
+// The pane in its place carries the id of the one it replaces (`from`): where the mod's
+// files are saved or the app starts in the middle, the document says what is done.
 import { v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
-import { checking, focused, panes, run, spaces } from 'herdr';
+import { focused, panes, run, spaces } from 'herdr';
 
+import { core } from './agent.js';
+import { DOC } from './agentlists.js';
 import { startFolder } from './input.js';
 import { openViews } from './keyboard.js';
+import { findPane, machineOf, named, paneAt } from './standin.js';
 import { MOD, newUuid } from './transport.js';
 import { SIZE } from './ui.js';
 
-const LOOK_MS = 20; // how often such a copy looks at the app's list of panes
-export const FIND_MS = 2000; // how long a pane is looked for after its copy was made
-const LAND_MS = 1000; // how long for the pane asked for in its place
+const LOOK_MS = 20; // the clock of a copy made with `new`
+const READ_MS = 60; // how often the document is read while something waits for it
+const HEARD_MS = 500; // how long a read is waited for before the document is asked for again
+const AFTER_MS = 1000; // how often it is read for the panes that went on by their tab
+const AFTER_FOR_MS = 60000; // …and for how long
+export const WAIT_MS = 2000; // how long a copy waits for its pane to go, or for a document
+const LAND_MS = 1000; // how long for the pane asked for to be in the document
+const LAG_MS = 100; // how far behind a split the document may be (seen live: 14 ms)
+const SETTLED_MS = 1000; // how long after it was loaded the module takes a pane without one in its place for one whose split may be on its way
 const CLOSE_MS = 1000; // how long after a pane was asked to be closed that is taken for failed
 const CLOSES = 3; // how often it is asked
-// How long after a copy that no key's split made ran its `init` a copy with `new` is
-// taken for one the app made with it (the app's start, the mod's files saved, a tab
-// shown for the first time), not for a key's: as long as a pane may take to appear.
-export const BURST_MS = 600;
-// And how long after the module was loaded: the app's start, or the mod's files saved.
-// The copies of the tab that is shown are made then, one after the other (seen live: 25
-// panes listed at the first `init`); a key pressed by hand within three seconds of
-// that is not likely, and its pane goes on by its tab.
-export const START_MS = 3000;
-const TAKEOVER_MS = 100; // how long a job stands still before another copy's clock carries it on
+const MOST = 20; // how many panes are replaced at a time: the rest wait
 const SEEN_MS = 400; // how long after a frame a pane that has not begun is taken to be on screen
 // Under a pane whose place is taken and which the app did not close.
 const LEFT =
@@ -68,245 +56,157 @@ const SPARE =
 // split key made.
 export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 
-// What the copies share about births:
-// SEEN: the mod's panes the app has listed at a look so far. A look is taken at every
-//   copy's `init` and at the clock of every copy made with `new`, so a pane seen for the
-//   first time (a fresh one) was listed since the look before, and is no copy's that was
-//   made after that look.
-// BIRTHS: the copies whose pane is not told yet, in the order they were made:
-//   { kind, tab, at }. 'new': a copy made with `new`, in the tab the person was in.
-//   'flight': the pane asked for in such a copy's place. It is born when ITS copy is
-//   made, not at the ask: a key's copy may be made in between. Which of those two the
-//   app made first, and lists first, is not known (it had the ask before the key, and
-//   made the key's copy before the other): both are `unsure`, and neither is told.
-//   `stray`: a copy made with `new` that is taken for no key's (`Newcomer`). Its pane
-//   may be still to come all the same: it keeps its place among the births for as long
-//   as a pane takes to appear, and what it takes is nobody else's.
-// JOBS: the replacements under way: { pane: the one that goes, tab, props: what the
-//   pane in its place is opened with, asked, started: when that pane's copy was made,
-//   target: that pane once told, blind: it is there and cannot be told, closes, stays,
-//   over, tended }. They are the module's: the copy whose pane goes carries its job on
-//   at its clock, and where it has not for a moment (`TAKEOVER_MS`) any other copy made
-//   with `new` does. A copy is gone with its pane, and where two were taken for each
-//   other each one's pane is closed by what the other began.
-// OTHERS: when a copy that is neither was made whose pane may be still to come: no pane
-//   was seen to appear for it since.
-// ORPHANS: the panes that appeared at the last looks and are nobody's birth:
-//   [{ tab, at }]. The app lists them and made no copy for them yet: the next copies
-//   made in that tab are theirs.
-const SEEN = new Set();
-const BIRTHS = [];
-const JOBS = [];
-const OTHERS = [];
-const ORPHANS = [];
-let steps = 0; // the asks for a pane and the copies made with `new`, counted in their order
-let loaded = Date.now(); // when this module was: the copies made right then are the app's, not a key's
+// What the copies share (a module is one for all of them):
+// WANTS: the copies made with `new`, in the order they were made: each says where the
+//   person was (`comesFrom`), which is where a new conversation starts.
+// JOBS: pane (as the app names it) → what is being done about that pane of the
+//   document: { pane, machine, tab, seen, asked, props, refused, closes, closed, stays,
+//   said, over }. `over`: 'failed' (the split made no pane), 'stays' (the app does not
+//   close it), 'kept' (it may be a pane that went on by its tab). A job whose pane the
+//   document has no more is gone.
+// READS: machine → how its document is read: { asked, n, pending, heard: the latest
+//   read that answered, answered: when, kept: the copies that went on by their tab
+//   while it could not be read }.
+const WANTS = [];
+const JOBS = new Map();
+const READS = new Map();
+let loaded = Date.now();
 
-// Which of a tab's fresh panes are which births', or null where that cannot be told.
-//   queue: the kinds of the tab's births not told yet, the eldest first;
-//   fresh: the mod's panes of the tab seen for the first time at this look, in the
-//     app's order, [{ pane, focused }].
-// → one entry for each birth this look settles (as many of the eldest as panes
-//   appeared; all of them where more appeared): its pane, or null.
-// The app lists a pane no sooner than the ones it made before it: the fresh ones are
-// the eldest births'. One: the eldest's. Several at once, all of one kind: as the app
-// lists them (a pane of a copy made with `new` that is taken for another such copy's is
-// replaced all the same, and two panes asked for trade no more than their places). Of
-// both kinds: the one born last has the keyboard, and the others are told where they are
-// of one kind. Nothing else is told: what is taken for a `new` copy's pane is closed,
-// and the app's order of two panes it lists at once was not seen.
-// More panes than births: one of them is nobody's birth, and which is not said.
-// (A birth that is 'unsure' is of no kind: it takes its place among the others, and
-// what it takes is not gone by: `look`.)
-export function tell(queue, fresh) {
-  if (fresh.length > queue.length) return queue.map(() => null);
-  const born = queue.slice(0, fresh.length);
-  const alike = kinds => kinds.every(kind => kind === kinds[0]);
-  if (alike(born)) return fresh.map(x => x.pane);
-  const held = fresh.filter(x => x.focused);
-  if (held.length !== 1) return born.map(() => null);
-  const elder = alike(born.slice(0, -1));
-  const rest = fresh.filter(x => !x.focused).map(x => (elder ? x.pane : null));
-  return [...rest, held[0].pane];
-}
+const reads = machine => {
+  if (!READS.has(machine))
+    READS.set(machine, { asked: 0, n: 0, pending: false, heard: 0, answered: 0, kept: [] });
+  return READS.get(machine);
+};
 
-function forget(birth) {
-  const at = BIRTHS.indexOf(birth);
-  if (at >= 0) BIRTHS.splice(at, 1);
-}
-
-// A birth is settled: its pane is told, or never will be. A copy made with `new` whose
-// pane is told is replaced; one whose pane is not gets no conversation of its own
-// (`Newcomer.look`).
-function settle(birth, pane) {
-  forget(birth);
-  if (birth.kind === 'flight') {
-    if (pane) birth.job.target = pane;
-    else birth.job.blind = true;
-    return;
-  }
-  if (!pane) return void (birth.spoiled = true);
-  const { new: _new, ...rest } = birth.given;
-  const { cwd, machine } = birth.from;
-  const props = { ...rest, slot: madeUp(), cwd, machine };
-  const tended = Date.now();
-  birth.job = { pane, tab: birth.tab, props, asked: 0, started: 0, closes: 0, tended };
-  JOBS.push(birth.job);
-}
-
-// The app's list of panes is taken in: each pane of the mod seen for the first time
-// goes to the births of its tab (a split's pane is in the tab of the pane it was split
-// off). A pane that is listed no more is not held back (the app may give its name to
-// another), and a birth older than a pane is looked for is let go (its copy went with
-// its clock).
-function look(now) {
-  const all = panes();
-  const listed = new Set(all.map(x => x.pane));
-  for (const pane of [...SEEN]) if (!listed.has(pane)) SEEN.delete(pane);
-  for (const birth of [...BIRTHS])
-    if (now - birth.at > (birth.stray ? BURST_MS : FIND_MS)) forget(birth);
-  const fresh = all.filter(x => x.mod === MOD && !SEEN.has(x.pane));
-  for (const x of fresh) SEEN.add(x.pane);
-  for (const tab of new Set(fresh.map(x => x.tab))) {
-    const here = fresh
-      .filter(x => x.tab === tab)
-      .map(x => ({ pane: x.pane, focused: Boolean(x.focused) }));
-    const queue = BIRTHS.filter(birth => birth.tab === tab);
-    // (More panes than births: the panes of copies that are neither, the eldest
-    // first; past those, panes no copy was made for yet.)
-    const more = Math.max(0, here.length - queue.length);
-    for (const _ of here.slice(0, more).slice(OTHERS.splice(0, more).length))
-      ORPHANS.push({ tab, at: now });
-    tell(
-      queue.map(birth => (birth.unsure || birth.stray ? 'unsure' : birth.kind)),
-      here
-    ).forEach((pane, at) =>
-      settle(queue[at], queue[at].unsure || queue[at].stray ? null : pane)
-    );
-  }
-  while (OTHERS.length && now - OTHERS[0] >= BURST_MS) OTHERS.shift();
-  while (ORPHANS.length && now - ORPHANS[0].at >= BURST_MS) ORPHANS.shift();
-}
-
-// A copy is made in a tab where the app lists a pane no copy was made for: it is that
-// pane's (the app made it for a pane it lists: its start, a tab shown for the first
-// time), and no birth. So is one made in the moment such a pane is first seen in
-// another tab: the tab the app names then may be the one shown before.
-function adopts(tab, now) {
-  const here = ORPHANS.findIndex(orphan => orphan.tab === tab);
-  const at = here >= 0 ? here : ORPHANS.findIndex(orphan => orphan.at === now);
-  if (at >= 0) ORPHANS.splice(at, 1);
-  return at >= 0;
-}
-
-// Every copy of the mod says so when it is made (main.js `init`), with its props: the
-// order of the births is the order of these calls.
-// The pane a job asked for says by its slot that it is there: it is born now, behind
-// every copy made since the ask. A copy that is neither such a pane nor made with `new`
-// is one the app made for a pane it lists (its start, the mod's files saved, a tab
-// shown for the first time), or a pane somebody opened by hand; its props do not say
-// which, nor where. Where the tab that is shown lists a pane without a copy, it is taken
-// for that pane's. Else its pane may be still to come: the copies made with `new` that
-// are not told yet are no key's births then, or cannot be told from that pane when it
-// appears: they get no conversation of their own, nor does one made within `BURST_MS`
-// after (`Newcomer`).
-export function arrived(given) {
-  if (checking()) return;
-  const now = Date.now();
-  look(now);
-  if (given.new && !given.slot && !given.fixture) return;
-  const job = given.slot
-    ? JOBS.find(j => j.props.slot === given.slot && !j.started && !j.over)
-    : null;
-  if (job) {
-    job.started = now;
-    const between = BIRTHS.filter(
-      b => b.kind === 'new' && b.tab === job.tab && b.step > job.step
-    );
-    for (const birth of between) birth.unsure = true;
-    const unsure = between.length > 0;
-    BIRTHS.push({ kind: 'flight', tab: job.tab, at: now, job, unsure });
-    return;
-  }
-  if (adopts(spaces().find(s => s.active)?.tabs.find(t => t.active)?.id, now)) return;
-  for (const birth of BIRTHS.filter(b => b.kind === 'new')) settle(birth, null);
-  OTHERS.push(now);
-}
-
-// A job goes on. The pane in its place is asked for, split off the one that goes. Only
-// when that pane's copy was made and the app lists it does the old one go: a split that
-// failed with no word would leave the person with no pane at all.
-// The two trade places first (seen live: where the split lay along the row or column
-// the old pane already stood in, the room of a pane that closes goes to the pane BEFORE
-// it, and the new pane, made after it, was left with half: a pane beside a terminal a
-// quarter of the tab wide). After the trade the old pane is the later one, and its room
-// goes to the new pane. A swap moves panes, not the keyboard. Once: a second trade
-// would put the old pane back. (A new pane that is there and cannot be told from
-// another keeps the room it has.)
-// The pane asked for is not told a second after the ask. Its copy was made: it is
-// there, and the app will list it; the old pane goes (by its tab it would be one pane
-// more than keys were pressed, with the tab's conversation). No copy was made: the
-// split failed.
-// The pane that was asked to be closed is listed no more: done. A second later it still
-// is: the app did not close it, and is asked a few more times (`stays`: the pane says
-// what it is).
-function carryOn(job, now) {
-  if (job.over) return;
-  if (!job.asked) {
-    job.asked = now;
-    job.step = steps += 1;
-    const { pane, props } = job;
-    const refused = () => (job.refused = true);
-    if (!ask('pane.split', { pane, direction: 'right', mod: MOD, props }, refused))
-      job.over = 'failed';
-    return;
-  }
-  if (!job.closes) {
-    if (job.refused) job.over = 'failed';
-    else if (job.target || job.blind) leave(job, now);
-    else if (now - job.asked >= LAND_MS) {
-      if (job.started) leave(job, now);
-      else job.over = 'failed';
+// A machine's document is asked for: the next read `every` ms after the last was asked,
+// or half a second after it where that one has not answered. (herdr-core answers
+// through a process: tens of ms.) An answer older than one already heard says nothing.
+function read(machine, now, every = READ_MS) {
+  const r = reads(machine);
+  if (r.asked && now - r.asked < (r.pending ? Math.max(HEARD_MS, every) : every)) return;
+  r.asked = now;
+  r.pending = true;
+  const mine = (r.n += 1);
+  core(promise => promise, 'doc.get', { name: DOC, on: machine }).then(
+    doc => {
+      if (r.n === mine) r.pending = false;
+      if (mine < r.heard) return;
+      r.heard = mine;
+      r.answered = Date.now();
+      taken(machine, doc?.value, r.answered);
+    },
+    () => {
+      if (r.n === mine) r.pending = false;
     }
+  );
+}
+
+// Something on that machine is under way: a pane is being replaced.
+const busy = machine =>
+  [...JOBS.values()].some(job => job.machine === machine && !job.over && !job.stays);
+
+// A machine's document as it was just read: every block of the mod whose props have
+// `new` and no slot is a pane to replace, and has a job (at most `MOST` at a time).
+// What a job does next it does here, by this document: no pane is named to the app
+// that the document does not have as such a pane now.
+// `kept`: a copy made with `new` went on by its tab while the document could not be
+// read, and its pane is still open. Which pane that is nobody knows: every such pane
+// the document has now stays as it is, and what was under way for one stops. (Such a
+// copy has the document read until it is, so that a later key's pane is not among them.)
+function taken(machine, doc, now) {
+  const r = reads(machine);
+  const all = []; // the mod's blocks, in the document's order: { id, props }
+  findPane(doc, MOD, { match: (props, id) => (all.push({ id, props }), false) });
+  const fresh = all.filter(block => block.props.new && !block.props.slot);
+  const there = new Set(fresh.map(block => named(machine, block.id)));
+  for (const [pane, job] of JOBS)
+    if (job.machine === machine && !there.has(pane)) JOBS.delete(pane);
+  const open = openViews();
+  const kept = r.kept.some(copy => open.includes(copy.v));
+  r.kept = [];
+  if (kept)
+    for (const job of JOBS.values())
+      if (job.machine === machine && !job.over) job.over = 'kept';
+  for (const block of fresh) {
+    const pane = named(machine, block.id);
+    if (!JOBS.has(pane)) {
+      const under = [...JOBS.values()].filter(job => !job.over).length;
+      if (!kept && under >= MOST) continue;
+      const tab = named(machine, paneAt(doc, MOD, block.id).tab);
+      JOBS.set(pane, { pane, machine, tab, seen: now, closes: 0, over: kept ? 'kept' : null });
+    }
+    const job = JOBS.get(pane);
+    if (!job.over) carryOn(job, block, all, now);
+  }
+}
+
+// The copy whose word on where the person was a new pane of that tab starts by: the
+// eldest that no pane has gone by yet, of the same props where there is one (a held
+// key's are all alike).
+function wantFor(tab, props) {
+  const free = WANTS.filter(want => !want.used && want.from.tab === tab);
+  const text = JSON.stringify(props);
+  const want = free.find(w => JSON.stringify(w.given) === text) ?? free[0] ?? null;
+  if (want) want.used = true;
+  return want;
+}
+
+// A job goes on, by the document.
+// No pane in its place yet: one is asked for, split off it, with a made-up slot and the
+// id of the pane it replaces (`from`). The folder and the machine: its own props' first,
+// then as the copy made for it said (`comesFrom`), then as a tab's first pane starts.
+// (Right after the module was loaded a split of the module before it may be on its
+// way, and not in the document yet: such a pane waits for one more document.)
+// The document has no pane in its place a second after the ask, or the app refused:
+// the split failed, and the pane stays (its copy goes on by its tab).
+// The pane in its place is in the document: the old one goes. The two trade places
+// first (seen live: where the split lay along the row or column the old pane already
+// stood in, the room of a pane that closes goes to the pane BEFORE it, and the new pane,
+// made after it, was left with half: a pane beside a terminal a quarter of the tab
+// wide). After the trade the old pane is the later one, and its room goes to the new
+// pane. A swap moves panes, not the keyboard. Only where the document has the old one
+// before the new one: after a trade it is the other way round.
+// A second after it was asked to be closed it is still in the document: the app did not
+// close it, and is asked a few more times (`stays`: its copy says what it is).
+function carryOn(job, block, all, now) {
+  const { pane, machine } = job;
+  const at = all.indexOf(block);
+  const place = all.findIndex(b => b.props.slot && b.props.from === block.id);
+  if (place >= 0) {
+    if (job.closes && now - job.closed < CLOSE_MS) return;
+    if (job.closes) job.stays = true;
+    if (job.closes >= CLOSES) return void (job.over = 'stays');
+    if (!job.closes && at < place)
+      ask('pane.swap', { pane, target: named(machine, all[place].id) });
+    job.closes += 1;
+    job.closed = now;
+    ask('pane.close', { pane });
     return;
   }
-  if (!panes().some(x => x.pane === job.pane)) job.over = 'gone';
-  else if (now - job.asked < CLOSE_MS) return;
-  else if (job.closes >= CLOSES) job.over = 'stays';
-  else {
-    job.stays = true;
-    leave(job, now);
+  if (job.asked) {
+    if (job.refused || now - job.asked >= LAND_MS) job.over = 'failed';
+    return;
   }
-}
-
-function leave(job, now) {
-  job.closes += 1;
+  if (job.seen - loaded < SETTLED_MS && now - job.seen < LAG_MS) return;
+  const { new: _new, ...rest } = block.props;
+  const want = wantFor(job.tab, block.props);
+  const space = spaces().find(s => s.active) ?? null;
+  const cwd = rest.cwd ?? want?.from.cwd ?? startFolder(space, job.tab, panes());
+  const where = rest.machine ?? (want ? want.from.machine : (space?.machine ?? null));
+  job.props = { ...rest, slot: madeUp(), cwd, machine: where, from: block.id };
   job.asked = now;
-  if (job.target && job.closes === 1)
-    ask('pane.swap', { pane: job.pane, target: job.target });
-  ask('pane.close', { pane: job.pane });
+  const refused = () => (job.refused = true);
+  if (!ask('pane.split', { pane, direction: 'right', mod: MOD, props: job.props }, refused))
+    job.over = 'failed';
 }
 
-// What the clock of a copy made with `new` does, `mine` being that copy's birth.
-function work(now, mine) {
-  look(now);
-  for (const job of [...JOBS]) {
-    if (job !== mine.job && now - job.tended < TAKEOVER_MS) continue;
-    job.tended = now;
-    carryOn(job, now);
-    if (job.over) JOBS.splice(JOBS.indexOf(job), 1);
-  }
-}
-
-// For tests: an app that starts anew holds nothing of these. (`at`: when its module was
-// loaded; long ago where the test does not say.)
-export function bornAnew(at = -Infinity) {
-  SEEN.clear();
-  BIRTHS.length = 0;
-  JOBS.length = 0;
-  OTHERS.length = 0;
-  ORPHANS.length = 0;
-  loaded = at;
+// For tests: an app that starts anew holds nothing of these, and its module is loaded
+// now.
+export function bornAnew() {
+  WANTS.length = 0;
+  JOBS.clear();
+  READS.clear();
+  loaded = Date.now();
 }
 
 // The copy of the mod that stands for a native pane, where that is certain, or null. A
@@ -356,68 +256,72 @@ export function comesFrom(given) {
   return { tab, cwd: startFolder(space, shown, all), machine };
 }
 
-// The copy made with `new`: it looks and carries the jobs on at its clock, and waits for
-// what becomes of its own pane. (`arrived` looked at the app's list just before it is
-// made.)
+// The copy made with `new`: it says where the person was, has the document read at its
+// clock, and waits for its pane to go. Which pane that is it never knows: its clock
+// stops when its pane is closed.
 export class Newcomer {
   constructor(view, given, cx) {
     this.v = view;
+    this.given = given;
     this.at = Date.now(); // when the copy was made
     this.from = comesFrom(given); // the tab, the folder and the machine of the pane the person was in
-    // No key's birth: the app named no pane he was in, or it made this copy itself: for
-    // a pane it lists (`adopts`), at its start, or with others that are no births
-    // (`arrived`).
-    const mine = adopts(this.from.tab, this.at);
-    const stray =
-      mine ||
-      !this.from.tab ||
-      this.at - loaded < START_MS ||
-      OTHERS.some(at => this.at - at < BURST_MS);
-    const step = (steps += 1);
-    this.birth = { kind: 'new', tab: this.from.tab, at: this.at, step, given, from: this.from, stray, spoiled: stray };
-    if (!mine && this.from.tab) BIRTHS.push(this.birth);
-    this.pane = null; // the pane taken for its own, once it is told
+    this.machine = machineOf(this.from.tab); // whose document has its pane
+    this.used = false; // a pane was asked for by what it says (`wantFor`)
     this.spare = false; // it gets no conversation of its own (`giveUp`)
     this.due = null; // …and looks at its tab a moment after its next frame (`draw`)
     this.left = null; // the line it says of itself, where it stays as it is: `LEFT`, `SPARE`
+    // (A copy that went with its pane is never heard of again: the old ones go here.)
+    while (WANTS.length && this.at - WANTS[0].at > 60000) WANTS.shift();
+    WANTS.push(this);
+    read(this.machine, this.at);
     this.clock = cx.timer.every(LOOK_MS, cx => this.look(cx));
   }
 
-  // Its pane is not told within two seconds (it was listed at its `init`: the app
-  // brought it back), or cannot be, or the pane asked for in its place never came: no
-  // conversation of its own (`giveUp`).
-  // Its clock still runs when the app lists the pane taken for its own no more: the one
-  // that was closed was not this copy's after all, and the same holds for this one (a
-  // pane that is gone is not drawn, and begins nothing: `draw`). Where that pane is
-  // still listed a second after it was asked to be closed, the app did not close it. The
-  // conversation is in the pane beside it, so this copy begins none (by its tab it
+  // Its clock still runs two seconds after it was made, and nothing is under way: its
+  // pane is not being replaced. The document could not be read in all that time, or
+  // does not have it as a pane made with `new`, or the pane asked for in its place
+  // never came: no conversation of its own (`giveUp`). Or the app did not close it. The
+  // conversation is then in the pane beside it, so this copy begins none (by its tab it
   // would show another pane's conversation a second time, or make one up that nobody
-  // asked for): it says what it is. (The app's next start brings such a pane back
-  // listed: it goes by its tab then.)
+  // asked for): it says what it is, and keeps the clock for what is still asked.
   look(cx) {
     const now = Date.now();
-    const { birth } = this;
-    work(now, birth);
-    const { job } = birth;
-    if (!job) {
-      if (birth.spoiled || now - this.at >= FIND_MS) this.giveUp(cx);
+    const r = reads(this.machine);
+    if (this.left === LEFT) {
+      if ([...JOBS.values()].some(job => job.machine === this.machine && !job.over))
+        read(this.machine, now);
+      else this.clock.cancel();
       return;
     }
-    this.pane = job.pane;
-    if (job.over === 'failed' || job.over === 'gone') return void this.giveUp(cx);
-    if (job.stays && !this.left) {
-      this.left = LEFT;
-      cx.notify();
+    if (this.spare) {
+      // (It went on by its tab unread: see `taken`.)
+      if (r.kept.includes(this) && now - this.at < AFTER_FOR_MS)
+        read(this.machine, now, AFTER_MS);
+      else this.clock.cancel();
+      return;
     }
-    if (job.over === 'stays') this.clock.cancel();
+    const unread = now - Math.max(r.answered, this.at) >= WAIT_MS;
+    if (now - this.at < WAIT_MS || (busy(this.machine) && !unread))
+      return void read(this.machine, now);
+    if (unread) r.kept.push(this);
+    const stays = [...JOBS.values()].find(
+      job =>
+        job.stays && !job.said && (!this.from.tab || job.tab === this.from.tab)
+    );
+    if (!unread && stays) {
+      stays.said = true;
+      this.left = LEFT;
+      return void cx.notify();
+    }
+    this.giveUp(cx);
   }
 
   // No conversation of its own: what is left to it is to go on as a pane opened without
   // props, known by its tab. Which tab that is it can only tell while it is on screen
   // (main.js `tabNow`): it looks a moment after its next frame (`draw`).
   giveUp(cx) {
-    this.clock.cancel();
-    forget(this.birth);
+    const at = WANTS.indexOf(this);
+    if (at >= 0) WANTS.splice(at, 1);
     this.spare = true;
     cx.notify();
   }
@@ -441,8 +345,8 @@ export class Newcomer {
     cx.notify();
   }
 
-  // A plain empty pane while it looks and is replaced: some milliseconds, and the pane
-  // in its place draws itself in the same room.
+  // A plain empty pane while it waits: some milliseconds, and the pane in its place
+  // draws itself in the same room.
   draw(t, cx) {
     if (this.spare && !this.left && !this.due) {
       const tab = this.v.tabNow();

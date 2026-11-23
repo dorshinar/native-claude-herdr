@@ -32,6 +32,12 @@ its test, and is let go.
 
 17S2. The same under an agent's name (<session>/subagents/agent-<id>.jsonl): the read of
 an agent's last steps at a resume (`agent_history`) never came back.
+
+17S3. A line `{"type":"assistant","message":"x"}` in an agent's file raised in the reader
+of its steps: `steps` answered nothing, and none of that agent's steps opened. Here every
+field that reader touches takes every odd shape, in every line of an agent's file, and
+the steps Claude Code wrote still open: by the command's own door, with and without a
+run, and at a resume.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d17.py' -v
 """
 import json
@@ -725,6 +731,119 @@ class APipeUnderAnAgentsName(Pipes, unittest.TestCase):
         told = [e["d"] for e in tb.log_of(d) if e["k"] == "h"]
         self.assertEqual([e.get("uuid") for e in told if e.get("uuid")], [e["uuid"] for e in f1.CONVERSATION if e.get("uuid")])
         self.assertFalse([e for e in told if e.get("parent_tool_use_id")])
+
+
+# What stands where a reader expects something else: a number, a word, a list, nothing,
+# an object, a yes; and lists inside lists, two thousand deep (json reads that; what
+# walks it afterwards one call for each level does not).
+ODD = (5, 1.5, "x", "", ["x"], [], {}, {"a": 1}, None, True, json.loads("[" * 2000 + "]" * 2000))
+
+
+def places(value, at=()):
+    """Every place in a value of JSON, as the keys that lead to it."""
+    yield at
+    for key, inner in (value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()):
+        yield from places(inner, at + (key,))
+
+
+def with_at(value, at, odd):
+    """`value` with `odd` at that place (a copy)."""
+    if not at:
+        return odd
+    out = dict(value) if isinstance(value, dict) else list(value)
+    out[at[0]] = with_at(value[at[0]], at[1:], odd)
+    return out
+
+
+class AnOddLineAmongAnAgentsSteps(unittest.TestCase):
+    """17S3: `agent_step`, `calls_in`, `agent_started`, `steps_page`, `agent_history`."""
+
+    AGENT = "aa11bb"
+    # The lines of an agent's file, as Claude Code writes them, and one of each kind
+    # more: a picture among a call's answer, the answer that names an agent it started.
+    LINES = f1.steps_of(AGENT) + [
+        dict(f1.answer(AGENT + "-pic", AGENT + "-a", "toolu_pic", "seen"), isSidechain=True,
+             toolUseResult={"type": "image", "file": {"base64": "QUJD", "type": "image/png"}},
+             message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_pic", "content": [
+                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}]}]}),
+        dict(f1.call(AGENT + "-c2", AGENT + "-pic", "toolu_inner", "Agent", prompt="go"), isSidechain=True),
+        dict(f1.answer(AGENT + "-r2", AGENT + "-c2", "toolu_inner", "done"), isSidechain=True,
+             toolUseResult={"agentId": "cc22dd", "status": "completed"}),
+    ]
+
+    def setUp(self):
+        self.cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        self.addCleanup(shutil.rmtree, self.cwd, True)
+        self.path = tb.transcript("sess-d17odd", self.cwd, f1.CONVERSATION)
+        self.folder = os.path.splitext(self.path)[0]
+        f1.agent_file(self.path, "cc22dd", f1.steps_of("cc22dd"))
+        # The same agent as one of a workflow's run: its page says what it was told, too.
+        os.makedirs(os.path.join(self.folder, "subagents", "workflows", "wf_1"))
+
+    def written(self, lines):
+        raw = "".join(json.dumps(line) + "\n" for line in lines)
+        for path in (bridge.agent_file(self.folder, self.AGENT), bridge.agent_file(self.folder, self.AGENT, "wf_1")):
+            with open(path, "w") as f:
+                f.write(raw)
+
+    def page(self, **more):
+        return tb.said(bridge.cmd_steps, dict({"session": "sess-d17odd", "cwd": self.cwd, "agent": self.AGENT, "tool": "call-1", "limit": "40"}, **more))
+
+    def steps(self, page):
+        return [step.get("uuid") for step in page["steps"]]
+
+    def test_the_line_of_the_finding(self):
+        self.assertIsNone(bridge.agent_step(b'{"type":"assistant","message":"x"}'))
+        self.written(self.LINES + [{"type": "assistant", "message": "x"}])
+        whole = [line["uuid"] for line in self.LINES if bridge.agent_step(json.dumps(line).encode())]
+        self.assertEqual(len(whole), 7)
+        self.assertEqual(self.steps(self.page()), whole)
+
+    def test_every_field_in_every_odd_shape_and_the_other_steps_still_open(self):
+        self.written(self.LINES)
+        good = self.steps(self.page())
+        told = self.page(run="wf_1")["told"]
+        back = [e.get("uuid") for e in bridge.agent_history(self.folder, self.AGENT, "call-1")]
+        self.assertEqual((len(good), told, len(back)), (7, ["Look around"], 11))  # (with the four of the agent it started)
+        tried = 0
+        for n, line in enumerate(self.LINES):
+            for at in places(line):
+                for odd in ODD:
+                    tried += 1
+                    changed = with_at(line, at, odd)
+                    # In its place, and as one line more at the file's end (under a number of its own).
+                    more = dict(changed, uuid="odd-line") if isinstance(changed, dict) and isinstance(changed.get("uuid"), str) else changed
+                    for lines, others in ((self.LINES[:n] + [changed] + self.LINES[n + 1:], [u for u in good if u != line.get("uuid")]),
+                                          (self.LINES + [more], good)):
+                        self.written(lines)
+                        where = "line %d, %r = %.40r" % (n, at, odd)
+                        try:
+                            pages = self.page(), self.page(run="wf_1")
+                            history = bridge.agent_history(self.folder, self.AGENT, "call-1")
+                            entries = [one for one in lines if isinstance(one, dict)]  # (as a file's lines are read: history_line)
+                            bridge.calls_in(entries)
+                            [bridge.agent_started(one) for one in entries]
+                        except Exception as e:
+                            self.fail("%s: %r" % (where, e))
+                        for page in pages:
+                            self.assertEqual([u for u in self.steps(page) if u in others], others, where)
+                            json.dumps(page)
+                        self.assertEqual([e.get("uuid") for e in history if e.get("uuid") in others], others, where)
+        self.assertGreater(tried, 1000)
+
+    def test_a_resume_reads_the_agents_of_a_conversation_with_such_a_line(self):
+        # (The same two readers are asked of the conversation's own entries: replay_agents.
+        # A call whose id is a list is among what read_history gives.)
+        odd = {"type": "assistant", "uuid": "odd-1", "parentUuid": f1.CONVERSATION[-1]["uuid"],
+               "message": {"role": "assistant", "content": [{"type": "tool_use", "id": ["x"], "name": "Bash", "input": {}}]}}
+        path = tb.transcript("sess-d17odd", self.cwd, f1.CONVERSATION + [odd])
+        self.assertIn("odd-1", [e.get("uuid") for e in bridge.read_history(path)[0]])
+        self.written(self.LINES)
+        d = tb.a_daemon("d17n", cwd=self.cwd, resume="sess-d17odd")
+        with mock.patch.object(bridge, "holder_of", lambda session: None):
+            self.assertTrue(d.spawn(d.session_id))
+        steps = [e["d"].get("uuid") for e in tb.log_of(d) if e["k"] == "h" and e["d"].get("parent_tool_use_id")]
+        self.assertTrue(set(line["uuid"] for line in self.LINES[3:]) <= set(steps), steps)
 
 
 def types_of_a_log():

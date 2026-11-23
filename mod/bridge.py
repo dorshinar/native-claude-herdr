@@ -1489,10 +1489,18 @@ def lines_back(f, step, most=None):
 
 
 def calls_in(entries):
-    """The ids of the calls Claude made in these entries."""
-    return {block.get("id") for e in entries if e.get("type") == "assistant"
-            for block in [b for b in ((e.get("message") or {}).get("content") or ()) if isinstance(b, dict)]
-            if block.get("type") == "tool_use"}
+    """The ids of the calls Claude made in these entries. Of what a file's lines hold
+    where a message, its blocks or a call's id should be, only what is one counts: a
+    call whose id was a list raised here, and the start that read the conversation
+    back with it."""
+    found = set()
+    for e in entries:
+        message = e.get("message") if e.get("type") == "assistant" else None
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else ():
+            if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("id"), str):
+                found.add(block["id"])
+    return found
 
 
 def agent_started(e):
@@ -1501,7 +1509,8 @@ def agent_started(e):
     res = e.get("toolUseResult")
     if not isinstance(res, dict) or not isinstance(res.get("agentId"), str):
         return None
-    content = (e.get("message") or {}).get("content")
+    message = e.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, list):
         return None
     tool_id = next((b.get("tool_use_id") for b in content if isinstance(b, dict) and b.get("type") == "tool_result"), None)
@@ -1579,11 +1588,32 @@ def agent_step(raw):
     e = history_line(raw)
     if e is None or e.get("type") not in ("user", "assistant"):
         return None
-    content = (e.get("message") or {}).get("content")
+    # (A line whose `message` is no object is nobody's message: `"message":"x"` raised
+    # here, and none of the agent's steps opened.)
+    message = e.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
     if e["type"] == "user" and not (isinstance(content, list) and any(
             isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
         return None
     return e
+
+
+def step_shown(raw, tool_id):
+    """A line of an agent's file as a page of its steps holds it: (the step as the log
+    has one, its long strings cut; its length), or None for a line that is no step.
+    And for one that cannot be read as a step, whatever it holds: no line stops the
+    others from opening (a value nested two thousand deep is read by json and by
+    nothing that walks it a call for each level)."""
+    try:
+        e = agent_step(raw)
+        if e is None:
+            return None
+        step = shrink(as_logged(e, tool_id), None, STEP_STRING)
+        return step, len(json.dumps(step))
+    except Exception:
+        return None
 
 
 def as_logged(e, tool_id=None):
@@ -1718,16 +1748,15 @@ def steps_page(folder, agent_id, before=None, limit=None, tool_id=None, run=None
                 whole += len(raw) + 1
                 raw = pictures_out(raw)
                 read += len(raw) + 1
-                e = agent_step(raw)
+                shown = step_shown(raw, tool_id)
                 if full:
                     # Whether anything is before a page that is full: a step is, and
                     # the file's first line says that nothing is; looked for so far.
-                    if e is not None or read > STEPS_PEEK:
+                    if shown is not None or read > STEPS_PEEK:
                         break
-                elif e is not None:
-                    step = shrink(as_logged(e, tool_id), None, STEP_STRING)
-                    held += len(json.dumps(step))
-                    steps.append(step)
+                elif shown is not None:
+                    steps.append(shown[0])
+                    held += shown[1]
                     first = place
                     if len(steps) >= limit or held >= STEPS_BYTES:
                         full, read = True, 0

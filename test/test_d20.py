@@ -17,11 +17,18 @@ character but a tab and a line's end is written by its number.
 one SIGTERM with no look after it: a job that ignores the signal, or is stopped, lived
 on under a row that said it had ended. After the word each group has a moment to leave
 (SHELL_ENDS_S, as a "!" line at its limit) and is then made to.
+
+20C5: "what a line left still runs" was said three ways (two by the output alone) and
+"begins with a dash" twice: `left_runs` and `an_option`.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d20.py' -v
 """
 import io
 import os
+import re
 import signal
+import subprocess
+import sys
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -270,6 +277,42 @@ class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
         d.end_shells()
         self.assertLess(time.time() - began, 0.3)
         self.assertEqual(self.said(d), [])
+
+
+class SaidOnce(unittest.TestCase):
+    """20C5."""
+
+    def test_a_word_that_claude_code_would_read_as_an_option(self):
+        self.assertEqual([bridge.an_option(word) for word in ("-p", "--resume", "-", "a-b", "_x", "", None, 5, ["-p"])],
+                         [True, True, True, False, False, False, False, False, False])
+        # Its two askers: a conversation's id, and the entry a conversation is cut at.
+        self.assertEqual([bridge.session_named(word) for word in ("-p", "_x", "a-b", "0f8fad5b-d9cb")], [False, False, True, True])
+        flags = lambda at: bridge.Cut(at, bridge.UNMARKED, False).flags()  # noqa: E731
+        self.assertEqual([flags(at) for at in ("u-1", "-u1", "--fork-session", None)], [["--resume-session-at", "u-1"], [], [], []])
+
+    def test_what_a_line_left_still_runs(self):
+        over = threading.Event()
+        self.addCleanup(over.set)
+        reads = threading.Thread(target=over.wait, args=(30,), daemon=True)
+        reads.start()
+        done = threading.Thread(target=lambda: None)
+        done.start()
+        done.join()
+        mine = subprocess.Popen([sys.executable, "-I", "-S", "-c", "import time; time.sleep(20)"], start_new_session=True)
+        self.addCleanup(mine.wait, 10)
+        self.addCleanup(mine.kill)
+        gone = subprocess.Popen([sys.executable, "-I", "-S", "-c", "pass"], start_new_session=True)
+        gone.wait(20)
+        self.assertEqual([bridge.left_runs(left) for left in ((mine.pid, reads), (mine.pid, done), (gone.pid, reads), (gone.pid, done))],
+                         [True, False, False, False])
+
+    def test_the_dash_is_looked_for_in_one_place(self):
+        with open(bridge.__file__, encoding="utf-8") as f:
+            text = f.read()
+        # A word looked at for its dash: in `an_option`, and nowhere else for an argument
+        # (`runs_claude` looks for a script among a command line's words: another question).
+        self.assertEqual(re.findall(r"^.*startswith\(\"-\"\).*$", text, re.M),
+                         ['    return isinstance(word, str) and word.startswith("-")', '    script = next((a for a in args[1:] if not a.startswith("-")), "")'])
 
 
 if __name__ == "__main__":

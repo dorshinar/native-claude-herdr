@@ -1011,6 +1011,14 @@ def id_named(value):
     return isinstance(value, str) and bool(PLAIN_ID.fullmatch(value))
 
 
+def an_option(word):
+    """Whether a word handed to Claude Code as an argument would be read as an option of
+    its own there: it begins with a dash. Asked of every word of a file's or the
+    pane's that becomes an argument by itself (a conversation's id, the entry a
+    conversation is cut at)."""
+    return isinstance(word, str) and word.startswith("-")
+
+
 def session_named(value):
     """Whether a word is a conversation's id: as `id_named`, and its first a letter or a
     digit. A conversation's id is a file's name and an argument of Claude Code's too
@@ -1021,7 +1029,7 @@ def session_named(value):
     argument.) Asked wherever a conversation is named from outside: where its file is
     looked for (find_transcript: a start whose conversation has no file starts none
     with its name), in the list of a folder's conversations, at `ensure`."""
-    return id_named(value) and value[0] not in "-_"
+    return id_named(value) and not an_option(value) and value[0] != "_"
 
 
 def run_named(run_id):
@@ -2862,7 +2870,7 @@ class Cut:
         that one at `at`. (An entry's name is the file's word, and an argument here:
         one that begins with a dash is not passed on, as a conversation's is not:
         see session_named.)"""
-        at = self.at if isinstance(self.at, str) and not self.at.startswith("-") else None
+        at = self.at if isinstance(self.at, str) and not an_option(self.at) else None
         return (["--resume-session-at", at] if at else []) + (["--fork-session"] if self.copy else [])
 
     def has(self, uuid, picked):

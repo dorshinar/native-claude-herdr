@@ -255,6 +255,68 @@ class TheLookAtALogGrownLong(d18.Conversations):
         self.assertNotEqual(d18.generation(d), was)
 
 
+class TheNetsUnderTheDoors(d18.Conversations):
+    """18T25: the guards that no content of a file brings the walk of test_d18 to
+    (its HELD), where no test made what they stand around raise."""
+
+    raising = d18.TheDoors.raising
+
+    def test_an_agent_whose_file_raises_costs_its_own_steps_and_no_line(self):
+        # (`replay_agents`: each agent by itself. Out of it the raise cost the part, and a line.)
+        d18.written(self.SESSION, self.cwd, LINES)
+        d = self.daemon()
+        with self.raising("agent_history", TypeError):
+            self.assertTrue(d.spawn(d.session_id))
+        log = tb.log_of(d)
+        self.assertEqual((not_read(log), [e for e in log if e["k"] == "h" and e["d"].get("parent_tool_use_id")]), ([], []))
+        self.assertEqual((shown(log)[:len(SHOWN)], end_of(d), any(e["d"].get("workflow_run") == "wf_1" for e in log)), (SHOWN, ("t", 0.25, "blue"), True))
+
+    def test_the_doors_own_line_cannot_be_written_and_the_start_goes_on(self):
+        # (`replay_history`: the telling raises, and then the door's own word of it does.)
+        d18.written(self.SESSION, self.cwd, LINES)
+        d = self.daemon()
+        note, failed = d.note, []
+
+        def noted(kind, **data):
+            if kind in ("history_end", "error"):
+                failed.append(kind)
+                raise RuntimeError("of the test's")
+            return note(kind, **data)
+
+        d.note = noted
+        self.assertTrue(d.spawn(d.session_id))
+        self.assertEqual((failed, len(d.started), d.unread, shown(tb.log_of(d))[:len(SHOWN)]), (["history_end", "error"], 1, None, SHOWN))
+
+    def test_a_log_starts_over_though_the_context_cannot_be_asked(self):
+        # (`log_over`: the question after it is for the meter; Claude Code's pipe may be full.)
+        d18.written(self.SESSION, self.cwd, LINES)
+        d = self.daemon()
+        self.assertTrue(d.spawn(d.session_id))
+        at_rest(d)
+        was, asked = d18.generation(d), []
+
+        def control(request, **how):
+            asked.append(request.get("subtype"))
+            raise bridge.Stuck("of the test's")
+
+        d.control = control
+        self.assertTrue(d.log_over())
+        self.assertEqual((asked, d18.generation(d) != was, shown(tb.log_of(d))[:len(SHOWN)]), (["get_context_usage"], True, SHOWN))
+
+    def test_the_list_is_answered_though_the_counts_cannot_be_kept(self):
+        # (`cmd_sessions`: the cache's file cannot be written, a disk that is full.)
+        tb.transcript("sess-t18-kept", self.cwd, [d18.said("user", "u1", None, "the first prompt", 0), d18.said("assistant", "a1", "u1", "yes", 1)])
+        wrote = []
+
+        def cache_write(record, data):
+            wrote.append(record)
+            raise OSError(28, "No space left on device")
+
+        with mock.patch.object(bridge, "cache_write", cache_write):
+            rows = tb.said(bridge.cmd_sessions, {"cwd": self.cwd})["sessions"]
+        self.assertEqual(([(row["id"], row["first"], row["turns"]) for row in rows], len(wrote)), ([("sess-t18-kept", "the first prompt", 1)], 1))
+
+
 class NewsWhileTheWatcherLooks(unittest.TestCase):
     """18T23 (h02): the word is taken back as a nap ends, before the look, so that news
     which comes during the look ends the nap after it. Taken back after the look (or

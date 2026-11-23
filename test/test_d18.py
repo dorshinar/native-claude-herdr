@@ -37,6 +37,8 @@ machine). MC_D18_ALL=1 walks all of it: every place with every value by every do
 50,000 starts in a quarter of an hour, and every value through the list.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d18.py' -v
 """
+import ast
+import importlib
 import io
 import json
 import os
@@ -134,6 +136,28 @@ DEEP = d17.ODD[-1]
 
 # The daemon's doors to a start, and the two that read the file back without one.
 DOORS = ("start", "cut", "copy", "back", "let go", "log over")
+# Two more, for the floor's own cases (`also`): a cut that holds with rows behind it,
+# read back by a log that starts over ("behind": the walk's cuts are gone or have
+# nothing behind them, so `behind_cut` was never asked), and the look at what the file
+# has saved ("saved": `saved_to`, the one reader of the whole file that `reads` guards).
+MORE_DOORS = ("behind", "saved")
+
+# The files the floor's own cases change a place of (`also`), beside the conversation
+# as it stands: with his "!" line behind a cut at "tn" (hung on the cut, as the Claude
+# Code started on it writes one; the file's checkpoint still names "a4"); with the
+# command's row hung on a row from before the compaction (a row whose parent the
+# compaction took: read_history looks it up among the rows the compaction kept); with
+# the run's answer as a `system` row (what tells a run's rows reads its message).
+BEHIND = [{"type": "user", "uuid": "bb1", "parentUuid": "tn", "timestamp": T(60), "message": {"role": "user", "content": "<bash-input>pwd</bash-input>"}},
+          {"type": "user", "uuid": "bb2", "parentUuid": "bb1", "timestamp": T(61),
+           "message": {"role": "user", "content": "<bash-stdout>/w</bash-stdout><bash-stderr></bash-stderr>"}}]
+FILES = {"lines": LINES, "upto": LINES, "behind": LINES + BEHIND,
+         "lost": LINES[:13] + [dict(LINES[13], parentUuid="r2")] + LINES[14:],
+         "flow": LINES[:12] + [dict(LINES[12], type="system")] + LINES[13:],
+         # (For the list: its first row with the folder and the branch Claude Code writes on every row.)
+         "rows": [dict(LINES[0], cwd="/somewhere", gitBranch="main")] + LINES[1:]}
+# One value of each kind, for a place where the daemon looks at the kind.
+EACH_KIND = (5, 1.5, "x", "", ["x"], {"a": 1}, None, True, DEEP)
 
 
 def variants(rounds=None):
@@ -150,10 +174,65 @@ def variants(rounds=None):
 
 
 def changed(which, n, at, odd):
-    """(The conversation's lines, the run's file) with that value at that place."""
+    """(The conversation's lines, the run's file) with that value at that place. `which`:
+    the run's file, or one of FILES ("upto": the conversation up to that line, so that
+    what the line says of a schedule is the file's last word on it)."""
     if which == "run":
         return LINES, d17.with_at(RUN, at, odd)
-    return LINES[:n] + [d17.with_at(LINES[n], at, odd)] + LINES[n + 1:], RUN
+    lines = FILES[which]
+    return lines[:n] + [d17.with_at(lines[n], at, odd)] + ([] if which == "upto" else lines[n + 1:]), RUN
+
+
+def also():
+    """The floor's own cases, beside every place once: what brings the walk to each guard
+    that a file's content can bring it to (COVER has the count), as (which file, the
+    line, the place, the value, the door)."""
+    # A place whose kind the daemon looks at takes one value of each kind: the title
+    # (the two it reads first), the colour, the cost (which is a number of JSON's, too).
+    for n, at in ((23, ("summary",)), (24, ("customTitle",)), (25, ("agentColor",)), (26, ("totalCostUSD",))):
+        for odd in EACH_KIND:
+            yield "lines", n, at, odd, "start"
+    for odd in ("x", NAN, float("inf"), 2 ** 60):
+        yield "lines", 26, ("totalCostUSD",), odd, "log over"
+    for odd in (NAN, float("inf"), float("-inf"), -1, 2 ** 60):
+        yield "lines", 26, ("totalCostUSD",), odd, "start"
+    # A schedule's time and its id, each as the file's last word on the schedules.
+    for n, at in ((5, ("toolUseResult", "scheduledFor")), (16, ("toolUseResult", "id")), (18, ("toolUseResult", "id")), (18, ("toolUseResult", "nextFireAt")),
+                  (20, ("toolUseResult", "jobs", 0, "id")), (20, ("toolUseResult", "jobs", 1, "nextFireAt")), (22, ("toolUseResult", "id"))):
+        for odd in EACH_KIND:
+            yield "upto", n, at, odd, "start"
+    # The number a message was sent under, in its three places.
+    for n, at in ((6, ("attachment", "source_uuid")), (10, ("sentAsUuid",)), (13, ("submitUuid",))):
+        for odd in EACH_KIND:
+            yield "lines", n, at, odd, "start"
+    # What his "!" line behind a cut hangs on.
+    for n in (30, 31):
+        for odd in EACH_KIND:
+            yield "behind", n, ("parentUuid",), odd, "behind"
+    # What raises in a reader, and is held at a door: the rows a compaction kept named by
+    # a number, with a row that is looked up among them (read_history raises: the
+    # history, by every door; the log does not start over; `reads` at the look at what
+    # is saved); a run's answer whose call is named by a value nested deep, and one
+    # that is a `system` row whose message is a word (what tells the run's rows raises:
+    # that part).
+    for door in DOORS + MORE_DOORS:
+        yield "lost", 8, ("compactMetadata", "preservedMessages", "uuids"), 5, door
+    yield "lines", 12, ("message", "content", 0, "tool_use_id"), DEEP, "start"
+    for door in ("start", "log over"):
+        yield "flow", 12, ("message",), "x", door
+
+
+def also_listed():
+    """The list's own cases, as `also`: (which file, the line, the place, the value)."""
+    # The words of a row, each with one value of each kind: the folder and the branch
+    # (of a row of the person's, the file's first), the first prompt, the title, the last prompt.
+    for n, at in ((0, ("cwd",)), (0, ("gitBranch",)), (0, ("message",)), (0, ("message", "content")), (0, ("message", "content", 0, "text")),
+                  (23, ("summary",)), (24, ("customTitle",)), (29, ("lastPrompt",))):
+        for odd in EACH_KIND:
+            yield "rows", n, at, odd, None
+    # A line that is JSON and no object, with the words a prompt's line is known by.
+    for n in (0, 2):
+        yield "rows", n, (), [{"type": "user", "message": {"role": "user", "content": "in a list"}}], None
 
 
 def written(session, cwd, lines, run=RUN, agent=True):
@@ -198,6 +277,146 @@ def at_rest(d):
     tb.answer_to(d, d.started[-1], "initialize", {})
     d.state, d.at_rest = "idle", True
     d.log.written -= 3600
+
+
+# -- What the walk reaches, counted (18T25) ---------------------------------------------
+#
+# The class is held by guards: an `except` at each door of the reading, and a look at a
+# value's kind where a member was closed. Whether the walk came to a guard was taken on
+# trust. Counted (pass 18's tests lens: a marker in each), its floor ran 8 of 21, the
+# others were held only by tests that make a reader raise, and how far the walk went
+# past its floor hung on the seconds it was given. So the guards are counted while the
+# floor is walked, in the daemon as it runs, and the count is asserted (COVER below).
+#
+# EXCEPTS: the functions that are the doors, each with its `except`s by name, in the
+# order they stand. They are found in the daemon's own text, so one that is added (or
+# taken out) fails the walk until it has a name here and a number in COVER.
+# KINDS: the looks at a kind, each found by its own words in its function (a look that
+# is added is not found: it needs its line here, and its place in the floor).
+EXCEPTS = {
+    "Daemon.reads": ("what a cut asks of the file",),
+    "Daemon.replay_history": ("the door", "the door's own line"),
+    "Daemon.history_told": ("a line that cannot be written", "the file's reading", "a message", "a part beside the messages", "a schedule's word"),
+    "Daemon.log_over": ("a log that starts over", "the context asked after it"),
+    "Daemon.tend_log": ("the look at a long log",),
+    "Daemon.replay_agents": ("an agent's file",),
+    "cmd_sessions": ("the folder", "a file's time", "the counts kept", "a file's summary", "a file's count", "the counts written"),
+}
+KINDS = {
+    "a_time": {"isinstance(value, (int, float))": "a time"},
+    "a_name": {"isinstance(value, (str, int))": "a schedule's id"},
+    "sent_under": {"isinstance(under, str)": "the number a message was sent under"},
+    "behind_cut": {"isinstance(e.get('parentUuid'), str)": "a parent behind a cut"},
+    "Daemon.history_told": {"isinstance(word, str)": "the title", "isinstance(cost, (int, float))": "the cost", "isinstance(color, str)": "the colour"},
+    "first_text": {"isinstance(message, dict)": "a message's kind", "isinstance(block['text'], str)": "a text's kind"},
+    "is_noise_prompt": {"isinstance(text, str)": "a prompt's kind"},
+    "session_summary": {"isinstance(e, dict)": "a row's line", "isinstance(e['cwd'], str)": "a row's folder", "isinstance(e['gitBranch'], str)": "a row's branch",
+                        "isinstance(last, str)": "a row's last prompt", "isinstance(word, str)": "a row's title"},
+}
+# COVER: in how many cases of its floor each walk ran each guard (a guard it did not run
+# is not named: STARTS for the starts, LISTED for the list of conversations). The
+# cases are fixed, so the numbers are; one that changes says that the floor reaches
+# something else than it did. HELD: the guards no content of a file brings the walk to,
+# as far as anyone has found (every value at every place, 49,896 starts and 15,624
+# listings, and a hunt with several changes at once ran none of them), each with the
+# test that holds it by a reader made to raise. They are the net under the members
+# that are not known yet, which is what the class is for: none of them should go.
+#   - "the door" stands in both: by a file's content the walk comes to it only where
+#     a log that starts over passes the raise on; that it says its line and lets a
+#     start go on is held by the test.
+#   - "a message", "a schedule's word", "an agent's file", "a file's summary", "a file's
+#     count": what they stand around was closed line by line and kind by kind.
+#   - "the door's own line", "the look at a long log", "the context asked after it",
+#     "the counts written": what raises there is the daemon's own (its log, its state,
+#     Claude Code's pipe, its cache), no file of another program.
+#   - "a prompt's kind": its two callers give it `first_text`'s answer, always a string.
+STARTS = {
+    "a line that cannot be written": 15, "the file's reading": 8, "a part beside the messages": 3, "a log that starts over": 2, "the door": 2,
+    "what a cut asks of the file": 1, "the title": 6, "the cost": 7, "the colour": 7, "a time": 17, "a schedule's id": 18,
+    "the number a message was sent under": 20, "a parent behind a cut": 12,
+}
+LISTED = {
+    "the folder": 1, "a file's time": 1, "the counts kept": 2, "a message's kind": 16, "a text's kind": 7, "a row's line": 2, "a row's folder": 6,
+    "a row's branch": 6, "a row's last prompt": 7, "a row's title": 6,
+}
+HELD = {
+    "the door": ("test_d18.TheDoors.test_a_defect_of_the_daemons_own_is_said_and_the_start_goes_on",),
+    "the door's own line": ("test_tests18.TheNetsUnderTheDoors.test_the_doors_own_line_cannot_be_written_and_the_start_goes_on",),
+    "a message": ("test_d18.TheDoors.test_one_message_that_cannot_be_told_costs_that_message",),
+    "a schedule's word": ("test_tests18.BesideTheMessages.test_a_part_that_raises_leaves_the_title_the_cost_the_colour_and_the_schedules",),
+    "an agent's file": ("test_tests18.TheNetsUnderTheDoors.test_an_agent_whose_file_raises_costs_its_own_steps_and_no_line",),
+    "the look at a long log": ("test_tests18.TheLookAtALogGrownLong.test_a_raise_out_of_the_start_over_stays_there_and_is_not_tried_again_at_once",),
+    "the context asked after it": ("test_tests18.TheNetsUnderTheDoors.test_a_log_starts_over_though_the_context_cannot_be_asked",),
+    "a file's summary": ("test_d18.TheListOfConversations.test_a_file_whose_summary_raises_costs_its_row_and_says_so",),
+    "a file's count": ("test_d18.TheListOfConversations.test_a_file_whose_count_raises_keeps_its_row",),
+    "the counts written": ("test_tests18.TheNetsUnderTheDoors.test_the_list_is_answered_though_the_counts_cannot_be_kept",),
+    "a prompt's kind": ("test_d18.TheListOfConversations.test_a_message_that_is_a_string_and_a_text_that_is_none",),
+}
+
+
+class Counted:
+    """The guards of EXCEPTS and KINDS, counted as they run: each function's code is
+    made anew from the daemon's own text, with a count at the head of every `except`
+    and around every look named, and stands in the function's place until `over`.
+    `ran`: a guard's name to the cases it ran in (`case`: the one that is walked now).
+    An `except` runs when it catches; a look at a kind, when it meets a value that is
+    there and of another kind."""
+
+    def __init__(self):
+        self.ran, self.case, self.was = {}, None, []
+        with open(bridge.__file__, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for name in sorted(set(EXCEPTS) | set(KINDS)):
+            node, fn = tree, bridge
+            for part in name.split("."):
+                node, fn = next(n for n in node.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name == part), getattr(fn, part)
+            handlers = sorted((n for n in ast.walk(node) if isinstance(n, ast.ExceptHandler)), key=lambda n: n.lineno) if name in EXCEPTS else []
+            names = EXCEPTS.get(name, ())
+            if len(handlers) != len(names):
+                raise AssertionError("%s has %d `except`s and EXCEPTS names %d: name each, and give it its number in COVER" % (name, len(handlers), len(names)))
+            for handler, guard in zip(handlers, names):
+                self.ran[guard] = []
+                count = ast.Expr(ast.Call(ast.Name("_d18_ran", ast.Load()), [ast.Constant(guard)], []))
+                handler.body.insert(0, ast.copy_location(count, handler.body[0]))
+            for words, guard in KINDS.get(name, {}).items():
+                looks = [n for n in ast.walk(node) if isinstance(n, ast.Call) and ast.unparse(n) == words]
+                if len(looks) != 1:
+                    raise AssertionError("%s looks %d times by `%s`: KINDS names the look by its words" % (name, len(looks), words))
+                self.ran[guard] = []
+                looks[0].func, looks[0].args = ast.Name("_d18_met", ast.Load()), [ast.Constant(guard)] + looks[0].args
+            ast.fix_missing_locations(node)
+            made = self.code_of(compile(ast.Module([node], []), bridge.__file__, "exec"), node)
+            self.was.append((fn, fn.__code__))
+            fn.__code__ = made
+        bridge._d18_ran, bridge._d18_met = self.runs, self.meets
+
+    @classmethod
+    def code_of(cls, code, node):
+        for inner in code.co_consts:
+            if hasattr(inner, "co_code"):
+                found = inner if (inner.co_name, inner.co_firstlineno) == (node.name, node.lineno) else cls.code_of(inner, node)
+                if found:
+                    return found
+
+    def runs(self, guard):
+        self.ran[guard].append(self.case)
+
+    def meets(self, guard, value, kinds):
+        of_the_kind = isinstance(value, kinds)
+        if value is not None and not of_the_kind:
+            self.ran[guard].append(self.case)
+        return of_the_kind
+
+    def cases(self):
+        """In how many cases each guard ran."""
+        return {guard: len(set(cases)) for guard, cases in self.ran.items()}
+
+    def over(self):
+        while self.was:
+            fn, code = self.was.pop()
+            fn.__code__ = code
+        for name in ("_d18_ran", "_d18_met"):
+            bridge.__dict__.pop(name, None)
 
 
 class Conversations(unittest.TestCase):
@@ -255,8 +474,14 @@ class Conversations(unittest.TestCase):
             d.hold = True
             d.let_go()
             self.assertEqual((d.state, d.ending.is_set(), len(d.started)), ("stopped", True, 0), where)
+        elif door == "saved":
+            d = self.daemon(at="tn", at_end="a4")
+            self.assertTrue(d.spawn(d.session_id), where)
+            self.assertEqual(len(d.started), 1, where)
+            saved = d.saved_to()
+            self.assertTrue(saved is None or isinstance(saved, str), where)
         else:
-            d = self.daemon(at="n1", at_end="a4")
+            d = self.daemon(at="tn" if door == "behind" else "n1", at_end="a4")
             self.assertTrue(d.spawn(d.session_id), where)
             at_rest(d)
             was = tb.log_of(d)
@@ -289,35 +514,73 @@ class EveryOddLine(Conversations):
             self.assertEqual(d.title, "t", door)
             json.dumps(d.meta())
             self.gone(d)
+        # The floor's two doors more: his "!" line behind a cut that holds is read back
+        # by a log that starts over, and is where the file is saved to.
+        written(self.SESSION, self.cwd, FILES["behind"])
+        d = self.through("behind")
+        self.assertEqual((shown(tb.log_of(d))[-3:], not_read(tb.log_of(d)), d.read_from(d.transcript(d.session_id))), (["tn", "bb1", "bb2"], [], "bb2"))
+        self.gone(d)
+        for which, saved in (("behind", "bb2"), ("lines", "tn")):
+            written(self.SESSION, self.cwd, FILES[which])
+            d = self.through("saved")
+            self.assertEqual((d.saved_to(), d.unread, not_read(tb.log_of(d))), (saved, None, []), which)
+            self.gone(d)
+
+    def started(self, which, n, at, odd, door):
+        """One case of the walk: that value at that place, read by that door; and what
+        holds of the daemon after it, whatever the file had."""
+        where = "%s %d, %r = %.40r, by %s" % (which, n, at, odd, door)
+        written(self.SESSION, self.cwd, *changed(which, n, at, odd))
+        try:
+            d = self.through(door, where)
+            # How the daemon stands can be said: every `status` reads it, and the slot's file.
+            strict(json.dumps(d.meta()))
+            d.wakes.scheduled
+        except AssertionError:
+            raise
+        except Exception as e:
+            self.fail("%s: %r" % (where, e))
+        # What it took from the file is of the kind it is used as: a title and a colour
+        # are words, the cost a number of dollars, a schedule's time a number.
+        number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool) and value == value  # noqa: E731
+        self.assertTrue(d.title is None or isinstance(d.title, str), where)
+        self.assertTrue(number(d.cost) and 0 <= d.cost <= 2 ** 53, "%s: the cost is %r" % (where, d.cost))
+        self.assertEqual([(key, until) for key, until in d.wakes.until.items() if not isinstance(key, (str, int)) or isinstance(key, bool) or not number(until)], [], where)
+        with open(d.log.path, encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    line = strict(raw)
+                except ValueError as e:
+                    self.fail("%s: a line of the log is no JSON: %s" % (where, e))
+                if line["k"] == "b" and line["d"].get("type") == "history_end":
+                    end = line["d"]
+                    self.assertEqual([key for key in ("title", "color") if not (end[key] is None or isinstance(end[key], str))], [], where)
+                    self.assertTrue(end["cost"] is None or number(end["cost"]), where)
+        self.gone(d)
 
     def test_every_odd_value_in_every_place_and_claude_code_is_started(self):
+        # The floor: every place once, and the cases that bring the walk to each guard
+        # (`also`). Always the same cases, whatever the machine does meanwhile; and
+        # which guards they ran is counted and asserted, so that the walk holds what
+        # it is for by a fact. Nothing past the floor is walked unless asked: for
+        # MC_D18_S seconds more, or all of it (MC_D18_ALL=1).
+        counted = Counted()
+        self.addCleanup(counted.over)
+        floor = list(variants(1)) + list(also())
+        for case in floor:
+            counted.case = case[:3] + (repr(case[3])[:40], case[4])
+            self.started(*case)
+        counted.over()
+        self.assertEqual({guard: count for guard, count in counted.cases().items() if count}, STARTS, "the guards the floor ran (COVER)")
         whole = bool(os.environ.get("MC_D18_ALL"))
-        seconds = float(os.environ.get("MC_D18_S") or 4)
-        began, tried, once = time.time(), 0, sum(1 for _ in variants(1))
-        for which, n, at, odd, door in variants():
-            # (Every place once, whatever the machine does meanwhile; then as far as the time goes.)
-            if not whole and tried >= once and time.time() - began > seconds:
-                break
-            tried += 1
-            where = "%s %d, %r = %.40r, by %s" % (which, n, at, odd, door)
-            written(self.SESSION, self.cwd, *changed(which, n, at, odd))
-            try:
-                d = self.through(door, where)
-                # How the daemon stands can be said: every `status` reads it, and the slot's file.
-                json.dumps(d.meta())
-                d.wakes.scheduled
-            except AssertionError:
-                raise
-            except Exception as e:
-                self.fail("%s: %r" % (where, e))
-            with open(d.log.path, encoding="utf-8") as f:
-                for raw in f:
-                    try:
-                        strict(raw)
-                    except ValueError as e:
-                        self.fail("%s: a line of the log is no JSON: %s" % (where, e))
-            self.gone(d)
-        self.assertGreaterEqual(tried, once)
+        seconds = float(os.environ.get("MC_D18_S") or 0)
+        began = time.time()
+        for nth, case in enumerate(variants()):
+            if nth < len(floor) - len(list(also())) or (not whole and time.time() - began >= seconds):
+                if nth >= len(floor):
+                    break
+                continue
+            self.started(*case)
 
     def test_every_odd_value_in_every_place_and_the_conversations_are_listed(self):
         for name, at in (("good-1", 100), ("good-2", 200)):
@@ -326,33 +589,68 @@ class EveryOddLine(Conversations):
             os.utime(path, (at, at))
         good = [{"id": "good-2", "first": "the first of good-2", "last": "the last of good-2", "turns": 1},
                 {"id": "good-1", "first": "the first of good-1", "last": "the last of good-1", "turns": 1}]
-        whole = bool(os.environ.get("MC_D18_ALL"))
-        seconds = float(os.environ.get("MC_D18_S") or 4) / 2
-        began, tried, once = time.time(), 0, sum(1 for which, *_ in variants(1) if which == "lines")
-        for which, n, at, odd, _door in variants(len(ODD)):
-            if which == "run":
-                continue
-            if not whole and tried >= once and time.time() - began > seconds:
-                break
-            tried += 1
-            where = "line %d, %r = %.40r" % (n, at, odd)
-            lines, _run = changed(which, n, at, odd)
-            # (As the file's first lines, where the summary reads the prompts, and as its last.)
-            tb.transcript(self.SESSION, self.cwd, lines if tried % 2 else lines[n:] + lines[:n])
+
+        def listed(where, cwd=self.cwd):
             out = io.StringIO()
             try:
                 with redirect_stdout(out):
-                    bridge.cmd_sessions({"cwd": self.cwd})
-                listed = strict(out.getvalue())["sessions"]
+                    bridge.cmd_sessions({"cwd": cwd})
+                rows = strict(out.getvalue())["sessions"]
             except Exception as e:
                 self.fail("%s: %r" % (where, e))
-            self.assertEqual([{k: row.get(k) for k in ("id", "first", "last", "turns")} for row in listed if row["id"] != self.SESSION], good, where)
-            for row in listed:
+            for row in rows:
                 # What the pane draws of a row is words, and a count.
                 odd_kinds = {k: row[k] for k in ("first", "last", "title", "cwd", "branch") if k in row and not isinstance(row[k], str)}
                 self.assertEqual(odd_kinds, {}, where)
-                self.assertIsInstance(row.get("turns"), int, where)
-        self.assertGreaterEqual(tried, once)
+                self.assertIs(type(row.get("turns")), int, where)
+            return rows
+
+        def walked(which, n, at, odd, turned):
+            where = "%s %d, %r = %.40r" % (which, n, at, odd)
+            lines, _run = changed(which, n, at, odd)
+            # (As the file's first lines, where the summary reads the prompts, and as its last.)
+            tb.transcript(self.SESSION, self.cwd, lines[n:] + lines[:n] if turned else lines)
+            self.assertEqual([{k: row.get(k) for k in ("id", "first", "last", "turns")} for row in listed(where) if row["id"] != self.SESSION], good, where)
+
+        # The floor, as for the starts: every place once, and the list's own cases
+        # (`also_listed`), with the guards counted; nothing more unless asked.
+        counted = Counted()
+        self.addCleanup(counted.over)
+        floor = [case for case in variants(1) if case[0] == "lines"]
+        for nth, (which, n, at, odd, _door) in enumerate(floor + list(also_listed())):
+            counted.case = (which, n, at, repr(odd)[:40])
+            walked(which, n, at, odd, nth % 2 == 1 and nth < len(floor))
+        # What a folder holds beside its conversations' files: a link that leads
+        # nowhere is not listed; and a folder that has no conversations lists none.
+        tb.transcript(self.SESSION, self.cwd, LINES)
+        nowhere = os.path.join(bridge.projects_root(), bridge.project_slug(self.cwd), "nowhere.jsonl")
+        os.symlink(nowhere + "-gone", nowhere)
+        counted.case = "a link to nowhere"
+        self.assertEqual([row["id"] for row in listed(counted.case)], [self.SESSION, "good-2", "good-1"])
+        os.unlink(nowhere)
+        counted.case = "no folder"
+        self.assertEqual(listed(counted.case, os.path.join(self.cwd, "no-conversations-here")), [])
+        counted.over()
+        self.assertEqual({guard: count for guard, count in counted.cases().items() if count}, LISTED, "the guards the floor ran (COVER)")
+        whole = bool(os.environ.get("MC_D18_ALL"))
+        seconds = float(os.environ.get("MC_D18_S") or 0)
+        began = time.time()
+        for nth, (which, n, at, odd, _door) in enumerate(case for case in variants(len(ODD)) if case[0] == "lines"):
+            if nth < len(floor):
+                continue
+            if not whole and time.time() - began >= seconds:
+                break
+            walked(which, n, at, odd, nth % 2 == 1)
+
+    def test_every_guard_has_its_place_in_the_walk_or_a_test_that_holds_it(self):
+        # (The tables themselves: what the two floors ran is asserted where they are walked.)
+        guards = [guard for names in EXCEPTS.values() for guard in names] + [guard for looks in KINDS.values() for guard in looks.values()]
+        self.assertEqual(len(guards), len(set(guards)))
+        self.assertEqual(sorted(set(STARTS) | set(LISTED) | set(HELD)), sorted(guards))
+        for guard, tests in HELD.items():
+            for test in tests:
+                module, case, name = test.split(".")
+                self.assertTrue(callable(getattr(getattr(importlib.import_module(module), case), name, None)), "%s: %s" % (guard, test))
 
 
 class TheMembersAtAStart(Conversations):

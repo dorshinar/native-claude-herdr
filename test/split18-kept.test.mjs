@@ -205,29 +205,34 @@ test('18R4: the pane said that it has no conversation of its own: it says so aga
   }
 });
 
-test('18R4: the app did not close the pane whose place is taken: it says again at once that it can be closed, and the app is asked again; where the app closes it then, it goes', async () => {
-  for (const how of ['reloads', 'restarts']) {
-    const sc = { keys: [1500], fail: { close: 'deaf' } };
-    const still = await across(sc, how, { heals: false, until: 12000 });
-    assert.deepEqual(still.out.problems, [], how);
-    assert.equal(still.before.p1, 'left', how);
-    assert.deepEqual(still.stay.A.stay, { p1: 'left' }, how);
-    assert.deepEqual(still.after, still.before, how);
-    // (No second trade: the pane stands behind the one in its place.)
-    assert.deepEqual(still.later, Array(3).fill('close p1'), how);
-    const [pane] = still.out.stayed;
-    assert.deepEqual(
-      [pane.line, pane.v.began, pane.v.session],
-      ['left', false, null],
-      how
-    );
-    assert.equal(pane.again < 150, true, `${how}: blank for ${pane.again} ms`);
-    const healed = await across(sc, how);
-    assert.deepEqual(healed.out.problems, [], how);
-    assert.deepEqual(healed.later, ['close p1'], how);
-    assert.deepEqual(healed.out.stayed, [], how);
-    assert.deepEqual(Object.values(healed.after), [healed.before.p2], how);
-  }
+test('18R4: the app did not close the pane whose place is taken: it says again at once that it can be closed, and the app is asked again; where the app closes it then, it goes; beside the tab’s own pane too, and a key after it is a conversation of its own', async () => {
+  for (const how of ['reloads', 'restarts'])
+    for (const first of [false, true]) {
+      const what = `${how}${first ? ', beside the tab’s pane' : ''}`;
+      const [key, place] = first ? ['p2', 'p3'] : ['p1', 'p2'];
+      const sc = { keys: [1500], first, fail: { close: 'deaf' } };
+      const still = await across(sc, how, { heals: false, until: 12000 });
+      assert.deepEqual(still.out.problems, [], what);
+      assert.equal(still.before[key], 'left', what);
+      assert.deepEqual(still.stay.A.stay, { [key]: 'left' }, what);
+      assert.deepEqual(still.after, still.before, what);
+      // (No second trade: the pane stands behind the one in its place.)
+      assert.deepEqual(still.later, Array(3).fill(`close ${key}`), what);
+      const [pane] = still.out.stayed;
+      assert.deepEqual([pane.line, pane.v.began, pane.v.session], ['left', false, null], what);
+      assert.equal(pane.again < 150, true, `${what}: blank for ${pane.again} ms`);
+      const healed = await across(sc, how);
+      assert.deepEqual(healed.out.problems, [], what);
+      assert.deepEqual(healed.later, [`close ${key}`], what);
+      assert.deepEqual(healed.out.stayed, [], what);
+      assert.equal(healed.after[place], healed.before[place], what);
+      assert.equal(key in healed.after, false, what);
+    }
+  // A key in that tab afterwards: the pane that was left is as it was.
+  const sc = { keys: [1500, 9000], fail: { close: 'deaf' } };
+  const seen = await across(sc, 'reloads', { until: 13000 });
+  assert.deepEqual(seen.out.problems, []);
+  assert.deepEqual(seen.later, ['close p1', 'split p3', 'swap p3', 'close p3']);
 });
 
 test('a pane that had begun in one tab, a pane that says it can be closed in the tab he is in when the mod’s files are saved: the line is said by the copy that is drawn in that tab, and the other is its own tab’s pane again when he comes back to it', async () => {

@@ -693,6 +693,45 @@ def lists_cut(value, keep):
     return value
 
 
+INFINITE = (float("inf"), float("-inf"))
+FINITE_DEEP = 200  # how far into a value `finite` goes: what is nested deeper is not said
+
+
+def finite(value, deep=FINITE_DEEP):
+    """`value` with nothing where it has a number JSON has no word for: not a number, or
+    an infinity (python reads `NaN` and `Infinity` in a file, and `1e999`, which is
+    JSON's own grammar, as infinity). Through lists and objects, so far down; what is
+    nested deeper than any file of Claude Code's is nothing too: this never raises."""
+    if isinstance(value, float):
+        return value if value == value and value not in INFINITE else None
+    if isinstance(value, (list, tuple, dict)):
+        if deep <= 0:
+            return None
+        if isinstance(value, dict):
+            out = {}
+            for key, inner in value.items():
+                out[key] = finite(inner, deep - 1)
+            return out
+        out = []
+        for inner in value:
+            out.append(finite(inner, deep - 1))
+        return out
+    return value
+
+
+def as_json(value, **how):
+    """`value` as JSON that any reader takes: the one writer for what the pane reads
+    (every line of the log, every command's answer, the socket's). Python writes a
+    number that is none as `NaN` or `Infinity`, which is no JSON: the pane's
+    `JSON.parse` refuses the whole line, so a row was missing with nothing said, and a
+    command's whole answer. Such a number is written as null (see finite), the line
+    around it as it is: looked for only where the writing refuses it."""
+    try:
+        return json.dumps(value, allow_nan=False, **how)
+    except ValueError:
+        return json.dumps(finite(value), allow_nan=False, **how)
+
+
 def lists_whole(kind, data):
     """Whether a line of the log is one whose lists the pane keeps as they are, item by
     item, and so needs whole however long the line: what a Claude Code says of itself
@@ -1166,8 +1205,9 @@ NONE_READ_BACK = "This conversation could not be read back from its file and is 
 def a_time(value):
     """A time as a file or the wire says one (a number: milliseconds), or None for
     anything else. One that is a word was added to and compared where it was asked
-    after: at a start, which then started nothing, and by every `status` after it."""
-    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value else None
+    after: at a start, which then started nothing, and by every `status` after it.
+    An infinity is no time (`1e999` in a file): a schedule was waited for until it."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and value not in INFINITE else None
 
 
 def a_name(value):
@@ -3600,7 +3640,7 @@ def cmd_sessions(args):
             cache_write(record, json.dumps(kept).encode("utf-8"))
         except OSError:
             pass
-    print(json.dumps({"cwd": cwd, "sessions": out}))
+    print(as_json({"cwd": cwd, "sessions": out}))
 
 
 def cmd_prompts(args):
@@ -3636,7 +3676,7 @@ def cmd_prompts(args):
         prompts.append(text)
         if len(prompts) >= limit:
             break
-    print(json.dumps({"prompts": prompts}))
+    print(as_json({"prompts": prompts}))
 
 
 # Git as the daemon runs it in the person's folder, which may not be trusted yet: a folder's
@@ -3770,7 +3810,7 @@ def cmd_dirs(args):
                 break
     if typed in ("~", ".."):
         items.insert(0, typed + "/")
-    print(json.dumps({"items": items, "cwd": cwd}))
+    print(as_json({"items": items, "cwd": cwd}))
 
 
 def name_score(low, query, loose):
@@ -3952,9 +3992,9 @@ def cmd_files(args):
     # "@" never waits for a large repository to be listed again.
     raw = files_raw(cwd, max_age=86400 if not args.get("warm") else 120, env=slot_env(args.get("slot")))
     if args.get("warm"):
-        print(json.dumps({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
+        print(as_json({"count": sum(part.count(b"\n") + 1 for part in two_parts(raw) if part)}))
         return
-    print(json.dumps({"items": search_files(raw, query, limit)}))
+    print(as_json({"items": search_files(raw, query, limit)}))
 
 
 # ---------------------------------------------------------------------------------------------
@@ -4038,16 +4078,16 @@ def cmd_plugins(args):
     if isinstance(args.get("details"), str):
         name = args["details"]
         if not re.fullmatch(r"[\w@][\w.@:+-]{0,199}", name):
-            print(json.dumps({"error": "not a plugin name"}))
+            print(as_json({"error": "not a plugin name"}))
             return
         try:
             res = subprocess.run([claude, "plugin", "details", name], cwd=run_in, capture_output=True, text=True, timeout=40,
                                  stdin=subprocess.DEVNULL, env=env)
             text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", res.stdout or "").strip()
-            print(json.dumps({"text": text[:20000]} if res.returncode == 0 and text
+            print(as_json({"text": text[:20000]} if res.returncode == 0 and text
                              else {"error": (res.stderr or res.stdout or "no answer").strip().split("\n")[-1][:300]}))
         except Exception as e:
-            print(json.dumps({"error": str(e)[:300]}))
+            print(as_json({"error": str(e)[:300]}))
         return
     out = {"cwd": cwd, "trusted": trusted, "installed": None, "about": {}, "markets": {}}
     try:
@@ -4089,7 +4129,7 @@ def cmd_plugins(args):
         source = market.get("source") if isinstance(market, dict) else None
         if isinstance(source, dict):
             out["markets"][name] = {"kind": source.get("source"), "where": source.get("repo") or source.get("path") or source.get("url")}
-    print(json.dumps(out))
+    print(as_json(out))
 
 
 def note_sections(path, own=False):
@@ -4147,9 +4187,9 @@ def cmd_notes(args):
         if best is None or version_key(found["sections"][0]) > version_key(best["sections"][0]):
             best = dict(found, where=where)
     if not best:
-        print(json.dumps(dict(out, missing=True)))
+        print(as_json(dict(out, missing=True)))
         return
-    print(json.dumps(dict(out, text="".join(best["sections"][:limit]), count=min(60, len(best["sections"])), shown=min(limit, len(best["sections"])),
+    print(as_json(dict(out, text="".join(best["sections"][:limit]), count=min(60, len(best["sections"])), shown=min(limit, len(best["sections"])),
                           at=best["at"], where=best["where"])))
 
 
@@ -4159,7 +4199,7 @@ def cmd_stats(args):
     path = claude_keeps(slot_env(args.get("slot")), "stats-cache.json")
     stats = read_json(path, None)
     if not isinstance(stats, dict):
-        print(json.dumps({"missing": True}))
+        print(as_json({"missing": True}))
         return
     keep = {k: stats.get(k) for k in ("lastComputedDate", "modelUsage", "totalSessions", "totalMessages", "longestSession",
                                       "firstSessionDate", "hourCounts")}
@@ -4169,7 +4209,7 @@ def cmd_stats(args):
         at = int(os.path.getmtime(path) * 1000)
     except OSError:
         at = None  # (gone since it was read: Claude Code writes it anew under another name first)
-    print(json.dumps({"stats": keep, "at": at}))
+    print(as_json({"stats": keep, "at": at}))
 
 
 def cmd_todos(args):
@@ -4186,7 +4226,7 @@ def cmd_todos(args):
             task = read_json(os.path.join(folder, name), None)
             if isinstance(task, dict) and task.get("id") is not None:
                 tasks.append({k: task.get(k) for k in ("id", "subject", "description", "activeForm", "status", "owner", "blockedBy")})
-    print(json.dumps({"tasks": tasks}))
+    print(as_json({"tasks": tasks}))
 
 
 def cmd_steps(args):
@@ -4197,12 +4237,12 @@ def cmd_steps(args):
     cwd = args.get("cwd") if isinstance(args.get("cwd"), str) else None
     path = find_transcript(session, cwd and os.path.abspath(os.path.expanduser(cwd)), slot_env(args.get("slot")))
     if not path:
-        print(json.dumps({"steps": [], "before": None, "missing": True}))
+        print(as_json({"steps": [], "before": None, "missing": True}))
         return
     one = lambda name: args.get(name) if isinstance(args.get(name), str) and args.get(name) else None  # noqa: E731
     # (A run that is named and is no name is no run: not the session's own agent of that id.)
     run = args.get("run") if "run" in args else None
-    print(json.dumps(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"),
+    print(as_json(steps_page(os.path.splitext(path)[0], args.get("agent"), one("before"), one("limit"), one("tool"),
                                 run=run if run is None or isinstance(run, str) else "")))
 
 
@@ -4593,7 +4633,7 @@ class Log:
         return line
 
     def written_as(self, kind, data, t):
-        line = json.dumps({"s": 0, "t": t, "k": kind, "d": data}, separators=(",", ":"), ensure_ascii=False)
+        line = as_json({"s": 0, "t": t, "k": kind, "d": data}, separators=(",", ":"), ensure_ascii=False)
         try:
             return line.encode("utf-8")
         except UnicodeEncodeError:
@@ -8257,7 +8297,7 @@ class Daemon:
                     unstarted = self.came_to_nothing(cmd, reply)
             except Exception as e:
                 reply = {"ok": False, "error": str(e)}
-            conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+            conn.sendall((as_json(reply) + "\n").encode("utf-8"))
             if unstarted:
                 self.let_go()
         except Exception:
@@ -8585,21 +8625,21 @@ def cmd_handed(slot):
     path = os.path.join(slot_dir(slot), "meta.json")
     if linked("slots", slot):
         # (No state file of my-claude's: what stands under its name there is not written again.)
-        print(json.dumps({"ok": False}))
+        print(as_json({"ok": False}))
         return
     deadline = time.time() + HANDED_WAIT_S
     while slot_locked(slot):
         if not (read_json(path) or {}).get("stopping"):
-            print(json.dumps({"ok": False}))
+            print(as_json({"ok": False}))
             return
         if time.time() >= deadline:
-            print(json.dumps({"ok": False, "busy": True}))
+            print(as_json({"ok": False, "busy": True}))
             return
         time.sleep(0.05)
     meta = read_json(path)
     if meta:
         write_json(path, dict(meta, handed_off="terminal"))
-    print(json.dumps({"ok": bool(meta)}))
+    print(as_json({"ok": bool(meta)}))
 
 
 def parse_flags(argv):
@@ -8813,14 +8853,14 @@ def cmd_ensure(slot, args):
     # Said here, to the pane, which shows it as the reason, and before anything is
     # made or started (`--spawn` too): see no_link.
     if no_link(slot):
-        print(json.dumps({"error": no_link(slot)}))
+        print(as_json({"error": no_link(slot)}))
         return
     os.makedirs(d, exist_ok=True)
     waits = Waits(args)
     pid = daemon_pid(slot)
     if not pid and slot_locked(slot):
         # A daemon is starting right now (it holds the slot, its pid is not written yet).
-        print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+        print(as_json({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
         return
     # A daemon on its way out: there is nothing to say of it that holds a moment later.
     # `ensure` has no lock of its own, and two ask at once (two panes of a slot, a
@@ -8840,10 +8880,10 @@ def cmd_ensure(slot, args):
     if left:
         gone = daemon_ended(slot, waits.take(ENDS_S))
         if not (left.get("replaced") or args.get("wake")):
-            print(json.dumps({"started": False, "gone": True}))
+            print(as_json({"started": False, "gone": True}))
             return
         if not gone:
-            print(json.dumps({"started": False, "ending": True, "meta": left}))
+            print(as_json({"started": False, "ending": True, "meta": left}))
             return
         pid = None
     # `--replace`: asked only to have the daemon of an older build replaced, as the pane's
@@ -8852,7 +8892,7 @@ def cmd_ensure(slot, args):
     # slept, and started Claude Code beside the terminal one had gone on in.
     replace = bool(args.get("replace"))
     if replace and not pid and not left:
-        print(json.dumps({"started": False, "gone": True}))
+        print(as_json({"started": False, "gone": True}))
         return
     # No daemon, and the last one said in the slot's state that it was ending, by itself
     # (put to sleep, stopped, gone for a terminal): the same answer as to whoever met it
@@ -8868,7 +8908,7 @@ def cmd_ensure(slot, args):
         last = read_json(os.path.join(d, "meta.json"), {}) or {}
         asleep = (last.get("session_id") and os.path.exists(os.path.join(d, "events.jsonl"))) or last.get("handed_off") == "terminal"
         if last.get("stopping") and not last.get("replaced") and asleep:
-            print(json.dumps({"started": False, "gone": True}))
+            print(as_json({"started": False, "gone": True}))
             return
     if pid:
         try:
@@ -8884,7 +8924,7 @@ def cmd_ensure(slot, args):
             if stale and resting and meta.get("state") == "idle" and last_state_said(slot) not in (None, "idle"):
                 resting = False
             if not (stale and resting):
-                print(json.dumps({"started": False, "meta": meta, "stale": stale}))
+                print(as_json({"started": False, "meta": meta, "stale": stale}))
                 return
             # One whose Claude Code does not run (it left, or the conversation is held
             # elsewhere) stays as it is: the daemon that replaces it starts Claude
@@ -8893,7 +8933,7 @@ def cmd_ensure(slot, args):
             # nobody asked for Claude Code). The person's own word starts it (`--wake`:
             # a message, the button under a conversation that does not run).
             if not args.get("wake") and meta.get("state") in ("exited", "stopped"):
-                print(json.dumps({"started": False, "meta": meta, "stale": stale, "asleep": True}))
+                print(as_json({"started": False, "meta": meta, "stale": stale, "asleep": True}))
                 return
             # A newer bridge file replaces a resting daemon; the session is picked up again.
             # Told to stop if it still rests: what came since the look (a message, a
@@ -8902,10 +8942,10 @@ def cmd_ensure(slot, args):
             # stops all the same.)
             told = heard(slot, {"op": "stop", "resting": True}, waits.take(ASKED_S, ASKED_S))
             if not told.get("ok") and daemon_pid(slot):
-                print(json.dumps({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
+                print(as_json({"started": False, "meta": told.get("meta") or meta, "stale": stale}))
                 return
             if not daemon_ended(slot, waits.take(ENDS_S)):
-                print(json.dumps({"started": False, "ending": True, "meta": told.get("meta") or meta}))
+                print(as_json({"started": False, "ending": True, "meta": told.get("meta") or meta}))
                 return
         except Silent:
             # The number in the pid file may be another process's by now, believed only
@@ -8913,20 +8953,20 @@ def cmd_ensure(slot, args):
             # its own yet (it reads the log of the one before first). Nothing is said of
             # that process, and it is not told to end: the slot's daemon is starting.
             if not is_daemon(pid, slot):
-                print(json.dumps({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                print(as_json({"started": False, "starting": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
                 return
             # No answer: taken for hung and told to end, so that another can be started.
             # Not one that was stopped: it is as it was once it is continued, and the
             # signal would wait for that moment and end it then, with whatever Claude
             # was doing. Nothing can be started beside it meanwhile: it holds the slot.
             if is_stopped(pid):
-                print(json.dumps({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
+                print(as_json({"started": False, "frozen": True, "meta": read_json(os.path.join(d, "meta.json"), {}) or {}}))
                 return
             # (Not for the clock: whether it rests is not known, and whoever opens the
             # pane or sends a message asks plainly.)
             left = read_json(os.path.join(d, "meta.json"), {}) or {}
             if replace:
-                print(json.dumps({"started": False, "silent": True, "meta": left}))
+                print(as_json({"started": False, "silent": True, "meta": left}))
                 return
             # Nor is no answer the same as hung: on a loaded machine a daemon in the
             # middle of a turn can take longer than the question waits, and told to end
@@ -8947,7 +8987,7 @@ def cmd_ensure(slot, args):
                 except Silent:
                     pass
             if at_work:
-                print(json.dumps({"started": False, "silent": True, "meta": left}))
+                print(as_json({"started": False, "silent": True, "meta": left}))
                 return
             try:
                 os.kill(pid, signal.SIGTERM)
@@ -8957,7 +8997,7 @@ def cmd_ensure(slot, args):
             # later the next one's start was answered whether it had gone or not, and
             # one still there holds the slot (see `ending`, above).
             if not daemon_ended(slot, waits.take(ENDS_S)):
-                print(json.dumps({"started": False, "ending": True, "meta": left}))
+                print(as_json({"started": False, "ending": True, "meta": left}))
                 return
     old = read_json(os.path.join(d, "meta.json"), {}) or {}
     kept = old.get("opts") if isinstance(old.get("opts"), dict) else {}
@@ -8968,7 +9008,7 @@ def cmd_ensure(slot, args):
         cwd = kept["cwd"]
     cwd = os.path.abspath(os.path.expanduser(cwd))
     if not os.path.isdir(cwd):
-        print(json.dumps({"error": "no such folder: %s" % cwd}))
+        print(as_json({"error": "no such folder: %s" % cwd}))
         return
     opts["cwd"] = cwd
     # A slot that ran before picks its session up again, unless told otherwise. The
@@ -8995,7 +9035,7 @@ def cmd_ensure(slot, args):
         # The caller starts it as an hc terminal: a process started from a remote exec is
         # ended with it, and a terminal is what herdr-core keeps alive.
         packed = base64.b64encode(json.dumps(opts).encode("utf-8")).decode("ascii")
-        print(json.dumps({"start": {"argv": [sys.executable or "python3"] + started_by(os.path.abspath(__file__)) + ["serve", slot, "--opts", packed]},
+        print(as_json({"start": {"argv": [sys.executable or "python3"] + started_by(os.path.abspath(__file__)) + ["serve", slot, "--opts", packed]},
                           "cwd": cwd, "name": "mc-" + slot}))
         return
     pid = os.fork()
@@ -9024,7 +9064,7 @@ def cmd_ensure(slot, args):
             except Exception:
                 pass
         time.sleep(0.05)
-    print(json.dumps({"started": True, "meta": meta}))
+    print(as_json({"started": True, "meta": meta}))
 
 
 def main():
@@ -9035,7 +9075,7 @@ def main():
     cmd = argv[0]
     args, rest = parse_flags(argv[1:])
     if cmd == "version":
-        print(json.dumps({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
+        print(as_json({"version": VERSION, "python": sys.version.split()[0], "claude": find_claude()}))
     elif cmd == "ensure":
         cmd_ensure(rest[0], args)
     elif cmd in ("tail", "send"):
@@ -9046,7 +9086,7 @@ def main():
         # its name before it runs, and what stands beside it under these two names is
         # held against nothing. The pane never asks this of it.
         if PLACED_FILE.fullmatch(os.path.basename(__file__)):
-            print(json.dumps({"error": "%s is not run from the pane's copy of the helper: run bridge.py %s from my-claude's own folder" % (cmd, cmd)}))
+            print(as_json({"error": "%s is not run from the pane's copy of the helper: run bridge.py %s from my-claude's own folder" % (cmd, cmd)}))
             return 2
         beside = os.path.join(os.path.dirname(os.path.abspath(__file__)), cmd + ".py")
         os.execv(sys.executable, [sys.executable, "-I", "-S", beside] + argv[1:])
@@ -9059,14 +9099,14 @@ def main():
         if args.get("cut"):
             # (Asked for a terminal, as the cut is: the pane's /terminal.)
             said["terminal"] = for_terminal(said["start"])
-        print(json.dumps(said))
+        print(as_json(said))
     elif cmd == "handed":
         cmd_handed(rest[0])
     elif cmd == "stop":
         try:
-            print(json.dumps(talk(rest[0], {"op": "stop"}, timeout=10)))
+            print(as_json(talk(rest[0], {"op": "stop"}, timeout=10)))
         except Exception as e:
-            print(json.dumps({"ok": False, "error": str(e)}))
+            print(as_json({"ok": False, "error": str(e)}))
     elif cmd == "list":
         out = []
         root = os.path.join(STATE, "slots")
@@ -9077,7 +9117,7 @@ def main():
                             "session_id": meta.get("session_id"), "title": meta.get("title")})
         except OSError:
             pass
-        print(json.dumps({"slots": out}))
+        print(as_json({"slots": out}))
     elif cmd == "sessions":
         cmd_sessions(args)
     elif cmd == "prompts":
@@ -9101,7 +9141,7 @@ def main():
         opts.setdefault("cwd", os.getcwd())
         Daemon(rest[0], opts).run()
     else:
-        print(json.dumps({"error": "unknown command %s" % cmd}))
+        print(as_json({"error": "unknown command %s" % cmd}))
         return 2
     return 0
 

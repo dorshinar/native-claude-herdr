@@ -8,23 +8,40 @@ last shown, and the job ended without a word. It counts as a "!" line that runs 
 it stops for being unread), for as long as it lives; and where the daemon ends all the
 same (the person's own word, a day with nobody looking) the log says which line's job
 was ended, before it is.
+
+19D2: a number JSON has no word for (python reads `NaN` and `Infinity` in a file, and
+`1e999`, JSON's own grammar, as infinity) in anything shown was written as python's word
+for it: the pane's `JSON.parse` refuses the whole line, so the row was missing with
+nothing said, and a command's whole answer. One writer for all the pane reads (`as_json`:
+the log's lines, every command's answer, the socket's): such a number is null, the line
+around it as it was.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d19.py' -v
 """
+import ast
+import io
 import json
 import os
+import shutil
 import signal
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 import test_bridge as tb
+import test_d17 as d17
+import test_d18 as d18
+import test_feat1 as f1
 from test_daemon9a import OLD, a_command_that_waits, let_go
 
 bridge = tb.bridge
 MIN, DAY = 60, 24 * 3600
+NAN, INF = float("nan"), float("inf")
 
 
 def asked_to_replace(d):
@@ -338,6 +355,178 @@ class AJobALineLeftRunning(unittest.TestCase):
         long = say(["x" * 5000])
         self.assertEqual(long, "What `!%s…` left running ended with Claude Code." % ("x" * 200))
         json.dumps(long)
+
+
+def strict_log(d):
+    """Every line of a daemon's log, read as the pane reads it (no NaN, no Infinity)."""
+    with open(d.log.path, encoding="utf-8") as f:
+        return [d18.strict(raw) for raw in f if raw.strip()]
+
+
+def printed(command, *args):
+    """What a command printed, read as the pane reads it."""
+    out = io.StringIO()
+    with redirect_stdout(out):
+        command(*args)
+    return d18.strict(out.getvalue())
+
+
+class NumbersJsonHasNoWordFor(d18.Conversations):
+    """19D2, at the one door and through it."""
+
+    SESSION = "sess-d19"
+    # The lens' cases: (which file, the line, the place, the value, the row that has it).
+    CASES = (
+        ("lines", 1, ("message", "usage"), {"input_tokens": NAN}, "a1"),
+        ("upto", 5, ("toolUseResult", "scheduledFor"), INF, "r2"),
+        ("lines", 16, ("toolUseResult", "took"), NAN, "r5"),
+        ("lines", 8, ("compactMetadata", "preTokens"), INF, "cb"),
+        ("upto", 18, ("toolUseResult", "nextFireAt"), INF, "r6"),
+        ("run", 0, ("durationMs",), NAN, None),
+        ("run", 0, ("result",), {"ok": NAN}, None),
+        ("run", 0, ("workflowProgress", 0, "index"), INF, None),
+    )
+
+    def put(self, value, at, odd):
+        """`value` with `odd` at that place, the place made where the value has none."""
+        value = json.loads(json.dumps(value))
+        where = value
+        for key in at[:-1]:
+            where = where[key]
+        where[at[-1]] = odd
+        return value
+
+    def test_the_writer(self):
+        say = bridge.as_json
+        self.assertEqual(say({"a": 1.5, "b": [1, "x", None, True]}), json.dumps({"a": 1.5, "b": [1, "x", None, True]}))
+        for odd in (NAN, INF, -INF, json.loads("1e999"), json.loads("-1e999"), json.loads("NaN"), json.loads("Infinity")):
+            self.assertEqual(say(odd), "null", repr(odd))
+            self.assertEqual(d18.strict(say({"a": [1, {"b": odd, "c": "NaN"}, (odd, 2)], "d": 1e308, "e": 2 ** 60})),
+                             {"a": [1, {"b": None, "c": "NaN"}, [None, 2]], "d": 1e308, "e": 2 ** 60}, repr(odd))
+        # As the log writes: its own separators, and letters as they are.
+        self.assertEqual(say({"k": "é", "n": NAN}, separators=(",", ":"), ensure_ascii=False), '{"k":"é","n":null}')
+        # Bounded: what is nested deeper than FINITE_DEEP is nothing, and nothing raises.
+        self.assertEqual(bridge.finite([[NAN]], 2), [[None]])
+        self.assertEqual(bridge.finite([[[NAN]]], 2), [[None]])
+        self.assertEqual(bridge.finite({"a": {"b": {"c": 1}}}, 2), {"a": {"b": None}})
+        deep = at = []
+        for _ in range(5000):
+            at.append([])
+            at = at[0]
+        at.append(NAN)
+        told = d18.strict(say([deep, NAN, 7]))
+        self.assertEqual(told[1:], [None, 7])
+        depth = 0
+        while told:
+            told, depth = told[0], depth + 1
+        self.assertEqual(depth, bridge.FINITE_DEEP)
+        # A value that has no such number is not walked, however deep.
+        with mock.patch.object(bridge, "finite", side_effect=AssertionError("walked")):
+            say({"a": [1.5, {"b": 2}]})
+
+    def test_a_time_is_finite(self):
+        for odd in (INF, -INF, NAN, json.loads("1e999"), "5", True, None, [5]):
+            self.assertIsNone(bridge.a_time(odd), repr(odd))
+        for time_ in (0, 5, 1.5, 1795431735357, 1e308, -1):
+            self.assertEqual(bridge.a_time(time_), time_)
+
+    def test_each_case_of_the_lens_keeps_its_row(self):
+        for which, n, at, odd, row in self.CASES:
+            where = "%s %d, %r = %r" % (which, n, at, odd)
+            if which == "run":
+                lines, run = d18.LINES, self.put(d18.RUN, at, odd)
+            else:
+                src = d18.FILES[which]
+                lines, run = src[:n] + [self.put(src[n], at, odd)] + ([] if which == "upto" else src[n + 1:]), d18.RUN
+            d18.written(self.SESSION, self.cwd, lines, run)
+            d = self.through("start", where)
+            try:
+                log = strict_log(d)
+            except ValueError as e:
+                self.fail("%s: a line of the log is no JSON: %s" % (where, e))
+            self.assertEqual(d18.not_read(log), [], where)
+            if row:
+                self.assertEqual(d18.shown(log), d18.SHOWN[:d18.SHOWN.index(row) + 1] if which == "upto" else d18.SHOWN, where)
+            else:
+                flow = [e["d"] for e in log if e["d"].get("workflow_run") == "wf_1"]
+                self.assertTrue(flow, where)
+            # The number itself is nothing in the line, and the line's other words stand.
+            if at == ("message", "usage"):
+                self.assertEqual([e["d"]["message"]["usage"] for e in log if e["k"] == "h" and e["d"].get("uuid") == "a1"], [{"input_tokens": None}])
+            if at == ("compactMetadata", "preTokens"):
+                cut = [e["d"] for e in log if e["k"] == "h" and e["d"].get("uuid") == "cb"]
+                self.assertEqual([(c["compactMetadata"]["preTokens"], c["compactMetadata"]["trigger"]) for c in cut], [(None, "manual")], where)
+            # What the daemon holds of it is a time or none: how it stands can be said.
+            d18.strict(json.dumps(d.meta()))
+            self.assertEqual([until for until in d.wakes.until.values() if until != until or until in (INF, -INF)], [], where)
+            self.assertEqual([e["d"] for e in log if e["d"].get("type") == "loop_lost" and e["d"].get("due") is None], [], where)
+            self.gone(d)
+
+    def test_an_agents_step_with_such_a_number(self):
+        path = d18.written(self.SESSION, self.cwd, d18.LINES)
+        steps = f1.steps_of("aa11bb")
+        f1.agent_file(path, "aa11bb", [dict(steps[0], odd=NAN)] + steps[1:-1] + [self.put(steps[-1], ("message", "usage"), {"output_tokens": INF})])
+        d = self.through("start")
+        log = strict_log(d)
+        inner = [e["d"] for e in log if e["k"] == "h" and e["d"].get("parent_tool_use_id") == "toolu_2"]
+        self.assertEqual([step["message"]["usage"] for step in inner if "usage" in step.get("message", {})], [{"output_tokens": None}])
+        # And by its pages, as the pane asks for an agent's earlier steps.
+        page = printed(bridge.cmd_steps, {"session": self.SESSION, "cwd": self.cwd, "agent": "aa11bb", "tool": "toolu_2", "limit": "40"})
+        self.assertEqual([step["message"]["usage"] for step in page["steps"] if "usage" in step.get("message", {})], [{"output_tokens": None}])
+        self.assertGreaterEqual(len(page["steps"]), 3)
+
+    def test_such_a_number_in_every_place_of_the_file(self):
+        # Every place of every line once, and of the run's file, with no number and
+        # with an infinity in turn, by a start: all that the walk of every odd line
+        # holds (test_d18: Claude Code started, at most one line said, the bracket
+        # closed, every line of the log JSON, what the daemon holds of its kind).
+        places = [("lines", n, at) for n, line in enumerate(d18.LINES) for at in d17.places(line)] + [("run", 0, at) for at in d17.places(d18.RUN)]
+        for i, (which, n, at) in enumerate(places):
+            d18.EveryOddLine.started(self, which, n, at, (NAN, INF, -INF)[i % 3], "start")
+
+    def test_the_commands_answer_json(self):
+        config = tempfile.mkdtemp(prefix="mc-test-config-")
+        self.addCleanup(shutil.rmtree, config, True)
+        session = "11111111-2222-3333-4444-555555555555"
+        os.makedirs(os.path.join(config, "tasks", session))
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": config}):
+            with open(os.path.join(config, "stats-cache.json"), "w") as f:
+                f.write('{"totalSessions": NaN, "totalMessages": 1e999, "modelUsage": {"claude-x": {"inputTokens": -Infinity, "outputTokens": 7}},'
+                        ' "dailyActivity": [{"date": "2026-11-22", "messageCount": Infinity}], "hourCounts": {"9": 2}}')
+            stats = printed(bridge.cmd_stats, {})["stats"]
+            self.assertEqual((stats["totalSessions"], stats["totalMessages"], stats["modelUsage"], stats["dailyActivity"], stats["hourCounts"]),
+                             (None, None, {"claude-x": {"inputTokens": None, "outputTokens": 7}}, [{"date": "2026-11-22", "messageCount": None}], {"9": 2}))
+            with open(os.path.join(config, "tasks", session, "1.json"), "w") as f:
+                f.write('{"id": "1", "subject": "do it", "status": "pending", "blockedBy": [NaN, "2", 1e999]}')
+            self.assertEqual(printed(bridge.cmd_todos, {"session": session})["tasks"],
+                             [{"id": "1", "subject": "do it", "description": None, "activeForm": None, "status": "pending", "owner": None, "blockedBy": [None, "2", None]}])
+
+    def test_every_command_prints_through_the_one_writer(self):
+        # (By the daemon's own text: a command that is added and prints python's JSON
+        # is the next member of this class.)
+        with open(bridge.__file__, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        prints = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == "print"]
+        by_json = [ast.unparse(n.args[0].func) for n in prints if n.args and isinstance(n.args[0], ast.Call)
+                   and ast.unparse(n.args[0].func) in ("json.dumps", "as_json")]
+        self.assertGreater(len(by_json), 40)
+        self.assertEqual(set(by_json), {"as_json"})
+
+    def test_the_sockets_answer(self):
+        d = tb.a_daemon("d19d2s")
+        d.handle = lambda cmd: {"ok": True, "meta": {"cost": NAN, "until": INF, "title": "t"}}
+        ours, theirs = socket.socketpair()
+        self.addCleanup(ours.close)
+        ours.settimeout(10)
+        ours.sendall(b'{"op":"status"}\n')
+        d.serve_one(theirs)
+        raw = b""
+        while not raw.endswith(b"\n"):
+            piece = ours.recv(65536)
+            if not piece:
+                break
+            raw += piece
+        self.assertEqual(d18.strict(raw.decode("utf-8")), {"ok": True, "meta": {"cost": None, "until": None, "title": "t"}})
 
 
 if __name__ == "__main__":

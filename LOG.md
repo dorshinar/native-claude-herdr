@@ -2,7 +2,7 @@
 
 Newest at the bottom. Findings, decisions, gotchas about the app's UI kit and about Claude
 Code. A section without a date in its heading is of 2026-11-17 or 18 (the first night
-run); the later ones say their day, up to 2026-11-22.
+run); the later ones say their day, up to 2026-11-23.
 
 ## Facts found before building
 
@@ -1098,13 +1098,12 @@ then with the pane itself (the ledger: "From Dor: FB5", "Left by split16"):
   wide. Hence the swap: the two trade places first (`pane.swap {pane, target}`, once),
   then the old one closes, and the new one has its whole room (half and half with the
   pane the person was in).
-- So a pane a split key made (`props: {"new": true}`) begins no conversation. It finds
-  the one pane of the mod that appeared after its `init`, in the tab the person was in,
-  makes up a slot, takes the folder and machine of the pane he was in, and replaces
-  itself by a pane with those props spelled out (`mod/newpane.js`). It guesses nothing:
-  where more panes appeared than were born it waits and gives up, since a wrong guess
-  would close another conversation's pane. One that never finds itself goes by its tab,
-  as a pane without props does.
+- So a pane a split key made (`props: {"new": true}`) begins no conversation. It is
+  replaced by a pane with a made-up slot and the folder and machine of the pane he was
+  in spelled out (`mod/newpane.js`). The first build, of this day, had each copy look
+  for "its own" pane among those that appeared after its `init`. That was a rule of
+  time and order, and pass 17 broke it three ways. It is gone: the pane is found in the
+  layout document now (2026-11-23, below).
 - Seen beside it, older: with two native panes in one tab, both boxes look focused
   after a reload.
 
@@ -1135,8 +1134,9 @@ protocol lens of pass 16 found these sound: "16Q" in the ledger):
   request reaches one agent.
 - `task_updated` has a status `paused` (given to an adopted `local_workflow`; Claude
   Code's own list says "· paused"). Whether a headless Claude Code ever adopts a run is
-  not known. A paused task has not ended (`mod/tasks.js`). `usage_limit_wait` with no
-  `resets_at` is still a wait (16Q2).
+  not known. The pane took a paused task for one that has not ended, and a
+  `usage_limit_wait` with no `resets_at` for a wait (16Q2). Both were wrong: corrected
+  on 2026-11-23, below.
 - A run started by a scheduled trigger puts "[Workflow harness — automated trigger] …"
   before the task's frame in the agent's prompt (16Q3).
 - Unread and worth it: the run file's `logs` (the script's `log()` lines, never on the
@@ -1183,6 +1183,135 @@ Working:
   went as a card's words" 17 times before and after its fix. A message that had come
   back stood above the line, so the box was words with no mark. Read what a count
   counts before taking it for a finding.
+
+## 2026-11-23: the layout document names every pane, what "paused" means, a key is for the moment it was pressed (pass 17, FB5 rebuilt)
+
+The app (0.1.16) and a split, seen live in the test window (the ledger: "SEEN LIVE for
+17H2 to 17H4", "SEEN LIVE for FB5", "Left by split17"):
+
+- **The machine's layout document names every pane with the props it was made with.**
+  `doc.get` of `herdr-app` through the core, as agent.js reads it (`paneAt`): every
+  pane's block is there with its id and its props. A pane split with `{"new": true, …}`
+  was in it, props and all, 14 ms after the split's command returned (the first look).
+  The app's `panes()` says nothing of props, and a copy's own `props()` does not name
+  its pane. So the document is the one place that says which panes were made with
+  `new`: nothing about a new pane needs guessing by time or by order.
+- **The timings of a split.** The copy of a pane made by `pane.split` starts (`init`)
+  1 ms after the ask. It is listed in `panes()`, focused, 65 to 85 ms after its `init`
+  (software rendering). A held key repeats every 30 to 50 ms, so two births are both
+  unlisted at once as a matter of course. Whether the app repeats a bound chord at all
+  was not seen.
+- **At the app's start** the copy in the shown tab finds itself and every pane (25
+  here, a local space) listed at its `init`. A copy in a tab not shown starts only when
+  its tab is first shown.
+- **The room of a pane that closes goes to the pane before it** (2026-11-22, above):
+  it still holds, and the trade of places before the close stays. It is done only
+  where the document has the old pane before the new one.
+- What the first build got wrong, each found in a model of the app and none seen live:
+  births ordered by when the mod's code ran (for a replacement that is when the mod
+  ASKED for the split, for a key's copy its `init`: a key between the two inverts the
+  order, 17H2); a leftover `new` pane at the app's start taking the focused tab for
+  its own and closing a real conversation's pane (17H3, 17R2); three births at
+  key-repeat speed counted as one group, of which only the last was told (17H4, 17R3).
+  Every mend of those was another rule of time. The fact made them needless.
+- The rules now (`mod/newpane.js`): the jobs are the document's blocks of this mod
+  with `new` and no `slot`. A job splits a pane off with `{…, slot, cwd, machine,
+  from: X}`, waits for a block with `from: X`, trades places once, closes X. Every
+  command is given from a fresh document that still shows X as `new`: nothing else can
+  be closed. The document is read at a copy's start and every 60 ms while one waits.
+  After 2 s without it a copy goes by its tab, or says "This pane has no conversation
+  of its own. Close it, or press the key again." where another pane goes by that tab.
+  One rule of time is left: in the module's first second a block without a partner
+  waits 100 ms for one more document (a split from before a reload may be in flight).
+- Seen: one split beside a terminal (half the tab); four splits started at once (five
+  panes, five slots, each `from` another newborn, none left `new`); a reload (the same
+  five). By tests: a held key over latencies 0 to 500 ms, 2,000 of 2,000 replaced.
+  Unseen: `doc.get` with `on:` a remote machine, Dor's own key held down.
+
+Claude Code 2.1.328, from the binary's text (the protocol lens of pass 17: "17Q" in the
+ledger). The first two correct what the pane had built on a guess:
+
+- **"paused" is settled, not held.** Only a workflow gets it, and only from the
+  terminal: its dialog, or its hand-off to a background session. No control request
+  pauses. It comes as `task_updated {status: "paused", end_time}` and nothing else: no
+  closing rows, no `task_notification`, later progress dropped. It never goes on: a
+  resume is a new Workflow call and a new task, and the run's file is written `status:
+  "killed"`. Claude Code's own list leaves it out of running work, calls its
+  unfinished agents "interrupted", lets the time stand at `end_time`, and refuses Stop
+  ("Task … is not running (status: paused)"). The pane had said: not ended, agents as
+  they stood, Stop stays (t16, from the word alone). Now `tasks.js` `taskRuns('paused')`
+  is false: the word "paused", no clock, no Stop, agents stopped.
+- **`total_paused_ms` has nothing to do with a paused run.** It is written only for an
+  in-process teammate: the time its permission asks waited, its status staying
+  "running". Claude Code subtracts it; so do the pane's clocks (`taskSince`,
+  `taskTook`).
+- **`usage_limit_wait` is `{resets_at}` and nothing else, in epoch SECONDS**, on every
+  `task_progress` of the wait (one each 60 s). An empty `{}` cannot come. In a hold
+  because the login changed, `resets_at` stays, stale: only `summary` tells ("Paused ·
+  login changed · continue it from the terminal"). The store had kept `resets_at` and
+  read it as yes or no. The row says "resets in 1h 30m" now.
+- **A retried agent gets a new id.** Every attempt of a workflow's agent has a new
+  `agentId` under the same `index`. At a usage-limit wait its row is replaced whole by
+  one with no `agentId`, no `startedAt`, no `attempt`, for up to 24 h. Rows are known
+  by `${type}:${index}`, replaced in place, new ones appended; a list is whole or
+  absent; agent ids are never used again. A sheet that found its agent by id in the
+  current list lost it at a retry (17Q1): it keeps the last answer now, as an "earlier
+  try".
+- **The Workflow tool's schema is strict**: a key it does not know never reaches a
+  permission request. So "an unknown field on a Workflow card" is not a state (17H5 was
+  cosmetic).
+- Of what reaches a card: only `can_use_tool` and `elicitation`. An elicitation's
+  answer is `{action, content?}`, and a `message` in it is dropped. A permission
+  deny's `message` is required.
+
+The pane:
+
+- **An Enter is for the box as it was when it was pressed.** An Enter pressed during a
+  paste waited for the paste and then read the box ANEW. A read the app dropped ends
+  at its 12 s deadline; whatever the box held then went, a "!" line he was still
+  typing among it (17R1). Pass 16 had tied the CARD to the moment of the press and not
+  the text. Now the press remembers the box (`pressedOn`), waits 1.5 s at most
+  (`ENTER_WAITS`), and where the box is no longer that box plus the paste it sends
+  nothing and says so (`notSent`). The general rule: where a key acts later than it
+  was pressed, compare with the press, or do nothing and say it.
+- **One answer for two doors.** What a "no" takes from the box and what Enter there
+  gives the card were asked two ways: "/model opus" ran by Enter and went to Claude as
+  the words of a "no" by Esc. Both ask commands.js `cardTakes` now (17H1).
+- **A line above the box asks its own reason.** Such a line went in six ways (the next
+  turn, a `stays` that somebody had to ask, equal text, an explicit null, …), and three
+  findings in a row were lines that outlived their card or file. Now every reading of
+  the line asks its `stays` (main.js `lineNow`): "nobody asked" cannot happen. A test
+  had hidden one by setting the line to null by hand.
+- **Whose words a card shows.** Claude's `description` of a call was drawn like the
+  pane's own notes under it; nothing but the place told them apart. It is one line
+  after "Claude:" now (17S4). Still drawn like the pane's own "Path:" line:
+  `decision_reason`.
+
+The daemon:
+
+- **A plain `open` on a path inside a project folder can hang for ever on a pipe.**
+  `.git` (or a parent's), a worktree's `commondir` and `gitdir`: the look at a
+  folder's trust read them with `open`, before any trust question: `state=starting`
+  and a silent pane (17S1). The same for a conversation's file and the prompts'
+  history. They go through `opened_read(…, linked=True)` now, which opens only a plain
+  file. Left plain: `watch_file`'s open (reached only where the size exceeds the
+  offset; a pipe's size is 0 on Linux, macOS unverified).
+- **A sleep under way is slept out.** The watcher of the session's file napped 1 s; a
+  shorter nap chosen after the news did not shorten the nap already begun, so the line
+  of a workflow's end landed 0.13 to 0.98 s late. The test's naps were all 5 ms and
+  could not see it. An `Event` the watcher waits on, set at the news: 0.1 s (17D1).
+- What to remember of a workflow's lists is bound by rows, not by a count of tasks
+  (nine runs at once each found their list forgotten: 17D2). A list over 512 KB goes
+  in several lines, never cut in its middle (17B1).
+- A fuzz over an agent's file found more than it was sent for: a line of the
+  conversation's file with a list for a `uuid`, or a value nested 2,000 deep, raised at
+  a resume, and nothing started.
+
+Working:
+
+- A test that waits for nothing depends on timing: a child that "stays no time" had
+  ended, and removed its folder, before the test looked (`test_tests12`, once in a
+  whole run beside another). It waits for the test's look now.
 
 ## 2026-11-23: the status line under the box is removed at Dor's word (FB6)
 

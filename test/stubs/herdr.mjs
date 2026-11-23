@@ -1,6 +1,6 @@
 // The app's own API with nothing behind it. A test that needs an answer from `exec`, `hc`
 // or the app's lists sets it on globalThis (__exec, __hc, __panes, __spaces, __machines,
-// __terminals, __focused, __props, __readTextFile, __window, __appHome, __nextCommand); what the mod runs as a
+// __terminals, __focused, __props, __readTextFile, __window, __appHome, __nextCommand, __watchFolder); what the mod runs as a
 // command of the app is noted in __ran when a test made that list, and what it rings or
 // toasts in __notified (['sound', name] | ['notify', toast]). Shared state is kept by its
 // key, as the app keeps it (__shared holds all of it).
@@ -10,6 +10,8 @@ export const appHome = () => globalThis.__appHome ?? '/app',
   window = () => ({ active: true, platform: 'linux', ...globalThis.__window }),
   // (None ever comes, unless a test hands them over: __nextCommand.)
   nextCommand = () => globalThis.__nextCommand?.() ?? new Promise(() => {}),
+  // (No change ever comes, unless a test hands one over: __watchFolder.)
+  watchFolder = path => globalThis.__watchFolder?.(path) ?? new Promise(() => {}),
   notify = (...call) => {
     globalThis.__notified?.push(['notify', ...call]);
   },

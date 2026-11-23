@@ -54,7 +54,7 @@ import {
   takeOver,
 } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
-import { keysLooked } from './keymap.js';
+import { keysLooked, keysWatched } from './keymap.js';
 import {
   bringRow,
   closeFind,
@@ -401,6 +401,7 @@ export default class MyClaude extends View {
     if (checking()) return;
     if (p.fixture) cx.spawn(async cx => this.loadFixture(p.fixture, cx));
     else cx.spawn(async cx => this.session.run(cx));
+    cx.spawn(async cx => keysWatched(cx));
     cx.timer.every(250, cx => {
       // A frame that began and did not come to its end: the kit cut it short (a view has
       // about 50 ms, and the first frame under load can take longer; no `finally` of it

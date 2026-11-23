@@ -18,8 +18,10 @@ const KEPT = 5000; // how long what the list said of a terminal is kept after it
 // to whoever needs the person most) does not skip this one. So a native pane takes the
 // keys bound to these commands itself: its stand-in gets the focus first, the command
 // runs after, and Herdr goes on from the stand-in. (A binding in a pane's own key context
-// comes before the app's.) Keys are read once in a run of the app: after these commands
-// move to other keys, the app is started again.
+// comes before the app's.) The keys are the app's own, read when they are bound and
+// again whenever the app's keys change (keymap.js): a key these commands moved to is
+// the pane's from then on. (One they moved away from stays bound to them in the pane
+// until the app builds its keymap anew: bindings are only ever added.)
 const FROM_AGENT = [
   { action: 'agent.next', run: ['agent.next'] },
   { action: 'agent.prev', run: ['agent.prev'] },

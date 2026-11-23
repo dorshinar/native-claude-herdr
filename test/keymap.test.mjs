@@ -71,3 +71,132 @@ test('the four sets of the mod are bound through it: no module keeps a flag of i
   const main = fs.readFileSync(new URL('../mod/main.js', import.meta.url), 'utf8');
   assert.match(main, /keysLooked\(cx\)/);
 });
+
+// -- a write of keys.json that changes nothing (19H1) -----------------------------------------
+
+const { keysWatched } = await import('../mod/keymap.js');
+
+// The app's folder as a pane watches it: each call waits for what a test hands over.
+function folder() {
+  const waits = [];
+  globalThis.__watchFolder = path => new Promise((resolve, reject) => waits.push({ path, resolve, reject }));
+  return waits;
+}
+const clock = cx => {
+  cx.timers = [];
+  cx.timer = { after: (ms, fn) => cx.timers.push({ ms, fn }) };
+  return cx;
+};
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+test('19H1: a write of keys.json binds every set again, at once and a moment later, whatever the file says (a blank, the same bytes, a touch: the app\'s keys read the same)', async () => {
+  keysForgotten();
+  globalThis.__keys = [KEY('cmd-d', 'pane.split:right')];
+  globalThis.__appHome = '/app';
+  const waits = folder();
+  const cx = clock(app());
+  bound(cx, 'box', cx => cx.bind_keys([{ keystroke: 'tab' }]));
+  bound(cx, 'places', cx => cx.bind_keys([{ keystroke: 'shift-tab' }]));
+  cx.asked.length = 0;
+  const watch = keysWatched(cx);
+  await turn();
+  assert.deepEqual(waits.map(w => w.path), ['/app']);
+  // Another file of the app's folder: nothing is bound.
+  waits.shift().resolve(['/app/data/my-claude/kept/draft-p1', '/app/shared.json']);
+  await turn();
+  assert.deepEqual(cx.asked, []);
+  // keys.json, with the app's keys as they were.
+  waits.shift().resolve(['/app/keys.json']);
+  await turn();
+  assert.deepEqual(cx.asked, [['tab'], ['shift-tab']]);
+  assert.equal(keysLooked(cx), false, 'the look by the keys themselves sees no change');
+  // …and once more, should the app have built its keymap after the pane heard.
+  assert.deepEqual(cx.timers.map(t => t.ms), [1200]);
+  cx.timers.shift().fn(cx);
+  assert.deepEqual(cx.asked, [['tab'], ['shift-tab'], ['tab'], ['shift-tab']]);
+  // The folder itself among the paths (more changed than was told): bound again too.
+  cx.asked.length = 0;
+  await new Promise(resolve => setTimeout(resolve, 210));
+  waits.shift().resolve(['/app']);
+  await turn();
+  assert.deepEqual(cx.asked, [['tab'], ['shift-tab']]);
+  // The watch let go with the copy: the pane's wait ends.
+  waits.shift().resolve([]);
+  await watch;
+  assert.equal(waits.length, 0);
+  delete globalThis.__watchFolder;
+});
+
+test('19H1: several panes hear one write: the sets are bound again once for all of them', async () => {
+  keysForgotten();
+  globalThis.__keys = [];
+  const waits = folder();
+  const cx = clock(app());
+  bound(cx, 'box', cx => cx.bind_keys([{ keystroke: 'tab' }]));
+  cx.asked.length = 0;
+  keysWatched(cx);
+  keysWatched(cx);
+  keysWatched(cx);
+  await turn();
+  for (const wait of waits.splice(0)) wait.resolve(['/app/keys.json']);
+  await turn();
+  assert.deepEqual(cx.asked, [['tab']]);
+  assert.equal(cx.timers.length, 1);
+  for (const wait of waits.splice(0)) wait.resolve([]);
+  delete globalThis.__watchFolder;
+});
+
+test('19H1: a watch the app refuses is asked for again half a minute later, not at once', async () => {
+  keysForgotten();
+  const waits = folder();
+  const cx = clock(app());
+  bound(cx, 'box', cx => cx.bind_keys([{ keystroke: 'tab' }]));
+  const watch = keysWatched(cx);
+  await turn();
+  waits.shift().reject(new Error('too many folders'));
+  await turn();
+  assert.deepEqual([waits.length, cx.timers.map(t => t.ms)], [0, [30000]]);
+  cx.timers.shift().fn();
+  await turn();
+  assert.equal(waits.length, 1);
+  waits.shift().resolve([]);
+  await watch;
+  delete globalThis.__watchFolder;
+});
+
+test('19R: a set that throws does not keep the ones after it unbound, and the look comes again until all are bound', () => {
+  keysForgotten();
+  globalThis.__keys = [KEY('cmd-d', 'pane.split:right')];
+  const cx = app();
+  let throws = false;
+  bound(cx, 'first', cx => {
+    if (throws) throw new Error('a chord the kit spells another way');
+    cx.bind_keys([{ keystroke: 'tab' }]);
+  });
+  bound(cx, 'second', cx => cx.bind_keys([{ keystroke: 'up' }]));
+  cx.asked.length = 0;
+  throws = true;
+  globalThis.__keys = [KEY('cmd-e', 'pane.split:right')];
+  assert.equal(keysLooked(cx), true);
+  assert.deepEqual(cx.asked, [['up']]);
+  // Not all bound: the next look tries again, and the one after it has nothing to do.
+  throws = false;
+  assert.equal(keysLooked(cx), true);
+  assert.deepEqual(cx.asked, [['up'], ['tab'], ['up']]);
+  assert.equal(keysLooked(cx), false);
+});
+
+test('19R: a set whose first binding threw is bound by whoever asks next', () => {
+  keysForgotten();
+  const cx = app();
+  let throws = true;
+  const box = cx => {
+    if (throws) throw new Error('in a frame');
+    cx.bind_keys([{ keystroke: 'tab' }]);
+  };
+  assert.throws(() => bound(cx, 'box', box));
+  throws = false;
+  bound(cx, 'box', box);
+  bound(cx, 'box', box);
+  assert.deepEqual(cx.asked, [['tab']]);
+});

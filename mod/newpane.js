@@ -19,6 +19,13 @@
 // (`taken`). What is closed is named by the document as such a pane, at every command.
 // The pane in its place carries the id of the one it replaces (`from`): where the mod's
 // files are saved or the app starts in the middle, the document says what is done.
+//
+// What the document does not say: that a pane made with `new` is to stay as it is (its
+// split failed and it went on by its tab; the app did not close it). The module that
+// left it so knows, and the module after it would replace it, with the conversation it
+// has begun. A pane's id is the same after the mod's files were saved and after the
+// app's start (seen live, 0.1.16 to 0.1.17): each such pane is kept by its id where
+// every module reads it (kept.js `stays`), and is no pane to replace from then on.
 import { v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
 import { focused, panes, run, spaces } from 'herdr';
@@ -26,8 +33,9 @@ import { focused, panes, run, spaces } from 'herdr';
 import { core } from './agent.js';
 import { DOC } from './agentlists.js';
 import { startFolder } from './input.js';
+import { keepStays, stays } from './kept.js';
 import { openViews } from './keyboard.js';
-import { findPane, machineOf, named, paneAt } from './standin.js';
+import { findPane, machineOf, named } from './standin.js';
 import { MOD, newUuid } from './transport.js';
 import { SIZE } from './ui.js';
 
@@ -61,22 +69,46 @@ export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 //   person was (`comesFrom`), which is where a new conversation starts.
 // JOBS: pane (as the app names it) → what is being done about that pane of the
 //   document: { pane, machine, tab, seen, asked, props, refused, closes, closed, stays,
-//   said, over }. `over`: 'failed' (the split made no pane), 'stays' (the app does not
-//   close it), 'kept' (it may be a pane that went on by its tab). A job whose pane the
-//   document has no more is gone.
+//   said, over, back }. `over`: 'failed' (the split made no pane), 'stays' (the app does
+//   not close it), 'kept' (it may be a pane that went on by its tab, or it is kept as
+//   one that stays). `back`: it was kept so before this module had a job for it. A job
+//   whose pane the document has no more is gone.
 // READS: machine → how its document is read: { asked, n, pending, heard: the latest
-//   read that answered, answered: when, kept: the copies that went on by their tab
-//   while it could not be read }.
+//   read that answered, from: when that one was asked, answered: when, fresh: how many
+//   panes made with `new` it had, kept: the copies that went on by their tab while it
+//   could not be read }.
+// MADE: view → the copy made with `new` for it, whatever became of it.
 const WANTS = [];
 const JOBS = new Map();
 const READS = new Map();
+let MADE = new WeakMap();
 let loaded = Date.now();
 
 const reads = machine => {
   if (!READS.has(machine))
-    READS.set(machine, { asked: 0, n: 0, pending: false, heard: 0, answered: 0, kept: [] });
+    READS.set(machine, {
+      asked: 0,
+      n: 0,
+      pending: false,
+      heard: 0,
+      from: 0,
+      answered: 0,
+      fresh: 0,
+      kept: [],
+    });
   return READS.get(machine);
 };
+
+// A pane to replace, by the props it was made with. (One made with a fixture as well
+// shows that at once: main.js `init`.)
+const isNew = props => Boolean(props.new && !props.slot && !props.fixture);
+const tabsIn = doc =>
+  (Array.isArray(doc?.spaces) ? doc.spaces : [])
+    .flatMap(space => (Array.isArray(space?.tabs) ? space.tabs : []))
+    .map(tab => tab.id);
+const alike = (a, b) =>
+  Object.keys(a).length === Object.keys(b).length &&
+  Object.keys(a).every(key => a[key] === b[key]);
 
 // A machine's document is asked for: the next read `every` ms after the last was asked,
 // or half a second after it where that one has not answered. (herdr-core answers
@@ -92,6 +124,7 @@ function read(machine, now, every = READ_MS) {
       if (r.n === mine) r.pending = false;
       if (mine < r.heard) return;
       r.heard = mine;
+      r.from = now;
       r.answered = Date.now();
       taken(machine, doc?.value, r.answered);
     },
@@ -113,31 +146,93 @@ const busy = machine =>
 // read, and its pane is still open. Which pane that is nobody knows: every such pane
 // the document has now stays as it is, and what was under way for one stops. (Such a
 // copy has the document read until it is, so that a later key's pane is not among them.)
+// A pane the records have as one that stays (kept.js `stays`) has a job that is over
+// from the start: 'tab', it goes by its tab. 'left', its place is taken and the app did
+// not close it: the app is asked again, while the document has the pane in its place
+// (without one the pane is as any made with `new`).
+// A tab's record waits for panes (`unknown`): so many copies went on by that tab whose
+// panes no document had as panes made with `new` (`byItsTab`). The panes of that tab
+// which this document has so and which were none that stay until now are those, as far
+// as anybody can know: each stays, and the record waits for so many fewer. (Documents
+// follow the layout in its order: a pane of a later key is not in one before theirs.)
+// A pane that was left is told from one that goes by its tab by the document alone: no
+// copy knows which of the two its pane is. So the line of a pane that was left is said,
+// and the app asked again to close it, only in a tab where every pane that stays is
+// such a pane (any copy made with `new` that is drawn there is one's). In a tab that
+// has one that goes by the tab as well, or waits for one, all of them go by the tab:
+// one shows the tab's conversation, the others say that they have none, and none is
+// closed (asked again, a pane that was left could be one whose copy has begun).
+// And what stays is told, by this document: the jobs that are over, of the tabs it
+// has (a document that lacks a tab says nothing of that tab's panes); a pane it has no
+// more is none to keep.
 function taken(machine, doc, now) {
   const r = reads(machine);
-  const all = []; // the mod's blocks, in the document's order: { id, props }
-  findPane(doc, MOD, { match: (props, id) => (all.push({ id, props }), false) });
-  const fresh = all.filter(block => block.props.new && !block.props.slot);
+  const tabs = [...new Set(tabsIn(doc))].map(id => named(machine, id));
+  const all = []; // the mod's blocks, in the document's order: { id, props, tab }
+  for (const tab of tabs)
+    findPane(doc, MOD, { tab, match: (props, id) => (all.push({ id, props, tab }), false) });
+  const fresh = all.filter(block => isNew(block.props));
   const there = new Set(fresh.map(block => named(machine, block.id)));
   for (const [pane, job] of JOBS)
     if (job.machine === machine && !there.has(pane)) JOBS.delete(pane);
   const open = openViews();
   const kept = r.kept.some(copy => open.includes(copy.v));
   r.kept = [];
-  if (kept)
-    for (const job of JOBS.values())
-      if (job.machine === machine && !job.over) job.over = 'kept';
+  const told = stays();
+  const said = new Map(); // pane → 'tab' | 'left', as the records have it
+  for (const { stay } of Object.values(told))
+    for (const [pane, how] of Object.entries(stay)) said.set(pane, how);
+  const found = new Map(); // tab → how many of the panes its record waits for are here
   for (const block of fresh) {
     const pane = named(machine, block.id);
-    if (!JOBS.has(pane)) {
-      const under = [...JOBS.values()].filter(job => !job.over).length;
-      if (!kept && under >= MOST) continue;
-      const tab = named(machine, paneAt(doc, MOD, block.id).tab);
-      JOBS.set(pane, { pane, machine, tab, seen: now, closes: 0, over: kept ? 'kept' : null });
+    const placed = all.some(b => b.props.slot && b.props.from === block.id);
+    let how = said.get(pane) ?? null;
+    if (how === 'left' && !placed) how = null;
+    let job = JOBS.get(pane);
+    const stayed = Boolean(job && (job.over || job.stays));
+    if (!stayed && !how && told[block.tab]?.unknown > 0) {
+      how = 'tab';
+      found.set(block.tab, (found.get(block.tab) ?? 0) + 1);
     }
-    const job = JOBS.get(pane);
+    if (!job) {
+      job = { pane, machine, tab: block.tab, seen: now, closes: 0, over: null };
+      if (how === 'tab') Object.assign(job, { over: 'kept', back: true });
+      else if (how === 'left') Object.assign(job, { stays: true, back: true });
+      else if (kept) job.over = 'kept';
+      else if ([...JOBS.values()].filter(other => !other.over).length >= MOST) continue;
+      JOBS.set(pane, job);
+    }
+    job.tab = block.tab;
+    if ((kept || how === 'tab') && !job.over) job.over = 'kept';
     if (!job.over) carryOn(job, block, all, now);
   }
+  r.fresh = fresh.length;
+  const next = {};
+  for (const tab of tabs) {
+    const waited = told[tab]?.unknown ?? 0;
+    const unknown = Math.max(0, waited - (found.get(tab) ?? 0));
+    const here = [...JOBS.values()].filter(
+      job => job.machine === machine && job.tab === tab && (job.over || job.stays)
+    );
+    if (unknown || here.some(job => !job.stays))
+      for (const job of here) if (job.stays) Object.assign(job, { stays: false, over: 'kept' });
+    const stay = {};
+    for (const job of here) stay[job.pane] = job.stays ? 'left' : 'tab';
+    if (unknown !== waited || !alike(stay, told[tab]?.stay ?? {})) next[tab] = { stay, unknown };
+    if (waited && !unknown)
+      for (const copy of open.map(v => MADE.get(v))) if (copy?.tab === tab) copy.asks = 0;
+  }
+  if (Object.keys(next).length) keepStays(next);
+}
+
+// What is kept of a pane (as the app names it) made with `new` that stays as it is:
+// 'left' (its place is taken: it holds no conversation), 'tab' (it goes by its tab: it
+// holds the tab's conversation, or says that it has none), or null: any other pane,
+// and one made with `new` that is still to be replaced.
+export function staysAs(pane) {
+  for (const { stay } of Object.values(stays()))
+    if (Object.hasOwn(stay, pane)) return stay[pane];
+  return null;
 }
 
 // The copy whose word on where the person was a new pane of that tab starts by: the
@@ -206,7 +301,26 @@ export function bornAnew() {
   WANTS.length = 0;
   JOBS.clear();
   READS.clear();
+  MADE = new WeakMap();
   loaded = Date.now();
+}
+
+// A copy need not wait to learn that its pane stays as it is where that is certain.
+// A copy does not know its pane. But a document asked for after the copy was made has
+// as many panes made with `new` as there are open copies made so (each pane has its
+// copy: the copy's own pane is among them, and none is on its way into the document),
+// the app lists every one of them (none is a pane that was just closed), and the
+// records had every one as a pane that stays before this module looked at it.
+function certain(copy) {
+  const r = reads(copy.machine);
+  if (!r.fresh || r.from < copy.at) return false;
+  const jobs = [...JOBS.values()].filter(job => job.machine === copy.machine);
+  const listed = new Set(panes().map(x => x.pane));
+  return (
+    jobs.length === r.fresh &&
+    jobs.every(job => job.back && (job.over || job.stays) && listed.has(job.pane)) &&
+    openViews().filter(v => MADE.has(v)).length === r.fresh
+  );
 }
 
 // The copy of the mod that stands for a native pane, where that is certain, or null. A
@@ -270,9 +384,12 @@ export class Newcomer {
     this.spare = false; // it gets no conversation of its own (`giveUp`)
     this.due = null; // …and looks at its tab a moment after its next frame (`draw`)
     this.left = null; // the line it says of itself, where it stays as it is: `LEFT`, `SPARE`
+    this.tab = null; // the tab it was drawn in when it came to stay as it is (`byItsTab`)
+    this.asks = 0; // when it said that no document had its pane, while none has said which it is
     // (A copy that went with its pane is never heard of again: the old ones go here.)
     while (WANTS.length && this.at - WANTS[0].at > 60000) WANTS.shift();
     WANTS.push(this);
+    MADE.set(view, this);
     read(this.machine, this.at);
     this.clock = cx.timer.every(LOOK_MS, cx => this.look(cx));
   }
@@ -280,10 +397,8 @@ export class Newcomer {
   // Its clock still runs two seconds after it was made, and nothing is under way: its
   // pane is not being replaced. The document could not be read in all that time, or
   // does not have it as a pane made with `new`, or the pane asked for in its place
-  // never came: no conversation of its own (`giveUp`). Or the app did not close it. The
-  // conversation is then in the pane beside it, so this copy begins none (by its tab it
-  // would show another pane's conversation a second time, or make one up that nobody
-  // asked for): it says what it is, and keeps the clock for what is still asked.
+  // never came, or the app did not close it: no conversation of its own (`giveUp`).
+  // Not two seconds where its pane is certainly one that was left so before (`certain`).
   look(cx) {
     const now = Date.now();
     const r = reads(this.machine);
@@ -294,25 +409,19 @@ export class Newcomer {
       return;
     }
     if (this.spare) {
-      // (It went on by its tab unread: see `taken`.)
-      if (r.kept.includes(this) && now - this.at < AFTER_FOR_MS)
+      // (It went on by its tab unread, or no document had its pane: see `taken`.)
+      if (
+        (r.kept.includes(this) && now - this.at < AFTER_FOR_MS) ||
+        (this.asks && now - this.asks < AFTER_FOR_MS)
+      )
         read(this.machine, now, AFTER_MS);
       else this.clock.cancel();
       return;
     }
     const unread = now - Math.max(r.answered, this.at) >= WAIT_MS;
-    if (now - this.at < WAIT_MS || (busy(this.machine) && !unread))
+    if (!certain(this) && (now - this.at < WAIT_MS || (busy(this.machine) && !unread)))
       return void read(this.machine, now);
     if (unread) r.kept.push(this);
-    const stays = [...JOBS.values()].find(
-      job =>
-        job.stays && !job.said && (!this.from.tab || job.tab === this.from.tab)
-    );
-    if (!unread && stays) {
-      stays.said = true;
-      this.left = LEFT;
-      return void cx.notify();
-    }
     this.giveUp(cx);
   }
 
@@ -326,15 +435,41 @@ export class Newcomer {
     cx.notify();
   }
 
+  // The app did not close a pane of this tab whose place is taken: the conversation is
+  // in the pane beside it, so this copy begins none (by its tab it would show another
+  // pane's conversation a second time, or make one up that nobody asked for): it says
+  // what it is, and has a clock again for what is still asked. Said here, where the
+  // copy's tab is the one it is drawn in: where it was made says nothing of that for a
+  // copy made anew (the mod's files saved, the app's start).
   // Where another pane of the tab is known by the tab, this one would show that pane's
   // conversation a second time, and what is typed in either would be kept as the
   // other's draft: it begins nothing and says so. One that is on screen and has not
   // begun yet will be: another frame, and another look. Else it is the tab's pane
   // from its next frame on (main.js `lookSoon`). (A pane that has begun and not
   // started yet has its tab from its last frame: main.js `seenTab`.)
+  // The module may not have its pane as one that stays: more copies have come to stay
+  // in this tab than the documents read had such panes in it (none could be read; one
+  // was behind the layout by more than the wait, or came without the tab; the pane is
+  // on another machine than the one whose document this copy had read). A later
+  // document says which pane it is, to this module or the one after it (`taken`): that
+  // one more is waited for is told once, here, in the tab's record, and the document
+  // of the tab's machine is read until it has it.
   byItsTab(tab, cx) {
     if (this.v.tabNow() !== tab) return void cx.notify();
     const now = Date.now();
+    const unread = reads(this.machine).kept.includes(this);
+    const left = [...JOBS.values()].find(job => job.stays && !job.said && job.tab === tab);
+    const again = () => {
+      this.clock.cancel();
+      this.clock = cx.timer.every(LOOK_MS, cx => this.look(cx));
+    };
+    if (!unread && left) {
+      left.said = true;
+      this.left = LEFT;
+      this.tab = tab;
+      again();
+      return void cx.notify();
+    }
     const kin = openViews().filter(
       v => v !== this.v && !v.ownSlot && !v.p.fixture && !v.fresh
     );
@@ -342,6 +477,21 @@ export class Newcomer {
     if (kin.some(v => v.began && theirs(v) === tab)) this.left = SPARE;
     else if (!kin.some(v => !v.began && now - v.lastRender < SEEN_MS))
       this.v.fresh = null;
+    else return void cx.notify();
+    this.tab = tab;
+    const here = openViews().filter(v => MADE.get(v)?.tab === tab).length;
+    const known = [...JOBS.values()].filter(
+      job => job.tab === tab && (job.over || job.stays)
+    ).length;
+    // (Not while the app names no tab: main.js `lookNow` waits for one.)
+    if (here > known && tab !== 'none') {
+      const told = stays()[tab];
+      if (here - known > (told?.unknown ?? 0))
+        keepStays({ [tab]: { stay: told?.stay ?? {}, unknown: here - known } });
+      this.machine = machineOf(tab);
+      this.asks = now;
+      again();
+    }
     cx.notify();
   }
 

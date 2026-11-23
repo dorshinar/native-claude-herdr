@@ -4039,8 +4039,15 @@ hold; 19S1 holds for every selection but one that is exactly one line break.
   at the pick-up was 56,953, the same the meter had (28% of 200,000); what changed is
   the WINDOW: the new Claude Code process says `maxTokens` 1,000,000 for this model,
   at the pick-up and again after a turn (78,952 of 1,000,000), and its results say
-  `contextWindow` 1,000,000 where the process before it said 200,000. The meter shows
-  what Claude Code says; the lenses' lower count was their stand-in's. No change.
+  `contextWindow` 1,000,000 where the process before it said 200,000. Why, from the
+  same log: the session is haiku in PLAN mode, and this Claude Code answers such a
+  turn with `claude-sonnet-5-5` (the turn's `message.model`; `init` still says
+  haiku): the window is that model's, and the pane's model chip says sonnet-5-5 after
+  the turn. The meter shows what Claude Code says; the lenses' lower count was their
+  stand-in's. No change.
+- Seen live after the fix (the test app, 0.1.17): "!echo x [y] z", Shift+Enter over
+  "y", the break selected, Enter: `echo x ⏎ z` ran ("x", then "command not found: z"):
+  the word taken out stays out (20S1). Tab still completes; `errors` `[]`.
 - [ ] **20S5 (low hardening)**: `mod/bridge.py` `raised_at` writes an exception's
   message raw to stderr (an ESC byte passes; `say` beside it uses `%r`). → d20.
 - On `addedTo` (asked of the lens): a replacement that reads as a pure insertion gives

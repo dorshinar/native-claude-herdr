@@ -3460,3 +3460,57 @@ says that it could not be yet and is replaced when the document is next read (by
 timer that ends, the next key, a reload, the app's start), for as long as the document
 shows it as `new` with no partner; one with a partner is only closed, as now. Given to
 the fixer new18 as a deletion.
+
+## 18T: tests (at 1efd13c; the table: `tools/reviews/mutations-pass18.tsv`; specs and runner in /tmp/p18-tests/specs/)
+
+138 single breaks over the fixes of passes 16, 17 and 18: 104 caught, 34 not: 19 real,
+12 equivalent or unreachable, 3 inconclusive. Nothing that sends, runs, loses or sticks
+went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` only
+`on_task_progress` (6, all caught); 3 of 28 planned in `mod/newpane.js`.
+
+- [ ] **18T1 (medium-low)**: `mod/sheets.js` `flowEntry` (17Q1): either half of `mine`
+  (`held.was.run === held.run`, the agent-id match) can go and q17-flow, h17-flow,
+  c17-words stay green: agent A's kept answer would show as "An earlier try of A" under
+  agent B, or under another run.
+- 18T2, 18T3, 18T10 (low-medium, low): `mod/newpane.js` `taken`'s decision (b),
+  `mod/agentabsent.js` `tabsOwn` on a remote machine (`staysAs(named(machine, id))`),
+  a closed copy's pane counted as held: all three are of the kept state that new18
+  deletes; nothing to add if it goes.
+- [ ] **18T4 (low-medium)**: `mod/composer.js` `pressedOn` (18H3): `unread ||= over`
+  for a paste that never landed can go: unreachable today (`copied` catches all), but
+  the only guard if `pasted` throws: the Enter would send without the paste.
+- [ ] **18T5 (low)**: `asPressed` (18H2) without `sameBox(said, press.box)`: NOT_READ
+  said over a box he typed on during the wait.
+- [ ] **18T6 (low)**: `mod/agent.js` `settle` (18A3): `met = 0` after a move that was
+  made can go: conflicts counted across moves, not in a row.
+- [ ] **18T7 (low)**: `mod/agent.js` `say` (17A1): `&& stands === 'idle'` can go.
+- [ ] **18T8 (low)**: `mod/store.js` (17Q2): a second paused `task_updated` moves
+  `endedAt`: the paused row's time grows.
+- [ ] **18T9 (low)**: `mod/asks.js` (17P2): the kept Workflow card's key without
+  `v.cwd` / `home`.
+- [ ] **18T11 (low, cost)**: `mod/main.js` `countSeconds`: `!asks.length` can go (the
+  whole pane drawn each second under a card), or any background task ticking the rows.
+- [ ] **18T12 (low, words)**: `mod/workflow.js` ("started again as …" with an unchanged
+  label; "when the limit resets" with no time), `mod/quote.js` (the hint chip lights
+  under the pointer: FB7's test looks at the offer only), `mod/tasks.js` (0 ms reads as
+  a time), `mod/composer.js` (the 1.5 s clock is not cancelled).
+- [ ] **18T13 (low-medium; a test that cannot fail)**: `test/stubs/herdr.mjs`
+  `props = () => globalThis.__props ?? {}`: the live fact is that `props()` of a
+  prop-less pane is null, and the stub can never answer null: `mod/main.js`
+  `props() ?? {}` → `props()` leaves c17-panes, split16-pane, main14-box, agent.test
+  green.
+- [ ] **18T14 (low)**: `test/stubs/splits.mjs` holds no room: close-then-swap is caught
+  only by the order of the two asks; the point of the trade (the closed pane's room
+  goes to the pane before it) is in no test.
+- 18T15 = 18C4 (`refused` asked twice for a scripted send: one of the two is untested
+  by construction). (tidy18.)
+- [ ] **18T16 (low; timing)**: `test/cardseen.test.mjs` 18P1's cost held by a clock
+  (`performance.now() - began < 400`); `test/test_q16.py:142` (`RUN_WAIT <= took <
+  RUN_WAIT + 2`, r16 left it knowingly); `test/test_d18.py` (how far the walk goes
+  past its floor depends on 4 s of wall time); `test/agents5-standin.test.mjs:131`
+  (`< 2000` real ms, old). Slow alone: split18-kept 41 s, test_d17 24.5 s,
+  split17-births 23 s, a18-stays 22 s. `depthOf`'s early return: only cost, no count
+  holds it.
+- Not got to: the rest of `bridge.py` (`rows_in_lines`, `row_named`, `self.look`, the
+  `opened_read` call sites, `replay_history`, `Daemon.reads`, `under`, `cmd_sessions`,
+  `flow_returned`, `run_left_by`), `tail.py` `lists_once`, `newpane.js`.

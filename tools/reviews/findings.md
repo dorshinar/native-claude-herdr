@@ -3468,7 +3468,7 @@ the fixer new18 as a deletion.
 went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` only
 `on_task_progress` (6, all caught); 3 of 28 planned in `mod/newpane.js`.
 
-- [ ] **18T1 (medium-low)**: `mod/sheets.js` `flowEntry` (17Q1): either half of `mine`
+- [x] **18T1 (medium-low)**: `mod/sheets.js` `flowEntry` (17Q1): either half of `mine`
   (`held.was.run === held.run`, the agent-id match) can go and q17-flow, h17-flow,
   c17-words stay green: agent A's kept answer would show as "An earlier try of A" under
   agent B, or under another run.
@@ -3476,25 +3476,25 @@ went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` onl
   `mod/agentabsent.js` `tabsOwn` on a remote machine (`staysAs(named(machine, id))`),
   a closed copy's pane counted as held: all three are of the kept state that new18
   deletes; nothing to add if it goes.
-- [ ] **18T4 (low-medium)**: `mod/composer.js` `pressedOn` (18H3): `unread ||= over`
+- [x] **18T4 (low-medium)**: `mod/composer.js` `pressedOn` (18H3): `unread ||= over`
   for a paste that never landed can go: unreachable today (`copied` catches all), but
   the only guard if `pasted` throws: the Enter would send without the paste.
-- [ ] **18T5 (low)**: `asPressed` (18H2) without `sameBox(said, press.box)`: NOT_READ
+- [x] **18T5 (low)**: `asPressed` (18H2) without `sameBox(said, press.box)`: NOT_READ
   said over a box he typed on during the wait.
-- [ ] **18T6 (low)**: `mod/agent.js` `settle` (18A3): `met = 0` after a move that was
+- [x] **18T6 (low)**: `mod/agent.js` `settle` (18A3): `met = 0` after a move that was
   made can go: conflicts counted across moves, not in a row.
-- [ ] **18T7 (low)**: `mod/agent.js` `say` (17A1): `&& stands === 'idle'` can go.
-- [ ] **18T8 (low)**: `mod/store.js` (17Q2): a second paused `task_updated` moves
+- [x] **18T7 (low)**: `mod/agent.js` `say` (17A1): `&& stands === 'idle'` can go.
+- [x] **18T8 (low)**: `mod/store.js` (17Q2): a second paused `task_updated` moves
   `endedAt`: the paused row's time grows.
-- [ ] **18T9 (low)**: `mod/asks.js` (17P2): the kept Workflow card's key without
+- [x] **18T9 (low)**: `mod/asks.js` (17P2): the kept Workflow card's key without
   `v.cwd` / `home`.
-- [ ] **18T11 (low, cost)**: `mod/main.js` `countSeconds`: `!asks.length` can go (the
+- [x] **18T11 (low, cost)**: `mod/main.js` `countSeconds`: `!asks.length` can go (the
   whole pane drawn each second under a card), or any background task ticking the rows.
-- [ ] **18T12 (low, words)**: `mod/workflow.js` ("started again as …" with an unchanged
+- [x] **18T12 (low, words)**: `mod/workflow.js` ("started again as …" with an unchanged
   label; "when the limit resets" with no time), `mod/quote.js` (the hint chip lights
   under the pointer: FB7's test looks at the offer only), `mod/tasks.js` (0 ms reads as
   a time), `mod/composer.js` (the 1.5 s clock is not cancelled).
-- [ ] **18T13 (low-medium; a test that cannot fail)**: `test/stubs/herdr.mjs`
+- [x] **18T13 (low-medium; a test that cannot fail)**: `test/stubs/herdr.mjs`
   `props = () => globalThis.__props ?? {}`: the live fact is that `props()` of a
   prop-less pane is null, and the stub can never answer null: `mod/main.js`
   `props() ?? {}` → `props()` leaves c17-panes, split16-pane, main14-box, agent.test
@@ -3504,7 +3504,7 @@ went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` onl
   goes to the pane before it) is in no test.
 - 18T15 = 18C4 (`refused` asked twice for a scripted send: one of the two is untested
   by construction). (tidy18.)
-- [ ] **18T16 (low; timing)**: `test/cardseen.test.mjs` 18P1's cost held by a clock
+- [x] **18T16 (low; timing)**: `test/cardseen.test.mjs` 18P1's cost held by a clock
   (`performance.now() - began < 400`); `test/test_q16.py:142` (`RUN_WAIT <= took <
   RUN_WAIT + 2`, r16 left it knowingly); `test/test_d18.py` (how far the walk goes
   past its floor depends on 4 s of wall time); `test/agents5-standin.test.mjs:131`
@@ -3514,3 +3514,19 @@ went uncaught in a reachable state. The cover is partial: of `mod/bridge.py` onl
 - Not got to: the rest of `bridge.py` (`rows_in_lines`, `row_named`, `self.look`, the
   `opened_read` call sites, `replay_history`, `Daemon.reads`, `under`, `cmd_sessions`,
   `flow_returned`, `run_left_by`), `tail.py` `lists_once`, `newpane.js`.
+
+## Left by tests18 (branch `agent/tests18`: 8cf3b0c … 2b5e635; node 3971, python 1260 in its tree; new tests `tests18-flow` (7), `tests18-box` (8), `tests18-agent` (2), `tests18-news` (3), `tests18-card` (2), `tests18-seconds` (3), `tests18-quote` (2), `tests18-props` (3), `tests18-cost` (4); items 18T1, 18T4 to 18T9, 18T11, 18T12, 18T13, 18T16; no line of `mod/` changed)
+- **How each was proved.** The lens' single break (the row's id in `mutations-pass18.tsv`) put into the worktree by exact text, the new test seen red by the assertion that names the matter, the break taken out, the test seen green; `git diff --stat -- mod/` empty before every commit. **No item showed code that is wrong at HEAD**: each "REAL" of the table is what the break would do, and the guard it removes is in place. So nothing in `mod/` changed, 18T8 and the five of 18T12 included (read one by one, below).
+- 18T1 (h06, h07; `tests18-flow`, on the real run of `fixtures/workflow.jsonl`, the helpers of `q17-flow` copied small: that file exports nothing). h07: read-b open, the run begins to wait (no row has an id), and his click lands on read-a's line of the frame drawn before: `kept.flow` names an agent the list never answered for: no entry, no "earlier try", read-b's steps not shown and its file not read. (That click is the one reachable way to it: a line with no id opens nothing.) h06: the open agent an earlier try, then the call's answer (the log's line 449) said again with another run's id: no earlier try, nothing read by the first run's name.
+- 18T4 (c03; `tests18-box`, `onMac` of `box18-box` copied small: tidy18 is moving it into a stub, and this copy can go for an import then). `c.pasted` made to throw once: the Enter that waited says NOT_READ and sends nothing, in time and after it gave up (the line turns from STILL_READ); his next Enter sends the words. And of two pastes, the second throwing.
+- 18T5 (c14; `tests18-box`): he types on at 500 ms of the wait, STILL_READ stands over that box, the read ends with nothing: no line, `unsent` null, nothing sent. Its other half (the box of the press: NOT_READ from then on) beside it.
+- 18T6 (g02; `tests18-agent`, against the fake core as `a18-conflict`): three writes refused, the move made, a minute on three more: no failure, Herdr hears the pane in each of 83 seconds. Red by behaviour (8 seconds unheard), not by reading `met`. And the bound within one move (a fourth conflict is a failure).
+- 18T7 (g11; `tests18-news`, `a17-news`' `watched` copied small): an end to be told (`unheard`) that could not be told yet (the agent had a job out at ring time), a card of the run's agent before it can: Herdr hears `blocked(permission)` first and "working" never. The halves that stay: the pane at rest (working, idle), a turn under way again (working, once).
+- 18T8 (s09; `tests18-flow`): a pause said twice, and a third time with other fields: `endedAt`, `taskTook` and the row's "1m 1s" are the first's; with `end_time` named, a second pause moves neither. `store.js` has `?.endedAt ?? at` already: nothing to fix. (Seen beside it, not touched: a `task_updated {status: "killed"}` sets no `endedAt`, so a pause's word after it would be the task's first; and a second pause that names ANOTHER `end_time` is taken as Claude Code's word. 2.1.328 says neither.)
+- 18T9 (a11; `tests18-card`): **equivalent through the pane**, and the table's test would have been green: `c17-perf` already draws the card in another folder, by `v.render`, and main.js `render` empties `v.cache` when the folder or the home changes, before it draws. The name's `|cwd|home` holds for `askCard` itself (four test files draw by it; a view of the cards alone would). Pinned there: another folder, then a home the daemon reports late, with no frame of the pane between: the title's path anew; the first folder again: nothing written out again (the args counted as `c17-perf` counts them).
+- 18T11 (m03, m04; `tests18-seconds`, `wf15-view`'s `framesIn` copied): a turn under way: 3 frames of the pane in 3 ticks; with a card standing: 0, and 0 in the next minute; taken back: 3 again. A shell in the background alone, then an agent beside it: `rows.tick` not called, no frame. A workflow that runs: `rows.tick` once a second (3 in 3), at rest, under a card, with a shell beside it; ended: none.
+- 18T12, read one by one, all right at HEAD and now pinned: (w11, `tests18-flow`) an agent started again under the label it had: "The agent was started again: attempt 2 (stalled)." (the sentence opens with that label already), plain "… started again." with no attempt, no "as" for an empty label, "as "ag2 (retry 1)"" for another. (w16) both shapes of a wait: with a time "waits for the usage limit, and is started again when the limit resets"; `usage_limit_wait: {}` "waits for the usage limit to reset, and is started again then"; a login: neither. (t07) `taskTook`: null for a time that is not known (no start, no end, a start of 0), for one that ended in the millisecond it began, for one held as long as it ran; 1 ms is a time; the row says "paused" with nothing under it. With `>= 0` every UNKNOWN time read "0s": that, not the 0 ms, is what the break would cost. (c16, `tests18-box`) the 1.5 s clock: `asPressed` takes it back right after the race in every path; the stand-in's clock now counted (every `cx.timer.after(1500)` and whether its task is done): none left after an Enter carried out, after one refused (he typed on), after one the clock itself ended; and the moment it would have rung brings no frame and no line. It is inert either way (its callback resolves a race that is over). (q02, `tests18-quote`) the hint and the word after a quote: no `hover`, `on_click` or `cursor_pointer` on the pill or on anything in it; the offer: hover on `quote-inside` alone.
+- 18T13 (m10; `test/stubs/herdr.mjs`, `tests18-props`): the stand-in answers `globalThis.__props ?? null`. The whole node suite stayed green (3964 then): **no test leaned on `{}`, and nothing in `mod/` breaks on null**: `props()` has one reader, main.js:182, guarded; every other "props" in `mod/` is a block's of the layout document. With the stand-in at null the lens' break is red in 36 tests of its four files (was 0), and in `tests18-props`, which also pins the stand-in's own answer (red with `{}` back). **Left, new18's files**: `test/stubs/core.mjs:88` (`this.paneProps = {}`, the fake core's world) and `test/stubs/a16-world.mjs:78` still say `{}`, so `c17-panes`, `agent.test` and `split16-pane` cannot see the break. Tried and not kept: both at null, the 70 test files that reach them: 550 green. They can be turned.
+- 18T16: `cardseen` "18P1": the clock is gone. `cardRows` asks four things of a line (its length, one character, a code unit, a slice), so it is given a stand-in for a string (a Proxy over an object, answering those and `lastIndexOf`) that counts every character looked at and throws past the bound: at most a row's last quarter and one code unit a row (4,370 rows × 61); the megabyte line reads 266,509. Red by the count with the walk back to the line's start (`space >= 0`) and with the old `lastIndexOf`, in under a second each; `cardRows`' signature untouched. `depthOf` (f05; `tests18-cost`): 100,000 objects, and lists, one in another, each level read through a getter that counts: 64 levels opened for a bound of 64, none for 0; among 10,000 flat members too. `test/test_q16.py:142`: the upper bound on the test's own time (`< RUN_WAIT + 2`) is replaced by the looks at the file: none begins after one that was RUN_WAIT past the first (the lower bound `took >= RUN_WAIT` stays: it cannot flake). Red with the wait made four times as long (45 looks past it), which the old bound of 2.3 s let through.
+- Left, and why: `test/test_d18.py`'s 4 s: no verdict hangs on it (the floor, every place once, is asserted whatever the clock; the time only says how much further a quick machine walks, and `MC_D18_ALL=1` walks all): a count in its place would make the run's length the machine's. `test/agents5-standin.test.mjs:131` (`< 2000`): a real `sh` whose own `sleep 1` is the thing measured; the facts beside it (no timeout, status 3) are asserted, and "one second, not ten" has no fact but the clock short of reading the script's text. 18T2, 18T3, 18T10, 18T14 (new18), 18T15 (tidy18): not mine.
+- For the merge: `tests18-box`, `tests18-flow`, `tests18-news`, `tests18-seconds` each carry a small copy of a helper another test file defines and does not export (`onMac`, `opened`, `watched`, `framesIn`); where tidy18's stub for `onMac` lands, `tests18-box` can import it (it adds a count of the clocks asked for, three lines). Nothing here needs a live look.

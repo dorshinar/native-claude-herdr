@@ -9,13 +9,13 @@ import { after, test } from 'node:test';
 // conversation twice, both were told every turn (two ends heard), a jump to the second
 // left the keyboard on a terminal of no size; and after the mod's files were saved the
 // tab's own pane took the spare pane's block where that stood before it.
-// What newpane.js keeps of such a pane says what it is (`staysAs`): 'left' holds no
+// What newpane.js keeps of such a pane says what it is (kept.js `staysAs`): 'left' holds no
 // conversation; 'tab' shows the tab's, or says it has none; none yet: it is being
 // replaced. One conversation has one stand-in, and each Agent finds its own block.
 // Both writers of the layout in one world (stubs/a18-both.mjs).
 import { LABEL, scene, world } from './stubs/a18-both.mjs';
 
-const { staysAs } = await import('../mod/newpane.js');
+const { staysAs } = await import('../mod/kept.js');
 const { texts } = await import('./stubs/tree.mjs');
 
 const SPARE = /no conversation of its own/;

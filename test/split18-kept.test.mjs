@@ -486,7 +486,7 @@ test('18A4: behind by more than the wait once, then as ever: the pane that began
 });
 
 test('what is kept of a pane can be asked by its id: one that goes by its tab, one whose place is taken, and no other pane', async () => {
-  const { staysAs } = await import('../mod/newpane.js');
+  const { staysAs } = await import('../mod/kept.js');
   const asked = [];
   const ask = w => asked.push(w.alive().map(p => [p.id, staysAs(p.id)]));
   await play({ keys: [1500], fail: { split: 'throw' }, pre: 1, held, until: 5000, does: [{ at: 1520, what: ask }, { at: 4900, what: ask }] });

@@ -21,8 +21,7 @@ import {
   standIns,
 } from './agentlists.js';
 import { agentSwitch } from './agentswitch.js';
-import { tabRecord } from './kept.js';
-import { staysAs } from './newpane.js';
+import { staysAs, tabRecord } from './kept.js';
 import {
   bare,
   findPane,

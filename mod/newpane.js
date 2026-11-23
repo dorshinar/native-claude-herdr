@@ -225,16 +225,6 @@ function taken(machine, doc, now) {
   if (Object.keys(next).length) keepStays(next);
 }
 
-// What is kept of a pane (as the app names it) made with `new` that stays as it is:
-// 'left' (its place is taken: it holds no conversation), 'tab' (it goes by its tab: it
-// holds the tab's conversation, or says that it has none), or null: any other pane,
-// and one made with `new` that is still to be replaced.
-export function staysAs(pane) {
-  for (const { stay } of Object.values(stays()))
-    if (Object.hasOwn(stay, pane)) return stay[pane];
-  return null;
-}
-
 // The copy whose word on where the person was a new pane of that tab starts by: the
 // eldest that no pane has gone by yet, of the same props where there is one (a held
 // key's are all alike).

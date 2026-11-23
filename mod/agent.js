@@ -177,20 +177,31 @@ export async function core(guard, method, params) {
 // (Claude's machine came first, and a pane's document is its tab's machine's: a pane in
 // a tab of this computer whose Claude runs far off knew its name, and had the keyboard,
 // only after the far core's answer; with that link hanging, not for 20 s.)
-const docsFor = (view, tab) =>
-  tab
-    ? [machineOf(tab)]
-    : [
-        ...new Set([
-          ...panes()
-            .filter(x => x.mod === MOD)
-            .map(x => machineOf(x.pane)),
-          ...[focused()?.tab].filter(Boolean).map(machineOf),
-          view.p.machine ?? null,
-          null,
-          ...machines().map(m => m.name ?? null),
-        ]),
-      ];
+// Among the machines the app names so, this computer first: its ask needs no link. (In
+// the list's order a far machine listed ahead of it was asked ahead of it: with that
+// link hanging a pane in a tab of this computer waited 20 s for each such machine.)
+// And a far machine whose layout the app calls "unavailable" (an offline core among
+// them) after every other: it is asked all the same, for what the app says may be old.
+const docsFor = (view, tab) => {
+  if (tab) return [machineOf(tab)];
+  const shown = [
+    ...panes()
+      .filter(x => x.mod === MOD)
+      .map(x => machineOf(x.pane)),
+    ...[focused()?.tab].filter(Boolean).map(machineOf),
+  ];
+  const all = [
+    ...new Set([
+      ...shown.filter(m => m === null),
+      ...shown,
+      view.p.machine ?? null,
+      null,
+      ...machines().map(m => m.name ?? null),
+    ]),
+  ];
+  const away = m => m !== null && layoutOf(m) === 'unavailable';
+  return [...all.filter(m => !away(m)), ...all.filter(away)];
+};
 
 // Which panes of the app a copy of the mod can be, as the layout documents say
 // (agentabsent.js `ownPanes`): their names as the app has them, from the first document

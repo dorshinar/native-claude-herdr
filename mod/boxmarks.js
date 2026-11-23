@@ -89,6 +89,7 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
+    this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there: that text again has them ({ text, marks: [{ mark, start, end }] })
   }
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
@@ -170,11 +171,26 @@ export class BoxMarks {
           (a, b) => a.at - b.at
         )
       : stood;
-    for (const mark of this.landing)
+    // What was selected where a paste lands, and an edit that reaches into it: its span
+    // shrinks to what the edit left, and the edit that puts the text back, read from
+    // the two texts, does not always give it back (a line break Enter wrote over
+    // "⏎two", taken out again: the texts cannot say which of two breaks it was). The
+    // same text has the same places: they are remembered, as a copy's lines are (`were`).
+    const again = this.spans?.text === now ? this.spans.marks : null;
+    const into = m => m.start < m.end && e.at < m.end && e.at + e.del > m.start;
+    if (!again && this.landing.some(into))
+      this.spans ??= {
+        text: before,
+        marks: this.landing.map(mark => ({ mark, start: mark.start, end: mark.end })),
+      };
+    for (const mark of this.landing) {
+      const was = again?.find(m => m.mark === mark);
       Object.assign(mark, {
-        start: moved(e, mark.start),
-        end: moved(e, mark.end),
+        start: was ? was.start : moved(e, mark.start),
+        end: was ? was.end : moved(e, mark.end),
       });
+    }
+    if (again) this.spans = null;
     this.text = now;
     return back ?? [];
   }
@@ -282,6 +298,7 @@ export class BoxMarks {
 
   landed(mark) {
     this.landing = this.landing.filter(m => m !== mark);
+    if (!this.landing.length) this.spans = null;
   }
 
   // A paste went in at `start` and the text grew by `grew` (`Composer.land`): a later

@@ -592,7 +592,7 @@ function permissionBody(v, ask) {
   } else if (name === 'Read') {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
   } else if (skill) {
-    title = `Load the skill ${skill}?`;
+    title = 'Load this skill from an MCP server?';
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
@@ -619,7 +619,7 @@ function permissionBody(v, ask) {
         : 'Outside the working folder';
   const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(input), cutItems(input)));
   const fields = kept(v, `${boxId}|unseen`, () => [
-    ...skillSays(req, skill, why),
+    ...skillSays(req, why),
     ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
     ...unseen(name, input),
     ...[deepSays(input)].filter(Boolean).map(text => ({ text, warn: false })),

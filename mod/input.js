@@ -2,46 +2,45 @@
 // my-composer's own logic, copied so the two mods stay independent.
 import { baseName } from './format.js';
 
+// Where Enter wrote its line break: `now` is `before` with one span of it (what was
+// selected; nothing, with a bare cursor) turned into "\n". { at, over }: where that span
+// begins in `before` and how long it is; null when `now` is not that. Where the two
+// texts allow more than one such span (what was selected began or ended with a line
+// break), `caret` picks, where it is known: the cursor stands behind the break Enter
+// wrote. (The first unlike character from each end, each taken as far as it goes, called
+// such a span no Enter at all: the break stayed and what was selected went from the
+// message unsaid.)
+export function enterSpan(now, before, caret) {
+  if (typeof before !== 'string' || now === before) return null;
+  const over = before.length - (now.length - 1);
+  if (over < 0) return null;
+  let head = 0;
+  while (head < now.length && head < before.length && now[head] === before[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < now.length &&
+    tail < before.length &&
+    now[now.length - 1 - tail] === before[before.length - 1 - tail]
+  )
+    tail += 1;
+  // A break at `at`: all before it is shared, and all behind it.
+  const fits = at => at >= 0 && now[at] === '\n' && at <= head && now.length - 1 - at <= tail;
+  if (Number.isInteger(caret) && fits(caret - 1)) return { at: caret - 1, over };
+  for (let at = Math.min(head, now.length - 1); at >= 0 && now.length - 1 - at <= tail; at -= 1)
+    if (fits(at)) return { at, over };
+  return null;
+}
+
 // Enter puts a new line into the box, before or after the box reports the submit. `before` is
 // the text just before the key: when `now` is `before` with one span turned into "\n", the
 // message is `before`. Anything else is the message as it is.
 export function withoutEnter(now, before) {
-  if (typeof before !== 'string' || now === before) return now;
-  let head = 0;
-  while (
-    head < now.length &&
-    head < before.length &&
-    now[head] === before[head]
-  )
-    head += 1;
-  let tail = 0;
-  while (
-    tail < now.length - head &&
-    tail < before.length - head &&
-    now[now.length - 1 - tail] === before[before.length - 1 - tail]
-  )
-    tail += 1;
-  return now.slice(head, now.length - tail) === '\n' ? before : now;
+  return enterSpan(now, before) ? before : now;
 }
 
 // Where Enter put its new line: the index in `before`, or -1 when `now` is not `before` plus Enter.
 export function enterAt(now, before) {
-  if (typeof before !== 'string' || now === before) return -1;
-  let head = 0;
-  while (
-    head < now.length &&
-    head < before.length &&
-    now[head] === before[head]
-  )
-    head += 1;
-  let tail = 0;
-  while (
-    tail < now.length - head &&
-    tail < before.length - head &&
-    now[now.length - 1 - tail] === before[before.length - 1 - tail]
-  )
-    tail += 1;
-  return now.slice(head, now.length - tail) === '\n' ? head : -1;
+  return enterSpan(now, before)?.at ?? -1;
 }
 
 // The message to send when Enter is reported. `typed` holds the last two texts the box reported.

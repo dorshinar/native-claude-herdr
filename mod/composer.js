@@ -28,7 +28,7 @@ import {
   saidHere,
   terminalOnly,
 } from './commands.js';
-import { BoxMarks, moved, ownLines } from './boxmarks.js';
+import { BoxMarks, edit, moved, ownLines } from './boxmarks.js';
 import { promptsWith } from './find.js';
 import { kept, sendingOf } from './kept.js';
 import { types } from './keyboard.js';
@@ -41,6 +41,7 @@ import {
   agentMention,
   applyMention,
   enterAt,
+  enterSpan,
   extension,
   highlighted,
   isPicture,
@@ -97,6 +98,15 @@ const ENTER_WAITS = 1500;
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
 const WAS_READ = 'Not sent: the paste was still being read. Press Enter again.';
 const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
+// Whether a paste only added to a "/" line or a shell line (`pressedOn`): nothing of the
+// text it found is gone, and what it brought stands behind the first character he typed
+// after the "/" or "!". (By the two texts: a paste over "help" that brought "help me"
+// reads as one that added " me", and is the same line as that.)
+function addedTo(before, after) {
+  if (before === after) return true;
+  const e = edit(before, after);
+  return e.del === 0 && e.at > 1;
+}
 // Two answers of `boxNow` say the same box.
 const sameBox = (a, b) => a.text === b.text && a.bang === b.bang && a.files === b.files;
 // Where the cursor is in `now`, when it was at `at` in `was` and tokens of the text took
@@ -1474,12 +1484,22 @@ export class Composer {
   }
 
   // The box as it was before the Enter that just wrote its line break (a held key's
-  // repeat, which is nobody's Enter): the text and the cursor.
+  // repeat, which is nobody's Enter): the text, the cursor, and what was selected, which
+  // the break stood in place of. (Selected again: a paste keyed over it that lands after
+  // this Enter takes its place, as it would have: `land`. With a bare cursor there it
+  // landed in front of it: "!rm -rf build", "build" selected, "dist" pasted and Enter in
+  // one motion ran "rm -rf distbuild".)
   unbroken(cx) {
     const now = this.text();
     const before = now === this.typed[1] ? this.typed[0] : this.typed[1];
-    const at = enterAt(now, before);
-    if (at >= 0) this.setText(before, cx, at);
+    const span = enterSpan(now, before, this.range().start);
+    if (!span) return;
+    this.setText(before, cx, span.at);
+    if (span.over)
+      this.setRange({
+        start: this.range().start,
+        end: shifted(before, this.text(), span.at + span.over),
+      });
   }
 
   // A text the pane itself puts in place of `range`, as one step of the box's own undo
@@ -2224,6 +2244,11 @@ export class Composer {
   // of a second later (so were "/clear", a project's own command, under a card too);
   // a paste that lands before the "!" makes words of a shell line. Words pasted into
   // an empty box, or behind his words, his "/" line or his shell line, go as before.
+  // Into it: a "/" line or a shell line goes only where each paste added to the line he
+  // pressed Enter on, behind what he began it with (`addedTo`). One the paste took the
+  // place of (his "/help" selected, "/mode bypass" pasted over it, the send button in
+  // the same motion) is a line he has not seen either, and so is one whose command the
+  // paste wrote in front of his (a bare "!" too: nothing he typed is in what runs).
   // (NOT_READ by what the read gave, not by a box it left unchanged: a copied file that
   // was attached already changes nothing, and is in the box he pressed Enter on. That
   // Enter was told the paste could not be read.)
@@ -2231,11 +2256,13 @@ export class Composer {
     let at = press.box;
     let changed = false;
     let unread = false;
+    const was = boxKind(press.box.text);
     for (const job of press.pastes) {
       // (Not landed though all are over: it threw, and brought nothing.)
       if (!job.after) unread ||= over;
       else {
         if (!sameBox(job.before, at) || !(job.none || job.into)) changed = true;
+        if (was !== 'words' && !addedTo(job.before.text, job.after.text)) changed = true;
         if (job.none) unread = true;
         at = job.after;
       }
@@ -2244,7 +2271,7 @@ export class Composer {
     if (!over) return STILL_READ;
     const now = this.boxNow();
     const late = Date.now() - press.at > ENTER_WAITS;
-    const kind = boxKind(now.text) !== boxKind(press.box.text);
+    const kind = boxKind(now.text) !== was;
     return changed || late || kind || !sameBox(now, at) ? WAS_READ : null;
   }
 

@@ -11,6 +11,7 @@
 import {
   DEEP,
   asJson,
+  cut as shortened,
   depthOf,
   duration,
   grouped,
@@ -487,22 +488,40 @@ export function workflowAsk(req, cwd = '', home = null) {
 }
 
 // A skill an MCP server serves (Claude Code 2.1.330 asks for it as `tool_kind:
-// "mcp_skill"`): the name the server gives it, or null for any other call.
-export function skillAsked(req) {
-  if (req?.tool_kind !== 'mcp_skill' && !req?.mcp_skill) return null;
-  const name = req.mcp_skill?.name ?? req.input?.skill;
-  return typeof name === 'string' && name.trim() ? oneLine(name, 80) : 'of an MCP server';
-}
+// "mcp_skill"`): whether a call is one.
+export const skillAsked = req => req?.tool_kind === 'mcp_skill' || Boolean(req?.mcp_skill);
 
-// What Claude Code says of such a skill: its version, its server, and "Skill changed."
-// where its files are not the ones he allowed. A line of the card: the reason under the
-// card may be an organization's sentence, which says none of it.
+// What the card of such a skill says under its box: [{ text, warn }]. The skill's name
+// and the server's are that server's own text, so the heading has neither, each line
+// here is the pane's own words around one of them, written out, quoted and cut, and
+// the name stands in the box alone (a name could end the sentence it stood in and go on
+// as the card's own words, or be long enough to push the rest out of sight).
+//   - "Skill changed." where Claude Code begins what it says with that (a saved
+//     approval names another version): under an organization's sentence for a reason
+//     nothing else said so;
+//   - the server and the version, from the request's own fields;
+//   - what Claude Code says of the skill (`description`), where the reason under the
+//     card (`why`) is not the same sentence.
+const CHANGED = 'Skill changed.';
 const SKILL_SAID = 400;
-export function skillSays(req, skill, why) {
-  if (!skill || typeof req.description !== 'string') return [];
-  const text = oneLine(seen(stripAnsi(req.description)), SKILL_SAID);
-  if (!text || text === why) return [];
-  return [{ text, warn: text.startsWith('Skill changed.') }];
+const SKILL_NAMED = 80;
+const SKILL_VERSION = 16;
+export function skillSays(req, why) {
+  if (!skillAsked(req)) return [];
+  const text = value => (typeof value === 'string' ? oneLine(seen(stripAnsi(value)), SKILL_SAID) : '');
+  const said = text(req.description);
+  const rest = line => (line.startsWith(CHANGED) ? line.slice(CHANGED.length).trim() : line);
+  const server = text(req.mcp_server?.name);
+  const version = text(req.mcp_skill?.version);
+  const from = [
+    server ? `the MCP server ${JSON.stringify(shortened(server, SKILL_NAMED))}` : '',
+    version ? `version ${shortened(version, SKILL_VERSION)}` : '',
+  ].filter(Boolean);
+  return [
+    said.startsWith(CHANGED) || text(why).startsWith(CHANGED) ? { text: CHANGED, warn: true } : null,
+    from.length ? { text: `From ${from.join(', ')}.`, warn: false } : null,
+    rest(said) && rest(said) !== rest(text(why)) ? { text: rest(said), warn: false } : null,
+  ].filter(Boolean);
 }
 
 // A line under the box of a Workflow call that does not show all its rows at first: what

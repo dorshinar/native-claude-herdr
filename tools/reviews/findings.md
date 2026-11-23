@@ -3871,3 +3871,63 @@ Clean by the pass's bar (no high, no medium); one low.
   text, live and read back alike); the retained row views' redraw at a wait's reset;
   `markdown.js`, `highlight.js`, `mermaid*.js`; `rowparts.js` `textShows` with a
   non-string `text` (left from pass 18).
+
+## 19S: security (at 059da51; the skill card at 29ac91a; probes in /tmp/p19-sec/)
+
+Not clean: one medium of the "sent or run unasked" class (narrow: a Mac, a selection,
+⌘V and Enter inside the clipboard's read), lows. The lens stood still for four and a
+half hours on a tool call that never answered (as d19 and pane19 did, 15:22 to 15:46
+UTC); stopped and resumed by the main session at 20:15 UTC, nothing lost.
+
+- [x] **19S1 (medium; ran it, not seen live)**: `mod/composer.js` `unbroken`: text
+  selected in the box, ⌘V over it, the box's Enter before the read answered: the
+  Enter's line break stood in place of what was selected, the box was put back with a
+  bare cursor, and the paste landed in front of what it was to replace: "!rm -rf
+  [build]" with "dist" pasted ran `rm -rf distbuild`; "fix the bug in [foo]" sent "fix
+  the bug in barfoo"; "/model [sonnet]" asked for `opussonnet`. Fixed by the main
+  session: `mod/input.js` `enterSpan` (where Enter wrote its break and over how much;
+  the cursor picks where the two texts allow two answers: `withoutEnter` and `enterAt`
+  go by it, and an Enter over "⏎two" no longer drops what was selected from the
+  message), `unbroken` selects again what the break stood in place of, and
+  `mod/boxmarks.js` `spans` (the same text has the same landing places: an edit that
+  reached into what was selected, put back, did not always give the span back).
+  Assumed, as before: the kit's Enter writes its break over what is selected and
+  leaves the cursor behind it (the stub does; to see live on a Mac).
+- [x] **19S4 (low)**: `mod/composer.js` `pressedOn`: a paste that took the place of
+  his own "/" line or shell line kept the box's kind and was carried out ("/help"
+  selected, "/mode bypass" pasted, the send button in the read). Fixed with 19S1: a "/"
+  line or a shell line goes only where each paste ADDED to the line he pressed on,
+  behind the first character he typed after the "/" or "!" (`addedTo`: nothing of the
+  text it found is gone, by the two texts). So a paste over a selection in such a line,
+  one in front of his command, and one behind a bare "!" or "/" say "Not sent: the
+  paste was still being read. Press Enter again." with the box as the paste made it.
+  NOT the lens' "the box still begins with the line of the press": a paste keyed at the
+  cursor inside his line with words typed behind it ("!echo ⌘V x⏎") goes, as 17R1's
+  walk has it. Pins for both: `test/s19-box.test.mjs` (60: words by three doors
+  against their twin, lines refused, lines added to, Enter alone over five selections,
+  `enterSpan` over every span of a text, `spans`).
+- [x] **19S2 (low-medium; reach unverified), 19S3 (low)**: the card of a served skill
+  (19B1): a server's skill name could pass for the card's own words (in the heading,
+  and by ending the sentence it stood in) or push the rest out of the 400; where the
+  description was the reason's sentence "Skill changed." showed only dim. Fixed by the
+  main session: the heading is "Load this skill from an MCP server?" (no server text;
+  the name stands in the box, written out), "Skill changed." is a warning line of its
+  own where the description OR the reason begins with it, the server and the version
+  come from the request's own fields, quoted and cut ("From the MCP server "…",
+  version …."), then what Claude Code says. Read in 2.1.330's text since: the
+  description is built by `$co` and holds no skill name; the name stands in `NAi`'s
+  sentence ("Load skill "<name>". It can direct Claude to run code. …"), whichever
+  field that goes to. Pins: `test/b19-skill.test.mjs`.
+- [ ] **19S5 (hardening; no reach for content)**: `mod/bridge.py` `PLAIN_ID` takes a
+  leading dash: a file `--dangerously-skip-permissions.jsonl` in the projects folder
+  reaches argv as `--resume --dangerously-skip-permissions`. → d19.
+- Sound (ran): 18S1 holds (32 boxes × 5 doors, 12 with a card's Esc; under a card no
+  paste makes an allow: 18 cells); no door found where content puts a "/" or "!" first
+  unseen; the suggested prompt (51 by hand, 300,000 fuzzed against the oracle: none
+  read as a file, agent, resource, skill or keyword); `keymap.js` / `agentkeys.js` (a
+  matching path only binds the same sets again); `newpane.js` (a crafted `new` block
+  gives only what `pane.split {props}` could); the daemon's doors on a damaged file;
+  argv's values.
+- Not got to: whether the kit's field drops a leading control character; a paste keyed
+  twice with a changed clipboard; `under()` at each call site; `tidy_state` and the
+  socket; a forged `<bash-input>` row recalled by ↑; anything live.

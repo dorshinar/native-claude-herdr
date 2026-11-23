@@ -2944,7 +2944,7 @@ Without effect: m03 m54 m59 c03 c28 c62 c88 t09 t49 s01 s09 s11 p15 g05 g09 i01;
 ## 17A (agent; at 92e24d3 on a copy; clean by the pass's bar: no high, no medium; two low ran, one low for Dor, one thing for a live look; a16's five fixes hold; probes in `/tmp/p17-agent/probes/`)
 [x] 17A1 (low; ran it) agent.js 399-404 (`say`) with main.js 1306-1309 (`fireAlert`): a zoomed pane in view with a turn kept from Herdr: he changes tab (or the window loses focus) and the turn ends before the pane's next tick: Herdr never heard "working", so no ring, no toast, no Done mark; the pane rings nothing itself because `agent.speaks`. The end is lost for good (the window is under a second: at 0, 300, 900 ms nothing; at 1100 ms told). Fix: the Agent remembers that `quiet` hid a status other than idle (cleared when a non-idle status is heard); `fireAlert` rings itself where that holds and `!this.inFront(tab)` at ring time (not `looking()`: a frame up to 1.5 s old still reads as looking).
 [x] 17A2 (low, narrow; ran it) main.js 1203-1204 (`inView`): `own` is null when the switch is off (or `agent: false`) and no key or click reached the pane since its copy began: the pane's own zoom reads as "another pane fills the tab", and an "until back" notification is raised over the pane he sits at. Fix: with `own` null, a zoomed pane of this mod is not counted as another.
-[ ] 17A3 (low, for Dor) standin.js 171: two native panes in one tab are two agents under one space-and-tab name ("probe · 1" twice, seen live), both saying `t Claude Code` and the same folder until each conversation has a title. If wanted: with no title the `t` line carries the first message's opening words (what Herdr draws from `t` is unverified).
+[-] 17A3 (low; closed 2026-11-23 by a live look, see "17A3: seen live" under pass 19) standin.js 171: two native panes in one tab are two agents under one space-and-tab name ("probe · 1" twice, seen live), both saying `t Claude Code` and the same folder until each conversation has a title. If wanted: with no title the `t` line carries the first message's opening words (what Herdr draws from `t` is unverified).
 - For a live look: agent.js 1336-1400 (`astray` → `settle`): a split key beside a lone native pane makes the first pane's Agent write the whole layout (to move its stand-in's block to the front) inside the second in which the app makes the key's copy, splits, swaps and closes: version-guarded, and older (any split beside a lone native pane); what the real app does with a foreign write between its own three changes the stub cannot say. (Seen live today, twice: a `new` pane beside a native pane ended right; not looked at for this.)
 - A card kept for hours is told with no time, at the first tick after he looks away: Herdr takes it as new then (by design).
 - Sound: the news table (6 places × 5 events × frames or none, and three ways of leaving a zoomed pane): told once, never twice, nothing lost but 17A1's second; two native panes in one tab (each its own stand-in; `/agent off` ends both; either closing ends only its own; the keyboard from each stand-in to its own pane); ends asked again (eight copies: one ask per beat; a week: 1,746 asks, one address held; off → on within the backoff: no kill after on; the same address reused: not killed by the old record); a pane never drawn in a background tab is found by slot and told.
@@ -3825,3 +3825,16 @@ in `/tmp/p9-proto/s330.txt`.
   `nextFireAt`. ` (after usage limit)` is in neither build as one string.
 - Not got to: anything live on 2.1.330; the server flags' state; 2.1.329's text; hook
   payloads under `--include-hook-events`; LOG.md's 28 citations one by one.
+
+## 17A3: seen live (the main session, 2026-11-23, the test app on 0.1.17)
+
+- [-] **17A3**: `pane.rename` cannot tell two native panes apart in Herdr's list. Seen:
+  the app's list of agents draws "space · tab" and nothing else ("probe · live3"
+  twice); a name given to the mod's pane, and a name given to the stand-in's pane,
+  change nothing in it. What a name does: the app draws a head over each pane once a
+  tab holds two ("my-claude" over both by default), and a mod pane's name replaces
+  that word (it is the block's `title` in the layout document). Not built: a title
+  written there by the mod would write over a name he gave the pane himself, and
+  telling the two apart needs state kept for that alone; the mod's own head already
+  names the conversation. His list on the Mac is `my-spaces`, his own mod: what it
+  draws is his to change.

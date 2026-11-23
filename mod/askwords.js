@@ -8,7 +8,18 @@
 //     (`cutChars`, `cutItems`, `cutSays`), how deep it is (`deepSays`), the fields its
 //     heading and box do not hold (`unseen`);
 //   - a Workflow call as its card says it (`workflowAsk`, `belowSays`).
-import { DEEP, asJson, depthOf, duration, grouped, oneLine, shortPath, unhidden, walked } from './format.js';
+import {
+  DEEP,
+  asJson,
+  depthOf,
+  duration,
+  grouped,
+  oneLine,
+  shortPath,
+  stripAnsi,
+  unhidden,
+  walked,
+} from './format.js';
 import { CAPS } from './rowparts.js';
 import { ITEMS_CUT, cutMarks } from './tools.js';
 
@@ -473,6 +484,25 @@ export function workflowAsk(req, cwd = '', home = null) {
     more,
     drawn,
   };
+}
+
+// A skill an MCP server serves (Claude Code 2.1.330 asks for it as `tool_kind:
+// "mcp_skill"`): the name the server gives it, or null for any other call.
+export function skillAsked(req) {
+  if (req?.tool_kind !== 'mcp_skill' && !req?.mcp_skill) return null;
+  const name = req.mcp_skill?.name ?? req.input?.skill;
+  return typeof name === 'string' && name.trim() ? oneLine(name, 80) : 'of an MCP server';
+}
+
+// What Claude Code says of such a skill: its version, its server, and "Skill changed."
+// where its files are not the ones he allowed. A line of the card: the reason under the
+// card may be an organization's sentence, which says none of it.
+const SKILL_SAID = 400;
+export function skillSays(req, skill, why) {
+  if (!skill || typeof req.description !== 'string') return [];
+  const text = oneLine(seen(stripAnsi(req.description)), SKILL_SAID);
+  if (!text || text === why) return [];
+  return [{ text, warn: text.startsWith('Skill changed.') }];
 }
 
 // A line under the box of a Workflow call that does not show all its rows at first: what

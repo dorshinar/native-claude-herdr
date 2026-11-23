@@ -3838,3 +3838,36 @@ in `/tmp/p9-proto/s330.txt`.
   telling the two apart needs state kept for that alone; the mod's own head already
   names the conversation. His list on the Mac is `my-spaces`, his own mod: what it
   draws is his to change.
+
+## 19B: bugs-rows (at 6d9886b; probes in /tmp/p19-rows/src/test/p19-*.mjs)
+
+Clean by the pass's bar (no high, no medium); one low.
+
+- [x] **19B1 (low; the card ran, the request's shape read from 2.1.330's text, not seen
+  live)**: `mod/asks.js` `permissionBody`: an ask with `tool_kind:"mcp_skill"` fell into
+  the generic branch ("Allow Skill?") and its `description` (the version, the server,
+  "Skill changed." where the files are not the ones allowed) was drawn for no tool but
+  Workflow: under an organization's reason a changed skill was asked with no word of
+  the change. Fixed by the main session: `mod/askwords.js` `skillAsked`, `skillSays`
+  (the heading "Load the skill <name>?", what Claude Code says as a line of the card,
+  one line, cut at 400, hidden characters written out, a warning where it starts
+  "Skill changed.", not twice where the reason is the same sentence). Pins:
+  `test/b19-skill.test.mjs`. Unverified: whether such an ask reaches him at all (it
+  needs an MCP server that serves skills).
+- Ran and found sound: 18Q1 (40 cells: 5 waits × 8 agent rows through the reducer,
+  `describe`, `workflowGroups`, `flowAgent`, the sheet's rule: only a queued row reads
+  "waiting"; the row and the Background work entry agree); 18P1 `cardRows` (20,000
+  generated lines join back, none over 240, no pair split; 2 MB lines in 3 to 9 ms);
+  18S2 `HIDDEN` (every code point walked: 4,241 written out whole, beyond the ignorable
+  and format classes only U+2800); FB7 (read); history's three lines (9 sequences, each
+  cut at every line as a snapshot plus a tail: one notice per line, `history.loading`
+  false after each); 2.1.330's task states (144 cells: `killed` with news `stopped` in
+  either order, `task_started` again for an ended id: one notice per end).
+- Seen, not counted: after a `task_started` for an ended id the first end's `endedAt`,
+  `summary`, `report` and `output` stay on the task while it runs again (no row showed
+  them; an opened Background work entry was not drawn; the flag is off).
+- Not got to: the two new assistant `error` values (not found: the enum is the same 13
+  in both builds by its grep; an unknown value gives an error row with the message's
+  text, live and read back alike); the retained row views' redraw at a wait's reset;
+  `markdown.js`, `highlight.js`, `mermaid*.js`; `rowparts.js` `textShows` with a
+  non-string `text` (left from pass 18).

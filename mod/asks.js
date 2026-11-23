@@ -25,6 +25,8 @@ import {
   questionsAnswered,
   responseFor,
   seen,
+  skillAsked,
+  skillSays,
   unseen,
   workflowAsk,
 } from './askwords.js';
@@ -549,6 +551,7 @@ function permissionBody(v, ask) {
   // Paths as the rows have them: "~/…" under the home the daemon reports.
   const home = v.session.state.session.home ?? null;
   const mcp = mcpName(name);
+  const skill = skillAsked(req);
   const boxId = `${v.key}-ask-${ask.id}`;
   let title = `Allow ${req.display_name ?? name}?`;
   let body = null;
@@ -588,6 +591,9 @@ function permissionBody(v, ask) {
     body = codeBox(v, input.query ?? '', '', boxId);
   } else if (name === 'Read') {
     title = `Read ${shortPath(input.file_path ?? '', v.cwd, home)}?`;
+  } else if (skill) {
+    title = `Load the skill ${skill}?`;
+    body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else if (mcp) {
     title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
@@ -613,6 +619,7 @@ function permissionBody(v, ask) {
         : 'Outside the working folder';
   const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(input), cutItems(input)));
   const fields = kept(v, `${boxId}|unseen`, () => [
+    ...skillSays(req, skill, why),
     ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
     ...unseen(name, input),
     ...[deepSays(input)].filter(Boolean).map(text => ({ text, warn: false })),

@@ -3083,9 +3083,9 @@ mediums 25S1, 25B1, 25R1, 25R2 = 25H2, 25H1, 25A1 (narrow), 25P1 (low to medium)
 Fixed by six fixers, each in a worktree from 293499f, all by tests: fold25, c25, a25,
 d25, scan25, term25, merged one after the other (0cb1a10 to 8310d37, 14:23), and two
 changes of the main session's at the merges (c2e9892, 14:29, the last commit that
-changed `mod/`). The sixteenth install was made from c2e9892 at 14:44. The second
-wave (thermo, the tests lens twice, then words) runs as this is written. Seen live
-means the test app on 0.1.17, main at c2e9892.
+changed `mod/` in this wave). The sixteenth install was made from c2e9892 at 14:44. The second
+wave (thermo, the tests lens twice, then words) ran after this was written: the
+next section. Seen live means the test app on 0.1.17, main at c2e9892.
 
 The app and its kit:
 
@@ -3515,10 +3515,370 @@ the sixteenth install"):
 - Each conversation's daemon is replaced when it next rests. Until then a
   conversation runs the fifteenth install's daemon (no `mode` in its `reset`
   line, saves and lines behind its last word as before).
-- No file of `mod/` changed after c2e9892 (to 512b6ee: the ledger and
-  MORNING.md's line of the install): the Mac has all the repo holds.
-- Open after it: 25A6 (decided, not built: the stand-in is retired while the
+- No file of `mod/` changed after c2e9892 up to 512b6ee (the ledger and
+  MORNING.md's line of the install): at that hour the Mac had all the repo
+  held. Eleven files changed since (the next section).
+- Open after it, at 512b6ee: 25A6 (decided, not built: the stand-in is retired while the
   conversation is in a terminal; two `todo` tests in `test/a25-away`), 25Q5,
   25R4 (a message or "Continue here" between `terminal.open` and the
   terminal's process: `transport.js` `route`), 25D3, and what is to judge
-  (PLAN.md, "Where the loop stands").
+  (PLAN.md, "Where the loop stands"). 25Q5, 25R4 and 25D3 are done since (the
+  next section).
+
+## 2026-11-24, evening: a page is forty of a frame's children, one way out of the box for a terminal, the stand-in daemon says the daemon's sentences, a test's pane ends with its test, a sentence says what the pane knows (pass 25's second wave, pass 25 closed, the seventeenth install waits)
+
+Hours are UTC, read from the commits. (The ledger's last two sections give hours
+two hours ahead of the commits that record them: "about 19:40 UTC" for the second
+wave's merge, which 37b15cc records at 17:34; "about 21:45 UTC" for the close and
+"21:40 UTC" for the Mac, which b24d673 records at 19:43. The documents go by the
+commits.) Pass 25's second wave was three lens runs at 512b6ee (thermo; the tests
+lens, a JS half and a daemon half; in the ledger at 15:44, c00c739), then the
+words lens at 9bf462d. Not clean, no high: 25C1 medium; 25C2 and 25W1 low to
+medium; 25T1 and 25T2 medium as gaps; the rest low. Four fixers from 9bf462d
+(fold25b, term25b, t25, d25b), merged at 17:21 to 17:22 (ba70521 to e79c49a); the
+words' fixer w25 from 37b15cc, merged at 19:40 (d5d02ae). All by tests: no fixer
+ran the app. Pass 25 was closed at b24d673 (19:43). Seen live means the test app
+on 0.1.17, main at d5d02ae, and it is one look: `/statusline`, Enter, the terminal
+and back.
+
+The pane:
+
+- **A page is forty of a frame's children, whoever turns it** (25C1). The pager
+  turned a page by `WINDOW` (40) ROWS. A frame draws up to `MAX_ROWS` (80)
+  CHILDREN, and a run folded into its line is one child however many rows it
+  holds: past a folded run of 300 calls, six clicks on "Show earlier" in a row
+  drew the page that was there. The window is counted by ONE thing now wherever
+  it moves: `scroll.js` `held(top, most, upTo)`, what the rows from a row on are
+  as a frame draws them, `{ n, until }`: so many children, and the first row
+  they do not hold. The frame hands it over with what it drew (`recentRows`
+  returns `held`, `keyRow` keeps it as `asDrawn`; it is `transcript.js`
+  `heldFrom`). `turn(where)` goes by it both ways: earlier, forty more over what
+  is drawn, up to eighty, and past that the frame's first forty stay and what
+  was under them is left out with the newest; later, forty more under. `turn`
+  is what the two lines (`page`) AND the keys (`key`) call: the lens' fix
+  changed `page` alone, and the walk by keys would have kept its dead presses.
+  `window` goes by `held` for rows that come under a view that does not follow.
+  Measured by fold25b, clicks from the end to the start and back, dead ones in
+  brackets: the lens' probe 12 (6) and 11 (6) before, 5 and 4 after; a run of
+  1,000: 30 (24) and 29 (24), then 5 and 4; by the keys, presses of "prev" to
+  the start: 77 (6 dead), then 23.
+- **One walk says what a frame draws: `Children`** (`transcript.js`; 25C5). The
+  drawing, the count of the rows whose view was lost and `heldFrom` each went
+  through the runs by itself, and what a frame has room for was a rule written
+  into all three. `step(i, n, most)` says what comes at a row (the row as a
+  child, or, behind its run's line, where the run's next row in sight is), what
+  it costs (the row, and the line of a run the walk comes into) and whether a
+  frame of `n` children that draws `most` has room; `again()` is the walk as it
+  stood before its last step, for a count beside it. Not slower by fold25b's
+  measure (`recentRows` of 80 children with no run: a median of 154 µs before,
+  149 after).
+- **A row that shows nothing is no child, and is held whatever the room**
+  (`heldFrom`). Left out for want of room, an answer of no word at the
+  conversation's end was the one row of "Show later (1 newer)", and a click on
+  that brought nothing: found by the fold's walk in fold25b's own first commit
+  (seed 4159 of the long kind). Which rows show nothing is `rowparts.js`' word
+  (`textShows`, `thinkingShows`, `turnShows`). NOTHING backs that a real
+  conversation has no other row whose drawing answers nothing: such a row
+  would be counted as a child, and a page would be one child short for it.
+- **`recentRows` returns `until`**, the first row after what the frame holds.
+  Rows behind the line of a run the frame draws are held, not "newer": "Show
+  later (30 newer)" stood over thirty calls behind a line the page drew, and a
+  click changed nothing but that. `keyRow` takes `skip` from it.
+- **A `spot` whose row left the frame under the person's own act is forgotten**
+  (`scroll.js` `children`, while `pinned`). A run folded from a later page of
+  it and unfolded again sent the view to the call that had stood at the top
+  edge before the fold, 4,000 px away. fold25's own test of it stood two pages
+  down, where that call is not among the rows the unfolding draws; at one page
+  it was red on main.
+- **The page does not grow under a reader** (w25; `scroll.js` `whole`). With a
+  window of 40 to 79 children and a view that does not follow, a call that came
+  RUNNING was a child and made the window one larger; when it ended and went
+  behind its run's line the window kept that size: one more row over the page's
+  first for every call (30 calls: 40 children to 70, the view sent back to his
+  row 30 times). `keyRow` notes whether the frame drew all of its window, down
+  to the conversation's end, with the count of children agreeing (`whole`), and
+  `window` then holds the page to its first row. The same probe now: 40 and 40,
+  sent 0 times.
+- **The pager counts LINES, grouped** (25W3; `transcript.js` `linesOf`, `main.js`
+  `counted`). What a click can bring that the page does not show: a row that
+  shows is one, a folded run its one line, an unfolded run its line and what
+  stands under it, a row that shows nothing none. Not the line of the run the
+  page begins or ends inside: the page draws that itself. It is the unit a
+  click turns the page by, so the number falls by what the click brought;
+  counted in rows it said "1917 more" over forty lines and fell by 300, then by
+  40. The count walks every row it counts (0.4 ms for 12,000, by the code's
+  note), so what it came to is kept for each side of the page (`linesKept`)
+  until the look, what is unfolded, a row changed outside the log or the runs
+  may make it another. A frame its time cut short says no number.
+- **w25's rule for a fold: three rows done with, two of them calls that ended
+  well** (25W7; `FOLD_FROM` 3 as it was, `CALLS_FROM` 2 new, `FOLDED.least`). Not
+  "two calls" alone: two calls with nothing between them would be one line and
+  a click for one row saved. Not "three calls": thought, read, thought, read is
+  the run the fold is for. So thought, call, thought stays three rows with the
+  command on screen, call and call stays two rows, and `callsSay` never says "1
+  tool call".
+- **Both doors through `toTerminal`** (25C2; `composer.js`). The doors parted in
+  `submitText`: Enter on a terminal's command went to `inTerminal`; "/terminal
+  LINE" was a command of the pane's, so the box was cleared, `runLocal` ran,
+  and the line was handed on alone. term25's one put-back (`lineBack`) covered
+  the first door only. `toTerminal(line, typed, said, own, cx)` is the one way
+  now: it keeps the box as `{ text, pastes }` BEFORE `clear` (which empties the
+  pastes), notes the line for ↑ (`wentAs`: written out where a paste is folded
+  in it), calls `openInTerminal(…, own, box)`, and `lineBack` on false.
+  `inTerminal` keeps only the three refusals that are of a command's NAME (a
+  paste raced, a card, a turn): /terminal with words is his own word to end
+  Claude Code here. "/terminal LINE" from the box no longer reaches the command
+  table's `run`.
+- **The row handed to `needsLogin`** (25C3). `needsLogin(name, account)` read a
+  module-level row left by whichever pane's `named` ran last, and cleared it:
+  right only because `submitText` called the two back to back, and it failed
+  OPEN ("/access" on Vertex with another asker between: a terminal that lacks
+  the command). `submitText` takes the row from `terminalFor` and hands it
+  over: `needsLogin(name, account, row)`. `namedAs` and `answered` are gone.
+- **The list's pick rule** (25Q5; `composer.js` `slash`, `namesOther`). 23T1's
+  rule stands: Enter takes a pick only where the list is drawn. What changes is
+  the PICK, so that what is highlighted and what Enter runs stay one thing. The
+  list picks no row by itself where the word typed is the WHOLE name of a
+  command that Enter carries out under that name (the pane's; one the running
+  Claude Code said; one of the terminal's by `terminalFor`) and the list's best
+  row is another command's. ↓ moves to the first row, Tab completes to it. Such
+  a name has its own row first except in two moments: before Claude Code's own
+  list came ("/doctor" picked the program's `/skill-doctor`), and before the
+  program's commands are read ("/theme" beside a skill `theme-factory` ran the
+  skill). The walk's new clause, no name is a row twice, found 2.1.331's
+  "routines": a command, and another name of /schedule (`builtins.js` `rows`).
+- **`route` asks the record** (25R4; `transport.js`). The daemon refuses a start
+  beside a terminal's Claude Code by finding its process (`bridge.py`
+  `holder_of`), and in the moment after `terminal.open` there is none yet: a
+  message or "Continue here" started Claude Code here, and the terminal's came
+  up beside it. `HandOver.coming()` says that the terminal was asked of the app
+  for a conversation that left this pane and has neither been listed nor had
+  its time. With `at.coming`, a dead daemon of a handed-off conversation stands
+  as `left` in `route`, the column of a command that met the hand-over: the
+  person's own word is `again` ("…this conversation just went to a terminal:
+  send that again to bring it back (quit Claude Code there first)") and nothing
+  else starts. `transport.js` imports nothing of the pane's doors, so the
+  record names itself there (`terminalComingBy`, called by `builtins.js` as it
+  is loaded); `send` and `wakeHere`'s direct start both ask.
+- **The waits** (w25; `builtins.js`). `LISTED_MS` is TWENTY seconds for the app
+  to list the terminal where a line of his waits to be typed (`typeThere`):
+  nothing is lost there but time, and only where the app made no terminal.
+  `SOON_MS` stays FIVE where waiting loses something: plain /terminal (nobody
+  looks at the list but the clock, once a second, and the pane would say "in a
+  terminal" for twenty seconds over a terminal that flashed and went); the
+  terminal's pane once the terminal is known; the moment from which a terminal
+  listed by other words than asked is taken (`pickedUp`). A start the daemon
+  refused is asked again SIX times in all, TEN seconds apart (`RETAKES`,
+  `RETAKE_MS`, `HandOver.wasOpened`), in the daemon's own sentence from the
+  second: asked once, the pane stayed "in a terminal" for good (seed 2269 of
+  the terminal's walk). After a terminal that never was listed, nothing else
+  opens while the conversation is away (`unseen`; seed 2135: a second terminal
+  beside a first that the app listed 6.5 s after the ask). One that appears
+  after the pane said none did is said (`missed`, `kept`, `Builtins` `late`,
+  within `LATE_MS`). Both waits are guesses: nothing has shown how long the app
+  can take. Tried and taken out: a look of its own for plain /terminal, a tenth
+  of a second apart (0ca5720 has it, 8f1b9d4 does not).
+- **A refused stop** (w25). `bridge.py` can answer `stop --handoff` with `gone:
+  false`, its note already in the log (`put_down`). The pane said "…still
+  running here" and forgot the record: "in a terminal" for good, with none
+  opened. `record.stillEnding()` keeps it, and `back` takes the conversation
+  back ten seconds later (`notBefore`). Whether this build's daemon ever
+  answers so was not seen.
+- **The typing's look tells the watch** (`sawThere`). A typing that is over at
+  once ("/ship +bot": a character the pane cannot type) ended what keeps the
+  door shut before the pane's own watch, which the clock keeps once a second,
+  had looked; a list that missed the terminal within that second let a second
+  one open. Seed 1122 showed the same of the look plain /terminal had for a
+  while.
+- **What a sentence tells him to do goes by where his line is** (25W6;
+  `commands.js` `again(v, box, soon)`): in the box ("Press Enter again"), kept
+  for ↑ where he typed something else meanwhile ("Your line is kept: ↑ in an
+  empty box brings it back."), or nowhere, where he typed only /terminal ("Run
+  /terminal again"). `openInTerminal`'s `own` is still passed, and no sentence
+  goes by it.
+- **The card's "why" rows say no more than the type tells** (25W1, 25W2;
+  `askwords.js` `WHO`). `classifier` comes with Claude Code's own fixed
+  sentences where no model gave a verdict: "Auto mode's check says:".
+  `permissionPromptTool`: the text is Claude Code's, OF the tool. A hook's
+  source `settings` is the protocol's word for any other hook: "A hook says:".
+  `other` is the catch-all (an organisation's limit on a server's tool comes
+  under it): no row of its own, "Claude Code says:".
+- **A message refused with GOING and a line the door put back meet in the box
+  as the box's one rule says**: both kept, the message ABOVE his line, the
+  box's red "Not sent: … send that again …" and the pane's line "What came back
+  stands above what you typed: …" (seed 83: the product was right, and the
+  walk's `over` was too strict). And `sayNotes` says its notes BESIDE a line of
+  the pane's that still holds (seed 123: "Type it there yourself (it is on the
+  clipboard)" was replaced by the note about the box before a frame showed
+  it). Only this sayer: any other `v.error = …` still replaces a standing line.
+- **`pane.zoom` and the keyboard** (25T8). `ref/AGENTS.md` says a zoom focuses
+  the pane it shows alone, and the stand-in says so now. Nothing changed in
+  3,000 walks: the terminal has the keyboard from its opening, and the pane
+  asks for the keyboard itself before any later `terminal.open` (`besideThis`).
+  Whether the app does it is a look still owed.
+- Smaller. `typeThere` shows both panes again whoever had shown the terminal
+  alone (the oracle's `hidden`, seeds 1685 and 2445: against term25's 25A2 in
+  one point). `askSummary` names a tool by `mcpName` / `mcpSaid`, never by
+  `display_name` (25C4); the card's heading in `asks.js` still begins `Allow
+  ${req.display_name ?? name}?` where the input is no record. The module's
+  `askedFor` (a terminal) is `openedFor`; `Builtins.askedFor` (a version) keeps
+  its name, because the tests' pane sets that field.
+
+The daemon:
+
+- **GOING behind the last word** (25T26; `bridge.py`). Behind the daemon's last
+  word nothing is written, and `/add-dir` answered `ok` and `stop --handoff`
+  `handed_off: "terminal"` all the same. Now `/add-dir` answers `{"ok": false,
+  "error": GOING}` by the line itself (`note` writes or does not in one step
+  with the look at the last word), and the stop says `handed_off` only where
+  the daemon holds it: `put_down` holds it and says its line in one step with
+  that look. NOT by the `STARTING` door at the head of `handle`: that list is
+  held against the pane's table and is asked while the daemon is only ENDING,
+  where a folder or a hand-over is still written. The pane's half: `send` waits
+  until the daemon is gone and asks once more; nobody answers; `handOff` then
+  tells the slot itself (`handed`). Where GOING lasts longer than the send
+  waits, the pane says its own sentences (`transport.js` `going`: "…this
+  conversation is being put to sleep here. Press Enter again in a moment.",
+  "…: run /add-dir again."): the daemon's "send that again" is for a message.
+- **Who may still write behind the last word** (25D3). A picture beside the log
+  (`blob_of`, by a reader of the session's file) MAY: no line names it then,
+  its name is what it is, and the next daemon's reading comes to the same name.
+  What was wrong was another thing: written under its own name from its first
+  byte, a writer that went away in the middle left the first part of a picture
+  for good. It is written beside its name and put in its place whole.
+  `trusted.json` MAY too: it is the person's yes for a folder, not the slot's.
+- **`mode_given` by the pane's rule**: the last `--permission-mode` that IS a
+  mode, with the pane's six modes as `MODES` (held against `store.js`
+  `PERMISSION_MODES` by a test: no third copy can drift unseen).
+- **The version at a block's edge** (25T25; `builtins.py` `marks`). The program
+  is read in blocks of `BLOCK` (8 MiB), each with the tail of the one before. A
+  `// Version:` line that began 17 or 18 bytes before an edge read as "2.1.3" or
+  "2.1.33": another version at every asking, so that program was refused. A
+  match that ends where the block ends while the file goes on is dropped, and
+  read whole with the next block. Beside it: two lists of one command that are
+  over eight words together say `null` (every login), as one list of nine does.
+
+The tests and their stand-ins:
+
+- **The truthful stand-in daemon, and what it found** (25T3;
+  `test/stubs/term25.mjs`, held to `bridge.py` by `term25b-coming`). The
+  stand-in took a message while being stopped (the daemon answers GOING),
+  answered `restart` beside a live holder with `ok` (the daemon refuses:
+  `elsewhere`), and made the terminal's Claude Code a holder from the tick of
+  the ask (now `startMs` after it, 0 to 400 ms: backed by nothing). Under the
+  truthful one, the product of that day was flagged in 76 of 300 seeds (`two`
+  3, `paste` 41, `lost` 74): 25R4, seed 83, seed 123. Once the world also drew
+  a refused stop (one in five of the stops that take time) and listed one
+  terminal in eighteen at 26.5 s, it found the pane stuck "in a terminal" (8
+  of 300 seeds) and seeds 2135 and 2269. And the stand-in was wrong once more:
+  its daemon wrote no `handed_off` line for a stop (seed 1372: the start's
+  line arrived after the stop's answer, and the pane showed a conversation
+  that was nowhere as one that runs here). Still backed by nothing: that the
+  app lists a terminal no sooner than its program is a process, and that
+  `holder_of` finds that process from its first moment. Left: the walk no
+  longer finds seeds 2135 and 2269 planted again (0 of 300 each); `w25-late`
+  plants both by hand.
+- **`test/stubs/ends.mjs`: a slot for each test pane** (25T6). The mod keeps
+  things by a slot for as long as the app runs, a test file is one process,
+  every `realPane` was the slot "t" and none was closed: 240 of 473 files made
+  a session beside an open one of its slot. The rules stand in one module.
+  Every `Session` made while a test runs is closed when that test ends (the
+  file's root `beforeEach` / `afterEach`; `Session`'s `super()` passes through
+  a class of the tests' own, the mod's class is not changed, the sessions are
+  held weakly). A pane made with no word of its slot has a slot no other open
+  pane has ("t" is a name: `named('t')` is "t-7"). Two open panes on one slot
+  are for a test that asks. After it: THE 17 FILES THAT ASK FOR A SHARED ONE
+  (76 sessions, each on a slot the test names): by `realPane({ slot: 't' })`,
+  `arm18-reload`, `box20-box`, `composer.test`, `rows3-senders`, `t25-ends`;
+  by a slot's own name, `agents24-leaves`, `agents16-leaves`, `kept8-files`,
+  `a20-twins`, `small10-head`, `small10-record`, `kept8-look`, `link23-back`,
+  `split17-births`, `split17-walks`, `pane19-split`, `pane19-keys`. What can
+  bite: the file's `afterEach` runs BEFORE a test's own `t.after`; `ends.mjs`
+  first imported inside a test body would make its hooks that test's; a test
+  that names "t" by hand beside `realPane()` no longer shares its slot.
+- **The python net for threads** (25T20; `test/test_bridge.py`). Python prints a
+  thread's traceback and goes on: a stand-in `save()` that took no `last` made
+  the closing save of one test's daemon throw, and the test stayed green.
+  `threading.excepthook` keeps each throw, `Thread.start` notes the test a
+  thread was started under, and each test's end (`_cleanups_and_daemons`)
+  fails with what was thrown while it ran; a throw behind the last test ends
+  the run with 1; a test that MEANS a thread to throw patches the hook itself.
+  The whole suite under it: ONE traceback, 25T20's own.
+- **`tools/test.sh` at QUIT, and its strays** (25T23, 25T24). The tests run in a
+  group of their own with QUIT as by default, so the terminal's Ctrl+\ does
+  not reach them: untrapped, bash went on with the run and dash died and left
+  it. `trap 'ended 131' QUIT`. The script's wait before it makes the group end
+  is ONE second (it was two: `timeout -k 2` ended the script hard inside that
+  wait, and the run lived on with nobody); `-k 5` is what its head says, `-k 1`
+  is still too short. And once the run's group is gone, every process that
+  WORKS in a folder of this run's own name (`/tmp/mc-t-<run>-…`, which
+  `mktemp` made: no other run has it) is ended by `/proc/*/cwd`. A "!" line's
+  job of a daemon's test is in a session of its own: 25 `sleep 30` were alive
+  25 s after a killed run, none after one second now. Linux only; bash 3.2 as
+  `sh` and BSD `kill`, the Mac's, never ran the QUIT trap.
+- **The daemon walk's clock** (25T21). `BEGAN` was taken at import, and
+  `discover` imports every file first: a whole run walked 16 fresh walks. The
+  time (`MC_WALK24_S`, 50 s) starts at the class's first test: 91 and 98 in two
+  whole runs. Its oracle holds four clauses more, and every walk ends with
+  what a thread that outlived the end does (`behind`).
+- **The fold's walk** holds P1 (a click on a pager line brings rows that were
+  not drawn) and P2 (what the two lines count is what a click brings). P1 alone
+  would have found 25C1: 8 of the suite's hundred long walks on the tree
+  before. Weaker since w25: the plant `byrows` is found by 1 of 60 seeds, and
+  the directed tests of `fold25b-pager` hold 25C1. The plant `newer` is still
+  written in `PLANTS` and no test plants it (the ledger calls it gone). **The
+  rows' walk** reads a call's row as `toolRow` DRAWS it, never `row.state`, and
+  has a fourteenth scene, `broke`: a turn that fails.
+- **A loop the pane spawns holds every test that waits for what was spawned.**
+  w25's look for plain /terminal sent 18 older tests into their thirty seconds
+  in the whole run.
+
+Working:
+
+- **The lessons of pass 25 are pass 26's four rules** (`tools/reviews/pass26.md`).
+  EVERY DOOR: 25H1 was fixed at Enter and stood open at `/terminal LINE`
+  (25C2); 24C1's "ended" was fixed in the typing and stood open in `back`
+  (25R2). For every fix, all the ways a person, a line of the log or a reload
+  reaches the same state, in a table, and the fix's own failing input through
+  each. ONE UNIT: where two parts hand each other a number (a count, an index,
+  a time, bytes against characters, rows against lines), both mean the same
+  thing by it, by running the boundary. THE STAND-IN DAEMON IS A CLAIM TOO:
+  what `send`, `stop`, `restart`, `status`, `tail` answer in a stand-in is
+  held against `mod/bridge.py`, `mod/tail.py`, `mod/send.py` and the recorded
+  logs under `test/fixtures/`. A SENTENCE SAYS WHAT THE PANE KNOWS, NO MORE: in
+  each state a sentence can be shown in, every word of it is something the
+  code at that line knows.
+- **Six files changed hands five to seven times in two passes**, and no fixer
+  read one whole: `mod/builtins.js`, `mod/commands.js`, `mod/composer.js`,
+  `mod/transcript.js`, `mod/scroll.js`, `mod/askwords.js`. Pass 26's lenses
+  read them whole.
+- **One conflict by lines** at the second wave's merges: a hand-written close
+  in `term25-beside` that t25 deleted and term25b had moved; resolved to t25's
+  rule. In the product, none.
+- **Whole runs**: at e79c49a node 5,723 tests, 5,721 pass, 0 fail, 2 todo
+  (25A6's); python 1,717 OK in 480 s, no traceback; lint 0. With w25 (the
+  ledger, "Pass 25 closed"): node 5,787, 5,785 pass, 0 fail, 2 todo; python
+  1,717 OK; lint 0. The bounded way to call the suites now:
+  `MC_NODE_LIMIT_S=560 H17_SEEDS=40 timeout -k 10 580 tools/test.sh node` (five
+  to six minutes); `MC_TEST_LIMIT_S=1500 timeout -k 10 598 tools/test.sh py`
+  (eight minutes: near its bound at load 25, so a run that ends at its limit
+  under load is run again alone before it is a finding); `timeout 200
+  tools/lint.sh`.
+
+The seventeenth install waits (the ledger, "Pass 25 closed"):
+
+- The Mac stopped answering the session's commands at about 19:40 UTC (21:40
+  by its clock); the main session takes it for asleep. Dor's panes keep the
+  sixteenth install (c2e9892).
+- What waits in `mod/` since c2e9892, eleven files (807 lines added, 197
+  removed): `askwords.js`, `bridge.py`, `builtins.js`, `builtins.py`,
+  `commands.js`, `composer.js`, `main.js`, `rowviews.js`, `scroll.js`,
+  `transcript.js`, `transport.js`. Everything in this section but the tests'
+  own.
+- To be made as the sixteenth was, when the Mac answers and his conversations
+  rest: a backup of the installed mod first, then "check passed", `errors: []`
+  and the files equal by sha256.
+- Open after pass 25, carried to pass 26, all low: 25A6; 25W5 (the documents:
+  mended by docs25c in MORNING.md); `/update`'s row where 2.1.331 hides
+  `restart` behind a gate; the "to judge" list; each "Left by" section's own
+  list; Herdr 0.1.18 not yet looked at (PLAN.md, "Where the loop stands").

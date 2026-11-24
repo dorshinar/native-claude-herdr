@@ -397,13 +397,17 @@ test("the terminal's Claude Code ended before its prompt came: nothing is typed"
   m.type('/ship high');
   await m.enter();
   await m.over();
-  m.terminals[0].state = 'exited';
-  await m.seconds(1);
+  // (The app lists an ended terminal no more: it has no state for one. 24T1.)
+  m.ended();
+  // (Four looks that miss it; the tests' clock lets one look pass for each second.)
+  await m.seconds(5);
   await m.over();
   assert.deepEqual(m.hc(), []);
-  assert.ok(
-    m.line().startsWith('Not typed in the terminal: Claude Code ended there.')
+  assert.equal(
+    m.line(),
+    'Not typed: Claude Code ended in the terminal before its prompt came up. Your line: /ship high'
   );
+  assert.equal(m.cx.clipboard ?? null, null);
 });
 
 // -- /terminal <words> -----------------------------------------------------------------------

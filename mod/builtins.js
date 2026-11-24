@@ -45,6 +45,7 @@ const KEYS_MS = 10000; // what herdr-core is given to press the keys
 const LISTED_MS = 5000; // how long the app has to list the terminal it was asked to open
 const SAID_MS = 60000; // how long his "/" line waits for Claude Code's word that it does not start here
 const GONE_LOOKS = 2; // looks in a row without the terminal before the conversation is taken back
+const NAP_MS = 500; // between two looks for the prompt of the terminal's Claude Code (twice a look of the clock's)
 const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
 // The word on a row of the "/" list, where a skill says "skill" and a plugin its name.
 export const IN_TERMINAL = 'terminal';
@@ -131,27 +132,53 @@ export function unfit(line) {
   return /[\u0000-\u001F\u007F]/.test(text) || unhidden(text) !== text;
 }
 
+// The one rule by which a terminal's Claude Code "has ended", for whoever watches one
+// (`typeInto`: the terminal a line is to be typed into; `back`: the one that has the
+// conversation): it was in the app's list, live, and has not been for `looks` looks in
+// a row. The app takes an ended terminal off its list and closes its pane; a list that
+// misses one for a moment is no end, and one that was never listed has not begun.
+// `watch`: { there, gone }, kept by who looks. (They decided it two ways: `typeInto`
+// only by a listed terminal's state, which an ended one does not have: it is not
+// listed. He quit Claude Code at its trust question; the pane took the conversation
+// back in seconds, and two minutes later his clipboard was written over under "Type
+// it there yourself".)
+function endedBy(watch, listed, looks) {
+  if (listed) {
+    watch.there = true;
+    watch.gone = 0;
+    return false;
+  }
+  if (!watch.there) return false;
+  watch.gone += 1;
+  return watch.gone >= looks;
+}
+// What `typeInto` answers where it ended before its prompt came up: nowhere to type.
+export const ENDED_THERE = 'Claude Code ended there';
+
 // `text` typed into the prompt of the Claude Code that the terminal `address` runs, and
 // NOT submitted. Answers null when it stands there, else why not, as the end of a
-// sentence ("Not typed in the terminal: …"); then nothing was typed.
+// sentence ("Not typed in the terminal: …"), or ENDED_THERE; then nothing was typed.
+// `seen`: the terminal was in the app's list already (the address came from there).
 //   - Only once the prompt is up: the terminal says "idle" (the app's list, `status`:
 //     Claude Code reports it). Typed earlier, the keys would go to whatever is on the
 //     screen: a question of Claude Code's own, where a digit picks an answer.
 //   - By `hc keys`, which presses keys and no Enter. Never `hc send` (it pastes and
 //     presses Enter), never the line as an argument of `claude` (that submits it too).
-export async function typeInto(v, address, text) {
+export async function typeInto(v, address, text, seen = false) {
   const { keys, odd } = keysFor(text);
   if (!keys)
     return `it has a character the pane cannot type there (${unhidden(odd)})`;
   const until = Date.now() + PROMPT_MS;
-  for (;;) {
+  const watch = { there: seen, gone: 0 };
+  // (So many looks at the most, whatever the clock says.)
+  for (let look = 0; ; look += 1) {
     const there = terminals().find(t => t.address === address);
-    if (there?.status === 'idle') break;
-    if (there && there.state && there.state !== 'live')
-      return 'Claude Code ended there';
-    if (Date.now() >= until)
+    const live = there?.state === 'live';
+    if (live && there.status === 'idle') break;
+    if (endedBy(watch, live, GONE_LOOKS * 2)) return ENDED_THERE;
+    if (Date.now() >= until || look >= PROMPT_MS / NAP_MS)
       return `Claude Code's prompt did not come up there within ${PROMPT_MS / 60000} minutes`;
-    await v.session.nap(500);
+    await v.session.nap(NAP_MS);
   }
   let done;
   try {
@@ -193,10 +220,13 @@ const askedFor = asked =>
 export async function typeThere(v, cx, opened, id, line, said = null, asked = null) {
   let address = typeof opened?.terminal === 'string' ? opened.terminal : null;
   let pane = typeof opened?.pane === 'string' ? opened.pane : null;
+  // (An address the app answered has not been seen in its list yet.)
+  let seen = false;
   // (The app answers a mod's `run` nothing: the terminal is the one that picks the
   // conversation up, listed a moment after the ask; its pane by the panes' list.)
   for (let until = Date.now() + LISTED_MS; !address && Date.now() < until; ) {
     address = (resumedIn(id) ?? askedFor(asked))?.address ?? null;
+    seen = Boolean(address);
     if (!address) await v.session.nap(100);
   }
   pane ??= address
@@ -204,11 +234,25 @@ export async function typeThere(v, cx, opened, id, line, said = null, asked = nu
     : null;
   if (pane) runApp('pane.zoom', { pane });
   const why = address
-    ? await typeInto(v, address, line)
+    ? await typeInto(v, address, line, seen)
     : 'the app did not say which terminal it opened';
   if (!why) return true;
   if (pane && panes().find(p => p.pane === pane)?.zoomed)
     runApp('pane.zoom', { pane });
+  if (why === ENDED_THERE) {
+    // Its Claude Code ended before the prompt came up: the app closed that terminal,
+    // so there is nowhere to type the line and nothing to put on his clipboard for.
+    // The line is his again: in the box where the box is empty (never over what he
+    // typed meanwhile), under the pane's line for as long as it stands there.
+    const ended = `${said ? `${said} ` : ''}Not typed: Claude Code ended in the terminal before its prompt came up. Your line: ${line}`;
+    const box = v.composer;
+    if (box.empty()) {
+      box.setText(line, cx);
+      v.errorWhile(ended, () => box.text() === line);
+    } else v.error = ended;
+    cx.notify();
+    return false;
+  }
   v.copy(`typed:${address ?? ''}`, line, cx);
   const text = `${said ? `${said} ` : ''}Not typed in the terminal: ${why}. Type it there yourself (it is on the clipboard): ${line}`;
   // (While the conversation is there: a turn here is the past of this line.)
@@ -360,14 +404,8 @@ class Builtins {
       this.gone = 0;
       return;
     }
-    if (resumedIn(s.state.session.id)) {
-      this.there = true;
-      this.gone = 0;
-      return;
-    }
-    if (!this.there) return;
-    this.gone += 1;
-    if (this.gone < GONE_LOOKS) return;
+    // (`endedBy`: this object is the watch.)
+    if (!endedBy(this, Boolean(resumedIn(s.state.session.id)), GONE_LOOKS)) return;
     if (!looking) {
       if (Date.now() - this.drawAsked >= DRAW_MS) {
         this.drawAsked = Date.now();

@@ -75,8 +75,13 @@ const NAMED = {
   // 482: agent.js `sweep`), no room (the rest), and the lens' plant's own seed (29).
   // 26900230 (pass 26, a fresh seed's: three panes of the conversation, and a copy
   // that shared a pane for good while another pane was left to nobody: agent.js
-  // `crowded`).
-  twins: [29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571, 26900230],
+  // `crowded`). 26900754 (a fresh seed's again: a stand-in's block left in a pane's
+  // place by a swap, a close and the mod loaded anew within a moment: agent.js
+  // `attach`).
+  twins: [
+    29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571, 26900230,
+    26900754,
+  ],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.A24_SEEDS) || 0;

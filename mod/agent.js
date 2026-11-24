@@ -1214,6 +1214,13 @@ export class Agent {
         const place = placeOf(doc.value, terminal);
         if (place?.tab === tab) {
           this.front = isFirst(doc.value, tab, place.block.id);
+          // Its block in a place that is not sized as its own (it traded places with a
+          // pane before this copy began, and that pane was closed there: nobody is left
+          // to trade back with): looked into once it is shown, as the pane's own place
+          // above (settle: `atItsEnd` puts it at its end, sized as its own again). This
+          // copy saw no order before this one, and with the block at its own end of the
+          // tab nothing had "moved": it kept a pane's place for good.
+          if (typeof place.block.size?.px !== 'number') this.cramped ||= 1;
           return true;
         }
         if (place) {

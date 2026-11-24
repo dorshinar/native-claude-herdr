@@ -17,6 +17,7 @@ import {
   grouped,
   notShown,
   oneLine,
+  plural,
   shortPath,
   stripAnsi,
   unhidden,
@@ -317,20 +318,31 @@ function readForm(req, schema) {
   let more = all.length - keys.length;
   const fields = keys.map((key, index) => {
     const p = record(props[key]) ?? {};
-    const listed = listedOf(p, choices);
+    // A field of several choices (`type: "array"`: its `items` list them, as `enum` or
+    // as `anyOf` of constants: the two forms 2.1.330's schema has): its choices count
+    // as a single-choice list's do. One whose choices cannot be read (no `items`, an
+    // item that is no constant, any other shape) is no text field: what is typed is a
+    // text, and the server asked for a list. It counts as a field the card does not
+    // hold, and the form is declined here (`elicitUnshown`).
+    const several = p.type === 'array';
+    const listed = several ? (record(p.items) ? listedOf(p.items, choices) : null) : listedOf(p, choices);
     choices -= listed?.options.length ?? 0;
     more += listed?.more ?? 0;
-    const type = listed
-      ? 'enum'
-      : p.type === 'boolean'
-        ? 'boolean'
-        : p.type === 'number' || p.type === 'integer'
-          ? p.type
-          : 'string';
-    const options = listed?.options ?? null;
+    if (several && !listed) more += 1;
+    const type = several
+      ? 'several'
+      : listed
+        ? 'enum'
+        : p.type === 'boolean'
+          ? 'boolean'
+          : p.type === 'number' || p.type === 'integer'
+            ? p.type
+            : 'string';
+    const options = listed?.options ?? (several ? [] : null);
     // (What a yes-or-no starts with is a yes or a no, as a list's is one of its choices:
-    // `listedOf`.)
-    let def = listed ? listed.def : p.default;
+    // `listedOf`; what a field of several starts with are those of its choices that the
+    // server's list of them names, in the choices' order.)
+    let def = several ? pickedOf(options, p.default) : listed ? listed.def : p.default;
     if (type === 'boolean' && def !== true && def !== false) def = undefined;
     const name = String(p.title ?? key);
     return {
@@ -349,9 +361,35 @@ function readForm(req, schema) {
       max: finite(p.maximum),
       minLength: finite(p.minLength),
       maxLength: finite(p.maxLength),
+      minItems: several ? finite(p.minItems) : null,
+      maxItems: several ? finite(p.maxItems) : null,
     };
   });
   return { fields, total: all.length, more };
+}
+
+// Whether a field is typed in (a text, a number): any other is clicked (a yes-or-no,
+// one choice of a list, several of one).
+export const typedField = field => field.type === 'string' || field.type === 'number' || field.type === 'integer';
+
+// Those of a field's choices that `picked` names, each once, in the choices' order: what
+// a field of several choices holds, and what its answer is. (`picked` that is no list
+// names none; a name in it that is no choice of the card is nobody's pick.)
+export function pickedOf(options, picked) {
+  if (!Array.isArray(picked) || !picked.length) return [];
+  const named = new Set(picked);
+  const out = [];
+  for (const { value } of options) if (named.has(value) && !out.includes(value)) out.push(value);
+  return out;
+}
+
+// What the card says beside the name of a field of several choices: how many to pick.
+// (The question card's words for its own: "pick any".)
+export function pickSays(field) {
+  const [least, most] = [field.minItems ?? 0, field.maxItems];
+  if (most !== null && least > 0) return least === most ? `pick ${least}` : `pick ${least} to ${most}`;
+  if (most !== null) return `pick at most ${most}`;
+  return least > 0 ? `pick at least ${least}` : 'pick any';
 }
 
 // The choices a field lists (`enum`, or `oneOf` / `anyOf` of constants), as far as a
@@ -445,7 +483,8 @@ export const formatSays = field =>
         : '';
 
 // What the form holds as the answer's content, or what is wrong with it:
-// { content } | { error, key }. `values`: Map of key → string | boolean | option value.
+// { content } | { error, key }. `values`: Map of key → string | boolean | option value |
+// a list of option values (a field of several choices).
 // (A field may be named as a member of every object is: the content is made of its
 // names and values as a list. Written into a plain record, a field "__proto__" set
 // what the record inherits from and was no field of it: a needed one passed the check
@@ -456,9 +495,20 @@ export function elicitAnswer(fields, values) {
   for (const f of fields) {
     let v = values.get(f.key);
     if (typeof v === 'string') v = v.trim();
-    const empty = v === undefined || v === null || v === '';
+    // (Of several choices: a list of the picked ones, as the card lists them; none
+    // picked is an empty field, as in Claude Code's own form.)
+    if (f.type === 'several') v = pickedOf(f.options, v);
+    const empty = v === undefined || v === null || v === '' || (f.type === 'several' && !v.length);
     if (empty) {
       if (f.required) return { error: `${f.title} is needed`, key: f.key };
+      continue;
+    }
+    if (f.type === 'several') {
+      if (f.minItems !== null && v.length < f.minItems)
+        return { error: `${f.title} needs at least ${plural(f.minItems, 'choice')}`, key: f.key };
+      if (f.maxItems !== null && v.length > f.maxItems)
+        return { error: `${f.title} takes at most ${plural(f.maxItems, 'choice')}`, key: f.key };
+      content.set(f.key, v);
       continue;
     }
     if (f.type === 'number' || f.type === 'integer') {

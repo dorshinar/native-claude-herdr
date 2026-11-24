@@ -27,6 +27,7 @@ import {
   isForm,
   noSays,
   optionsOf,
+  pickSays,
   questionResponse,
   questionsAnswered,
   questionsOf,
@@ -34,6 +35,7 @@ import {
   seen,
   skillAsked,
   skillSays,
+  typedField,
   unseen,
   UNSHOWN_SAYS,
   workflowAsk,
@@ -59,13 +61,17 @@ import {
 } from './ui.js';
 
 
-function chip(v, id, label, picked, onClick) {
+// A choice of a form's field. `mark`: the field takes several of them, and each has the
+// box a question card's "pick any" option has, ticked when picked ('square-check',
+// 'square').
+function chip(v, id, label, picked, onClick, mark = null) {
   const t = v.t;
   return div()
     .id(id)
     .h(26)
     .px(10)
     .flex()
+    .gap(6)
     .items_center()
     .rounded(7)
     .cursor_pointer()
@@ -76,6 +82,7 @@ function chip(v, id, label, picked, onClick) {
     .text_color(picked ? t.foreground : t.muted)
     .hover(st => st.border_color(alpha(t.accent, 0.6)).text_color(t.foreground))
     .on_click(onClick)
+    .when(Boolean(mark), el => el.child(icon(mark, 12, picked ? t.accent : t.dim)))
     .child(label);
 }
 
@@ -107,7 +114,11 @@ function formCard(v, ask) {
   const rows = fields.map(f => {
     let control;
     if (unshown) control = null;
-    else if (f.type === 'enum' || f.type === 'boolean') {
+    else if (!typedField(f)) {
+      // One drawing for a yes-or-no, one choice of a list and several of one: chips,
+      // clicked. Of several, each has its box (`chip`), and those the server's list of
+      // defaults names are picked at the start.
+      const several = f.type === 'several';
       const options =
         f.type === 'boolean'
           ? [
@@ -115,18 +126,22 @@ function formCard(v, ask) {
               { value: false, label: 'No' },
             ]
           : f.options;
-      if (!st.values.has(f.key) && f.def !== undefined) st.values.set(f.key, f.def);
+      if (!st.values.has(f.key) && f.def !== undefined) st.values.set(f.key, several ? [...f.def] : f.def);
       const now = st.values.get(f.key);
+      const on = o => (several ? Array.isArray(now) && now.includes(o.value) : now === o.value);
       control = h_flex()
         .gap(6)
         .flex_wrap()
         .children(
           options.map((o, i) =>
-            chip(v, `${v.key}-el-${ask.id}-${f.id}-${i}`, seen(o.label), now === o.value, (_e, cx) => {
-              st.values.set(f.key, now === o.value && !f.required ? undefined : o.value);
-              st.error = null;
-              cx.notify();
-            })
+            chip(
+              v,
+              `${v.key}-el-${ask.id}-${f.id}-${i}`,
+              seen(o.label),
+              on(o),
+              (_e, cx) => v.asks.pickChoice(ask, f, o.value, cx),
+              several ? (on(o) ? 'square-check' : 'square') : null
+            )
           )
         );
     } else {
@@ -168,6 +183,10 @@ function formCard(v, ask) {
           .child(div().font_medium().text_color(t.foreground).child(seen(f.title)))
           .when(!f.required, el =>
             el.child(div().text_size(SIZE.tiny).text_color(t.dim).child('optional'))
+          )
+          // (Of several choices: how many, in the question card's words for its own.)
+          .when(f.type === 'several', el =>
+            el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(pickSays(f)))
           )
       )
       .when(Boolean(f.description), el =>
@@ -1695,8 +1714,7 @@ export class Asks {
       // (None for a form that is not filled in here: `elicitUnshown`. And of any form
       // no more than a card holds: `elicitFields`.)
       if (!isForm(ask) || elicitUnshown(ask.request)) continue;
-      for (const field of elicitFields(ask.request))
-        if (field.type !== 'enum' && field.type !== 'boolean') this.formInput(ask, field, true);
+      for (const field of elicitFields(ask.request)) if (typedField(field)) this.formInput(ask, field, true);
     }
   }
 
@@ -1741,6 +1759,21 @@ export class Asks {
       st.inputs.set(field.key, input);
     }
     return input;
+  }
+
+  // A click on a choice of a form's field: of one choice, it is picked (and let go by a
+  // second click, where the field is not needed); of several, it is picked or let go.
+  pickChoice(ask, field, value, cx) {
+    if (this.blind(ask)) return this.unseenSays(ask, cx);
+    const st = this.state(ask);
+    const now = st.values.get(field.key);
+    if (field.type === 'several') {
+      const had = Array.isArray(now) ? now : [];
+      st.values.set(field.key, had.includes(value) ? had.filter(x => x !== value) : [...had, value]);
+    } else st.values.set(field.key, now === value && !field.required ? undefined : value);
+    st.error = null;
+    st.errorKey = null;
+    return cx.notify();
   }
 
   async submitForm(ask, cx) {

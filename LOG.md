@@ -3046,7 +3046,8 @@ Working:
   main session's at aeffb4a and at 3348834, and each of the five fixers'): the
   daemon above the session was the fourteenth install's. It is to be run again
   below the fifteenth's; if it still ends there it is a finding, not the
-  environment (`tools/reviews/pass25.md`).
+  environment (`tools/reviews/pass25.md`). (It did, and was the test's own
+  fault: 25A5, the next section.)
 
 The fifteenth install, as it was made (the ledger, "The fifteenth install, and what
 pass 24's second wave came to"):
@@ -3072,3 +3073,452 @@ pass 24's second wave came to"):
   nothing).
 - No file of `mod/` changed after 3348834 (to 75c5edb: the ledger, `pass25.md`,
   `lenses.md`): the Mac has all the repo holds.
+
+## 2026-11-24, afternoon: one record of a hand-over, the app splits the focused pane, the program says who has a command, a click opens a list in place, whose words a line is, the sixteenth install (pass 25's first wave)
+
+Hours are UTC, read from the commits. Pass 25's first wave was eight lenses, each
+over the whole of its ground at 75c5edb (in the ledger at 12:45, 65dd601): security,
+rows, daemon, robustness, performance, pane, agent, protocol. None clean, no high;
+mediums 25S1, 25B1, 25R1, 25R2 = 25H2, 25H1, 25A1 (narrow), 25P1 (low to medium).
+Fixed by six fixers, each in a worktree from 293499f, all by tests: fold25, c25, a25,
+d25, scan25, term25, merged one after the other (0cb1a10 to 8310d37, 14:23), and two
+changes of the main session's at the merges (c2e9892, 14:29, the last commit that
+changed `mod/`). The sixteenth install was made from c2e9892 at 14:44. The second
+wave (thermo, the tests lens twice, then words) runs as this is written. Seen live
+means the test app on 0.1.17, main at c2e9892.
+
+The app and its kit:
+
+- **`terminal.open {place}` names no pane: it splits the FOCUSED pane**
+  (`ref/AGENTS.md`), whichever that is when the app is asked. The pane asked it
+  when Claude Code had ended here, a second or more after his Enter: he had gone
+  to another tab, and the terminal split and zoomed over the pane he was at
+  there, with his line typed (25A1). So `commands.js` `openInTerminal` asks
+  `pane.focus {pane}` of this pane first, where the app names another by then
+  (`besideThis`: once, then three looks, `FOCUS_LOOKS`), and `terminal.open` only
+  once the app names this pane. Which pane "this" is: `builtins.js` `paneNow`, at
+  his Enter (the pane the app calls focused, where that is this pane as far as
+  the pane knows). Not `pane.split {pane, argv}`, which names a pane and takes no
+  `folder` in `ref/AGENTS.md`: Claude Code finds a conversation by the folder it
+  starts in. With the keyboard in a layout's terminal block the open fails
+  anyway (`ref/`).
+- **`pane.zoom` is a toggle** (the app's own word for the command, as
+  `builtins.js` quotes it: "Show only this pane of its tab, or all again"):
+  asked without a look, where
+  he had the native pane zoomed and the app shows the new terminal zoomed in its
+  place, the pane's ask un-zoomed it (25A2). `typeThere` looks at `panes()`
+  first and asks only where the terminal's pane is not shown alone.
+- **A mod's `run` answers nothing** (the live fact of pass 24), so a command the
+  app refuses is not carried out and NOTHING is said. The tests' stand-in apps
+  say it so now (`splits.mjs`, `a18-both.mjs`: `'throw'` and `'rejects'` are
+  `'deaf'`), and `newpane.js` holds lines nothing reaches any more (`WHY.refused`
+  and what goes with it; listed in "Left by a25", not deleted until a look says
+  whether a mod's `run` can throw at all).
+- **`session.nap(ms)` ends at the pane's next second**, whatever `ms` is: a mod
+  has no timer outside a view, and a pause is ended by the pane's clock
+  (`everySecond` → `session.tick()`). `NAP_MS` 500 and `LIST_NAP_MS` 100 are a
+  second each in the app: the typing's "four looks" are four seconds, and
+  `builtins.js`'s comment "twice a look of the clock's" is not so. In
+  `test/stubs/term24.mjs`'s walks a continuation runs only when `elapse(1000)`
+  returns; `term25.mjs` moves the clock a tenth of a second at a time.
+- **A closed pane of a fixture was held for as long as the app runs.** Every
+  pane's Agent is in `agentabsent.js` `copies` from the pane's first moment, and
+  `main.js` `close()` took it out only past the line where a fixture's pane
+  returns; the Agent holds the pane, its rows and views. A pane of a real
+  conversation was let go of. One line in `close()`. For tests: a pane a test
+  makes and does not close is held (`v.close(cx)`); the fold's walk went over a
+  512 MB heap at 1,500 walks in one process.
+- Seen live with the wave's merges: a click on "26 tool calls: TaskCreate ×26"
+  keeps the line where it is, the rows over it unchanged, the run's first calls
+  under it, a "Latest" pill; one more click folds it and the view is as before.
+  `/statusline`, Enter, ↑ Enter at once: ONE terminal; it takes the pane's
+  place; "Yes" at its question: the line typed ONCE, not submitted; `/exit`: the
+  pane back, idle, "accept edits". The app's `errors` empty. While the
+  conversation was in the terminal the status bar counted 8 agents, 7 after
+  (25A6).
+- **Herdr 0.1.18 is offered** by the test app ("Herdr 0.1.18 is ready ·
+  Restart"): not taken. The pane was built and seen on 0.1.17. Before Dor's app
+  takes it: read what changed, restart the TEST app on it, run the live looks
+  again.
+- Not known, each with its look in the ledger's "Left by" sections: how long the
+  app takes to list a terminal it was asked for, and its pane (the world gives 0
+  to 6.5 s and 0 to 1.2 s more; `LISTED_MS` is five seconds, and on a far machine
+  nobody looked); that a split of a zoomed pane is shown zoomed in its place;
+  that the lists miss terminals for a moment (24C1 assumed it); how long
+  `pane.focus` takes, whether it shows a hidden pane's tab, and whether
+  `focused()` is current for a pane whose tab is not shown; whether the app
+  lists the words it was asked (`env -u X claude --resume ID`): `askedFor`
+  rests on that alone for five seconds, and `pickedUp` is the fallback at the
+  last look; how long a `doc.get` through `hc connect` takes on a far machine or
+  under load (if never near half a second, the late reads below are a
+  stand-in's fiction); whether an `exec` that was out at a save of the mod's
+  files still runs its `.then` in the old module; whether every pane of the mod
+  is in `panes()` while a copy's `init` runs; whether a zoom and the keyboard
+  survive the stand-in's end and another writer's `doc.set` (25A6 waits for it).
+
+Claude Code (2.1.331, its program's text and the recorded lines):
+
+- **Every built-in a headless session lacks is answered with
+  `local_command_outcome: {kind: "unavailable_headless"}`**, under several
+  sentences: "/NAME isn't available in this environment.", "/NAME opens an
+  interactive panel and isn't available in this environment. Run it from the
+  Claude Code terminal instead.", and "… doesn't start in this kind of session
+  …", which is 2.1.331's alone and which it says of four names. 2.1.327, .328,
+  .330 and .331 all have the kind (by `grep -c` over the programs on this
+  machine), so no Claude Code says the sentence without the kind. `store.js`
+  keeps the kind on the note as `outcome` (only a short plain word,
+  `^[a-z][a-z_]{0,39}$`; none: no field), and `Builtins.hint` goes by `outcome
+  === 'unavailable_headless'` (`UNAVAILABLE_HERE`) alone; the export
+  `DOES_NOT_START` is gone (25Q1). Not for "… is turned off while … is set."
+  (`TURNED_OFF`): Claude Code's sentence stands, and a terminal would not run it
+  either. The other kinds (`unknown`, `failed`, `restart_required`): nothing.
+- **A command's literal says who is offered it: `availability`**, a list of
+  words (`claude-ai`, `console`, `console-profile`); a login that has ONE of
+  them has the command (2.1.331's own rule, `Boe`). The helper says it for each
+  command (`builtins.py`: at most 8 plain words, `[]` as it is, `null` for no
+  such field and for anything that is no list of plain words; `SCAN = 2`, so
+  what number 1 kept is read fresh), and `commands.js` `needsLogin(name,
+  account, row)` reads it from the row; `NEEDS_LOGIN`, 2.1.327's table, is the
+  fallback only where no reading is known. 2.1.331 has such a list on 13
+  commands; four terminal rows more than the table knew are claude.ai-only
+  (`access`, `install-slack-app`, `use-case`, `autofix-pr`, the last with a
+  Console profile too) (25Q2). `/teleport` is written twice (the command, and a
+  stand-in of three fields with no list): offered as either literal says.
+  `/passes`, `/privacy-settings`, `/remote-control`, `/rc` have no list: the
+  program hides them by what the account is at run time, and the pane refuses
+  them no more (kept for Dor to judge).
+- **What a login says of itself**, as 2.1.331's text has it (`opt()`), read and
+  NOT recorded (no answer to `initialize` with an `account` is in the repo): a
+  third-party provider says the provider alone; a subscriber a plan and no token
+  source; a Console profile neither; else the token's source. The pane refuses
+  only where it KNOWS that none of a command's words holds (`HAS_LOGIN`):
+  `claude-ai`: a plan was said, or the token came from the environment
+  (`MAY_BE_CLAUDE_AI`: such a login says where the token came from and never a
+  plan, and may be a subscriber's); `console`: no plan and no third-party
+  provider; `console-profile`: no plan, no token source, no third-party
+  provider. A word the pane does not know, or an empty list: not refused.
+- **The program's `restart` has the alias `update` and runs only in a
+  terminal.** The pane has a /restart of its own, so the whole scanned command
+  was dropped: "/update" had no row, and with the list drawn Enter picked the
+  running Claude Code's `/update-config` and sent it. `Builtins.rows` keeps a
+  dropped command's other names that nobody has as a row ("Claude Code's own
+  /restart"); not for a command the running Claude Code said by name (25Q3).
+- **Two deciders for "which program is claude".** The daemon: the login shell's
+  PATH and an exported `MY_CLAUDE_BIN` (`find_claude_in`); the scan's helper:
+  herdr-core's PATH, then four places. With two installs the daemon ran one
+  version and the helper answered the other's commands. The daemon already says
+  which program it started: its start line has `claude` (`argv[0]`) since the
+  first daemon. `store.js` `spawn` keeps it (`state.session.program`),
+  `builtins.js` `scan` hands it on as `--bin` (one line of a path, 1 to 1,024
+  characters; else the pane's own `MY_CLAUDE_BIN`, else the helper's search),
+  and the helper holds `--version` against the file: where the file names
+  another version, a `reason` ("PATH is Claude Code X, and this conversation
+  runs Y"), no command, nothing kept; the pane takes that as an asking that
+  failed, and the table of before decides (25D1). The version is the FIRST "//
+  Version: X" in the file. Where the daemon starts a wrapper script, the helper
+  now reads the wrapper (no table: the table of before).
+- **A permission request says whose text its reason is: `decision_reason_type`**,
+  eleven values (`other`, `safetyCheck`, `subcommandResults`, `mode`,
+  `classifier`, `hook`, `asyncAgent`, `sandboxOverride`, `workingDir`,
+  `permissionPromptTool`, `rule`). The reason is a hook author's text under
+  `hook`, a model's under `classifier`. With `hook` come
+  `decision_reason_hook_source` ("plugin:<name>", "plugin", "skill:<name>",
+  "skill", "settings" for any other hook) and `decision_reason_hook_event`
+  ("PreToolUse", "tool.check"); `plugin` names the plugin whose own call started
+  the run an ask belongs to; `decision_reason_rule_source` is "for the host's
+  logs" (`ref/protocol/control.can_use_tool.txt`). The card's "why" by type
+  (`askwords.js` `WHO`, `hookNamed`, `whySaid`; the pane's line, then the text
+  quoted on its own line):
+
+  | `decision_reason_type` | the pane's line |
+  |---|---|
+  | none, or one the table lacks | `Claude Code says:` |
+  | `other` | `A check of Claude Code's own says:` |
+  | `safetyCheck` | `A safety check of Claude Code's says:` |
+  | `subcommandResults` | `Claude Code's check of a part of this command says:` |
+  | `mode` | `Claude Code says of the mode it is in:` |
+  | `classifier` | `The classifier of auto mode, a model, says:` |
+  | `hook` | `A hook of the plugin "x" says:`, `A hook of the skill "x" says:`, `A hook of a plugin says:`, `A hook of a skill says:`, `A hook from a settings file says:`, `A hook says:`; with the event `… (PreToolUse) says:` or `… (tool.check) says:`; with no text `… is involved.` |
+  | `asyncAgent` | `Claude Code says of an agent:` |
+  | `sandboxOverride` | `Claude Code says of its sandbox:` |
+  | `workingDir` | `Claude Code says of the working folder:` |
+  | `permissionPromptTool` | `The permission tool given at the start says:` |
+  | `rule` | with a text `Claude Code says of a rule:`; and, where no rule is named, `A rule from <where> is involved.` by `decision_reason_rule_source` |
+  | `matched_ask_rule` (any type) | `A rule from <where> is involved:` then `"Bash(rm:*)"`; a tool's name that is none: `A rule from <where> is involved.`; a source the table lacks: `A rule is involved:` |
+
+  `<where>` (`RULE_IN`): your user settings, this project's settings, this
+  project's local settings, your organization's settings, settings given at the
+  start, an argument of the start, this conversation. In bypass mode `Asked in
+  bypass mode too.` (`BYPASS_TOO`) is a line by itself, only where something
+  follows. Nothing of a request stands in a pane's line but a plugin's or a
+  skill's name of the shape Claude Code itself holds one to (`NAME`: 1 to 64 of
+  letters, digits, ".", "_", "-"), in quotation marks; the text is quoted by
+  `format.js` `quotedLine` (a quotation mark of its own, the ones that look like
+  it, and a backslash get a backslash before them; 600 characters of a reason,
+  160 of a rule's text). The heading of a plugin's own call: `The plugin "tidy"
+  asks: …`, `A plugin asks: …` (`pluginNamed`, `fromPlugin`). Not drawn:
+  `decision_reason_hook_plugin_id`, `decision_reason_code`. NOTHING live backs a
+  hook's request, a request with `plugin`, or that a plugin's `$.ui.ask` arrives
+  as AskUserQuestion with `plugin` (25S3 + 25Q4, one design).
+- `init`'s `terminal_slash_commands` ("a subset of slash_commands whose UX is
+  bound to the local terminal") is read by nobody.
+- `sh -c` runs a line's last command in the shell's own place (bash and dash
+  both): the `$$` of `sh -c 'sleep 30'` is the `sleep`. dash refuses `kill -TERM
+  -- -PID` and `kill -0 -- -PID`; `kill -s NAME -- -PID` is the one spelling of
+  a group's signal that bash and dash both take. sh has a command beside it
+  ignore INT and QUIT, which everything it starts would inherit.
+
+The pane:
+
+- **ONE record of a hand-over under way** (`builtins.js` `HandOver`, one for a
+  slot, kept in the module by machine and slot; `handOverOf`, `handOverBegins`).
+  It records, from his Enter (or /terminal): the conversation (`id`), the line,
+  the box as he pressed Enter on it (`box`: text and pastes), this pane as the
+  app names it (`from`), whether Claude Code has ended here for it (`left`),
+  what the app was asked for and which terminals were listed then (`asked`:
+  argv, listed, at), whether its terminal was in the list (`seen`), whether it
+  is over. Who asks it, and nothing of a hand-over under way is noted in a
+  second place:
+  - the door (`commands.js` `openInTerminal`): `underWay()` → "Not opened in a
+    terminal: one is being opened for this conversation." (with no conversation:
+    "…from this pane."). Under way = until the line is typed or given back; for
+    a plain /terminal, until its terminal was in the list or `LISTED_MS` is
+    over (25R1: a second Enter during the stop opened a second terminal);
+  - the typing (`typeThere`, `typeInto`): finds the terminal by `record.asked`
+    (`askedFor`), and types nothing while `record.takenBack()` (25S4, 25R3);
+  - the way back (`Builtins.back`): concludes nothing while
+    `!record.settled()`; then `record.wasOpened(pane)` is the word "a terminal
+    was opened from here", said ONCE to each pane, whether a look ever found it
+    in the list or not (25R2 = 25H2: a terminal that lived under a second, or
+    was never listed, was never seen by `back`'s one-second look, and the pane
+    stayed "in a terminal" for good).
+  A plain /terminal has no second watcher: nothing is typed, the record is over
+  at the ask, and the clock's own look finds the terminal or says after five
+  seconds that none came. A pane that closed drops its record; a mod reload in
+  the middle of one forgets it, and the pane waits for his word as before pass
+  25. For a slot, not a pane: two panes may show one conversation, and TESTS
+  REUSE A SLOT (below).
+- **"A terminal has the conversation" has one rule** (`endedBy`) for the door,
+  the typing and the way back: the door also asks the pane's own watch
+  (`heldThere`, `Builtins.has`), which `back` keeps at every look whether the
+  conversation is here or there. Its price: for up to two seconds after the
+  terminal's Claude Code really ended, Enter on a terminal command says "…is in
+  one already, and Claude Code still runs there". The terminals "not new at an
+  ask" are those listed now and at the clock's last three looks (`listedBy`,
+  `LATELY`): by the list of that moment alone, a list that missed its terminals
+  made every one of them new.
+- **One way back for a line** (`composer.js` `lineBack(box, why, cx)`), for the
+  door's refusals and for what fails later: `giveBack` with the pastes kept
+  BEFORE the clear (`inTerminal` cleared the box, and `clear` empties the
+  pastes: "[Pasted text #1 +14 lines]" came back as words, 25H1); only into a
+  box that is `free()` (empty and no paste on its way); the "/" list closed for
+  the text put back (`picks.closed`, as Esc does: 24H5); the line that says why
+  stands while the box is as it came back, and over words he typed meanwhile
+  for a minute (`OVER_WORDS_MS`), with nothing put into the box. ↑ keeps the
+  line written out where a paste was folded in it.
+- **`MY_CLAUDE_BIN` behind `env`**: a path with "=" is taken as an assignment
+  and `env` runs the next word (with nothing behind it `env` prints the whole
+  environment into the terminal). `terminalArgv` throws for "=" anywhere in the
+  program, or "-" first, wherever `env` stands before it (25S5).
+- **A run's line and the window** (`transcript.js`, `scroll.js`). A click that
+  opens a list opens it from its first item, under the thing clicked, and the
+  thing stays under the pointer: both. The window keeps its first row and grows
+  to what a frame can draw (80) before it leaves rows out at the NEWEST end
+  ("Show later (N newer)", "Latest" shows, the end is no longer followed):
+  `turnRun` counts what the rows from the window's first on are as children
+  (`heldFrom`), `Scroll.span` sets `limit`, `skip` and, in one case, `floor`;
+  the kit keeps the view's offset from the content's top, the content over the
+  line is unchanged, so nothing has to be put back. The rules now: a run's line
+  is drawn where the run begins AND over the oldest row drawn of a run that
+  begins earlier, by the same name each frame, and it is one of the frame's
+  `limit` children (a row of a run is drawn only where there is room for the
+  line as well: `full`); where an unfolded run's line is the frame's last
+  child, the line and the run's first twenty calls stay (`UNDER`) and as many
+  rows leave at the window's top; a fold from a later page sets a floor at the
+  run, as a find's; the runs are those of EVERY row (`recentRows` takes all
+  rows and `until`: a run cut by "Show later" said the count of its part). So
+  at a click the run's line stays and what does not fit goes behind "Show
+  later (N newer)"; on every later page the line is drawn again, over the
+  page's first row and under "Show earlier (N more)" (25B1).
+- **The frame's sets for `v.open`** (25P1). Every frame asked `behind(run, row)`
+  for every row behind a run's line, and with anything in `v.open` built a name
+  string per row; nothing bounded the walk (20,000 rows behind lines: 26.5 ms a
+  frame with one call open, 0.47 after). `v.open` is read once a frame into the
+  ids of the calls and thoughts he unfolded (`byHand`); a run keeps which of
+  its rows do not go behind its line (`run.seen`), with what he unfolded merged
+  in once per change (`inSight`); the frame goes from one row in sight to the
+  next (`stays`, in `recentRows`) and looks at no row behind a line. No test
+  can time it (`test/drive.mjs` holds the clock still): `fold25-frames` pins it
+  by COUNT, with rows that tell when they are asked.
+- **An MCP tool is said by one function** (`tools.js` `mcpTool`: the name with
+  blanks, the row's head; `mcpSaid`: `tool (server)`, the run's line and the
+  card's heading, `asks.js`). In a run's line a kind is the call's whole name:
+  `Read, Read (evil) ×2, Bash (evil)` where it read `Read ×3, Bash` (25S1);
+  every name goes through `plainLine`, 64 characters, an MCP tool's two parts
+  32 each so that the server is always said; the first twelve kinds, then `… N
+  more` (`KINDS`; 300 names of 10,000 characters made a line of 3 MB handed to
+  the kit every frame: 25S2).
+- **In the look before (`/tools open`) a run is named by its stretch's first
+  row** (`OPEN.kin`: the rows that are quiet steps by kind and name, whatever
+  state each is in), which no row's end changes; `run.name` is its LINE's name
+  where that differs. The cost: two runs of one stretch are kept under one
+  name, and a click on either line unfolds both (24C3b).
+- **`Asks.waits(ask)`**: the very ask is among the asks and no answer of its id
+  is out; asked first by `answer`, `submitForm`, `submitQuestions` and
+  `respond`. One that does not wait answers nothing and says nothing (24S5: a
+  second click on the drawing of before the answer, two presses both spawned,
+  another pane's answer a frame earlier, a request that came under the id of
+  one taken back). Not backed: that the kit hands a second click to the handler
+  of a drawing that is about to be replaced.
+- **Two rules of documents in `newpane.js`** (25A7; in `read`'s and `carryOn`'s
+  comments). A document of the layout says nothing older than its ASK and may
+  be as old as that however late it answers: "no pane a second after the ask"
+  goes by when the document was asked for, not by when it answered. And a
+  document asked for before the last one taken was heard says nothing
+  (`READS`' `heardAt`): the old rule by the asks' order was one of four orders
+  and is this one's special case. What it costs: with reads that take over
+  half a second each, the documents taken are a read apart. Reached only with
+  herdr-core's answers over half a second late (never seen; nothing backs the
+  stand-in's times). And: a copy made anew for a pane that was there is known
+  by the app's list (`anew`: made before the module heard a document, with
+  every copy's pane in the app's list), its word says where he is NOW and
+  comes after every key's word in `wantFor` (24A47's reachable form);
+  `copyOf`'s `holding` takes only a copy that knows itself in the pane's tab
+  (25A4).
+- A path that is no text and not nothing is said as text
+  (`tools.js` `describeCall`'s `short`: 24B3).
+- `store.js` `reset`: a `mode` that is one of the pane's modes goes to
+  `session.startMode`, where `shownMode` reads it until Claude Code names its
+  own, as it reads what `spawn` names (24H6).
+
+The daemon:
+
+- **Nothing is written into the slot after the last word, by two doors**
+  (24D4). `Daemon.save` is nothing once `said_last`, but for `run`'s own
+  closing one (`save(last=True)`): looked at under `saving`, the lock the file
+  is written under, so a save under way is over before the closing one begins
+  and none begins behind it. `Log.append` takes `last=` (`note` says it for
+  `bridge_exit`) and writes no line behind that one, whoever asks; `owed` and
+  `again` the same. Why the line's thread was not waited for: a "!" line that
+  ends BY ITSELF as the daemon ends has left `shells` before its closing save,
+  so it is in no list of whom to wait for (`lines_say`); its save came as the
+  process left, and a `meta.json.….tmp` stayed. Not under `last_word`: `note`
+  holds that lock while it writes. As a rule of the source
+  (`test_d25_last.py`): inside `Daemon` only `save` calls `write_json`; in
+  `Log` only `append` and `owed` call `put`. Left (25D3): a picture a reader
+  of the session's file takes out (`pictures_out`) is written beside the log
+  at no door; `trust_folder` writes `trusted.json` in the STATE folder.
+- **The `reset` line says `mode`**: the one the start that follows is given,
+  where it is given one (`Daemon.mode_next`: the options' mode and the
+  conversation's own arguments behind it, the last `--permission-mode` of
+  them, `mode_given`); a start given none has the line it had. Between that
+  line and the start's the history is read back and the shell may be asked, a
+  second or more, and the pane, which starts its picture over at `reset`,
+  said "ask". One case where the two differ, left: his own arguments end in a
+  `--permission-mode` that is no mode: `reset` names it, the pane takes none.
+  A daemon that runs is the installed one until it is replaced at rest: the
+  line has `mode` from the sixteenth install on.
+- The collector and a test's judge: `kill(-pid, 0)` says "there" for a group
+  whose last processes have ended and wait to be collected, and above a
+  session that runs in a pane the collector is the pane's daemon (a subreaper,
+  which looks about every two seconds). `agents7-standin` 5T2 ended at its 30
+  s for that alone, below the fifteenth install's daemon too: it was the
+  test's fault, not the daemon's and not the environment's (25A5; `lives`
+  goes by a process in a state other than Z). The product asks `kill -0` of
+  ONE process only (`standin.js` `FEED`).
+
+The tests' stand-ins and walks:
+
+- **`test/stubs/term25.mjs` is the world for the hand-over's timing** (`world`,
+  `planOf`, `walk`, `shrunk`; 300 seeds, 5 to 16 acts of 26 kinds). Backed by
+  `ref/` or a live look: a mod's `run` answers nothing; `terminal.open` splits
+  the pane that has the keyboard and fails with a layout's terminal block
+  focused; the new pane takes the keyboard; an ended terminal is off the lists,
+  its pane closed, the zoom over; `pane.zoom` toggles; no status until the
+  prompt, then `idle`; the daemon is gone after a hand-over's stop; a start
+  beside a Claude Code that has the conversation is refused with `handed_off`
+  (`bridge.py` `holder_of`). Backed by nothing, and done so that the pane is
+  safe either way: the times above. A person acts in the box only where he
+  sees the pane. Unplanted 0 of 300 flagged (and 0 of the 1,200 after them);
+  the tree before, under the same world, 237 of 300. `term24.mjs` answers
+  `stop` at once and lists the terminal in the same tick: it hid both mediums.
+- **`scan25-walk`**: the box's own Enter in a real pane, twice for each of the
+  140 names (the line as typed; on the list's pick), × five logins × Claude
+  Code's list there, and × two logins before its list came: 1,960 Enters. It
+  found 25Q5 (open): before Claude Code's own list has come, "/doctor" and
+  Enter with the list drawn picks the program's `/skill-doctor`.
+- **The fold's walk** (`fold24-walk`, 57 tests): new oracles O6 to O9 and the
+  line's words whole; two new kinds, `long` and `stream` (a log in Claude
+  Code's stream shapes through the real store); the plants `ctrlo`, `fromtwo`
+  and `nofail`, which were 0 of 1,500, are found. The walk closes its panes.
+- **The rows' walk** (`rows24-walk`, 31 tests): eight scenes of one fact each,
+  some asked in the MIDDLE of a scene (`check`), a line made from the state
+  where it stands (`late`); thirteen scenes in all. A scene's name for its
+  lines ends with "x" (`sc2n1` began `sc2n10`: with more than ten scenes the
+  tenth's call was the first's).
+- **The daemon's walk** (`test_walk24.py`): the oracle holds HOW a thing ended
+  (the walk asks the system by `waitid` with `WNOWAIT`, `watched`; a line that
+  sleeps says its signal, -15 or -9, never 0); the plant `takes` is the fifth
+  word of `SEEN_TOO`; a real kind (`MC_WALK24_REAL=1`) asks the environment of
+  a real shell and sends through the socket from processes `below` the daemon,
+  `left` by their parent, and beside it; the by-hand shape `waits`, the act
+  `killed`.
+- **The split key's walks**: `splits.mjs` `slow` and `core.mjs` `readLate`
+  answer a read of the document late, on its way out or back; the stand-in had
+  ONE module for both sides of a reload and an old read's answer was taken by
+  the new one, a state no app has (`bornAnew`).
+- `tools/test.sh` runs what it runs in a process group of its own (a line of
+  python makes it: `set -m` wants a terminal, a Mac has no `setsid`) and waits
+  with `wait`: a signal is taken at once, the group is told to end, made to
+  after two seconds, and the script leaves with the signal's code (129, 130,
+  143). Only that group: a process of the caller's in the script's own group
+  lives on. `timeout 6 tools/test.sh node`: 25.3 s before, 7.6 to 7.9 s after
+  (25H3). The run's folder in /tmp still goes as the script ends, after the
+  run. Left: what the tests start in sessions of their own outlives a run
+  that was ended; without python3 there is no group.
+
+Working:
+
+- **Six fixers, no conflict by lines, one by meaning.** A hand-over belongs to
+  its slot, and tests reuse the slot "t": scan25's tests pressed Enter for 140
+  names on panes of one slot, and term25's record refused the second ("one is
+  being opened for this conversation"): 17 red in the first whole run after
+  the merges. The tests' panes now close before the next on their slot, as
+  term25 did for six older files (`daemon11-terminal`, `pane12-terminal`,
+  `small10-terminal`, `main11-terminal`, `commands.test`, `term24-env`). And
+  one line asked across two fixers' files was made by the main session at the
+  merge (`mod/asks.js`: the heading names an MCP tool by `mcpSaid`). `mod/`
+  files two fixers changed in this wave: `builtins.js` (scan25, term25),
+  `commands.js` (scan25, term25), `store.js` (scan25, d25), `tools.js` (fold25,
+  c25): the fixers wrote "for the merge" which lines were their own, and no
+  line met another's.
+- **The stand-in that answers at once hid both mediums** (rule 1 of the pass,
+  proved again): where a stand-in gives a step no time, say so in its head and
+  walk the step with time.
+- **A reviewer's fix can be one half** (25B1: the pushed line without the
+  window; 25S4: the fallback at every look; 25R3: a state the daemon's rule
+  does not let a list reach). Each fixer says where it went against the lens.
+- **Whole runs at c2e9892**: node 5,606 tests, 5,604 pass, 0 fail, 2 todo
+  (25A6's, red on purpose): the first whole node run with nothing red. Python
+  1,661 OK in 450 s. Lint 0. The bounded way to call the suite stands:
+  `MC_NODE_LIMIT_S=… timeout -k 10 … tools/test.sh node`.
+
+The sixteenth install, as it was made (the ledger, "Pass 25's first wave merged;
+the sixteenth install"):
+
+- 2026-11-24 14:44 UTC, from commit c2e9892, with no agent running and Dor's
+  other conversations idle (`p1c7144838d83`, `pb1603bc120f7`, `pc333005aca7b`).
+- A backup of the installed mod on the Mac before it:
+  `~/.cache/my-claude-backups/before-install-1124b.tgz`.
+- After it: "check passed", `errors: []`, 112 files of `mod/` equal on both
+  sides by sha256 (two more on the Mac that the app writes itself).
+- Each conversation's daemon is replaced when it next rests. Until then a
+  conversation runs the fifteenth install's daemon (no `mode` in its `reset`
+  line, saves and lines behind its last word as before).
+- No file of `mod/` changed after c2e9892 (to 512b6ee: the ledger and
+  MORNING.md's line of the install): the Mac has all the repo holds.
+- Open after it: 25A6 (decided, not built: the stand-in is retired while the
+  conversation is in a terminal; two `todo` tests in `test/a25-away`), 25Q5,
+  25R4 (a message or "Continue here" between `terminal.open` and the
+  terminal's process: `transport.js` `route`), 25D3, and what is to judge
+  (PLAN.md, "Where the loop stands").

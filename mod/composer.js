@@ -1902,7 +1902,8 @@ export class Composer {
   // highlighted: the best row for the word typed (input.js `highlighted`). Not where
   // that word is the whole name of ANOTHER command (`namesOther`): no row is picked
   // then, Enter does what the name says, as with the list closed, ↓ moves to the first
-  // row and Tab completes to it. A pick he moved to himself stands (`Picks.at`).
+  // row, and Tab keeps his word (`listKey`). A pick he moved to himself stands
+  // (`Picks.at`).
   slash(text) {
     const query = slashQuery(text);
     if (query === null) return null;
@@ -2082,6 +2083,10 @@ export class Composer {
 
   // ↑, ↓ and Tab, the same in every list: a row up or down, round; Tab takes the pick.
   // With no list on, they walk the earlier prompts and take the suggested one.
+  // The "/" list with no row picked (`slash`): Tab takes none. His word stands, with
+  // the blank Tab puts behind a name, as Enter there does what the word says. (It
+  // took the first row: "/doctor", typed whole beside the program's /skill-doctor,
+  // became "/skill-doctor ".)
   listKey(key, cx) {
     const m = this.menu();
     if (!m) {
@@ -2089,9 +2094,20 @@ export class Composer {
       return this.walkHistory(key === 'up' ? 1 : -1, cx);
     }
     if (!m.items.length) return; // (a list that only says what it left out)
-    if (key === 'tab') return m.take(m.items[Math.max(m.pick, 0)], cx);
+    if (key === 'tab') {
+      if (m.kind === 'slash' && m.pick < 0) return this.keepWord(cx);
+      return m.take(m.items[Math.max(m.pick, 0)], cx);
+    }
     this.picks.move(m, key === 'down' ? 1 : -1);
     cx.notify();
+  }
+
+  // His word behind the "/" as he typed it, and a blank: what Tab makes of a list
+  // that picks no row (`listKey`).
+  keepWord(cx) {
+    const typed = this.text();
+    this.setText(`${typed} `, cx, undefined, { at: typed.length, del: 0, ins: ' ' });
+    this.input.focus();
   }
 
   // Ctrl+J: a line break, as in the terminal. The search for earlier prompts is one line:

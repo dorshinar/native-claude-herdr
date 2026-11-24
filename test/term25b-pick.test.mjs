@@ -12,7 +12,8 @@
 // picks no row by itself where the word typed is the whole name of a command that
 // Enter carries out as typed and its best row is another command's. No row is
 // highlighted, Enter does what the name says (as with the list closed), ↓ moves to
-// the first row and Tab completes to it. A pick he moved to himself is his.
+// the first row, and Tab takes no row either: his word stands, with a blank (26H6).
+// A pick he moved to himself is his.
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -72,12 +73,17 @@ test('…↓ picks the row, and Enter on it is his own choice: the terminal, for
   assert.equal(m.ran('terminal.open')[0].argv.at(-2), '--resume');
 });
 
-test('…and Tab completes to the first row, as in a list with no pick', async t => {
+// (It completed to the first row, "/skill-doctor ": 26H6.)
+test('…and Tab takes no row either: his word stands, with a blank; after ↓ it completes the row he moved to', async t => {
   const m = await pane(t);
   m.type('/doctor');
   m.c.listKey('tab', m.cx);
-  assert.equal(m.c.text(), '/skill-doctor ');
+  assert.equal(m.c.text(), '/doctor ');
   assert.deepEqual(went(m), { sent: [], stops: 0, opened: 0 });
+  m.put('/doctor');
+  m.c.listKey('down', m.cx);
+  m.c.listKey('tab', m.cx);
+  assert.equal(m.c.text(), '/skill-doctor ');
 });
 
 test('a word that is no whole name is the list\'s to complete, as it was: "/doct" and Enter runs the picked row', async t => {

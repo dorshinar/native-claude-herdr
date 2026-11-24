@@ -16,20 +16,31 @@
 //   O5  (rows that come through the store) the runs found by reading what the log
 //       changed are the runs that reading every row finds
 //   O6  the line he clicked is still there after the click, the rows over it the rows
-//       that were
+//       that were; unfolded, the run's rows stand under it, from the run's first where
+//       the line stood at the run's start; folded from a later page of the run, the
+//       line is the page's first child still
 //   O7  a line stands over a stretch only from three rows that are done with, a call
 //       among them, and then on every page that draws a row of the stretch
 //   O8  with everything unfolded (Ctrl+O) every row of a run is in sight, but for a run
 //       he folded since
 //   O9  under a folded run's line stands nothing that is done with and that he did not
 //       unfold himself
+//   P1  a click on "Show earlier" or "Show later" brings rows that were not drawn,
+//       from that side
+//   P2  what the two lines count is rows a click brings: none that the page draws, none
+//       that stands behind a line the page draws
 //   E0  (the stream kind) every message of his is a row, every call has one
 //   E5  (the stream kind, with no act of his) the same log read anew, every line at
 //       once, and read back as history gives the same runs and the same screen
 // (O7 to O9 and the line's words where every call folds; in the look before, O2's "a row
 // out of sight has a line" and O3 by what his click brought in sight.)
-// The rows the pager holds back ("Show earlier (N more)", "Show later") are a click away
-// by its own line and are not asked for; a run's line is, on every page of the run.
+// The rows the pager holds back ("Show earlier (N more)", "Show later (N newer)") are a
+// click away by its own line and are not asked for; a run's line is, on every page of
+// the run. How many rows the pane SAYS it holds back is held to the log (P2: it was
+// taken as said, and "Show later (30 newer)" over thirty calls behind the line drawn,
+// or a line whose click brings nothing, lived every walk), and so is each click (P1).
+// O2 holds the line's kinds too, each with its number, to a count of the log's calls
+// ("Bash ×4" over three calls lived: the line was held to its first words).
 // The acts are the log's (a call comes, ends, a thought, words, an answer of no word, a
 // message, a call gets steps of its own, a burst of calls) and his (a click on a run's
 // line, on a call's or a thought's own line, "/tools open" and back, Ctrl+O, the pager's
@@ -41,16 +52,17 @@
 // panes' Agents: agentabsent.js `copies`).
 //
 // Run by itself it prints one line of JSON: node test/stubs/fold24-walk.mjs from=1
-// seeds=150 kids=1 wide=0 log=0 long=0 stream=0 quiet=0 [acts=40]. FOLD24_PLANT names a
-// fault to plant in mod/transcript.js before the pane is loaded (PLANTS): a test runs it
-// so to see that the oracle finds the fault.
+// seeds=150 kids=1 wide=0 log=0 long=0 stream=0 quiet=0 [acts=40] [only=P1,P2: the
+// oracle's sentences that count]. FOLD24_PLANT names a fault to plant in mod/ before the
+// pane is loaded (PLANTS): a test runs it so to see that the oracle finds the fault.
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 import { call, kids, lineSays, person, thought, words } from './fold24.mjs';
 
-// Each: [what stands once in mod/transcript.js, what is put there].
+// Each: [what stands once in mod/transcript.js, what is put there]; a third names
+// another file of mod/. Or several of these.
 export const PLANTS = {
   // 24C3 itself: a call is of a run by its steps too, so one that gets steps leaves its
   // run, and the run's second half folds again under a new name.
@@ -95,21 +107,75 @@ export const PLANTS = {
     'const id = `fold:${(kin ? rows[stretch] : look.first(rows, start, end)).id}`;',
     'const id = `fold:${(kin ? rows[start] : look.first(rows, start, end)).id}`;',
   ],
+  // (Pass 25's second wave, 25T1: the tests lens' three, each 0 of the suite's walks.)
+  // A kind's number is one too many: "Bash ×4" over three calls.
+  kinds: [
+    'said.push(n > 1 ? `${kind} ×${grouped(n)}` : kind);',
+    'said.push(n > 1 ? `${kind} ×${grouped(n + 1)}` : kind);',
+  ],
+  // A click on "Show later" turns no page.
+  later: [
+    '      this.skip = Math.max(0, count - this.held(until, WINDOW, count).until);\n      return;',
+    '      return;',
+    'scroll.js',
+  ],
+  // A run folded from a later page of it: the window stays inside the folded run.
+  inside: [
+    'if (open && now && top > now.start && top <= now.end) {',
+    'if (open && now && top > now.end) {',
+  ],
+  // What "Show later" counts is not held to what the frame holds: the calls that come
+  // into a folded run behind the line drawn are "newer".
+  newer: [
+    '      this.skip = Math.max(0, Math.min(this.skip, this.count - until));',
+    '      void until;',
+    'scroll.js',
+  ],
+  // 25C1 as it was: the window is counted by rows, whatever they are as a frame's
+  // children: "Show earlier", "Show later", what the two count, the rows that come.
+  byrows: [
+    [
+      '        const { n, until } = this.held(this.first, MAX_ROWS, count);\n        this.limit = Math.max(this.limit, n);\n        this.skip = count - until;',
+      '        const drawn = Math.min(came, MAX_ROWS - this.limit);\n        this.limit += Math.max(0, drawn);\n        this.skip += came - Math.max(0, drawn);',
+      'scroll.js',
+    ],
+    [
+      '      const kept = this.held(first, MAX_ROWS - WINDOW, until).until;\n      this.skip = Math.max(this.skip, count - kept);',
+      '      this.skip += WINDOW;',
+      'scroll.js',
+    ],
+    [
+      '      this.skip = Math.max(0, count - this.held(until, WINDOW, count).until);',
+      '      this.skip = Math.max(0, this.skip - WINDOW);',
+      'scroll.js',
+    ],
+    [
+      '      this.skip = Math.max(0, Math.min(this.skip, this.count - until));',
+      '      void until;',
+      'scroll.js',
+    ],
+  ],
 };
 
 const planted = process.env.FOLD24_PLANT ?? '';
 if (planted) {
-  const [old, put] = PLANTS[planted];
-  const file = new URL('../../mod/transcript.js', import.meta.url);
-  const source = fs.readFileSync(file, 'utf8');
-  if (source.split(old).length !== 2)
-    throw new Error(`not once in transcript.js: ${old}`);
+  const plant = PLANTS[planted];
+  const sources = new Map(); // a file of mod/, by its address → its text with the fault
+  for (const [old, put, name = 'transcript.js'] of Array.isArray(plant[0])
+    ? plant
+    : [plant]) {
+    const file = new URL(`../../mod/${name}`, import.meta.url);
+    const source = sources.get(file.href) ?? fs.readFileSync(file, 'utf8');
+    if (source.split(old).length !== 2)
+      throw new Error(`not once in ${name}: ${old}`);
+    sources.set(file.href, source.replace(old, put));
+  }
   registerHooks({
     load(url, context, next) {
-      if (url !== file.href) return next(url, context);
+      if (!sources.has(url)) return next(url, context);
       return {
         format: 'module',
-        source: source.replace(old, put),
+        source: sources.get(url),
         shortCircuit: true,
       };
     },
@@ -150,6 +216,8 @@ const ENDED_AS = {
   interrupted: 'interrupted',
 };
 const grouped = n => n.toLocaleString('en-US');
+// What a run's line calls a tool: its name; a server's tool by its two parts.
+const SAID = { 'mcp__notion__notion-search': 'notion search (notion)' };
 
 // The conversation as the oracle goes by it, in order: [{ id, i, what, st, steps }].
 //   what  'break' (his words, Claude's, a turn's end: no run of calls goes across one),
@@ -159,6 +227,7 @@ const grouped = n => n.toLocaleString('en-US');
 //         stream kind 'ending' (the line with the whole thought came, the one that ends
 //         its block has not: it may be taken either way)
 //   i     its place among the rows; -1 where no row is asked for
+//   name  of a call: the tool
 // From the rows the walk's own acts made (what it wrote there is what the log did); in
 // the stream kind from the notes of the log's lines (`w.model`), never a row's state.
 function known(w, rows, flags) {
@@ -172,6 +241,7 @@ function known(w, rows, flags) {
         id: row.id,
         i,
         what: 'call',
+        name: row.name,
         st: ENDED_AS[row.state] ?? 'open',
         steps: Boolean(row.children?.length),
       });
@@ -216,6 +286,7 @@ function fromModel(model, rows, flags) {
       id,
       i: where.get(id) ?? -1,
       what: 'call',
+      name: m.name,
       st: m.st === 'asking' ? 'open' : m.st,
       steps: false,
     };
@@ -247,13 +318,84 @@ function judge(w) {
   const seen = kids(d);
   const at = new Set(seen);
   const flags = w.late.splice(0);
-  // The rows the pager holds back ("Show earlier (N more)", "Show later") are a click
-  // away by its own line: not asked for.
-  const low = d.seen.earlier;
-  const high = rows.length - d.seen.later;
-  const reach = x => x.i >= low && x.i < high;
   const items = known(w, rows, flags);
   const folded = !w.open;
+  // One stretch of calls and thoughts, with none of his words or Claude's between: the
+  // lines drawn that are called by a row of it, and whether it is unfolded, as he left
+  // it (else as Ctrl+O has it).
+  const stretches = new Map(); // a row of a stretch → { lines, open }
+  {
+    let S = [];
+    const close = () => {
+      if (!S.length) return;
+      // (A line is called by a row of its stretch: "fold:ROW", and in the look before,
+      // where a run does not begin its stretch, "fold:ROW+ITS FIRST ROW".)
+      const named = new Set(S.map(x => `fold:${x.id}`));
+      const lines = seen.filter(
+        id => id.startsWith('fold:') && named.has(id.split('+')[0])
+      );
+      const first = S.find(x => x.what === 'call');
+      const of = {
+        S,
+        lines,
+        open: (first ? w.said.get(`fold:${first.id}`) : undefined) ?? w.all,
+      };
+      for (const x of S) stretches.set(x, of);
+      S = [];
+    };
+    for (const x of items) {
+      if (x.what !== 'break') S.push(x);
+      else close();
+    }
+    close();
+  }
+  // Whether the row at `j` stands behind a line the page draws, as a person knows it: a
+  // row of a folded stretch whose line is drawn, done with, that he did not unfold
+  // himself. 'maybe' where the log does not tell (a thought whose block has not ended;
+  // a row that shows nothing, which is no child wherever it stands).
+  const itemAt = new Map(items.filter(x => x.i >= 0).map(x => [x.i, x]));
+  const behind = j => {
+    const x = itemAt.get(j);
+    if (!x) return wordless(rows[j]) ? 'maybe' : 'no';
+    const of = stretches.get(x);
+    if (!of || !of.lines.length || of.open || w.hand.has(x.id)) return 'no';
+    if (x.st === 'ending') return 'maybe';
+    return doneWith(x) ? 'yes' : 'no';
+  };
+  // The rows the pager holds back ("Show earlier (N more)", "Show later (N newer)") are
+  // a click away by its own line: not asked for. How many they are is the pane's word,
+  // and is held to the log (P2, where every call folds: which rows fold in the look
+  // before is that look's own): the page holds the rows it draws, from the first to the
+  // last, and the rows right before and after them that stand behind a line it draws.
+  let low = d.seen.earlier;
+  let high = rows.length - d.seen.later;
+  const where = new Map(rows.map((row, i) => [row.id, i]));
+  const drawn = seen.map(id => where.get(id)).filter(i => i !== undefined);
+  if (folded && drawn.length) {
+    let first = drawn[0];
+    let last = drawn[drawn.length - 1] + 1;
+    if (low > first)
+      flags.push(
+        `P2 "Show earlier (${low} more)" counts ${rows[first].id}, which the page draws`
+      );
+    else if (low > 0 && behind(low - 1) === 'yes')
+      flags.push(
+        `P2 "Show earlier (${low} more)" counts ${rows[low - 1].id}, which stands behind a line the page draws: no click brings it`
+      );
+    if (high < last)
+      flags.push(
+        `P2 "Show later (${d.seen.later} newer)" counts ${rows[last - 1].id}, which the page draws`
+      );
+    else if (high < rows.length && behind(high) === 'yes')
+      flags.push(
+        `P2 "Show later (${d.seen.later} newer)" counts ${rows[high].id}, which stands behind a line the page draws: no click brings it`
+      );
+    while (first > 0 && behind(first - 1) === 'yes') first -= 1;
+    while (last < rows.length && behind(last) === 'yes') last += 1;
+    low = Math.min(low, first);
+    high = Math.max(high, last);
+  }
+  const reach = x => x.i >= low && x.i < high;
   for (const x of items) {
     if (!reach(x) || at.has(x.id)) continue;
     if (x.what === 'break')
@@ -273,12 +415,7 @@ function judge(w) {
   }
   // One stretch of calls and thoughts, with none of his words or Claude's between.
   const stretch = S => {
-    // (A line is called by a row of its stretch: "fold:ROW", and in the look before,
-    // where a run does not begin its stretch, "fold:ROW+ITS FIRST ROW".)
-    const named = new Set(S.map(x => `fold:${x.id}`));
-    const lines = seen.filter(
-      id => id.startsWith('fold:') && named.has(id.split('+')[0])
-    );
+    const { lines } = stretches.get(S[0]);
     const hidden = S.filter(x => reach(x) && !at.has(x.id));
     if (!folded) {
       // (Which rows fold in the look before is that look's own: quiet steps of the
@@ -320,10 +457,20 @@ function judge(w) {
       .filter(([, n]) => n > 0)
       .map(([how, n]) => `, ${grouped(n)} ${how}`)
       .join('');
-    const want = `${grouped(ended.length)} tool call${ended.length === 1 ? '' : 's'}${notes}:`;
+    // And their kinds, in the order each first ended, with how many of each.
+    const tally = new Map();
+    for (const x of ended) tally.set(x.name, (tally.get(x.name) ?? 0) + 1);
+    const kinds = [...tally]
+      .map(([name, n]) =>
+        n > 1 ? `${SAID[name] ?? name} ×${grouped(n)}` : (SAID[name] ?? name)
+      )
+      .join(', ');
+    const want = `${grouped(ended.length)} tool call${ended.length === 1 ? '' : 's'}${notes}: ${kinds}`;
     const says = lineSays(d, line) ?? '';
-    if (!says.startsWith(`${want} `) && says !== want)
-      flags.push(`O2 ${line} says "${says.slice(0, 90)}" where it is "${want}"`);
+    if (says !== want)
+      flags.push(
+        `O2 ${line} says "${says.slice(0, 120)}" where it is "${want.slice(0, 120)}"`
+      );
     // Unfolded or folded, as he left it.
     const key = `fold:${calls[0].id}`;
     const his = w.said.get(key);
@@ -341,15 +488,7 @@ function judge(w) {
         flags.push(`O9 ${x.id} is done with and stands under the folded ${line}`);
     }
   };
-  let S = [];
-  for (const x of items) {
-    if (x.what !== 'break') S.push(x);
-    else {
-      if (S.length) stretch(S);
-      S = [];
-    }
-  }
-  if (S.length) stretch(S);
+  for (const of of new Set(stretches.values())) stretch(of.S);
   if (w.log) {
     const open = d.v.toolsOpen === true;
     const quick = foldRuns(rows, d.state, open);
@@ -650,6 +789,35 @@ function carry(w, act, n) {
       const still = after.find(
         id => id.startsWith('fold:') && id.split('+')[0] === run
       );
+      if (still && !w.open) {
+        // What stands under the line. Unfolded: a row of its run, the run's first where
+        // the line stood at the run's start (a line that is the page's first child may
+        // stand over a later page of its run). Folded from a later page of the run (the
+        // line the page's first child, over a row of the run that is not its first):
+        // the page begins at the line still.
+        const whole = stretchOf(rows, run.slice('fold:'.length));
+        const begins = rows.find(r => whole.has(r.id) && !wordless(r))?.id;
+        const under = after[after.indexOf(still) + 1] ?? null;
+        const led = before[0] === a;
+        if (!was && !whole.has(under))
+          w.late.push(
+            `O6 unfolded by his click on ${a}, and under the line stands ${under}: no row of its run`
+          );
+        else if (!was && !led && under !== begins)
+          w.late.push(
+            `O6 unfolded by his click on ${a}, and under the line stands ${under}: the run begins at ${begins}`
+          );
+        else if (
+          was &&
+          led &&
+          whole.has(before[1]) &&
+          before[1] !== begins &&
+          after[0] !== still
+        )
+          w.late.push(
+            `O6 folded from a later page of the run by his click on ${a}: the page begins at ${after[0]}, not at the line`
+          );
+      }
       if (!still) w.late.push(`O6 the line he clicked (${a}) is gone`);
       else if (!w.open) {
         // (The rows: a line over them stands over the oldest one drawn, and another
@@ -697,9 +865,30 @@ function carry(w, act, n) {
       w.all = !w.all;
       d.v.toggleDetails(d.cx);
       return d.draw();
-    case 'page':
+    case 'page': {
+      // The page turns: rows that were not drawn come, from that side (P1).
+      const before = kids(d);
+      const where = new Map(rows.map((r, i) => [r.id, i]));
+      const placed = list =>
+        list.map(id => where.get(id)).filter(i => i !== undefined);
       d.click(a);
-      return settle(d);
+      settle(d);
+      const had = new Set(before);
+      const fresh = kids(d).filter(id => !had.has(id));
+      const was = placed(before);
+      const came = placed(fresh);
+      const wrong =
+        a === 'later'
+          ? came.find(i => i < was[was.length - 1])
+          : came.find(i => i > was[0]);
+      if (!fresh.length)
+        w.late.push(`P1 a click on "Show ${a}" changed nothing on screen`);
+      else if (wrong !== undefined)
+        w.late.push(
+          `P1 a click on "Show ${a}" brought ${rows[wrong].id} from the other side`
+        );
+      return null;
+    }
     default:
       throw new Error(`no such act: ${what}`);
   }
@@ -736,6 +925,7 @@ export function walk(seed, how = {}) {
     wide = false,
     log = false,
     long = false,
+    only = null,
   } = how;
   const rand = rng(seed);
   const pick = list => list[Math.floor(rand() * list.length)];
@@ -753,7 +943,11 @@ export function walk(seed, how = {}) {
       const act = choose(w, rand, pick);
       acts.push(act);
       carry(w, act, step + 1);
-      const { flags, screen } = judge(w);
+      const { flags: all, screen } = judge(w);
+      // (`only`: the oracle's sentences that count, by their names.)
+      const flags = only
+        ? all.filter(flag => only.includes(flag.split(' ')[0]))
+        : all;
       if (flags.length) return { seed, step, acts, flags, screen };
     }
     return null;
@@ -1091,7 +1285,7 @@ function noted(model, m) {
   if (what === 'thought') model.push({ what, id, st: 'thinking' });
   else if (what === 'thought-over') item.st = 'ending';
   else if (what === 'thought-done') item.st = 'thought';
-  else if (what === 'call') model.push({ what, id, st: 'open' });
+  else if (what === 'call') model.push({ what, id, st: 'open', name: more });
   else if (what === 'asks') item.st = 'asking';
   else if (what === 'ended') item.st = more;
   else if (!item) model.push({ what, id });
@@ -1264,6 +1458,7 @@ if (
     long: said.long === '1',
     stream: said.stream === '1',
     quiet: said.quiet === '1',
+    only: said.only ? said.only.split(',') : null,
   });
   const firsts = {};
   for (const f of result.failures) firsts[f.flags[0].split(' ')[0]] ??= f;

@@ -134,7 +134,8 @@ def left():
         with open(name) as f:
             pids.append(int(f.read()))
     said["left"] = pids
-    said["handed"] = all(pid in (bridge.children_of_this_process() or ()) for pid in pids)
+    # (The shell that wrote a number leaves a moment later: its child is the daemon's then.)
+    said["handed"] = until(lambda: all(pid in (bridge.children_of_this_process() or ()) for pid in pids), 10)
     return pids
 
 
@@ -344,6 +345,18 @@ class TheCollectorsBounds(unittest.TestCase):
             self.d.collect()
         self.assertEqual((asked, taken), ([1], [4000001, 4000002]))
         self.assertEqual(own.wait(), 4)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/task"), "no /proc here")
+    def test_a_thread_that_ends_under_the_look_does_not_hide_every_child(self):
+        # (Seen as a look that found nothing handed over, once in thirty runs.)
+        own = subprocess.Popen(["sleep", "20"], stdin=subprocess.DEVNULL)
+        self.addCleanup(own.wait)
+        self.addCleanup(own.kill)
+        real = os.listdir
+        with mock.patch.object(bridge.os, "listdir", lambda path: ["4000009"] + real(path)):
+            self.assertIn(own.pid, bridge.children_of_this_process())
+        with mock.patch.object(bridge.os, "listdir", side_effect=OSError("no /proc")):
+            self.assertIsNone(bridge.children_of_this_process())
 
     def test_nothing_is_collected_while_a_start_is_under_way_and_the_start_wakes_the_collector(self):
         taken, woken = [], []
@@ -621,10 +634,19 @@ class TheRulesAlwaysAllowWrites(unittest.TestCase):
             request["permission_suggestions"] = suggestions
         claude.says({"type": "control_request", "request_id": rid, "request": request})
         self.assertTrue(tb.until(lambda: rid in d.pending))
-        with open(d.log.path, encoding="utf-8") as f:
-            lines = [json.loads(line) for line in f if line.strip()]
-        logged = next(e["d"]["request"] for e in lines if e["k"] == "c" and e["d"].get("request_id") == rid)
-        return d, claude, rid, logged
+
+        def logged():
+            # (The question is counted a moment before its line is written, and a long
+            # line is half there for a moment: looked at again.)
+            try:
+                with open(d.log.path, encoding="utf-8") as f:
+                    lines = [json.loads(line) for line in f if line.strip()]
+            except ValueError:
+                return None
+            return next((e["d"]["request"] for e in lines if e["k"] == "c" and e["d"].get("request_id") == rid), None)
+
+        self.assertTrue(tb.until(lambda: logged() is not None, 10))
+        return d, claude, rid, logged()
 
     def answered(self, d, claude, rid, response):
         self.same(d.handle({"op": "respond", "request_id": rid, "response": response}), {"ok": True})

@@ -9348,14 +9348,23 @@ def adopt_orphans():
 
 
 def children_of_this_process():
-    """The pids of this process's children as Linux lists them; None where it does not."""
+    """The pids of this process's children as Linux lists them; None where it does not.
+    They are listed thread by thread, and a thread that ends while this looks is
+    passed over (its children are another thread's at the next look): taken for "no
+    list", one thread's end made a whole look see no child at all."""
     out = []
     try:
-        for task in os.listdir("/proc/self/task"):
+        tasks = os.listdir("/proc/self/task")
+    except OSError:
+        return None
+    for task in tasks:
+        try:
             with open("/proc/self/task/%s/children" % task) as f:
                 out += [int(pid) for pid in f.read().split()]
-    except (OSError, ValueError):
-        return None
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except (OSError, ValueError):
+            return None
     return out
 
 

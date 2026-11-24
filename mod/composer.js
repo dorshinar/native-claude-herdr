@@ -240,6 +240,7 @@ export class Composer {
     this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the text without Enter's line break (`submitText`)
     this.fresh = new Set(); // the numbers the pane itself just folded or put back: their tokens come with the box's next text
     this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
+    this.cutFrom = null; // the text before his last change that left the box more than one character shorter (a selection deleted or typed over): that very text, arriving selected, is his undo of it from however far back (`cameSelected`)
     this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it (while the line that says so stands: `submitText`)
     this.lineWas = null; // the lines that stood over the box when his last key wrote a line break, which took them off: { text, broken, error, failed } (`changed`; a held Enter's repeat puts them back: `repeated`)
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
@@ -1266,11 +1267,13 @@ export class Composer {
   // text before around what the change took (asked of the selection, not of where two
   // texts that share letters differ; an undo of a key over a selection takes the key).
   // And what is selected is no longer than what the change put in (`put` characters, as
-  // the two texts say it), but for one character: the key an undo takes may be the
-  // first or the last letter of what it brings back ("f" typed over all his lines,
-  // which begin with "fix"; a letter more; two undos). A selection that covers more
-  // than came in is no undo: "ab", fourteen lines came in behind it and all of the box
-  // stood selected (whatever leaves the field so: a drop, an input method), and by the
+  // the two texts say it), but for what an undo takes, which may be the first or the
+  // last letters of what it brings back: one character, a key ("f" typed over all his
+  // lines, which begin with "fix"; a letter more; two undos); more than one where the
+  // box holds the very text his last cut left (`cutFrom`: "thanks" pasted over all
+  // his lines, which end with it). Any other selection that covers more than came in
+  // is no undo: "ab", fourteen lines came in behind it and all of the box stood
+  // selected (whatever leaves the field so: a drop, an input method), and by the
   // selection that was "ab" taken and everything put in: five thousand lines stood in
   // the box unfolded. (Nothing the pane lands itself arrives selected: `land` and
   // `pasted` say their change, and leave a bare cursor where it is read.)
@@ -1278,7 +1281,8 @@ export class Composer {
     const at = this.range();
     if (!at || at.end === at.start) return false;
     const took = was.length - at.start - (text.length - at.end);
-    if (took < 0 || at.end - at.start > put + Math.min(1, took)) return false;
+    if (took < 0) return false;
+    if (at.end - at.start > put + Math.min(1, took) && text !== this.cutFrom) return false;
     return was.startsWith(text.slice(0, at.start)) && was.endsWith(text.slice(at.end));
   }
 
@@ -1304,6 +1308,8 @@ export class Composer {
         return this.place(this.typed[1], cx, one.at);
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote.typing(this.typed[1], text, cx)) return;
+      // (What his cut left: `cameSelected`. A key takes one character at most.)
+      if (person && text.length < was.length - 1) this.cutFrom = was;
       // A long text that arrived in one step (a paste) is folded into a token.
       // (Not the text the box held before his last change, coming back: his undo of
       // that change, or the same words pasted back. They stand as they stood, and a

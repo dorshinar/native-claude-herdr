@@ -10,11 +10,15 @@ import { test } from 'node:test';
 // the selection that was "ab" taken and everything put in), and five thousand lines
 // stood in the box unfolded.
 // Now also: what is selected is no longer than what the change put in, as the two
-// texts say it, but for ONE character: the key an undo takes may be the first or the
-// last letter of what it brings back (the lens' own wording of the fix, "not longer
-// than what the change put in", folds his lines there: the third test).
+// texts say it, but for what an undo takes: ONE character, a key, which may be the
+// first or the last letter of what it brings back (the lens' own wording of the fix,
+// "not longer than what the change put in", folds his lines there: the third test);
+// more than one where the box holds the very text his last cut left (the walk found
+// it with the widest bag, seed 85306702: a word put over all his lines in one change,
+// which end with that word).
 // Nothing the pane lands itself arrives selected: the last two tests.
-// Red before: 2 of 7 (with the lens' wording as it stands, the third and the fourth).
+// Red before: 2 of 9 (with the lens' wording as it stands, the third and the fourth;
+// with one character's leave alone, the fifth).
 import { FAR, LONG, over, typedOver, undone } from './stubs/box23-walk.mjs';
 import { onMac } from './stubs/mac.mjs';
 
@@ -77,6 +81,29 @@ test('24H2: "see: ", fourteen lines come in behind it and stand selected, they a
   arrives(m, LONG, 5);
   assert.equal(m.c.text(), `see: ${LONG}`);
   assert.equal(m.c.pastes.size, 0);
+});
+
+test('24H2: his fourteen lines and "foo ", all selected, "foo " put over them in one change, Backspace, two undos: more than one character of what comes back is what the undo takes, and the box holds the very text his cut left: they stand as they stood', async t => {
+  const m = await onMac(t, FAR);
+  lines(m, 14);
+  m.type('foo ');
+  const box = m.c.text();
+  typedOver(m, { start: 0, end: box.length }, 'foo ');
+  typedOver(m, { start: 3, end: 4 }, '');
+  undone(m, 'foo ', 4);
+  undone(m, box, { start: 0, end: box.length });
+  assert.equal(m.c.text(), box);
+  assert.equal(m.c.pastes.size, 0);
+});
+
+test('24H2: …and where the box does not hold a text a cut of his left ("foo " typed key by key, fourteen lines come in before it, all selected): a paste, folded', async t => {
+  const m = await onMac(t, FAR);
+  m.type('foo ');
+  m.c.setRange({ start: 0, end: 0 });
+  m.c.input.replace(LONG);
+  m.c.setRange({ start: 0, end: m.c.text().length });
+  m.c.input.say('change', {});
+  assert.equal(m.c.text(), '[Pasted text #1 +14 lines]foo ');
 });
 
 // What the pane lands itself leaves a bare cursor where `changed` reads it: were one of

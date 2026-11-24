@@ -68,8 +68,14 @@ const NAMED = {
   // learned of it asked for nothing: test/a24b-tries.test.mjs).
   spent: [52110591],
   // 25A7, with late reads: several conversations in one key's place, or a pane named to
-  // the app that had gone, where an old document is taken after a newer one.
-  late: [25700068, 25700079, 25700152, 25700352, 25700357, 25700019, 25700024],
+  // the app that had gone, where an old document is taken after a newer one (the
+  // first seven); 24A47 as a person reaches it (25700004: a key in a conversation
+  // that he then closed, the mod's files saved before the pane was asked for, which
+  // is seconds with herdr-core's answers late: test/a25-anew.test.mjs).
+  late: [
+    25700068, 25700079, 25700152, 25700352, 25700357, 25700019, 25700024,
+    25700004,
+  ],
   // Not held against the mod (the engine's `known`), and nothing else is wrong in them.
   // (10719554, a fresh seed's: a key's pane the stand-in app put behind the pane of
   // the key before, which the app had not named yet.)
@@ -155,7 +161,7 @@ test(
 );
 
 test(
-  'a split key’s pane: herdr-core’s answers late for a while, the seeds in which an old document came after a newer one (25A7)',
+  'a split key’s pane: herdr-core’s answers late for a while, the seeds in which an old document came after a newer one (25A7), and a key whose conversation he closed before the mod’s files were saved (24A47)',
   { timeout: LIMIT },
   async t => {
     const { crossed } = await walked(t, NAMED.late, 100000, undefined, true);

@@ -33,7 +33,7 @@ import { focused, panes, run, setShared, shared, spaces } from 'herdr';
 import { core } from './agent.js';
 import { DOC } from './agentlists.js';
 import { startFolder } from './input.js';
-import { openViews } from './keyboard.js';
+import { openPanes, openViews } from './keyboard.js';
 import { blocksIn, machineOf, modPanes, named } from './standin.js';
 import { MOD, newUuid } from './transport.js';
 import { SIZE } from './ui.js';
@@ -75,8 +75,9 @@ export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 // What the copies share (a module is one for all of them):
 // WANTS: what the copies made with `new` said, in the order they were made: where the
 //   person was (`comesFrom`), which is where a new conversation starts: { at, given,
-//   from, used }. A key's word, and the words of the keys before this module was
-//   loaded (`recall`).
+//   from, used, anew }. A key's word, and the words of the keys before this module was
+//   loaded (`recall`); `anew`: no key's, the word of a copy made anew for a pane that
+//   was there (`Newcomer`).
 // JOBS: pane (as the app names it) → what is being done about that pane of the
 //   document: { pane, machine, tab, state, props, asked, refused, failed, closed }.
 //   `state`, by the documents read so far:
@@ -123,8 +124,9 @@ const keptNow = now => {
 const same = (a, b) =>
   a.at === b.at && a.from.pane === b.from.pane && a.from.tab === b.from.tab;
 function keep(want, now) {
-  const { at, given, from } = want;
-  setShared(KEPT, [...keptNow(now), { at, given, from }].slice(-16));
+  const { at, given, from, anew } = want;
+  const word = { at, given, from, ...(anew ? { anew } : {}) };
+  setShared(KEPT, [...keptNow(now), word].slice(-16));
 }
 function keepPlaced(want, now) {
   const kept = keptNow(now);
@@ -250,7 +252,13 @@ function taken(machine, doc, now, asked) {
 // in its tab (a later key's pane may stand between the two; only with none before it,
 // in the nearest behind it), the eldest of several (two keys in one pane say the
 // same). Not a word that names the pane itself: that is its copy made anew, which
-// says where he is now.
+// says where he is now. And a key's word before the word of any copy made anew
+// (`anew`), also a key's whose pane is in the document no more: the pane he pressed
+// the key in is closed, and where he is NOW is another pane, which stands nearer than
+// no pane at all. (A key in a conversation, that conversation closed, and the mod's
+// files saved or the app started again before the pane was asked for, which is as
+// long as herdr-core cannot be read: the new conversation started in the folder of
+// the pane the keyboard had fallen to.)
 // (It went by the tab's eldest word: two keys that one document saw, one in a
 // conversation and one in the terminal, started in each other's folder, and a key's
 // pane that he closed himself left its word to the next key's.)
@@ -267,16 +275,20 @@ function wantFor(job, props, row) {
     if (at < 0) return Infinity;
     return at < here ? here - at : row.length + at - here;
   };
-  const near = free
-    .filter(want => want.from.pane && far(want) < Infinity)
-    .sort((a, b) => far(a) - far(b) || a.at - b.at);
   const text = JSON.stringify(props);
-  const loose = free.filter(want => !want.from.pane || far(want) === Infinity);
-  const want =
-    near[0] ??
-    loose.find(w => JSON.stringify(w.given) === text) ??
-    loose[0] ??
-    null;
+  const of = words => {
+    const near = words
+      .filter(want => want.from.pane && far(want) < Infinity)
+      .sort((a, b) => far(a) - far(b) || a.at - b.at);
+    const loose = words.filter(want => !want.from.pane || far(want) === Infinity);
+    return (
+      near[0] ??
+      loose.find(w => JSON.stringify(w.given) === text) ??
+      loose[0] ??
+      null
+    );
+  };
+  const want = of(free.filter(w => !w.anew)) ?? of(free.filter(w => w.anew));
   if (want) want.used = true;
   return want;
 }
@@ -470,7 +482,15 @@ export class Newcomer {
     while (WANTS.length && this.at - WANTS[0].at > WANT_MS) WANTS.shift();
     // What it says of where he was, for the pane that is asked for by it (`wantFor`),
     // and for the module after this one (`keep`).
-    const want = { at: this.at, given, from: this.from, used: false };
+    // A copy made anew for a pane that was there before this module says where he is
+    // now, not where he was at the key: no key's word. Such a copy is made before the
+    // module has heard a document, and its pane is in the app's list as it is made:
+    // every pane of the mod that is listed has its copy then. A key's pane is not in
+    // that list while its copy is made (seen live, 0.1.16: the head of this file), so
+    // at a key there is one copy more than panes listed.
+    const anew =
+      this.early && panes().filter(x => x.mod === MOD).length >= openPanes();
+    const want = { at: this.at, given, from: this.from, used: false, anew };
     WANTS.push(want);
     keep(want, this.at);
     // (What an earlier copy left to be tried again is, by the document read now.)

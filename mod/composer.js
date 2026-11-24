@@ -2045,8 +2045,8 @@ export class Composer {
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text) || keyword(text)) return null;
-    // (Nor a command of the terminal's Claude Code: Enter on it opens a terminal.)
-    if (this.terminalFor(reads(text.trimStart()))) return null;
+    // (Nor any other "/" line, a command of the terminal's Claude Code among them: Enter
+    // on that one opens a terminal. NAMES_FILE's first half: a "/" behind any blanks.)
     if (NAMES_FILE.test(text)) return null;
     return namesSkill(text, skillNames(this.session.state)) ? null : text;
   }

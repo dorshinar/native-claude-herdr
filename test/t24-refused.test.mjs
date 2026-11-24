@@ -13,7 +13,7 @@ import { test } from 'node:test';
 import { terminalPane } from './stubs/term24.mjs';
 
 const STILL =
-  'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.';
+  'Not opened in a terminal: Claude Code is still running here. Try again in a moment.';
 
 // A pane whose far side answers the hand-over when the test lets it.
 async function asked(t) {

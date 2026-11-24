@@ -5,9 +5,14 @@ One walk (stubs/walk24.py, its head says what the acts are): a real `Daemon.run(
 process of its own against a stand-in Claude Code that is a process too
 (stubs/walk24-claude.py), a seeded sequence of acts 0 to 50 ms apart, then a second
 daemon on the slot. THE ORACLE (`judged`), what a person and the slot's file would say:
-  - no job of a "!" line is alive behind the daemon's end, unless the slot's file counts
-    it (`shells`) and a `stayed` row names it; `shells` is what lives, the file says
-    `stopped`, `stopping`, `shells_ended`, and names no job where none lives;
+  - no job of a "!" line is alive behind the daemon's end, WHATEVER THE DAEMON SAYS OF IT:
+    a walk's jobs are its own user's, so none can refuse the end, and one that lives is
+    red even where the slot's file counts it (`shells`) and a `stayed` row names it (the
+    oracle took both for an excuse, the daemon's own word: 24T21); the file says
+    `stopped`, `stopping`, `shells_ended`, `shells: 0`, and names no job;
+  - nothing of a Claude Code stands behind its `exit` until the next one is started: no
+    line it said, none that whoever holds its output said (a turn drawn in a pane whose
+    conversation is asleep);
   - each "!" line that was taken has one row that begins and one that ends it, or none
     and one "was not run"; a line that was refused has none;
   - `exit` is said once for each Claude Code that was started;
@@ -36,6 +41,13 @@ three in life (LAST_WORDS_S; MC_WALK24_WORDS=3 walks as in life): a walk whose C
 Code died holding its output stands that long at its end, and half of the lens' red
 walks are such. They are as red at its HEAD with one second as with three (98 and 97
 of the 99; 2397 green in both: the walk's own fault, mended in the walk).
+`FED`, by hand: a holder that speaks while the daemon lives on, until the look says the
+end and behind it (no random walk rests so long); there the look's own bound is two
+seconds, thirty in life (MC_WALK24_MOST, read by the walk). `JOBS_LEFT`, by hand: a line
+that leaves a job, a moment, /exit. `SEEN_TOO`: both walked on copies of the daemon with
+a fault of pass 24's tests lens planted (the end signals nothing and says of all that
+they stayed; a Claude Code given up on is still listened to), where the oracle must
+say so: the first of the two passed it whole.
 
 More walks than the suite's, all of them walked whatever the time:
     MC_WALK24_SEEDS=400 MC_WALK24_FROM=1 python3 -m unittest discover -s test -p 'test_walk24.py'
@@ -96,6 +108,31 @@ PLANTED = [1012, 1013, 1014, 1019, 1020, 1021, 1026, 1029, 1035, 1043, 1048, 105
            1131, 1132, 1134, 1140, 1142, 1146]
 SEEN = [1012, 1013, 1014, 1019, 1020, 1021]
 PLANT = ("            return proc.pid not in empty\n", "            return False\n")
+# A holder that speaks, and the daemon lives on: until the look has said the end (its
+# bound two seconds here: said three to four seconds after the death), and three
+# seconds more at a loaded machine's pace; then the end, or a message that wakes.
+FED = {
+    "fed": [{"act": "user", "text": "feed", "delay": 0.05}, {"act": "wait", "delay": 7.0}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "fedwoken": [{"act": "user", "text": "feed", "delay": 0.05}, {"act": "wait", "delay": 7.0}, {"act": "user", "text": "plain", "delay": 0.05},
+                 {"act": "wait", "delay": 0.4}, {"act": "stop", "delay": 0.05, "wait": False}],
+}
+LOOK_BOUND = {"MC_WALK24_MOST": "2"}
+# A line that leaves a job behind, a moment, /exit (the lens' three, by hand).
+JOBS_LEFT = {
+    "bg": [{"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "wait", "delay": 0.6}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "two": [{"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "wait", "delay": 0.6},
+            {"act": "stop", "delay": 0.05, "wait": False}],
+    "jobdeaf": [{"act": "bash", "shape": "jobdeaf", "delay": 0.02}, {"act": "wait", "delay": 0.6}, {"act": "stop", "delay": 0.05, "wait": False}],
+}
+# Two faults of pass 24's tests lens, each planted in a copy of the daemon: what the
+# oracle says of each, on which walks.
+SEEN_TOO = {
+    "stayed": ([("return [group for group in groups if not signal_group(group, sig) and group_there(group)]", "return [group for group in groups if group_there(group)]"),
+                ("deaf.update(group for group in groups if group_refuses(group))", "deaf.update(groups)")],
+               JOBS_LEFT, None, "ALIVE behind the daemon's end"),
+    "listened": ([("        self.unheard = proc\n        for _ in range(int(GIVEN_UP_S * 100)):", "        for _ in range(int(GIVEN_UP_S * 100)):")],
+                 FED, LOOK_BOUND, "BEHIND ITS EXIT"),
+}
 
 
 def ours(folder):
@@ -146,10 +183,11 @@ def journal_of(path):
         return [json.loads(line) for line in f if line.strip()]
 
 
-def ran(argv, run, bound):
+def ran(argv, run, bound, env=None):
     """One process of a walk, to its end or its bound: its exit code (None: ended here)
     and what it wrote to stderr."""
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=run)
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=run,
+                            env=dict(os.environ, **env) if env else None)
     try:
         _out, err = proc.communicate(timeout=bound)
         return proc.returncode, err.decode("utf-8", "replace")
@@ -161,7 +199,7 @@ def ran(argv, run, bound):
             proc.communicate()
 
 
-def walk(seed, mod=tb.MOD, tag="s", wide=False, given=None):
+def walk(seed, mod=tb.MOD, tag="s", wide=False, given=None, env=None):
     """One walk and its judgement: `bad` (what the oracle holds against the daemon),
     `known`, how long the daemon's end took, the acts."""
     name = "%s%s%s" % (tag, "w" if wide else "", seed)
@@ -169,7 +207,7 @@ def walk(seed, mod=tb.MOD, tag="s", wide=False, given=None):
     os.makedirs(run)
     began = time.time()
     try:
-        return judged(seed, run, "w24%s" % name, mod, wide, given, began)
+        return judged(seed, run, "w24%s" % name, mod, wide, given, began, env)
     finally:
         # Whatever the walk started and is still there: the jobs the daemon rightly
         # leaves (a session of their own, a held pipe), and all of it where the walk
@@ -183,10 +221,10 @@ def walk(seed, mod=tb.MOD, tag="s", wide=False, given=None):
         shutil.rmtree(run, ignore_errors=True)
 
 
-def judged(seed, run, slot, mod, wide, given, began):
+def judged(seed, run, slot, mod, wide, given, began, env=None):
     bad, known = [], []
     argv = [sys.executable, "-B", os.path.join(STUBS, "walk24.py"), mod, run, slot, str(seed)]
-    code, err = ran(argv + ["walk", "1" if wide else "0", json.dumps(given) if given else ""], run, BOUND)
+    code, err = ran(argv + ["walk", "1" if wide else "0", json.dumps(given) if given else ""], run, BOUND, env)
     wall = time.time() - began
     if code != 0:
         bad.append("the daemon's process: exit %r %s" % (code, err[-400:]))
@@ -234,6 +272,18 @@ def judged(seed, run, slot, mod, wide, given, began):
     # `exit`, once for each Claude Code.
     if kinds.count("exit") != len(launched):
         bad.append("exit said %d times for %d Claude Codes" % (kinds.count("exit"), len(launched)))
+    # …and nothing of a Claude Code behind its `exit`, until the next one is started:
+    # what it said, or what whoever holds its output says from then on. (A line of it
+    # there is a turn again for the pane, of a conversation that is asleep.)
+    over, behind = False, []
+    for r in log:
+        said = r.get("d") if isinstance(r.get("d"), dict) else {}
+        if r.get("k") == "b" and said.get("type") in ("exit", "spawn"):
+            over = said["type"] == "exit"
+        elif over and (r.get("k") == "c" or (r.get("k") == "b" and said.get("type") == "stdout")):
+            behind.append(said.get("type"))
+    if behind:
+        bad.append("BEHIND ITS EXIT: %d line(s) of a Claude Code (%s)" % (len(behind), ", ".join(sorted(set(str(kind) for kind in behind)))))
     # Who lives: by the numbers the walk's own commands wrote, of what is this walk's.
     time.sleep(0.4)
     mine = set(ours(run))
@@ -256,8 +306,12 @@ def judged(seed, run, slot, mod, wide, given, began):
         bad.append("meta.json: %r" % (e,))
     stayed = [n for n in notes if n.get("stayed")]
     jobs = alive.get("shell", []) + alive.get("job", [])
-    if jobs and not (meta and meta.get("shells") == len(jobs) and stayed):
-        bad.append("ALIVE behind the daemon's end, unnamed: %s (file shells=%r)" % (jobs, meta and meta.get("shells")))
+    if jobs:
+        # Whatever the file counts and a `stayed` row names: that is the daemon's own
+        # word, and a daemon that signalled nothing and said of all that they stayed
+        # passed here. A walk's jobs are its own user's: every one can be ended.
+        word = "named as one that stayed" if meta and meta.get("shells") == len(jobs) and stayed else "unnamed"
+        bad.append("ALIVE behind the daemon's end, %s: %s (file shells=%r)" % (word, jobs, meta and meta.get("shells")))
     if mine & set(launched):
         bad.append("Claude Code's stand-in lives behind the daemon's end: %r" % (sorted(mine & set(launched)),))
     for role in ("setsid", "quiet", "holder", "feeder"):
@@ -296,7 +350,8 @@ def judged(seed, run, slot, mod, wide, given, began):
     if not notes2 or notes2[-1].get("type") != "bridge_exit":
         bad.append("the next daemon's last row: %r" % (notes2[-1].get("type") if notes2 else None,))
     return {"seed": seed, "wide": wide, "bad": bad, "known": known, "took": end.get("took") if end else None, "wall": round(wall, 2),
-            "acts": [j["act"] for j in acts if isinstance(j["act"], dict)]}
+            "acts": [j["act"] for j in acts if isinstance(j["act"], dict)],
+            "rests": [j["answer"] for j in acts if isinstance(j["act"], dict) and j["act"]["act"] == "wait"]}
 
 
 def told(result):
@@ -327,7 +382,21 @@ def named():
                 "hand": [pool.submit(walk, 1, tag=name, given=acts) for name, acts in sorted(BY_HAND.items())],
                 "planted": [pool.submit(walk, seed) for seed in PLANTED],
                 "seen": [pool.submit(walk, seed, mod=mod, tag="p") for seed in SEEN] if source.count(PLANT[0]) == 1 else None,
+                "fed": [pool.submit(walk, 1, tag=name, given=acts, env=LOOK_BOUND) for name, acts in sorted(FED.items())],
+                "jobs": [pool.submit(walk, 1, tag=name, given=acts) for name, acts in sorted(JOBS_LEFT.items())],
             }
+            for fault, (edits, walks, env, _word) in sorted(SEEN_TOO.items()):
+                copy = source
+                for old, new in edits:
+                    copy = copy.replace(old, new) if copy is not None and copy.count(old) == 1 else None
+                if copy is not None:
+                    os.makedirs(os.path.join(ROOT, fault))
+                    with open(os.path.join(ROOT, fault, "bridge.py"), "w", encoding="utf-8") as f:
+                        f.write(copy)
+                # (A short tag: the walk's name stands twice in its socket's path, which the
+                # system holds to 107 characters, and the suite's own folder is long.)
+                walked[fault] = copy and [pool.submit(walk, 1, mod=os.path.join(ROOT, fault), tag=fault[:2] + name, given=acts, env=env)
+                                          for name, acts in sorted(walks.items())]
             for name, some in walked.items():
                 WALKED[name] = some and [one.result() for one in some]
     return WALKED
@@ -352,6 +421,21 @@ class TheDaemonsWalk(unittest.TestCase):
         self.assertIsNotNone(seen, "the line the fault is planted in is not there as it was: plant it where `lives` now answers")
         unseen = [r["seed"] for r in seen if not any(b.startswith("ALIVE behind the daemon's end") for b in r["bad"])]
         self.assertEqual(unseen, [], "walks that no longer see a job left alive behind the daemon's end")
+
+    def test_2b_the_oracle_takes_nobodys_word(self):
+        # 24T21. The walks by hand are green on the daemon as it is…
+        self.green(named()["fed"] + named()["jobs"])
+        # (…and are what they are about: the look had said the end, while the holder
+        # spoke, when the walk's long rest was over.)
+        self.assertEqual([r["rests"][0].get("state") for r in named()["fed"]], ["exited"] * len(FED))
+        # …and red on a daemon that signals nothing at its end and says of every job
+        # that it stayed (the oracle passed it: the file counted the job, a row named
+        # it), and on one that still listens to a Claude Code it gave up on.
+        for fault, (_edits, walks, _env, word) in sorted(SEEN_TOO.items()):
+            seen = named()[fault]
+            self.assertIsNotNone(seen, "the lines the fault %r is planted in are not there as they were" % fault)
+            unseen = [(r["seed"], r["bad"]) for r in seen if not any(b.startswith(word) for b in r["bad"])]
+            self.assertEqual(unseen, [], "walks that do not see the fault %r" % fault)
 
     def test_3_fresh_walks(self):
         deadline = BEGAN + BUDGET
@@ -383,7 +467,7 @@ class TheDaemonsWalk(unittest.TestCase):
             self.assertEqual(left, [])
         finally:
             ended(left)
-        self.assertEqual(sorted(os.listdir(ROOT)), ["planted"] if os.path.isdir(os.path.join(ROOT, "planted")) else [])
+        self.assertEqual(sorted(os.listdir(ROOT)), sorted(name for name in ["planted"] + list(SEEN_TOO) if os.path.isdir(os.path.join(ROOT, name))))
 
 
 if __name__ == "__main__":

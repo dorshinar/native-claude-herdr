@@ -26,14 +26,17 @@ userFacingName:()=>…"ship",menuDescription:"…",description:"…",argumentHin
     neighbour, which a window of text around the mark gave.
   - A name that is no string (a variable) is the string in `userFacingName`, else the
     first of `aliases`; with neither the command is left out (`left_out` counts them).
-Bounded: MARKS marks walked, OPENERS braces tried for each, LITERAL bytes a literal,
-SECONDS in all. What it found is kept beside the pane's other state (`builtins.json`,
-by the program's path, size and time of change; written whole and moved into place).
+Bounded: MARKS marks walked (and no more held), OPENERS braces tried for each, LITERAL
+bytes a literal, SECONDS in all; what stands where a file is expected and is none (a
+FIFO, a device) is not opened. What it found is kept beside the pane's other state
+(`builtins.json`, by the program's path, size and time of change; written whole and
+moved into place).
 """
 import json
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 
@@ -268,38 +271,66 @@ def command(buf, fields):
 
 
 def marks(fd, size, until):
-    """Where the marks stand in the file, in order, and the version it says of itself."""
+    """Where the first marks stand in the file, in order, the version it says of itself,
+    and whether the search ran out of its time. One mark more than are walked, so that
+    the reading can say there were more, and no further: a file that is all marks (18 MB
+    of "aliases:[") was two million places held, 200 MB."""
     found = []
     version = None
     keep = max(len(mark) for mark in MARKS_OF) + 32
+    most = MARKS + 1
     at = 0
     tail = b""
-    while at < size and time.time() < until:
+    while at < size and len(found) < most:
+        if time.time() >= until:
+            return found, version, True
         block = tail + os.pread(fd, BLOCK, at)
         base = at - len(tail)
+        here = []
         for mark in MARKS_OF:
             pos = block.find(mark)
-            while pos >= 0:
+            held = 0
+            # (The first `most` of each kind hold the first `most` of all of them.)
+            while pos >= 0 and held < most:
                 # (One in the overlap was found with the block before.)
                 if pos + len(mark) > len(tail) or not tail:
-                    found.append(base + pos)
+                    here.append(base + pos)
+                    held += 1
                 pos = block.find(mark, pos + 1)
+        found += sorted(set(here))[: most - len(found)]
         if version is None:
             said_so = VERSION.search(block)
             version = said_so.group(1).decode("ascii", "replace") if said_so else None
         at += BLOCK
         tail = block[-keep:]
-    return sorted(set(found)), version
+    return found, version, False
+
+
+def regular(path):
+    """The file at `path`, opened to read. Only a file: a FIFO's open waits for somebody
+    to write to it and its read for what he writes (the helper stood there until the
+    pane ended it, at each asking), a device has no end. Looked at before it is opened
+    (opening some devices does something), opened without waiting, and looked at again."""
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise OSError(0, "it is not a file")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(0, "it is not a file")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def read(path, until=None):
     """The commands in the program at `path`: {"commands", "marks", "left_out", "version"},
     with "reason" where something kept it from reading all of it."""
     until = time.time() + SECONDS if until is None else until
-    fd = os.open(path, os.O_RDONLY)
+    fd = regular(path)
     try:
         size = os.fstat(fd).st_size
-        where, version = marks(fd, size, until)
+        where, version, cut = marks(fd, size, until)
         by_name = {}
         seen = set()
         left = 0
@@ -349,6 +380,9 @@ def read(path, until=None):
                             had[key] = had[key] or one[key]
                         had["aliases"] = (had["aliases"] + [a for a in one["aliases"] if a not in had["aliases"]])[:8]
                 break
+        if cut and not reason:
+            # (Not "no command table": that is said of a wrapper script, read to its end.)
+            reason = "the reading took too long: the rest was not read"
         commands = [by_name[name] for name in sorted(by_name)][:MOST]
         out = {"commands": commands, "marks": walked, "left_out": left, "version": version}
         if reason or not commands:
@@ -387,7 +421,7 @@ def state_folder(given=None):
 def kept(folder, path, stamp):
     """What was read of this very program before, or None."""
     try:
-        with open(os.path.join(folder, "builtins.json"), "rb") as f:
+        with os.fdopen(regular(os.path.join(folder, "builtins.json")), "rb") as f:
             all_ = json.loads(f.read(4 << 20).decode("utf-8"))
         had = all_["programs"][path] if all_.get("scan") == SCAN else None
         return had["found"] if had and had["stamp"] == stamp and isinstance(had["found"].get("commands"), list) else None
@@ -403,7 +437,7 @@ def keep(folder, path, stamp, found):
             return
         place = os.path.join(folder, "builtins.json")
         try:
-            with open(place, "rb") as f:
+            with os.fdopen(regular(place), "rb") as f:
                 all_ = json.loads(f.read(4 << 20).decode("utf-8"))
             programs = all_["programs"] if all_.get("scan") == SCAN and isinstance(all_.get("programs"), dict) else {}
         except Exception:
@@ -439,6 +473,8 @@ def scan(args):
         about = os.stat(path)
     except OSError as e:
         return {"commands": [], "binary": path, "reason": "%s could not be read: %s" % (path, e.strerror or e)}
+    if not stat.S_ISREG(about.st_mode):
+        return {"commands": [], "binary": path, "reason": "%s is not a file" % path}
     stamp = [about.st_size, about.st_mtime_ns]
     folder = state_folder(flag("--state"))
     found = None if "--fresh" in args else kept(folder, path, stamp)

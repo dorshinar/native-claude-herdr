@@ -667,7 +667,10 @@ def typed_env(shell, base, timeout=15):
 
 def login_env(timeout=15):
     """The environment of the person's interactive shell, or this process's own with a wider PATH."""
-    base = dict(os.environ)
+    # (The shell that is asked starts WITHOUT a Claude Code's own markers, as a terminal
+    # of his does: a start-up file that asks for one, `[ -n "$CLAUDECODE" ]`, would give
+    # the PATH it has for Claude Code's tools, and that one was believed.)
+    base = {key: value for key, value in os.environ.items() if key not in DROP_ENV}
     shell = user_shell()
     name = os.path.basename(shell)
     how = "fallback"

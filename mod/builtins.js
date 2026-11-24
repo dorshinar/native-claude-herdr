@@ -105,7 +105,14 @@ async function scan(session, version) {
     'reading the commands'
   );
   if (result.code !== 0) throw new Error(`python3 exited ${result.code}`);
-  return scanned(JSON.parse(result.stdout));
+  const said = JSON.parse(result.stdout);
+  const rows = scanned(said);
+  // builtins.py says `reason` where it could not read the program, and where its time
+  // cut the reading short (a loaded machine). That is not the program's list: with no
+  // command it is an asking that failed, and with some it is what there is until a
+  // whole one comes (`look` asks again either way).
+  if (said?.reason && !rows.length) throw new Error(String(said.reason));
+  return { rows, whole: !said?.reason };
 }
 
 // What `hc keys` presses, one word a character (seen with Herdr 0.1.17): a small letter,
@@ -329,8 +336,11 @@ class Builtins {
           this.askedFor = null;
           return;
         }
-        this.commands = found;
-        this.known = true;
+        // (A reading that was cut short is not known: asked again as one that failed.
+        // Its rows stand meanwhile, unless one that came further stands already.)
+        if (found.whole || found.rows.length >= this.commands.length)
+          this.commands = found.rows;
+        this.known = found.whole;
         cx.notify();
       } catch {
         // (The list goes without them, and it is asked again: above.)

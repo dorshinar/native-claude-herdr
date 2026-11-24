@@ -13,6 +13,13 @@ bytes it sent: a log's start and a piece of the past are shorter than the places
 apart, by design and by any count, so the pane could not tell one that was cut on its
 way at a line's end from a whole one (transport.js `cameWhole`; test/r24-read.test.mjs
 cuts the real reader's answers at every byte). The header says it: `n`.
+
+24Q3b: "Always allow" sends the rules Claude Code suggested from the LOG's copy of the
+request, where a string over 60,000 characters has lost its middle and a long list its
+own: the daemon handed them on as they stood, and the rule was written to his settings
+with "… [N characters cut] …" inside it. The daemon keeps what was suggested and sends
+each rule whole (bridge.rules_whole), and says in the request's line that it does
+(`suggestions_kept`), so that a pane offers such a rule only to a daemon that mends it.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d24b.py' -v
 """
 import json
@@ -580,6 +587,193 @@ class TheReaderSaysHowMuchItSent(unittest.TestCase):
         head, _, body = out.getvalue().partition(b"\n")
         said = json.loads(head)
         self.assertEqual((said["rewound"], said["from"], said["o"], said["n"], body), (True, 0, 0, 0, b""))
+
+
+def rule(content, destination="localSettings", tool="Bash"):
+    return {"type": "addRules", "behavior": "allow", "destination": destination, "rules": [{"toolName": tool, "ruleContent": content}]}
+
+
+LONG = "echo " + "".join("%07d " % n for n in range(9000))  # 72,005 characters, no two parts of it alike
+ACCEPT = {"type": "setMode", "mode": "acceptEdits", "destination": "session"}
+
+
+class TheRulesAlwaysAllowWrites(unittest.TestCase):
+    """What a daemon sends Claude Code as `updatedPermissions`, against what it was
+    asked with and what the pane read of that in the log."""
+
+    made = 0
+
+    def same(self, got, want, what=None):
+        # (Not assertEqual: its word on two long values that differ is a diff of them,
+        # which takes minutes to make for a rule of 72,000 characters.)
+        if got != want:
+            said = [json.dumps(value, ensure_ascii=False, default=repr) for value in (got, want)]
+            self.fail("%s: %d characters as JSON against %d: %s… against %s…" % (what, len(said[0]), len(said[1]), said[0][:300], said[1][:300]))
+
+    def asked(self, suggestions, **more):
+        """A daemon whose Claude Code asked with these suggestions: the daemon, the
+        stand-in, the request's id, and the request as the LOG holds it."""
+        TheRulesAlwaysAllowWrites.made += 1
+        d, claude = tb.running("d24bq%d" % self.made)
+        rid = "r%d" % self.made
+        request = dict({"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "echo one"}, "tool_use_id": "toolu_1"}, **more)
+        if suggestions is not None:
+            request["permission_suggestions"] = suggestions
+        claude.says({"type": "control_request", "request_id": rid, "request": request})
+        self.assertTrue(tb.until(lambda: rid in d.pending))
+        with open(d.log.path, encoding="utf-8") as f:
+            lines = [json.loads(line) for line in f if line.strip()]
+        logged = next(e["d"]["request"] for e in lines if e["k"] == "c" and e["d"].get("request_id") == rid)
+        return d, claude, rid, logged
+
+    def answered(self, d, claude, rid, response):
+        self.same(d.handle({"op": "respond", "request_id": rid, "response": response}), {"ok": True})
+        return [m for m in claude.got if m.get("type") == "control_response"][-1]["response"]["response"]
+
+    def test_a_rule_the_logs_copy_had_cut_is_written_whole(self):
+        suggestions = [rule(LONG), rule("npm test:*", "session")]
+        d, claude, rid, logged = self.asked(suggestions)
+        shown = logged["permission_suggestions"]
+        self.assertIn("characters cut", shown[0]["rules"][0]["ruleContent"])
+        self.assertNotEqual(shown[0], suggestions[0])
+        # As a pane sends them: from the log's copy, as they stand there.
+        answer = self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": shown})
+        self.same(answer, {"behavior": "allow", "updatedPermissions": suggestions})
+        self.assertNotIn("characters cut", json.dumps(answer, ensure_ascii=False))
+        self.same((d.suggested, d.asked), ({}, {}))
+
+    def test_the_cut_rule_alone_or_behind_another_and_in_any_order(self):
+        suggestions = [rule("npm test:*", "session"), rule(LONG), rule(LONG[::-1], "userSettings")]
+        for picks in ([1], [2, 1], [2, 0], [1, 0, 2]):
+            d, claude, rid, logged = self.asked(suggestions)
+            shown = logged["permission_suggestions"]
+            answer = self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": [shown[i] for i in picks]})
+            self.same(answer["updatedPermissions"], [suggestions[i] for i in picks], picks)
+
+    def test_a_list_of_rules_cut_to_its_ends_goes_whole(self):
+        # (A line over a megabyte is written with its long lists cut to their ends.)
+        many = {"type": "addRules", "behavior": "allow", "destination": "session",
+                "rules": [{"toolName": "Bash", "ruleContent": "run %d %s" % (n, "x" * 2000)} for n in range(700)]}
+        d, claude, rid, logged = self.asked([many])
+        shown = logged["permission_suggestions"]
+        self.assertTrue(bridge.items_cut(shown[0]["rules"]))
+        self.assertLess(len(shown[0]["rules"]), 700)
+        answer = self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": shown})
+        self.same(answer["updatedPermissions"], [many])
+
+    def test_the_line_says_that_the_rules_are_kept_and_only_then(self):
+        d, _claude, _rid, logged = self.asked([rule("a")])
+        self.assertIs(logged["suggestions_kept"], True)
+        self.same(list(logged)[-1], "suggestions_kept")
+        # No suggestions, none kept, and the word is not there: Claude Code's own is not taken either.
+        for suggestions, more in ((None, {}), (None, {"suggestions_kept": True}), ("addRules", {"suggestions_kept": True})):
+            d, _claude, rid, logged = self.asked(suggestions, **more)
+            self.assertNotIn("suggestions_kept", logged, (suggestions, more))
+            self.assertNotIn(rid, d.suggested)
+        # (An empty list is a list: nothing to keep, and nothing a pane offers.)
+        d, _claude, rid, logged = self.asked([])
+        self.same((logged["suggestions_kept"], d.suggested[rid]), (True, []))
+
+    def test_what_was_asked_goes_to_claude_code_as_it_was_asked(self):
+        # (The word is in the log's line alone: nothing of the request is changed for
+        # the daemon's own use.)
+        suggestions = [rule(LONG)]
+        d, _claude, rid, _logged = self.asked(suggestions)
+        self.same(d.suggested[rid], suggestions)
+        self.same(d.asked[rid], {"command": "echo one"})
+
+    def test_a_rule_that_holds_a_cut_and_is_no_copy_of_one_that_was_asked_is_not_sent(self):
+        suggestions = [rule(LONG), rule("npm test:*", "session")]
+        cut = bridge.shrink(LONG)
+        for what, given, sent in (
+                ("another place", [dict(rule(cut), destination="userSettings")], None),
+                ("another tool", [rule(cut, tool="Read")], None),
+                ("one letter of its end changed", [rule(cut[:-1] + "!")], None),
+                ("a count that is not what lies between", [rule(cut.replace("[12005 characters", "[12006 characters"))], None),
+                ("the halves of another rule", [rule(bridge.shrink(LONG[::-1]))], None),
+                ("a deny rule with the same words", [dict(rule(cut), behavior="deny")], None),
+                ("…beside a whole one, which goes", [rule(cut, tool="Read"), suggestions[1]], [suggestions[1]]),
+                ("the same cut rule twice: once", [rule(cut), rule(cut)], [suggestions[0]]),
+                ("a list with the item of a cut", [dict(rule("x"), rules=[{"toolName": "Bash"}, "… [3 items cut] …", {"toolName": "Read"}])], None),
+                ("no rule at all, with the words", ["a\n… [5 characters cut] …\nb", 7, None], [7, None])):
+            d, claude, rid, _logged = self.asked(suggestions)
+            answer = self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": given})
+            self.same(answer.get("updatedPermissions"), sent, what)
+            self.same(answer["behavior"], "allow", what)
+            self.assertNotIn("cut] …", json.dumps(answer, ensure_ascii=False), what)
+
+    def test_what_the_pane_made_itself_and_what_is_whole_goes_as_it_was_given(self):
+        quotes = rule('echo "… [4321 characters cut] …"')  # (a rule that quotes the cut's words is whole)
+        suggestions = [rule("npm test:*", "session"), quotes]
+        for given in ([ACCEPT], [suggestions[0]], [quotes, ACCEPT], [], [rule("not one that was asked")]):
+            d, claude, rid, _logged = self.asked(suggestions)
+            answer = self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": given})
+            self.same(answer, {"behavior": "allow", "updatedPermissions": given}, given)
+        # With no suggestion asked at all (a plan's "accept edits"), and where it is no list.
+        d, claude, rid, _logged = self.asked(None)
+        self.same(self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": [ACCEPT]})["updatedPermissions"], [ACCEPT])
+        d, claude, rid, _logged = self.asked([rule(LONG)])
+        self.same(self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": "all"})["updatedPermissions"], "all")
+        # A rule that is the words of another's copy is itself where it was asked as
+        # it stands: one of each then, the one asked so first.
+        twin = rule(bridge.shrink(LONG))
+        self.same(bridge.rules_whole([twin], [rule(LONG), twin]), [twin])
+        self.same(bridge.rules_whole([twin, twin], [rule(LONG), twin]), [twin, rule(LONG)])
+        self.same(bridge.rules_whole([twin, twin, twin], [rule(LONG), twin]), [twin, rule(LONG)])
+        self.same(bridge.rules_whole([twin], [rule(LONG)]), [rule(LONG)])
+        self.same(bridge.rules_whole([twin], []), [])
+
+    def test_half_a_letter_in_a_rule_goes_back_as_it_was_asked(self):
+        # (The log's copy has the replacement character there: see bridge.sound.)
+        broken = rule("echo \ud83d")
+        d, claude, rid, logged = self.asked([broken])
+        shown = logged["permission_suggestions"]
+        self.same(shown[0]["rules"][0]["ruleContent"], "echo \ufffd")
+        self.same(self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": shown})["updatedPermissions"], [broken])
+
+    def test_an_answer_that_was_not_taken_keeps_what_was_suggested_for_the_next(self):
+        suggestions = [rule(LONG)]
+        d, claude, rid, logged = self.asked(suggestions)
+        with mock.patch.object(d, "write", side_effect=bridge.Stuck("in the way")):
+            with self.assertRaises(bridge.Stuck):
+                d.op_respond({"request_id": rid, "response": {"behavior": "allow", "updatedPermissions": logged["permission_suggestions"]}})
+        self.assertIn(rid, d.suggested)
+        answer = self.answered(d, claude, rid, {"behavior": "allow", "updatedPermissions": logged["permission_suggestions"]})
+        self.same(answer["updatedPermissions"], suggestions)
+        # Taken back by Claude Code: gone with the question.
+        d, claude, rid, _logged = self.asked(suggestions)
+        claude.says({"type": "control_cancel_request", "request_id": rid})
+        self.assertTrue(tb.until(lambda: rid not in d.pending))
+        self.assertNotIn(rid, d.suggested)
+
+    def test_the_copy_of_a_value_is_told_to_the_letter(self):
+        for limit in (bridge.BIG, bridge.STRING_KEEPS):
+            self.assertTrue(bridge.copy_of(bridge.shrink(LONG, None, limit), LONG), limit)
+        self.assertTrue(bridge.copy_of("short", "short"))
+        self.assertFalse(bridge.copy_of("short", "shorter"))
+        self.assertFalse(bridge.copy_of(bridge.shrink(LONG), LONG + "x"))
+        self.assertFalse(bridge.copy_of(bridge.shrink(LONG), "x" + LONG[1:]))
+        whole = list(range(500))
+        for keep in bridge.LIST_KEEPS:
+            self.assertTrue(bridge.copy_of(bridge.lists_cut(whole, keep), whole), keep)
+            self.assertFalse(bridge.copy_of(bridge.lists_cut(whole, keep), whole + [1]), keep)
+            self.assertFalse(bridge.copy_of(bridge.lists_cut(whole, keep), whole[:-1] + [0]), keep)
+        self.assertFalse(bridge.copy_of(["… [3 items cut] …"], [1, 2, 3]))
+        self.assertFalse(bridge.copy_of({"a": 1}, {"a": 1, "b": 2}))
+        self.assertFalse(bridge.copy_of({"a": True}, {"a": 1}))
+        self.assertTrue(bridge.copy_of({"a": [1, {"b": bridge.shrink(LONG)}]}, {"a": [1, {"b": LONG}]}))
+        # A text of many cuts' words, and a value nested deeper than python walks: an answer, soon.
+        marks = "\n… [5 characters cut] …\n" * 20000
+        began = time.time()
+        self.assertFalse(bridge.copy_of(marks, LONG))
+        # (No rule: not sent. What stands beside it is judged as ever.)
+        deep = rule("x")
+        for _ in range(100000):
+            deep = [deep]
+        cut = rule(bridge.shrink(LONG))
+        self.same(bridge.rules_whole([deep, rule("a"), cut, ACCEPT], [rule("a"), rule(LONG)]), [rule("a"), rule(LONG), ACCEPT])
+        self.same(bridge.rules_whole([cut], [deep, rule(LONG)]), [rule(LONG)])
+        self.assertLess(time.time() - began, 5)
 
 
 if __name__ == "__main__":

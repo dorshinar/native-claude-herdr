@@ -831,6 +831,91 @@ def uncut(given, whole, blobs=None):
     return given
 
 
+CUT_OF = re.compile(r"\n… \[(\d+) characters cut\] …\n")
+ITEMS_CUT_OF = re.compile(r"… \[(\d+) items cut\] …")
+
+
+def copy_of(shown, whole):
+    """Whether `shown` is `whole` as a line of the log holds it: the same, or with the
+    middle of a long string or of a long list taken out and the count in its place
+    (shrink, lists_cut: by any limit a line is written under, each end as long as the
+    other). Held to the letter: the two ends are `whole`'s, and the count is what
+    lies between them. A text that only holds the cut's words is no copy of another."""
+    if isinstance(shown, str):
+        if not isinstance(whole, str):
+            return False
+        if shown == whole:
+            return True
+        for mark in CUT_OF.finditer(shown):
+            half = mark.start()
+            if (len(shown) - mark.end() == half and len(whole) == 2 * half + int(mark.group(1))
+                    and whole.startswith(shown[:half]) and whole.endswith(shown[mark.end():])):
+                return True
+        return False
+    if isinstance(shown, list):
+        if not isinstance(whole, list):
+            return False
+        if len(shown) == len(whole) and all(copy_of(a, b) for a, b in zip(shown, whole)):
+            return True
+        keep = (len(shown) - 1) // 2
+        mark = ITEMS_CUT_OF.fullmatch(shown[keep]) if len(shown) % 2 and keep and isinstance(shown[keep], str) else None
+        return bool(mark and len(whole) == 2 * keep + int(mark.group(1))
+                    and all(copy_of(a, b) for a, b in zip(shown[:keep] + shown[keep + 1:], whole[:keep] + whole[-keep:])))
+    if isinstance(shown, dict):
+        return isinstance(whole, dict) and shown.keys() == whole.keys() and all(copy_of(v, whole[k]) for k, v in shown.items())
+    return isinstance(shown, bool) == isinstance(whole, bool) and shown == whole
+
+
+def was_cut(value):
+    """Whether a value holds what stands where a line of the log lost a middle: the
+    words of a string's cut, or the item that says how many of a list went."""
+    if isinstance(value, str):
+        return bool(CUT.search(value))
+    if isinstance(value, list):
+        return items_cut(value) or any(was_cut(v) for v in value)
+    if isinstance(value, dict):
+        return any(was_cut(v) for v in value.values())
+    return False
+
+
+def rules_whole(given, asked):
+    """The rules an answer of the pane's would have Claude Code write
+    (`updatedPermissions`), each one whole: the pane has the LOG's copy of the
+    suggestions Claude Code made, in which a rule over 60,000 characters has lost its
+    middle (and a long list of rules its own), and sent back as it stood there the
+    rule was written to his settings with "… [N characters cut] …" inside it: another
+    rule than the one offered, which allows nothing he was asked about.
+    `asked`: the suggestions as Claude Code made them. A rule that is the log's copy
+    of one of them goes as that one (each of them once: two that read the same in
+    the log are two rules); one that is not, and holds a cut, is not sent at all (a
+    rule nobody offered whole is not written); any other goes as it was given (the
+    pane's own: "accept edits" of a plan). One that is nested deeper than can be
+    walked is no rule, and is not sent."""
+    left = []
+    for rule in asked:
+        try:
+            left.append((sound(rule), rule))
+        except RecursionError:
+            pass
+    out = [None] * len(given)
+    # (First those that stand as they were asked: a rule that only quotes the cut's
+    # words is itself, not the copy of a longer one beside it.)
+    for exact in (True, False):
+        for at, rule in enumerate(given):
+            if out[at] is not None:
+                continue
+            try:
+                found = next((i for i, (shown, _whole) in enumerate(left)
+                              if (rule == shown if exact else copy_of(rule, shown))), None)
+                if found is not None:
+                    out[at] = (left.pop(found)[1],)
+                elif not exact and not was_cut(rule):
+                    out[at] = (rule,)
+            except RecursionError:
+                pass
+    return [rule[0] for rule in out if rule is not None]
+
+
 def moved_out(shown, source):
     """Whether `shown` is what `shrink` left of a picture's or a document's `source`: the
     same kind of data, emptied, with its size noted."""
@@ -5654,6 +5739,7 @@ class Daemon:
         self.stdin_lock = threading.Lock()
         self.pending = {}  # request_id -> subtype, for requests Claude is waiting on
         self.asked = {}  # request id -> the whole input of a permission request
+        self.suggested = {}  # request id -> the rules Claude Code suggested with it, whole (see rules_whole)
         self.capabilities = ()  # what this Claude Code said it can do (system/init), once a turn began
         self.defaulted = None  # a mode the daemon itself asked for, until Claude Code confirms it
         self.branch = None  # noted again: the pane starts over with each start
@@ -7165,6 +7251,7 @@ class Daemon:
         """A question of Claude Code's is over: answered from here, or withdrawn there."""
         self.pending.pop(rid, None)
         self.asked.pop(rid, None)
+        self.suggested.pop(rid, None)
         if not self.pending and self.state == "requires_action":
             self.state = "running"
 
@@ -7701,10 +7788,23 @@ class Daemon:
         return msg, False
 
     def on_control_request(self, msg):
-        """A question of Claude Code's: it waits for an answer (see handle, "respond")."""
-        self.pending[msg.get("request_id")] = (msg.get("request") or {}).get("subtype")
-        if isinstance((msg.get("request") or {}).get("input"), dict):
-            self.asked[msg.get("request_id")] = msg["request"]["input"]
+        """A question of Claude Code's: it waits for an answer (see handle, "respond").
+        What it asked is kept whole for that answer: the call's input, and the rules
+        it suggested for "always allow" (the log's copy of either may have lost a
+        middle: see op_respond). That the rules are kept is said in the line the pane
+        reads (`suggestions_kept`, the daemon's own word in the request): a pane then
+        offers a rule whose copy is cut, which it must not send to a daemon that
+        would hand it on as it stands (one of before this did)."""
+        request = msg.get("request") if isinstance(msg.get("request"), dict) else {}
+        self.pending[msg.get("request_id")] = request.get("subtype")
+        if isinstance(request.get("input"), dict):
+            self.asked[msg.get("request_id")] = request["input"]
+        kept = isinstance(request.get("permission_suggestions"), list)
+        if kept:
+            self.suggested[msg.get("request_id")] = request["permission_suggestions"]
+        if kept or "suggestions_kept" in request:  # (the word is the daemon's: never Claude Code's own)
+            said = {k: v for k, v in request.items() if k != "suggestions_kept"}
+            msg = dict(msg, request=dict(said, suggestions_kept=True) if kept else said)
         self.state = "requires_action"
         return msg, True
 
@@ -8818,10 +8918,19 @@ class Daemon:
                         answer = {k: v for k, v in answer.items() if k != "updatedInput"}
                     else:
                         answer = dict(answer, updatedInput=whole)
+                # …and so the rules "always allow" has Claude Code write: each as it
+                # was suggested, never with a cut inside it (see rules_whole).
+                if isinstance(answer.get("updatedPermissions"), list):
+                    rules = rules_whole(answer["updatedPermissions"], self.suggested.get(rid) or [])
+                    if rules != answer["updatedPermissions"]:
+                        answer = {k: v for k, v in answer.items() if k != "updatedPermissions"}
+                        if rules:
+                            answer["updatedPermissions"] = rules
                 resp = {"subtype": "success", "request_id": rid, "response": answer}
             self.write({"type": "control_response", "response": resp})
         except Shut:
             self.asked.pop(rid, None)  # (Claude Code is gone, and its question with it)
+            self.suggested.pop(rid, None)
             raise
         except Exception:
             # Not answered (Claude Code does not take it just now): it waits on, with

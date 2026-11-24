@@ -246,7 +246,7 @@ export function questionsAnswered(ask, picked, other) {
 export const FORM = { fields: 40, choices: 200, title: 200, description: 600, choice: 80, key: 80, order: 10000 };
 
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
-const count = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const finite = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const NO_FORM = { fields: [], total: 0, more: 0 };
 
 // What a request's form is, worked out once for the request (it does not change while
@@ -320,10 +320,10 @@ function readForm(req, schema) {
       required: required.has(key),
       def,
       format: typeof p.format === 'string' ? shortened(p.format, FORM.key) : null,
-      min: count(p.minimum),
-      max: count(p.maximum),
-      minLength: count(p.minLength),
-      maxLength: count(p.maxLength),
+      min: finite(p.minimum),
+      max: finite(p.maximum),
+      minLength: finite(p.minLength),
+      maxLength: finite(p.maxLength),
     };
   });
   return { fields, total: all.length, more: all.length - fields.length };

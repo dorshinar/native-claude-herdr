@@ -106,14 +106,15 @@ test('"/terminal /ship high" while Claude Code is still running here: the senten
   assert.equal(other.box(), '/ship high');
 });
 
-test('"/terminal /ship high" and the app lists no terminal: after five seconds the line is his again as he typed it, and the pane takes the conversation back', async t => {
+// (The wait was five seconds, and the sentence ended "The pane takes the conversation back.": w25, test/w25-late.test.mjs.)
+test('"/terminal /ship high" and the app lists no terminal: after twenty seconds the line is his again as he typed it, and the pane takes the conversation back', async t => {
   const w = await made(t, { plan: () => ({ listMs: null }) });
   await w.line('/terminal /ship high', '/ship high');
   assert.equal(w.box(), '');
-  await w.seconds(7);
+  await w.seconds(22);
   assert.equal(
     w.said(),
-    "Not typed in the terminal: no terminal with this conversation appeared in the app's list within 5 seconds. The pane takes the conversation back. Your line: /ship high"
+    "Not typed in the terminal: no terminal with this conversation appeared in the app's list within 20 seconds. The pane tries to take the conversation back. Your line: /ship high"
   );
   assert.equal(w.box(), '/terminal /ship high');
   assert.equal(w.m.c.menu(), null);
@@ -125,7 +126,7 @@ test('…never over what he typed meanwhile: the sentence stands, his words stay
   const w = await made(t, { plan: () => ({ listMs: null }) });
   await w.line('/terminal /ship high', '/ship high');
   w.type('abc');
-  await w.seconds(7);
+  await w.seconds(22);
   assert.equal(w.box(), 'abc');
   assert.match(
     w.said(),

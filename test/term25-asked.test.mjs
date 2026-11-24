@@ -120,11 +120,11 @@ test('…never a terminal that was listed before he pressed Enter, whatever it r
     plan: () => ({ listMs: 600000 }),
   });
   await w.line('/theme', '/theme');
-  await w.seconds(10);
+  await w.seconds(22);
   assert.deepEqual(w.typed, []);
   assert.equal(
     w.said(),
-    "Not typed in the terminal: no new terminal appeared in the app's list within 5 seconds. Your line: /theme"
+    "Not typed in the terminal: no new terminal appeared in the app's list within 20 seconds. Your line: /theme"
   );
 });
 

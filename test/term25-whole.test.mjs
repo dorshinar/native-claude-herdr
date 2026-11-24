@@ -137,7 +137,7 @@ test('24H5: the same where the terminal ended before its prompt, where the app l
 
   const none = await world(t, { plan: () => ({ listMs: null }) });
   await none.line('/theme', '/theme');
-  await none.seconds(7);
+  await none.seconds(22);
   assert.equal(none.box(), '/theme');
   assert.match(
     none.said(),

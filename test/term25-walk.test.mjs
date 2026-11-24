@@ -25,16 +25,22 @@
 //   hidden     where the pane says "Type it there yourself", it is not behind a
 //              terminal that fills the tab (25T4: the zoom was judged of a typed line
 //              alone); beside, also: a terminal that has his line stays shown alone
-//   back       every terminal ended, the pane looked at for twenty seconds: the
+//   back       every terminal ended, the pane looked at for thirty seconds: the
 //              conversation is here, and the pane does not say "terminal"
 // The daemon of this world answers as bridge.py does (25T3: a message while Claude Code
 // is being ended here is told to come again; a start beside a terminal's Claude Code is
 // refused; that Claude Code is a process only some time after the app was asked): what
 // the kinder one hid is planted below (25R4, the note that took a sentence's place).
+// Since w25 it also answers a stop before Claude Code is gone, one stop in six of
+// those that take time, and lists one terminal in eighteen later than the pane
+// waits for one (26.5 s): 9 of the suite's 300 seeds raised "back" for it, 8 of
+// them by the stop (planted below). What a terminal later than the wait hid before
+// (seeds 2135, 2269) is not found by the suite's seeds when planted again (0 of
+// 300): test/w25-late.test.mjs plants both in their scenarios.
 // The two walks of pass 25's lenses (/tmp/mc-p25-r `p25r-walk.mjs`, 13 acts; /tmp/mc-p25-s
 // `p25s-walk.mjs`, worlds of terminals) are this one: their acts, their oracles' rules,
 // and a world that can do what theirs could not.
-// And the oracle is held to find what it is for: twelve faults a person would notice,
+// And the oracle is held to find what it is for: thirteen faults a person would notice,
 // planted one at a time, each found within the first seeds of this suite (one by the
 // seed that found it in the product).
 //   TERM25_FROM, TERM25_SEEDS: other seeds (default: 1, 300).
@@ -196,10 +202,14 @@ const PLANTS = [
   },
   {
     // (Seed 123 found it in the product: "/ship +bot" not typed, two messages that
-    // Claude Code's end had refused back in the box in the same moment.)
+    // Claude Code's end had refused back in the box in the same moment. As it
+    // walked then, `asWas`: since w25 its first stop is one that is answered
+    // early, and no seed of the suite's 300 finds this plant in the world as it
+    // is drawn now.)
     name: "a note about the box's words takes the place of the sentence that says where his line is",
     flag: 'lost',
     seeds: [123],
+    plan: seed => asWas(seed),
     all() {
       const was = Composer.prototype.sayNotes;
       Composer.prototype.sayNotes = function (notes) {
@@ -209,8 +219,24 @@ const PLANTS = [
       return () => (Composer.prototype.sayNotes = was);
     },
   },
+  {
+    // (Found by 8 of the suite's 300 seeds, the first of them 50 and 78.)
+    name: 'a stop that is answered before Claude Code is gone leaves nothing for the way back',
+    flag: 'back',
+    seeds: Array.from({ length: 40 }, (_, i) => 41 + i),
+    all() {
+      const was = HandOver.prototype.stillEnding;
+      HandOver.prototype.stillEnding = () => {};
+      return () => (HandOver.prototype.stillEnding = was);
+    },
+  },
 ];
 const LOOKED = 40; // seeds looked through for a plant
+// A seed's walk with every stop answered when Claude Code is gone, as before w25.
+function asWas(seed) {
+  const plan = planOf(seed);
+  return { ...plan, world: { ...plan.world, refused: null } };
+}
 
 for (const plant of PLANTS)
   test(`planted: ${plant.name}: found, as "${plant.flag}"`, async () => {
@@ -221,7 +247,10 @@ for (const plant of PLANTS)
       const seeds =
         plant.seeds ?? Array.from({ length: LOOKED }, (_, i) => FROM + i);
       for (const seed of seeds) {
-        const flags = await walk(planOf(seed), plant.each ?? null);
+        const flags = await walk(
+          plant.plan?.(seed) ?? planOf(seed),
+          plant.each ?? null
+        );
         if (!flags.some(f => f.name === plant.flag)) continue;
         found += 1;
         firstSeed ??= seed;
@@ -240,4 +269,5 @@ test('…and with nothing planted those seeds raise nothing (the plants were tak
     assert.deepEqual(await walk(planOf(seed)), [], `seed ${seed}`);
   assert.equal(Object.hasOwn(HandOver.prototype, 'from'), false);
   assert.deepEqual(await walk(planOf(123)), [], 'seed 123');
+  assert.deepEqual(await walk(asWas(123)), [], 'seed 123, as it was');
 });

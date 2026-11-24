@@ -18,7 +18,16 @@
 // on it, and the rows /help draws of them.
 import { focused, readTextFile, run as runApp, terminals } from 'herdr';
 
-import { handOverBegins, handOverOf, heldThere, listedBy, paneNow, typeThere, unfit } from './builtins.js';
+import {
+  handOverBegins,
+  handOverOf,
+  heldThere,
+  listedBy,
+  paneNow,
+  seenThere,
+  typeThere,
+  unfit,
+} from './builtins.js';
 import { closeFind, findCommand, findTyped, openFind, stepFind } from './findbar.js';
 import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
@@ -219,6 +228,17 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       : `Not opened in a terminal: one is being opened ${whose}.`;
     return false;
   }
+  // The terminal asked for before never was in the app's list, and the conversation
+  // is not here again: its Claude Code may run all the same (a list that is late),
+  // and only the daemon can tell, by the start the pane's clock asks of it
+  // (builtins.js `back`, within a second where nothing has the conversation).
+  // (His line had come back with "no terminal … appeared", he pressed Enter on it,
+  // and a second terminal opened beside the first: two Claude Codes on one
+  // conversation.)
+  if (under?.unseen() && v.session.handedOff) {
+    v.error = `Not opened in a terminal: the one asked for before is not in the app's list, and the pane has not got the conversation back. ${again(v, box, true)}`;
+    return false;
+  }
   if (line !== null && unfit(line)) {
     v.error = NOT_ONE_LINE;
     return false;
@@ -248,6 +268,10 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
         return false;
       }
       if (!gone) {
+        // (The daemon goes on ending it, and its log says "terminal": the record
+        // keeps that for `back`. It was forgotten here, and the pane said "in a
+        // terminal" for good with none opened.)
+        record.stillEnding();
         v.error = `Not opened in a terminal: Claude Code is still running here. ${again(v, box, true)}`;
         return false;
       }
@@ -282,8 +306,9 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       v.error =
         "In the terminal Claude Code runs under your own --settings alone: my-claude's rule that it may not write in my-claude's own folder does not go along.";
     // (Not waited for: the app lists the terminal a moment later, and the prompt there
-    // takes seconds to come up. With no line nothing follows here: the record is over,
-    // and the clock's look finds the terminal, builtins.js `back`.)
+    // takes seconds to come up. With no line nothing is typed: the record is over,
+    // the terminal is looked for as often as a typing would (builtins.js `seenThere`:
+    // one that ends at once is seen so), and the clock's look does the rest, `back`.)
     if (line !== null) {
       followed = true;
       const said = unruled ? v.error : null;
@@ -294,7 +319,7 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
           record.end();
         }
       });
-    }
+    } else if (id) cx.spawn(async () => seenThere(v, record));
     return true;
   } finally {
     if (!followed) record.end();

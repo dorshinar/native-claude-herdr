@@ -488,7 +488,9 @@ export class Scroll {
     this.reshaped();
     const row = this.spot ? this.rowOf.get(this.spot.id) : undefined;
     if (row === undefined) return;
-    if (!this.floor) {
+    // (A find's window stays while he reads the find's row: any other row of its few
+    // children may be pushed out of them by this.)
+    if (!this.floor || row !== this.floor) {
       this.start = this.back(row, ABOVE).from;
       this.limit = MAX_ROWS;
       this.fit();

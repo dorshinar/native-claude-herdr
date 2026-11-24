@@ -17,6 +17,7 @@ import {
   deepSays,
   elicitAnswer,
   elicitFields,
+  elicitUnshown,
   guarded,
   headed,
   isForm,
@@ -28,10 +29,11 @@ import {
   skillAsked,
   skillSays,
   unseen,
+  unshownSays,
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
-import { asJson, hiddenIn, inFolders, oneLine, shortPath, stripAnsi } from './format.js';
+import { asJson, grouped, hiddenIn, inFolders, oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
@@ -78,14 +80,28 @@ function chip(v, id, label, picked, onClick) {
 // "no" is always taken: its handler is not wrapped in this.)
 const yes = (v, ask, then) => (e, cx) => (v.asks.fresh(ask) ? undefined : then(e, cx));
 
+// A form a server asks for. What it costs to draw does not grow with the form: so many
+// of its fields, choices and characters are a card's (askwords.js `FORM`), and its own
+// words (the heading, what the server says) are written out once for the card. A form
+// with more fields than that is listed and not filled in (`unshown`): nothing would be
+// sent for a field that is not shown, so it has no Send, no field to type in, and says
+// what there is to do.
 function formCard(v, ask) {
   const t = v.t;
   const req = ask.request ?? {};
   const st = v.asks.state(ask);
   const fields = elicitFields(req);
+  const unshown = elicitUnshown(req);
+  const boxId = `${v.key}-ask-${ask.id}`;
+  keptOf(v, boxId, ask.request);
+  const heading = kept(v, `${boxId}|heading`, () =>
+    headed(seen(req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`))
+  );
+  const message = kept(v, `${boxId}|message`, () => (req.message ? seen(req.message) : ''));
   const rows = fields.map(f => {
     let control;
-    if (f.type === 'enum' || f.type === 'boolean') {
+    if (unshown) control = null;
+    else if (f.type === 'enum' || f.type === 'boolean') {
       const options =
         f.type === 'boolean'
           ? [
@@ -100,20 +116,32 @@ function formCard(v, ask) {
         .flex_wrap()
         .children(
           options.map((o, i) =>
-            chip(v, `${v.key}-el-${ask.id}-${f.key}-${i}`, seen(o.label), now === o.value, (_e, cx) => {
+            chip(v, `${v.key}-el-${ask.id}-${f.id}-${i}`, seen(o.label), now === o.value, (_e, cx) => {
               st.values.set(f.key, now === o.value && !f.required ? undefined : o.value);
               st.error = null;
               cx.notify();
             })
           )
         );
+      // (A list longer than a card holds: the others cannot be picked here.)
+      if (f.optionsMore)
+        control = v_flex()
+          .w_full()
+          .gap(3)
+          .child(control)
+          .child(
+            div()
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(`${grouped(f.optionsMore)} more ${f.optionsMore === 1 ? 'choice is' : 'choices are'} not shown.`)
+          );
     } else {
       const input = v.asks.formInput(ask, f);
       if (!input) control = div().h(30);
       else
         // The click is the field's own: the card around it would take the keyboard.
         control = div()
-          .id(`${v.key}-el-${ask.id}-${f.key}-box`)
+          .id(`${v.key}-el-${ask.id}-${f.id}-box`)
           .w_full()
           .cursor_text()
           .on_mouse_down('left', (_e, cx) => {
@@ -135,7 +163,7 @@ function formCard(v, ask) {
           );
     }
     return v_flex()
-      .id(`${v.key}-el-${ask.id}-${f.key}`)
+      .id(`${v.key}-el-${ask.id}-${f.id}`)
       .w_full()
       .gap(3)
       .child(
@@ -151,7 +179,7 @@ function formCard(v, ask) {
       .when(Boolean(f.description), el =>
         el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(seen(f.description)))
       )
-      .child(control);
+      .when(Boolean(control), el => el.child(control));
   });
   const button = (key, label, tone, onClick) =>
     div()
@@ -174,9 +202,18 @@ function formCard(v, ask) {
     v,
     ask,
     {
-      title: seen(req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`),
+      title: heading,
       glyph: 'plug',
       color: t.accent,
+      // (Not the whole request: a form's names and choices have no maximum, and what
+      // the card does not draw has nothing written out.)
+      shows: () => [
+        req.title,
+        req.display_name,
+        req.mcp_server_name,
+        req.message,
+        fields.map(f => [f.title, f.description, f.def, (f.options ?? []).map(o => o.label)]),
+      ],
     },
     [
       scrollBox(
@@ -187,30 +224,41 @@ function formCard(v, ask) {
           .gap(8)
           .children(
             [
-              req.message
+              message
                 ? div()
                     .text_size(SIZE.small)
                     .text_color(t.muted)
-                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, seen(req.message)))
+                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, message))
                 : null,
               v_flex().w_full().gap(10).children(rows),
             ].filter(Boolean)
           )
       ),
       v.asks.unshown(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
-      st.error
+      // Under what scrolls, so that it is in sight wherever the list stands: in the
+      // warning colour, and in the colour of a refusal once a yes was tried (`submitForm`).
+      unshown
+        ? div()
+            .id(`${v.key}-el-${ask.id}-unshown`)
+            .text_size(SIZE.small)
+            .text_color(st.error ? t.bad : t.warn)
+            .child(unshownSays(unshown))
+        : null,
+      st.error && !unshown
         ? div().text_size(SIZE.tiny).text_color(t.bad).child(st.error)
         : null,
       h_flex()
         .w_full()
         .gap(8)
         .items_center()
-        .child(
-          button(
-            'send',
-            'Send',
-            t.ok,
-            yes(v, ask, (_e, cx) => cx.spawn(async cx => v.asks.submitForm(ask, cx)))
+        .when(!unshown, el =>
+          el.child(
+            button(
+              'send',
+              'Send',
+              t.ok,
+              yes(v, ask, (_e, cx) => cx.spawn(async cx => v.asks.submitForm(ask, cx)))
+            )
           )
         )
         .child(
@@ -753,7 +801,9 @@ function choiceButton(v, ask, choice, index, cursor) {
 // `wrap`: the heading is read whole, over as many lines as it takes (a file's path).
 // In a pane too short for the card (`Asks.fit`) it has less air; the kit says how tall
 // it was drawn.
-function frame(v, ask, { title, glyph, color, wrap = false }, children) {
+// `shows`: gives what the card draws of its request, where that is not all of it (a
+// form: so many of its fields): the characters that do not show are looked for in that.
+function frame(v, ask, { title, glyph, color, wrap = false, shows = null }, children) {
   const t = v.t;
   const snug = v.asks.snug;
   // (Not the reason's colour codes: those are taken out, not drawn.)
@@ -761,7 +811,9 @@ function frame(v, ask, { title, glyph, color, wrap = false }, children) {
     v,
     `${v.key}-ask-${ask.id}|hidden`,
     () =>
-      hiddenIn({ ...ask.request, decision_reason: stripAnsi(ask.request?.decision_reason) }) ?? ''
+      hiddenIn(
+        shows ? shows() : { ...ask.request, decision_reason: stripAnsi(ask.request?.decision_reason) }
+      ) ?? ''
   );
   return v_flex()
     .id(`${v.key}-ask-${ask.id}`)
@@ -1585,7 +1637,9 @@ export class Asks {
   // while drawing, so they are made when the ask arrives.
   prepareForms() {
     for (const ask of this.session.state.asks) {
-      if (!isForm(ask)) continue;
+      // (None for a form that is not filled in here: `elicitUnshown`. And of any form
+      // no more than a card holds: `elicitFields`.)
+      if (!isForm(ask) || elicitUnshown(ask.request)) continue;
       for (const field of elicitFields(ask.request))
         if (field.type !== 'enum' && field.type !== 'boolean') this.formInput(ask, field, true);
     }
@@ -1636,6 +1690,14 @@ export class Asks {
 
   async submitForm(ask, cx) {
     const st = this.state(ask);
+    // The one door of a form's yes (its button, Enter in a field). A form with fields
+    // the card does not show sends nothing: the answer would be silent on fields the
+    // person never saw, needed ones among them. The card says it, here as a refusal.
+    const unshown = elicitUnshown(ask.request);
+    if (unshown) {
+      st.error = unshownSays(unshown);
+      return cx.notify();
+    }
     const fields = elicitFields(ask.request);
     const values = new Map(st.values);
     for (const [key, input] of st.inputs) values.set(key, input.value());
@@ -2018,7 +2080,13 @@ export class Asks {
     if (isForm(ask)) {
       // A form is answered in its own fields: the words stay in the box. (The line
       // while the form waits: it stood on over a form that was sent or cancelled.)
-      this.cardSays(ask, 'Fill in the form above first (Esc cancels it)');
+      // One that has no fields to fill in here (`elicitUnshown`) says what it can take.
+      this.cardSays(
+        ask,
+        elicitUnshown(ask.request)
+          ? 'Not sent: the form above can only be declined here (Esc cancels it).'
+          : 'Fill in the form above first (Esc cancels it)'
+      );
       return cx.notify();
     }
     if (!noSays(ask)) {

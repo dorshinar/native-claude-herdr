@@ -687,11 +687,22 @@ export const plainNotice = row => Boolean(row.plugin) || !MARKED.has(row.subtype
 // Such a note's lines, the first of them.
 // (Cut after so many, and the cut is said: what a watch saw and a peer's message were
 // whole before they were plain lines.)
+// (Asked at every frame that draws the row: the first lines are cut out of the text,
+// the rest are counted where they end and never made. The whole text was split: a note
+// of 100,000 lines was 6 to 7 ms a frame.)
 export const noticeLines = row => {
-  const all = String(row.text).split('\n');
-  return all.length > CAPS.notice
-    ? [...all.slice(0, CAPS.notice), `… ${all.length - CAPS.notice} more ${all.length - CAPS.notice === 1 ? 'line' : 'lines'}`]
-    : all;
+  const text = String(row.text);
+  const lines = [];
+  let from = 0;
+  while (lines.length < CAPS.notice) {
+    const end = text.indexOf('\n', from);
+    if (end < 0) return [...lines, text.slice(from)];
+    lines.push(text.slice(from, end));
+    from = end + 1;
+  }
+  let more = 1;
+  for (let at = text.indexOf('\n', from); at >= 0; at = text.indexOf('\n', at + 1)) more += 1;
+  return [...lines, `… ${more} more ${more === 1 ? 'line' : 'lines'}`];
 };
 
 // What a `!` command printed.

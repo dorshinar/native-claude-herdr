@@ -1,6 +1,23 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { asJson, duration, endTrimmed, notShown, oneLine, plainLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+import {
+  NAMED_PART,
+  NAMED_WHOLE,
+  asJson,
+  duration,
+  endTrimmed,
+  notShown,
+  oneLine,
+  plainLine,
+  plural,
+  quotedLine,
+  shortPath,
+  span,
+  stripAnsi,
+  tokens,
+  toolNamed,
+  toolSaid,
+} from './format.js';
 import { endWord, taskRuns, taskSince, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
@@ -83,25 +100,10 @@ export function resultImages(result) {
 // with the call's row; `describeCall` takes the first line off.)
 export const SKILL_SAYS = ['Base directory for this skill: ', 'This skill is served by MCP server "'];
 
-// An "mcp__server__tool" name in its two parts, or null.
-export function mcpName(name) {
-  // (A name has no line break. Asked first: the pattern stops at one, and would try
-  // every "__" of a long name before it.)
-  const m = /[\n\r\u2028\u2029]/.test(name ?? '') ? null : /^mcp__(.+?)__(.+)$/.exec(name ?? '');
-  return m
-    ? { server: m[1].replace(/^plugin_/, '').replace(/_/g, ' '), tool: m[2] }
-    : null;
-}
-
-// What such a tool is called, by its two parts (`mcpName`): its name with blanks, as its
-// row's head has it beside the plug and the server's name ("notion search"), and the two
-// as one, as the card that asks for it and the line of a run of calls have it ("notion
-// search (notion)"). The one place that says so: said by the tool's name alone, a
-// server's "Read" stood in a run's line as the built-in of that name, and was counted
-// with it. `cut`: what each of the two parts goes through (the server is said however
-// long the tool's name is).
-export const mcpTool = mcp => mcp.tool.replace(/[_-]+/g, ' ');
-export const mcpSaid = (mcp, cut = part => part) => `${cut(mcpTool(mcp))} (${cut(mcp.server)})`;
+// A tool's name as the pane says it, in every place that says one: format.js `toolNamed`
+// and `toolSaid`, THE ONE NAMER (it stands there because workflow.js says a tool too,
+// and this file reads that one). What reads a name through this file finds it here.
+export { mcpName, mcpSaid, mcpTool, toolNamed, toolSaid } from './format.js';
 
 // The calls that are no plain tool call: an agent with its steps, a workflow's run, and
 // what Claude asks of the person in a call's clothes (a question, a plan to approve). The
@@ -125,12 +127,9 @@ export const plainCall = row => runCall(row) && !row.children?.length;
 // (format.js `plainLine`: a line break, an escape, a mark that turns the text around
 // stood in the line as written, and 300 names of 10,000 characters were a line of 3 MB
 // handed to the kit at every frame).
-const KIND_MOST = 64; // characters of a kind's name
-const kindPart = part => plainLine(part, KIND_MOST / 2);
-export function callKind(name) {
-  const mcp = mcpName(name);
-  return mcp ? mcpSaid(mcp, kindPart) : plainLine(name, KIND_MOST);
-}
+// (By the one namer: 64 characters of a name, 32 of each part of a server's tool, cut
+// with a count.)
+export const callKind = name => toolSaid(name, NAMED_PART);
 
 // What stands in a long list where the log cut its middle out (bridge.py `lists_cut`: a
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
@@ -677,8 +676,8 @@ export function describe(row, cwd, home) {
     // Values of the wrong kind (a call is drawn before anything has checked it): its name
     // and its JSON are what there is to show.
     d = {
-      icon: ICONS[row.name] ?? 'wrench',
-      title: row.name,
+      icon: iconOf(row.name),
+      title: toolNamed(row.name, NAMED_WHOLE).tool,
       detail: '',
       mono: false,
       meta: '',
@@ -690,6 +689,13 @@ export function describe(row, cwd, home) {
   if (steppedAside(row)) d.meta = 'the result comes in a later turn';
   for (const key of ['title', 'detail', 'meta'])
     d[key] = typeof d[key] === 'string' ? d[key] : oneLine(asText(d[key]), 200);
+  // What the head says a call IS, and the fact at its end: one plain line each, whoever
+  // wrote it (format.js `plainLine`). A tool's name comes plain from the one namer;
+  // the others are Claude's own words (a command's description, an agent's type, whom a
+  // message is to, a server Claude named): a line break in one drew a second line in the
+  // head, a mark that turns the text around turned the rest of the row.
+  d.title = plainLine(d.title, HEAD_MOST);
+  d.meta = plainLine(d.meta, HEAD_MOST);
   // What unfolding it reads as text is text: a call refused for a value of the wrong kind
   // then shows the refusal, not a row that could not be drawn.
   for (const key of ['command', 'output', 'text', 'code', 'plan', 'prompt', 'report'])
@@ -699,6 +705,11 @@ export function describe(row, cwd, home) {
   if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;
   return d;
 }
+
+const HEAD_MOST = 300; // characters of a head's title, of the fact at its end
+// (A name that is no text threw here, in the fallback too: the row could not be drawn.
+// One that every object has, "constructor", was a function for an icon.)
+const iconOf = name => (typeof name === 'string' && Object.hasOwn(ICONS, name) ? ICONS[name] : 'wrench');
 
 // A call that stepped aside for a message the person sent now (today a search or a
 // fetch): it is answered at once with a note for Claude, `detachedToolCall` in the place
@@ -798,9 +809,14 @@ function describeCall(row, cwd, home) {
       ? row.result.structured
       : null;
   const text = resultText(row.result);
+  // (A tool the pane has no words of its own for is named by the one namer: the head
+  // has room for the name whole, and the server stands at the row's end among its
+  // facts. The row drew the name as written: three lines, a mark that turns the text
+  // around, 10,000 characters handed to the kit.)
+  const named = toolNamed(row.name, NAMED_WHOLE, NAMED_PART);
   const base = {
-    icon: ICONS[row.name] ?? 'wrench',
-    title: row.name,
+    icon: iconOf(row.name),
+    title: named.tool,
     detail: '',
     mono: false,
     meta: '',
@@ -1384,7 +1400,8 @@ function describeCall(row, cwd, home) {
         mono: true,
         meta: row.result ? (found.length ? plural(found.length, 'tool') : 'none') : '',
         body: 'list',
-        list: found,
+        // (Each as every place names a tool, on a line of its own: the one namer.)
+        list: found.map(name => toolSaid(name, NAMED_WHOLE)),
       };
     }
     case 'Monitor': {
@@ -1634,17 +1651,15 @@ function describeCall(row, cwd, home) {
       };
     }
     default: {
-      const mcp = mcpName(row.name);
-      if (mcp) {
+      if (named.server !== null) {
         const first = Object.entries(input).find(
           ([, v]) => typeof v === 'string' || typeof v === 'number'
         );
         return {
           ...base,
           icon: 'plug',
-          title: mcpTool(mcp),
           detail: first ? oneLine(`${first[0]}: ${first[1]}`, 140) : '',
-          meta: mcp.server,
+          meta: named.server,
           body: resultImages(row.result).length ? 'images' : 'json',
           text,
         };

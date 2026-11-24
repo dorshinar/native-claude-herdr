@@ -3,7 +3,7 @@
 // what it returned. Pure: no host calls. It reads format.js and tasks.js and nothing else
 // of the pane, so tools.js (the row's line) and rowparts.js (the row's body) both read it
 // and neither reads the other for it.
-import { duration, modelName, oneLine, plural, span, tokens } from './format.js';
+import { duration, modelName, oneLine, plural, span, tokens, toolSaid } from './format.js';
 import { taskRuns } from './tasks.js';
 
 // What a run's file and the wire say is checked where it is read: a word, an amount.
@@ -154,7 +154,8 @@ function agentLine(a, live, held = false) {
   ]
     .filter(Boolean)
     .join(' · ');
-  const call = word(a.lastToolName);
+  // (The tool it is at, as every place names a tool: format.js `toolSaid`.)
+  const call = toolSaid(word(a.lastToolName));
   const about = oneLine(word(a.lastToolSummary), 100);
   const bad = state === 'failed' || state === 'blocked';
   const took = amount(a.durationMs) ? duration(a.durationMs) : '';

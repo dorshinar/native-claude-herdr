@@ -48,7 +48,7 @@ import {
 } from './steps.js';
 import { notSent, ownBackground, tasksShown } from './store.js';
 import { endWord, taskPaused, taskSince } from './tasks.js';
-import { describe } from './tools.js';
+import { callKind, describe } from './tools.js';
 import { agentBody, holdSteps } from './transcript.js';
 import { whyNot } from './transport.js';
 import { SIZE, alpha, colors, icon, ported, roomy, textButton, prose } from './ui.js';
@@ -726,7 +726,9 @@ function taskHead(v, t, task, index, open) {
     task.usage?.total_tokens ? `${tokens(task.usage.total_tokens)} tokens` : null,
     // (Its work goes on somewhere else, a server's long task: nothing here waits for it.)
     task.elsewhere ? 'works outside Claude Code' : null,
-    going && task.last ? `now: ${task.last}` : null,
+    // (The tool it is at, as every place names a tool: tools.js `callKind`. It stood
+    // here as the task's line of the log wrote it.)
+    going && task.last ? `now: ${callKind(task.last)}` : null,
   ]
     .filter(Boolean)
     .join(' · ');

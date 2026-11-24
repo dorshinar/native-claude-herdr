@@ -1120,10 +1120,24 @@ export class Composer {
     return [this.tokenNote(), this.underNote()].filter(Boolean).map(note => [note.text, note.stays]);
   }
 
-  // …said: each for as long as it holds.
+  // …said: each for as long as it holds, BESIDE what the pane's line says already of
+  // something that still holds. (A line that was not typed in a terminal: "Type it
+  // there yourself (it is on the clipboard): /ship +bot", said while the conversation
+  // is there. A message that Claude Code's end had refused came back to the box in
+  // that moment, and the note about the box's words took the sentence's place before
+  // a frame showed it: his line was on the clipboard, and nothing said so.) Each
+  // sentence once, however many times it is owed.
   sayNotes(notes) {
-    if (notes.length === 1) this.v.errorWhile(...notes[0]);
-    else if (notes.length) this.v.errorOf(notes);
+    if (!notes.length) return;
+    const had = this.v.lineNow();
+    const parts = had?.stays ? [[had.text, had.stays], ...notes] : notes;
+    const holding = () => parts.filter(([, stays]) => stays());
+    let held = holding();
+    const said = () => [...new Set(held.map(([text]) => (typeof text === 'function' ? text() : text)).filter(Boolean))];
+    this.v.errorWhile(
+      () => said().join(' '),
+      () => (held = holding()).length > 0
+    );
   }
 
   // …and where nobody else says a line (a kept draft that came back above the box's

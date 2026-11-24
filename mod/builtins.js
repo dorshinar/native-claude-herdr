@@ -30,7 +30,7 @@ import {
 
 import { TERMINAL_ONLY, commandNamed, resumedIn } from './commands.js';
 import { plainLine, unhidden } from './format.js';
-import { MOD } from './transport.js';
+import { MOD, terminalComingBy } from './transport.js';
 
 const NAMED = /^[a-z][a-z0-9_:-]{0,48}$/; // a command's name as builtins.py says it
 const LOGIN = /^[a-z][a-z0-9-]{0,39}$/; // a word of a command's `availability`, as builtins.py says it
@@ -237,6 +237,14 @@ export class HandOver {
     return this.left && !this.by.handedOff;
   }
 
+  // Whether the terminal was asked of the app for a conversation that left this pane,
+  // and nobody can know yet whether its Claude Code runs: it has not been in the app's
+  // list, and its time to be listed is not over. Nothing starts Claude Code here on
+  // the conversation meanwhile (transport.js `route` asks, for every pane of the slot).
+  coming() {
+    return this.left && Boolean(this.asked) && !this.settled();
+  }
+
   // It is over. What it knows stays for `back` where a conversation left this pane,
   // until that is here again (`forget`).
   end() {
@@ -257,6 +265,8 @@ export function handOverOf(session) {
   if (had?.by.closed) had.forget();
   return had?.by.closed ? null : had;
 }
+
+terminalComingBy(session => handOverOf(session)?.coming() ?? false);
 
 // A hand-over begins (commands.js `openInTerminal`, which asked `handOverOf` first).
 export function handOverBegins(session, what) {
@@ -433,9 +443,12 @@ function lineBack(v, cx, record, text) {
 //     ends the app closes that pane, the zoom ends, and the native pane is back whole
 //     with the keyboard.
 //   - Then the line is typed (`typeInto`). Where it could not be, both panes are shown
-//     again (where this zoomed), and the pane says the line for him to type, with it on
-//     the clipboard. Where the terminal's Claude Code ended first, or the conversation
-//     is here again: no clipboard, the line is his again.
+//     again, and the pane says the line for him to type, with it on the clipboard.
+//     Whoever had shown the terminal alone: where the app showed it in the place of a
+//     native pane he had zoomed, it was left so, and "Type it there yourself (it is on
+//     the clipboard)" stood in a pane behind it, with nothing in the terminal to say
+//     that a line was meant to be there. Where the terminal's Claude Code ended first,
+//     or the conversation is here again: no clipboard, the line is his again.
 // (With no line, plain /terminal, nothing is typed and nothing follows here: the
 // clock's look, `back`, finds the terminal or says that none came.)
 export async function typeThere(v, cx, record, opened, said = null) {
@@ -472,7 +485,7 @@ export async function typeThere(v, cx, record, opened, said = null) {
   record.end();
   if (!why) return true;
   // (Only where it is still shown alone: he may have shown both panes himself.)
-  if (zoomed && shown()) runApp('pane.zoom', { pane });
+  if (shown()) runApp('pane.zoom', { pane });
   if (why === ENDED_THERE || why === TAKEN_BACK) {
     // Its Claude Code ended before the prompt came up: the app closed that terminal,
     // so there is nowhere to type the line and nothing to put on his clipboard for.

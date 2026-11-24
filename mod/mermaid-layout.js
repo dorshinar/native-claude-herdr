@@ -1054,6 +1054,81 @@ function numberList(text) {
     .filter(x => Number.isFinite(x));
 }
 
+// An axis line of an xy chart, read in one pass. It was read by patterns that try every
+// place of a line for a number before an arrow, and from every place every length of
+// that number: five lines of 1,000 dots were 50 ms, inside a frame. What they answered
+// is what this answers (test/draw23-axis.test.mjs holds the two against each other):
+//   a number  one or more of digits, dots and dashes
+//   a range   the first number that blanks and "-->" follow, and the number after it
+//   a label   in quotes, or the fewest letters, up to where blanks and then a range's
+//             first number with its arrow, the line's end or (x) a "[" follow
+const BLANK = /\s/;
+const inNumber = c => (c >= '0' && c <= '9') || c === '.' || c === '-';
+
+// For each place of `t`: where the blanks from there end, and where the number from
+// there ends.
+function axisPlaces(t) {
+  const n = t.length;
+  const blanks = new Int32Array(n + 1);
+  const number = new Int32Array(n + 1);
+  blanks[n] = n;
+  number[n] = n;
+  for (let i = n - 1; i >= 0; i -= 1) {
+    blanks[i] = BLANK.test(t[i]) ? blanks[i + 1] : i;
+    number[i] = inNumber(t[i]) ? number[i + 1] : i;
+  }
+  return { blanks, number };
+}
+
+// A number that begins at `at` with its arrow: { end: where the number ends, arrow:
+// where the arrow does }, or null. The arrow stands after the whole number and blanks,
+// or is the number's own last two dashes with the ">" behind them ("5-->9").
+function numberWithArrow(t, at, { blanks, number }) {
+  const end = number[at];
+  if (end === at) return null;
+  const arrow = blanks[end];
+  if (arrow > end && t.startsWith('-->', arrow)) return { end, arrow: arrow + 3 };
+  if (t[end] === '>' && end - 2 > at && t[end - 1] === '-' && t[end - 2] === '-')
+    return { end: end - 2, arrow: end + 1 };
+  return null;
+}
+
+// [from, to] of "… from --> to …", as they are written, or null.
+function axisRange(t, places = axisPlaces(t)) {
+  for (let i = 0; i < t.length; i += 1) {
+    if (!inNumber(t[i])) continue;
+    const first = numberWithArrow(t, i, places);
+    const second = first ? places.blanks[first.arrow] : 0;
+    if (first && places.number[second] > second)
+      return [t.slice(i, first.end), t.slice(second, places.number[second])];
+    // (No other place of this number does better: they end where it ends.)
+    i = places.number[i];
+  }
+  return null;
+}
+
+// The label an axis line begins with, or null. `x`: the x axis', which a "[" ends too
+// and which may hold digits.
+function axisLabel(t, x, places = axisPlaces(t)) {
+  const n = t.length;
+  const ends = at => {
+    const next = places.blanks[at];
+    if (next === n || (x && t[next] === '[')) return true;
+    return numberWithArrow(t, next, places) !== null;
+  };
+  if (t[0] === '"') {
+    const close = t.indexOf('"', 1);
+    if (close > 0 && ends(close + 1)) return t.slice(0, close + 1);
+  }
+  const digit = c => c >= '0' && c <= '9';
+  if (!n || digit(t[0]) || t[0] === '-' || (x && t[0] === '[')) return null;
+  for (let to = 1; to <= n; to += 1) {
+    if (to > 1 && (x ? t[to - 1] === '[' : digit(t[to - 1]))) return null;
+    if (ends(to)) return t.slice(0, to);
+  }
+  return null;
+}
+
 export function parseXY(source) {
   const chart = {
     title: '',
@@ -1074,25 +1149,25 @@ export function parseXY(source) {
     }
     m = /^x-axis\s+(.*)$/i.exec(s);
     if (m) {
-      const list = /\[(.*)\]/.exec(m[1]);
-      if (list) chart.categories = list[1].split(',').map(x => clean(x));
-      const label = /^("[^"]*"|[^[\d-][^[]*?)\s*(\[|$|[\d.-]+\s*-->)/.exec(
-        m[1].trim()
-      );
-      if (label) chart.xLabel = clean(label[1]);
+      // (The list: from the first "[" to the last "]" after it.)
+      const open = m[1].indexOf('[');
+      const close = m[1].lastIndexOf(']');
+      if (open >= 0 && close > open)
+        chart.categories = m[1].slice(open + 1, close).split(',').map(x => clean(x));
+      const label = axisLabel(m[1].trim(), true);
+      if (label !== null) chart.xLabel = clean(label);
       continue;
     }
     m = /^y-axis\s+(.*)$/i.exec(s);
     if (m) {
-      const range = /([\d.-]+)\s*-->\s*([\d.-]+)/.exec(m[1]);
+      const places = axisPlaces(m[1]);
+      const range = axisRange(m[1], places);
       if (range) {
-        chart.yMin = Number(range[1]);
-        chart.yMax = Number(range[2]);
+        chart.yMin = Number(range[0]);
+        chart.yMax = Number(range[1]);
       }
-      const label = /^("[^"]*"|[^\d-][^\d]*?)\s*(?:[\d.-]+\s*-->|$)/.exec(
-        m[1].trim()
-      );
-      if (label) chart.yLabel = clean(label[1]);
+      const label = axisLabel(m[1].trim(), false, m[1].trim() === m[1] ? places : undefined);
+      if (label !== null) chart.yLabel = clean(label);
       continue;
     }
     m = /^(bar|line)\s+(?:"([^"]*)"\s+)?\[(.*)\]/i.exec(s);

@@ -443,13 +443,34 @@ export async function bridge(machine, args, timeout = 30000) {
   return result.stdout;
 }
 
+// An answer of the far side's is a record, and of each kind that the pane acts on the
+// answer itself, one that says what that kind is asked for (`ANSWERS`, by the helper's
+// command; a send's: `sendTo`). JSON has other values, and what printed them is not the
+// pane's helper, or not as the pane knows it: `{}`, a list, a number, a text and
+// `{"ok":"maybe"}` to a send each read as "the daemon has it" (the box empty, the
+// message in no log, nothing said), and `null` was a TypeError of the pane's own under
+// the box ("Not sent: Cannot read properties of null (reading 'ok')"). Such an answer
+// is none, in the one wording for that (`unexpected`).
+const record = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const ANSWERS = {
+  // (bridge.py `main`, "status": whether a daemon holds the slot.)
+  status: said => typeof said.alive === 'boolean',
+  // (bridge.py `cmd_ensure`: whether it started one, how the pane is to, or why not.)
+  ensure: said => typeof said.started === 'boolean' || record(said.start) || typeof said.error === 'string',
+};
+// What is quoted of an answer that is none: its beginning, or the word for none at all.
+const quoted = out => (out.trim() ? out.slice(0, 200) : 'nothing');
+
 export async function bridgeJson(machine, args, timeout) {
   const out = await bridge(machine, args, timeout);
+  let said;
   try {
-    return JSON.parse(out);
+    said = JSON.parse(out);
   } catch {
-    throw unshaped(unexpected("the pane's helper", out.slice(0, 200)));
+    throw unshaped(unexpected("the pane's helper", quoted(out)));
   }
+  if (!record(said) || ANSWERS[args[0]]?.(said) === false) throw unshaped(unexpected("the pane's helper", quoted(out)));
+  return said;
 }
 
 // One command to a slot's daemon (send.py there: a fifth of the whole bridge's start-up).
@@ -479,11 +500,18 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
         result.stderr.trim().split('\n').pop() ||
         `the pane's sender stopped (exit ${result.code})`
     );
+  let said;
   try {
-    return JSON.parse(result.stdout);
+    said = JSON.parse(result.stdout);
   } catch {
-    throw new Error(unexpected("the pane's helper", result.stdout.slice(0, 200)));
+    throw new Error(unexpected("the pane's helper", quoted(result.stdout)));
   }
+  // The daemon's answer, or the sender's in its place, says whether the command was
+  // taken (`ok`, true or false: bridge.py `handle`, send.py `say`). One that does not
+  // is no word that it was: the message is not sent, and stays the person's (see
+  // `record`).
+  if (!record(said) || typeof said.ok !== 'boolean') throw new Error(unexpected("the pane's helper", quoted(result.stdout)));
+  return said;
 }
 
 // Why the sender itself ended with an error, as it says it: on its output, in the shape of
@@ -548,7 +576,78 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   if (!header || typeof header !== 'object' || Array.isArray(header))
     throw unshaped(unexpected('the log reader', out.slice(0, 160)));
   if (header.error) throw new Error(String(header.error));
-  return { header, body: cut < 0 ? '' : out.slice(cut + 1) };
+  const body = cut < 0 ? '' : out.slice(cut + 1);
+  // (The header alone is quoted: what was cut is a line of the conversation, and its
+  // words are not the reader's answer.)
+  if (!cameWhole(`${key(machine)}\n${slot}`, header, body, Boolean(past)))
+    throw unshaped(unexpected('the log reader', (cut < 0 ? out : out.slice(0, cut)).slice(0, 160)));
+  return { header, body };
+}
+
+// Whether a read's body came whole. The header says where the reader read from and to
+// (`from`, `o`: bytes of the log), and a plain read sends those bytes as they stand: its
+// body weighs `o - from`, to the byte. An answer that was cut on its way has a header
+// that reads and a body that ends early: taken whole, the place moved to `o`, the half
+// line was dropped without a row, and every line behind the cut was missing until the
+// pane was loaded again (where a log's first read was the cut one: an empty pane over
+// a conversation). Such a read is one that failed (`unshaped`): the loop pauses and
+// reads again from the same place.
+// Where the body is not those bytes by the reader's design (tail.py):
+//   - a log's start and a piece of the past (`snapshot`, `--past`) leave out what is
+//     needed live only and begin where the conversation does: shorter by any count,
+//     and the header does not say by how much. Where the reader says how many bytes
+//     it sent (`n`), that is the measure, for every kind of read; one that does not
+//     is held only to its last line being whole (a cut on a line's end is taken, as
+//     every cut was);
+//   - a line too long for one answer goes as one short line that says so (`left_out`:
+//     the line's length, which with its line break is `o - from`).
+// What a body may differ by without having been cut:
+//   - its last line break (an output handed on without it): every line is whole;
+//   - a letter that is no text (half a letter in the log: a write that broke on a
+//     full disk) comes as U+FFFD, three bytes for what was one to three.
+// And a difference nothing here has a name for must not close a conversation for good:
+// SHORT_MOST reads of one place in a row that each differ by the same count and are
+// made of whole lines are how those bytes arrive here, not a cut (a link cuts where it
+// drops, another byte each time, and seldom at a line's end): the next is taken as it
+// came. `where`: the slot the count is kept for.
+const SHORT_MOST = 3;
+const lacking = new Map();
+const LEFT_OUT = /"left_out":(\d+)\}\}\n?$/;
+function cameWhole(where, header, body, past) {
+  // (An answer that names no place is the loop's to judge: `inLog`.)
+  if (!Number.isInteger(header.from) || !Number.isInteger(header.o)) return true;
+  const ended = body === '' || body.endsWith('\n');
+  if (!ended) {
+    // The last line has no end: whole only where it reads as a line of the log does
+    // (an object: one that was cut has no closing brace).
+    let last = null;
+    try {
+      last = JSON.parse(body.slice(body.lastIndexOf('\n') + 1));
+    } catch {
+      last = null;
+    }
+    if (!last || typeof last !== 'object') {
+      lacking.delete(where);
+      return false;
+    }
+  }
+  const told = Number.isInteger(header.n);
+  const said = told ? header.n : header.snapshot || past ? null : header.o - header.from;
+  let by = said === null ? 0 : said - Buffer.byteLength(body) - (ended ? 0 : 1);
+  if (by < 0 && -by <= 2 * (body.split('\uFFFD').length - 1)) by = 0;
+  if (by && !told && body.indexOf('\n') >= body.length - 1 && Number(LEFT_OUT.exec(body)?.[1]) + 1 === said) by = 0;
+  if (!by) {
+    lacking.delete(where);
+    return true;
+  }
+  const before = lacking.get(where);
+  const times = before && before.from === header.from && before.by === by ? before.times + 1 : 1;
+  if (times > SHORT_MOST) {
+    lacking.delete(where);
+    return true;
+  }
+  lacking.set(where, { from: header.from, by, times });
+  return false;
 }
 
 // Whether a reader's answer names a place in the log: where it read to (`o`) and, for
@@ -1076,6 +1175,7 @@ export class Session extends Deadlines {
     this.starting = null; // a start that is under way (`ensure`): a Flight, asked `as` one of ASKINGS' words
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
     this.quick = 0; // reads in a row that brought nothing and came back at once (`breathe`)
+    this.failures = 0; // tries of the loop that failed in a row, since something of the log was last read (`run`)
     this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
@@ -1856,7 +1956,12 @@ export class Session extends Deadlines {
     // (A start the loop before this one began stays in its place: this loop waits for
     // it, `ensure`. One whose calls the app dropped was given up where that was learned:
     // `kick`.)
-    let failures = 0;
+    // (How many tries in a row failed: the pause before the next grows with it. Over
+    // once something of the log was read: `stream` says so. It was over as soon as the
+    // slot had answered: a reader whose every answer was none, with a slot that
+    // answered, was asked again each second for as long as that lasted, with a
+    // `status` and an `ensure` before each.)
+    this.failures = 0;
     // What the slot said of itself when the loop last connected (`status`), for as long
     // as the reading it began goes on: its word that the conversation is in a terminal
     // is for when the log has been read to its end (`sleepUntilWoken`).
@@ -1905,6 +2010,7 @@ export class Session extends Deadlines {
           });
           if (this.closed || mine !== this.generation) return;
           if (!inLog(first.header)) throw unshaped(NO_PLACE);
+          this.failures = 0;
           // (One that came by its second asking brought the smallest piece: that says
           // nothing of how the link carries megabytes, and gave back what misses took.)
           if (!first.again) this.arrived(first.took, patience);
@@ -1948,7 +2054,6 @@ export class Session extends Deadlines {
           }
           this.quick = 0;
         }
-        failures = 0;
         this.at('stream');
         await this.stream(cx, mine, slot);
         // (It slept and was woken, or the log started over: a daemon is there, and what
@@ -1958,7 +2063,7 @@ export class Session extends Deadlines {
         this.at('stream ended');
       } catch (e) {
         if (this.closed || mine !== this.generation) return;
-        failures += 1;
+        this.failures += 1;
         this.at(`failed: ${e?.message ?? e}`);
         this.link = 'offline';
         // A fault of the pane's own while it read is not the link's, whose words are its
@@ -1972,7 +2077,7 @@ export class Session extends Deadlines {
         this.error = own ? OWN_FAULT : String(e?.message ?? e);
         if (own) this.onFault?.(e);
         cx.notify();
-        await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(failures, 5)));
+        await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(this.failures, 5)));
       }
     }
   }
@@ -2057,6 +2162,7 @@ export class Session extends Deadlines {
         continue;
       }
       if (!inLog(header, true)) throw unshaped(NO_PLACE);
+      this.failures = 0; // (a read that was taken: see `run`)
       if (header.o > header.from)
         ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
       else if (!header.more && !ready.size) this.behind = false;

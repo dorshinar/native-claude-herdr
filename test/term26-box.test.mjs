@@ -7,8 +7,8 @@
 //   paste     a paste folded in them is still behind its token, whole
 //   list      no "/" list is drawn over the sentence
 //   sentence  the pane says why, and says it while the box stands as it came back: a
-//             key of his takes it off (two rows say theirs for as long as what they
-//             say is so: marked `holds`)
+//             key of his takes it off (one row says its own for as long as what it
+//             says is so, the file that is attached: marked `holds`)
 //   nothing   nothing went to Claude, nothing was opened
 //   ↑         the words are in the box, and ↑ has them only where they left it: the
 //             door of the terminal takes his line out of the box for as long as it

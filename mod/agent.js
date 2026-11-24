@@ -32,6 +32,7 @@ import {
   absentLetGo,
   copies,
   madeElsewhere,
+  oneTooMany,
   ownPanes,
   speakForAbsent,
   standForAbsent,
@@ -989,11 +990,20 @@ export class Agent {
   // core: the terminals that have a block in the pane's tab. (The core's answer has no
   // word for what a terminal reports: such a one comes without `status`.)
   async standIn(doc) {
-    const { machine, pane, tab } = this.at;
     const [listed] = this.keepOldest();
     if (listed) return listed;
-    for (const terminal of terminalsOf(doc, tab)) {
-      const address = named(machine, terminal);
+    const { machine, pane, tab } = this.at;
+    return this.unlisted(
+      terminalsOf(doc, tab).map(terminal => named(machine, terminal)),
+      pane
+    );
+  }
+
+  // The first of those terminals (addresses as the app names them) that lives and
+  // carries that pane's id as its label, by the core's own word: { address, slot,
+  // make }, or null. For this pane, or one that does not run (agentabsent.js).
+  async unlisted(addresses, pane) {
+    for (const address of addresses) {
       const result = await this.guard(
         hc(['get', '--json', address]),
         15000,
@@ -1352,6 +1362,9 @@ export class Agent {
       .map(p => p.pane);
     for (const left of orphans(mine, standIns({ machine })))
       if (left !== this.address) void this.end(left);
+    // And of a pane that no copy holds (its tab was not shown since the app started),
+    // all but the oldest: nobody else ends those before its tab is shown.
+    for (const extra of oneTooMany(machine)) void this.end(extra);
     return false;
   }
 

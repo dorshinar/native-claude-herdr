@@ -195,7 +195,12 @@
     `agentswitch.js`, `agentlists.js`, `agentabsent.js`, `newpane.js`, `keyboard.js`
     (the agent lens of pass 22 was clean at f195d74: "## 22A").
   - **the documents**: `MORNING.md`, `PLAN.md`, `FEATURES.md`, `LOG.md` as docs23 left
-    them (the ledger's last "docs" note says at which commit).
+    them on 2026-11-24, written over main at bd7da5d (its commit: `git log --oneline
+    --grep docs23 -1`; the ledger's last "docs" note says what the main session changed
+    in them since). They say pass 23 is RUNNING and d23 is not merged; each line they
+    quote from the pane was held against `mod/` at 1ccb696 (the same code); what MORNING's first screen
+    says the installed build still does was run against the code of 234e0e5 (LOG.md's
+    last section says how).
   - **installed**: the person's Mac has the FOURTEENTH install (2026-11-23 14:46 UTC,
     commit 234e0e5): nothing of pass 19's to pass 22's fixes but FB8's first half; it
     HAS the three highs of pass 22. The Mac has not answered since about 15:00 UTC on

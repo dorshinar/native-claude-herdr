@@ -2,7 +2,7 @@
 
 Newest at the bottom. Findings, decisions, gotchas about the app's UI kit and about Claude
 Code. A section without a date in its heading is of 2026-11-17 or 18 (the first night
-run); the later ones say their day, up to 2026-11-23.
+run); the later ones say their day, up to 2026-11-24.
 
 ## Facts found before building
 
@@ -1892,3 +1892,224 @@ Working:
   two sections above). In pass 21 three more did (d21 among them), and the watcher
   that exits when an agent's transcript has not been written for fifteen minutes
   caught them at fifteen minutes. Pass 22's brief says "one step per command".
+
+## 2026-11-24, night: a loop ends by a count of its own, a line costs its pieces, who makes the change says the change, the ground and not the diff (passes 22 and 23)
+
+Hours are UTC, read from the commits (`git log --format='%cd' --date=utc`). Pass 22
+began at 00:02 (9f3c47d; its brief f195d74 at 23:59 the evening before) and closed at
+about 02:00 by the ledger (its last fixes, f63d8eb, at 01:50). It ran every lens over
+pass 21's fixes and was not clean: THREE HIGH (22S1, 22P1, 22P2, all in diagram code
+nobody had changed since it was written), mediums 22H1, 22Q1 = 22B5, 22B1, 22T1, 22W1,
+lows. Fixed the same night by the main session (84320c1 at 00:18, 1669956 at 00:27,
+8f6b5fa at 00:29, e411047 at 00:34, 099d38d at 00:51, 9abdb48 at 00:55, ba05282 at
+00:59, f63d8eb at 01:50) and one fixer, d22 (44668c1, 11b74bb, 55433ab, 5866a07;
+merged at 01:08, d843490). Pass 23 began at 01:20 (its brief, 7e1ae94; the ledger's
+entry 3d02638 at 01:23), before pass 22's last lens was back, and is running as this
+is written (after the ledger's entry bd7da5d at 03:49). Its first wave found one high (23P1), one high by
+the definition with a narrow reach (23R1), mediums and lows; fixed by the main session
+(2487a1d at 01:41) and three fixers: card23 (a7d1266 at 01:53 to 5e34ab4 at 02:13;
+merged at 02:21, ebf904a), draw23 (8827ac5 at 02:07 to 69801b6 at 02:18; merged at
+02:31, 41070c0), box23 (2dd7f86 at 02:17 to 1e24415 at 03:17; merged at 03:24,
+1ccb696). Its second wave so far: the daemon lens (the ledger's entry 40e11a3 at
+02:50) and the daemon half of the tests lens (88038a8 at 03:09), ten items, with the
+fixer d23 and not merged; the thermo lens (bd7da5d at 03:49), one medium and five
+lows, open. None of this is on Dor's Mac, which has not answered since
+about 15:00 on 2026-11-23. Seen live means the test app on 0.1.17.
+
+The app and its kit:
+
+- **What a frame can take, counted for the first time on long lines** (23P1). A frame
+  can take about 12,000 kit calls (`rowparts.js`'s own notes); six heavy rows were a
+  frame of 37,000, which the kit cut short (`transcript.js`). A frame that is ended from outside leaves the
+  app's own line, "This view could not be re-rendered", over the pane. Real code is
+  3.9 pieces of colour a line at the median over this repository's 2,500 pages of 28
+  lines, 13 at the most; a `.jsonl` page is 60 to 110 a line.
+- **The colourer reads letter by letter**: 1 to 2.5 ms for 1,000 characters; a line of
+  500 KB took 400 to 580 ms with nothing drawn yet (draw23's measure).
+- Seen live (b227376 at 02:37; main at 41070c0): a Write of ONE line of 11,893
+  characters and the Read of it, unfolded: both rows draw, the line plain and wrapped,
+  the pane goes on, `errors` `[]`.
+- Seen live (368b6d9 at 01:18; main at d843490): `!sleep 300`, then /exit: the line's
+  row with "(no output)" and "exit -15", under it in red "`!sleep 300` ran, but Claude
+  was not told: Claude Code is not running", then the asleep line; the slot's file
+  `shells: 0`, `shells_ended: true`, no `.tmp` left, no `sleep` running.
+- **One undo of a select-all and Backspace puts the text back in one step, and
+  SELECTED WHOLE** (seen live, 45b8678 at 03:29; box23 had asked): the selection
+  comes back, not a bare cursor, and a letter typed next replaces it all. A second
+  undo takes off one typed letter: a letter is an undo step of its own.
+  ctrl+shift+z did not redo. 23H8's premise (one change) holds; whether the tests'
+  stand-in undoes so was handed to the JS half of the tests lens.
+- Not known, each a question for a Mac (the ledger, "Left by box23", item 10, and "Left
+  by draw23"): whether the kit says "change" before "submit" for a held Enter's
+  repeats (23H3's fix rests on it; it is the order the code's comment has as seen);
+  where the kit leaves the cursor after ⌘Z of a single edit; what the kit does with
+  `.w(NaN)`; how long it takes to lay
+  out one text of 500 KB.
+
+Claude Code (2.1.330; each read in the binary's text, none seen live):
+
+- **A `<task-notification>` with a task id and NO `<status>` is a word of a task that
+  goes on**, not an end (22B1): a command in the background that "appears to be
+  waiting for interactive input". The builder of a notification has 59 callers: 15
+  with an id and no status, all notes and no end but one (a hand-back pointer of
+  nested agents repeats an end's sentence).
+- **A bare `api_retry` every 30 s is an AGENT's request waiting for a usage limit**
+  (23B1). The main thread's retry begins with its own `api_error`.
+- **At a resume, the end of background work the dead process left is told by a line
+  and a message that BOTH name no run** (23Q1): run ids live in memory. Not "several
+  unnamed runs": named runs followed by one unnamed end.
+- Run ids are of one length (a base-36 time padded to nine, a dash, eight hex): plain
+  string comparison orders them (22Q). A workflow's lines carry `run_id`, another id
+  than `workflow_run`.
+- 2.1.330 DOES write `is_meta` on the wire (23Q; pass 21 had said nobody does). Of its
+  79 `system` subtypes all are handled but 21, none of those sent to a local `-p` host
+  as far as traced. One name the code reads is dead: `input.bash_id` in `tools.js`.
+- Not known: whether /exit ends a schedule Claude Code keeps on disk (the held line's
+  last sentence says it does); whether a workflow's task id starts again.
+
+The pane:
+
+- **A loop whose bound comes from content ends by a count of its own** (22S1, 22P1;
+  `mermaid-scenes.js` `timeTicks`, `mermaid-layout.js` `layoutXY`). A gantt task of
+  99,000,000 days (a date past what a Date holds compares false with everything), a
+  duration of 400 digits (a step of Infinity), an axis from 1e16 to 1e16 + 4 (a step
+  of 1 does not move 1e16): the row's drawing never returned, node ran out of memory
+  within 8 s, and again at every start of that conversation. The first fix asked
+  whether the FIRST mark moves; an axis across a power of two stops moving at a later
+  mark (9007199254740990 to 9007199254740994; 1,822 of 82,926 ranges around powers
+  of two). Now each mark is made by its number (`lo + i * step`, 102 at most), every
+  tick loop ends at 64 marks, and what has no sound step is no chart.
+- **A pattern whose parts may take the same blanks is n⁴** (22P2; `parseSequence`):
+  `A->>` and 250 blanks and `B` took 3.8 s. No two parts of the pattern share the
+  blanks now. Held against the old pattern over 2,000,000 random lines (116,091
+  messages), none read differently (draw23 did the check again: the first generator
+  was unsound, see "Working").
+- **What a line of code costs is its pieces, not one sum a line** (23P1;
+  `rowparts.js` `CAPS.piece`, `linePieces`, `overLines`, `colourChars`;
+  `transcript.js` `Budget`). A coloured line was charged 45 to 60 calls whatever it
+  held: a Write of a `.json` with one 30 KB line was 42,733 calls. Now a line's charge
+  pays 35 calls of its pieces, the rest is paid from the row's budget, all or nothing,
+  3,000 calls a block at most, and a block that is not paid draws its lines plain. A
+  cap per block alone bounds no row (fifty blocks of one long line each). The bound,
+  stated in the test: a row's first drawing is at most 6,500 calls, any drawing of it
+  12,500. Before and after for one 30 KB line: Write 42,733 to 127, Edit of a
+  `.min.js` 77,537 to 165.
+- **Who makes the change says the change** (23H2; `composer.js` `changed(cx, { said
+  })`, `marksBy`, `setText`'s `e`). The pane read from the two texts a splice it had
+  made itself, and a paste that begins as the text at its place does was folded short
+  by what the two share: an empty box, ⌘V of a log that begins "!", "!" typed before
+  the read answered: the box was a shell line, and "press Enter again" ran the log.
+  23H10 is the same rule at the last door (`pressedOn`, `addedTo`): "!ls", a paste
+  right behind the "!" of words that begin with "l", Enter in the same motion, ran
+  `lx -la; rm -rf ~; ls`. A person's own edit is still read from the two texts and
+  the cursor: there the texts are all there is.
+- **What the marks remember of a text** (23H1, 23H4 to 23H9; `boxmarks.js` `spans`,
+  `older`, `remember`, `undone`, `moved`, `unwritten`). `spans` is a chain of the last
+  eight texts an edit took the place of, not the first alone; a bare cursor's place is
+  remembered too; a place inside what an edit took is at the edit's start. And what
+  one undo brings back is not folded as a new paste (23H8: twelve lines and a pasted
+  log, ⌘A, Backspace, ⌘Z, and Claude got the token's words for the log, with no paste
+  under way at all).
+- **A note is markup only where its words are Claude Code's, Claude's or the
+  daemon's** (22S4, then 23S1 = 23B3; `rowparts.js` `plainNotice`, `MARKED`). Naming
+  the plain kinds one by one left out a hook's name and output, a failed plugin
+  install and a note with no plugin named; the rule is said the other way round. A
+  plain note's cut at forty lines is said ("… N more lines": 23B2).
+- **A task's runs are told by their names alone** (22Q1, 22C3; `store.js` `laterRun`,
+  `runs`). A run is learned from a message too (a conversation read back has the
+  messages alone), and the count rules three passes had mended are deleted. Declared:
+  where no run is named a message is the task's one end.
+- **A boundary around each part of a frame that is no row** (23R2; `main.js` `part`,
+  `faults`). The store has a `try` for each line and drawing had one for each row;
+  cards, the lists, the heading and the box had none. A card that could not be drawn
+  takes no yes by any door (`asks.js` `drew`, `blind`); Esc declines it. The lines
+  that say a fault name the kind of line or row and the kind of fault (23R4;
+  `store.js` `lineKind`, `faultSays`, `plainWord`), and the JS message is kept for
+  whoever debugs (the status sheet's "Not understood").
+- **A line of the log is bounded at 1 MB by cutting its LISTS and strings, not its
+  records** (23R1; `bridge.py` `LINE_MOST`), so a form of 10,000 fields arrives
+  whole: the card bounds it (`askwords.js` `FORM`: forty fields, 200 choices;
+  `formOf`, once for a request). A form with more fields is listed and can only be
+  declined: fields he could type into and never send would be a lie.
+- **The reader says "nothing" only after its wait, except the first read of a log
+  that is not a new daemon's** (23R5): that read is asked to wait for nothing, so over
+  an empty log the loop asked again at once, a process on Claude's machine each time.
+  `transport.js` `breathe`: three such reads in a row are free, each one after them
+  waits out 500 ms.
+- A line said after the log's FIRST piece is dropped by a later piece (22H1; the held
+  line waits while `session.behind`). The live look of pass 21 had a short log.
+- A layout that holds NaN or an infinity is no layout (23P3; `mermaid-layout.js`
+  `sound`, one walk when it is made): 931 of 2,000 fuzzed quadrants held one.
+
+The daemon:
+
+- **A daemon's end waits for the "!" lines whose shells it ended to write their rows'
+  ends** (22D1; `lines_say`, `SHELL_SAYS_S`: 1.3 s for all of them together). The
+  main thread said `bridge_exit` as soon as the shell was dead, and the line's own
+  thread had not written `bash_done`: the row read "The pane's helper stopped before
+  this command ended", and an empty `meta.json.<pid>.<thread>.tmp` stayed in the
+  slot. Not `join` on each thread: the asking thread and one not begun raise there.
+  What loses the row is the KIND of line, not the machine's odds (22T7): one that
+  ignores TERM lost it 3 of 3 before the fix, one that heeds it 0 of 4.
+- **A group that refuses a signal is looked at once more 20 ms later** (22D3;
+  `group_refuses`, `SHELL_DEAF_S`): gone by then it has ended, signalable by then it
+  is made to end, still refusing it is another user's. The premise is NOT checked: on
+  this Linux a group whose only member has ended and is not collected takes the
+  signal (`/tmp/mc-d22/zombie.py`); that macOS answers EPERM there is the lens'
+  memory.
+- While something holds the older helper the pane's clock asks through a turn and
+  under a card too (22D2; `transport.js` `renew`); the far side replaces nothing
+  under a turn (pinned with a real daemon).
+- Open as this is written (the fixer d23): `end_shells` waits for and kills a running
+  "!" line only while its SHELL lives, so a job in its group that ignores TERM runs
+  on under a row that says "exit -15" (23T20); nothing asks `stopping` between a
+  line's answer and its shell's start (23D1); Claude Code's end is learned only at
+  its stdout's end (23D2); `tail.py` takes a line for a stream piece by bytes
+  anywhere in it (23D3).
+
+Working:
+
+- **The ground, not the diff** (`tools/reviews/pass23.md`). Every lens of passes 12 to
+  21 looked at what the last pass had changed, and pass 22's three highs stood in
+  code nobody had changed. Two reviewers found them by walking one CLASS of fault
+  over all of `mod/` by program (361 pattern literals, 192 diagram sources, each in a
+  process of its own). Pass 23 does so in every lens, and its
+  first wave found a high in everyday content (one long line in a Write).
+- **A fix of a "never ends" that guards the first step** (22P1 in 22S1's fix, half an
+  hour apart: 8f6b5fa at 00:29, ba05282 at 00:59). Ask of each such fix what input
+  passes the guard and still does not end; bound every iteration by a count.
+- **A test that patches the thing it pins** (22T7): every test of 22D1 set the wait's
+  length or held the line's thread at a gate; with the real constant at 0 all 26
+  passed and the fix was gone.
+- **A lens' random walk kept as a test** (box23; `test/box23-walk.test.mjs`,
+  `test/stubs/box23-walk.mjs`): 44 kinds of act on the Mac stand-in, an oracle after
+  every act and send, each failure shrunk and written out in the assertion. After
+  the lens' three findings were fixed, 25 of the fresh walks had a flag (119,000 were
+  walked before the last fix): 10 were faults (23H4 to 23H9), 15 the oracle's own. Walks of 60 acts found what 30 did not
+  (23H8, 23H9); 23H10 was found by reading, and no walk drew it. It is to be run with
+  any change to the box (`BOX23_SEEDS=5000` walks fresh seeds).
+- **A random generator for a differential check must step in whole numbers** (draw23).
+  `seed * 1103515245` in a double loses its low bits: the generator of pass 22's
+  check of the sequence pattern drew 15 of its 28 pieces and never a "+", a "-->>" or
+  a tab. Done again with a sound one (mulberry32): the pattern's change stands.
+- **A reviewer's fix is judged before it is taken**, three times this night: d22 (not
+  `join` on each thread), card23 (a form too large is listed, not drawn to forty),
+  draw23 (the pieces are charged to the row, and the colourer is bounded too: a cap
+  per block left it reading 500 KB).
+- **A rule a fixer proposes is built and walked before it is taken** (23C3). box23
+  left one sentence for a pass of its own: a paste lands by the box of its key and
+  the box now, not by the way between. The thermo lens built it directly: 50 and 16
+  flags in the walk, 17 box tests red. Two texts cannot tell a character he deleted
+  from the same character typed elsewhere later; the edit-by-edit ride with a memory
+  keyed by the text is the right shape, and the deletion to make within it is 23C2
+  (remember at every edit that goes across the marks; `undone` goes whole).
+- In a python test, wait for the stand-in's REQUEST, not for the stand-in (11b74bb):
+  `until(lambda: d.started)` and then `answer_to(…, "initialize")` raced the daemon's
+  own first request, 1 run of 30.
+- **"Also in the installed build" is checked by running** (docs23, for MORNING's first
+  screen): `git archive 234e0e5 mod` beside today's `test/`, and the tests of 22S4,
+  22B1, 23B1, 23P1, 23H8, 23H10 and 19S1 fail there by their assertions (a Write of
+  one 8 KB line: 11,485 calls; "!ls" ran `lx -la; rm -rf ~; ls`); the three chart
+  sources of pass 22, each in a process under `timeout 12`: the gantt ran out of
+  memory, the xy chart did not return, 250 blanks took 3.1 s. A test that fails
+  there for a name it imports says nothing (23S1's `plainNotice`).

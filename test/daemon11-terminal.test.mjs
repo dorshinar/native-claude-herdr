@@ -27,6 +27,9 @@ async function toTerminal({ opts, status, daemon = 'live' }) {
     v.session.state.session.id = 'S';
     await v.runLocal('terminal', '', cx);
     await cx.settle();
+    // (The pane closes with its /terminal: a hand-over is its slot's, and every pane
+    // here is the slot "t". builtins.js HandOver.)
+    v.session.close();
     return {
       far,
       v,

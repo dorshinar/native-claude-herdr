@@ -228,5 +228,7 @@ test('a slot that says no name, or says none (a helper of before): the bare clau
       '--resume',
       'S',
     ]);
+    // (The next pane is the same slot: this one closes first. builtins.js HandOver.)
+    m.v.session.close();
   }
 });

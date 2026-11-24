@@ -8,8 +8,9 @@
 //   - what Enter, Tab and a click do is what the list SHOWS him it will do: the row
 //     that is highlighted, and with none highlighted what his own word says;
 //   - a row is there, and is run, by a name he can SEE on it (26H5);
-//   - a row that is there for another name stands behind one that his word names as
-//     well by the name it is listed under (26H5);
+//   - a row that only another name puts there stands behind every row that has his
+//     word at the start of the name it is listed under, or of a word of it (26H5:
+//     `standing`);
 //   - his word is never replaced by another command's name unless that row was
 //     highlighted or he clicked it (26H6);
 //   - a highlight he moved stays on the COMMAND he moved it to while the list changes

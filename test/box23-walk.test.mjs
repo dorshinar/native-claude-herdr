@@ -36,8 +36,9 @@ const NAMED = {
     // the oracle, judged there:
     7, 99, 154, 195, 353, 764, 835, 876, 886, 1491, 1931, 2001731, 2003592, 2007632,
     2015505, 2018317,
-    // …and faults (23H4: what the marks remember of a text):
-    2001620, 2003377, 2006780, 2010657,
+    // …and faults (23H4: what the marks remember of a text; 23H5: `unbroken` and ↑
+    // say their change):
+    2001620, 2003377, 2006780, 2010657, 2014907, 2014877,
   ],
   twin: [1227, 81, 1109, 1223],
 };

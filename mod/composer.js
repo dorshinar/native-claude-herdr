@@ -1577,6 +1577,11 @@ export class Composer {
     // again with its paste, as where Enter sends: `submitText`. Counted as a text put in
     // the box's place, the paste was dropped: the token read the same and was "only
     // these words" at the next Enter.)
+    // (And the marks across this splice as it is, `marksBy`: the break out, what it
+    // stood in place of back. Read from the two texts, a break that went in right in
+    // front of a selected line break came out as that one: what two pastes were keyed
+    // over was a bare cursor behind it, and they landed there.)
+    this.marksBy({ at: span.at, del: 1, ins: before.slice(span.at, span.at + span.over) }, before, true);
     const held = this.pastesNow(before, true);
     this.place(held, cx, shifted(before, held, span.at));
     if (span.over)
@@ -1983,7 +1988,12 @@ export class Composer {
     const paste = this.pasteSeq > folded ? this.pasteSeq : null;
     this.past = at === null ? null : { at, text, paste };
     // (An earlier prompt's own "[Pasted text #N …]" is words: `pastesNow`.)
-    this.pastesNow(text, false);
+    // (It stands in place of ALL the box held, and the pane says so, `marksBy`: read
+    // from the two texts, a prompt that begins as the one before it does was "put in
+    // behind" those letters, and a paste keyed at that one's end landed inside this one.)
+    const had = this.text();
+    this.marksTo(had, true);
+    this.pastesNow(text, false, this.marksBy({ at: 0, del: had.length, ins: text }, text, false));
     this.typed = [text, text];
     this.setValue(text);
     this.setRange({ start: text.length, end: text.length });
@@ -2065,7 +2075,9 @@ export class Composer {
     // a "[Pasted text #1 …]" of its own, which must not be filled with this pane's.
     this.pastes = new Map();
     this.savePastes();
-    this.setText(this.recalled(picked), cx);
+    // (In place of all the draft: said, as where ↑ walks them. `walkHistory`.)
+    const prompt = this.recalled(picked);
+    this.setText(prompt, cx, undefined, { at: 0, del: this.text().length, ins: prompt });
   }
 
   // The model in use, as the store works it out (`modelInUse`): its row of the model list

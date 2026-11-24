@@ -8053,3 +8053,80 @@ First wave: eight lenses, none clean, NO high. The ground that is older than two
 - With the conversation in a terminal at its prompt the app lists TWO agents for the tab: the pane's stand-in (`claude-code`, idle) and the terminal (`claude-code`, idle); `status.agent` is the terminal; the status bar counts one more agent (at the terminal's trust question, before its prompt, it is no agent yet: 7, then 8).
 - The stand-in ended by hand (`hc kill`) while the terminal is zoomed: the app lists the terminal alone at once; **the zoom and the keyboard stay on the terminal**; within two seconds the mod makes a new stand-in (and writes the layout): the zoom and the keyboard still stay. After `/exit` in the terminal: the native pane focused, the new stand-in the tab's agent, the slot idle.
 - So 25A6 can be built as decided: the stand-in retired while the conversation is in a terminal, made again at the taking back; neither its end nor the layout's write takes the zoom or the keyboard.
+
+## Left by term26 (the hand-over to a terminal: 26R1 to 26R5, 26S4, 26H3, 26H4, 26H11, 26H12, 26Q1, and 25A6's hook; branch `agent/term26` on 13be713)
+
+**The walk first, before any fix.** The robustness lens' three acts (the mod loaded anew, a second pane on the slot, a link that drops calls or their answers) are in the repo's walk: `test/stubs/term25.mjs` (`planWith`, the acts `reload`, `second`, `bline`, `bcontinue`, `closeb`, `closea`, `cut…`, `losestop`), `test/term25-walk.test.mjs` (the suite's 300 seeds once as they were and once with the three acts), the oracle a person's as it was plus three things a person does (↑ where the pane says the line is kept for ↑; the box of the next pane after one closed; a message whose answer the link lost may come back above his words). Against the tree as it was (13be713), with the final stand-in:
+
+- the suite's 300 seeds with the three acts: **64 raise something**. 26R1: 0. 26R2: 7 (19 69 106 177 212 263 298). 26R3: 4 (64 149 244 296). 26R4: 59. 26R5: 1 (49). One more that is none of the five (48): see "found by the walk" below.
+- seeds 301 to 3300: 651 of 3,000. 26R1: 16. 26R2: 92. 26R3: 24. 26R4: 544. 26R5: 1. Other: 6.
+- after the fix: 0 of the 300 (with the acts and without), 1 of the 3,000 (1052: left, below).
+- 26R1 is found by no seed of the suite: it has its scenario in `test/term26-facts.test.mjs`.
+
+**The design, in five lines** (written out at the head of the hand-over's part of `mod/builtins.js`, "BY THE FACT, NOT THE MEMORY"):
+
+1. Where a conversation is has two facts that outlive a pane: the app's list of terminals (`resumedIn`), and the daemon (its log's word `handed_off`, which every pane of the slot reads, and `holder_of`, by which it refuses a start beside a Claude Code that has the conversation).
+2. THE WAY BACK: a pane that says "in a terminal" with no terminal with the conversation in the list for `LISTED_MS` (20 s), and that is looked at, asks the daemon for the start, whatever it remembers. The daemon judges. Refused or lost on the link, it asks again: 10 s, doubled each time, to an hour at most (a minute at most after an asking that failed with no word of the daemon's). Before every such asking it asks the daemon's `status` whether Claude Code runs here already (an answer the link lost started a second one otherwise), and starts nothing where that gets no answer.
+3. THE DOOR opens a terminal only for a conversation that is here, or asleep and never handed off. It asks the slot first (`startedWith`: `meta.handed_off`). For one that is "in a terminal" with none listed it opens nothing, says so, and hurries the way back (5 s instead of 20).
+4. A MESSAGE to a daemon that is gone asks the slot's status first where the answer would differ (`route`: 26R5), and takes "in a terminal" from it.
+5. 26R2: a stop with no answer is "no answer came", never "could not be stopped"; a failed start puts "in a terminal" back unless the log told of a new start (26R3).
+
+**What the memory still decides, each with the fact that corrects it**: his LINE and its box (kept beside the draft from Enter until it is typed or his again, 26H12: a pane loaded anew has it in its box); "a terminal was asked for a moment ago" (`asked` until `settled`: corrected by the list within 20 s, then by the daemon's refusal); which terminal is the one asked for (for the typing alone); "a terminal with it was in the list" (`there`: the daemon is asked two looks after it left, not 20 s after); "Claude Code was told to end here and the terminal asked for is not there" (`early`: the same, sooner); "this pane's own hand-over ended Claude Code here and asked for NO terminal" (`bare`: the one conversation "in a terminal" the door goes on with, because the pane told him to press Enter again; corrected by the list only); that the pane said "no terminal appeared" (only to call a late one late). `heard` and `wasOpened` are gone.
+
+**Found by the walk, and fixed**: with no conversation yet a hand-over was forgotten as soon as the app was asked, so a second Enter within the list's time opened a second terminal and typed his line into the first (seeds 48 and 221 of the 300). `HandOver.end` now forgets only what has settled.
+
+**Red before** (each new test file against the tree as it was, the stand-ins as they are now):
+
+- `test/term26-facts.test.mjs`: 19 of 23.
+- `test/term26-box.test.mjs` (the table): 11 of 22 (26H3: 8; 26H4: 1; the door's two new sentences: 2).
+- `test/term26-scan.test.mjs`: 18 of 20. `test/test_term26_scan.py`: 10 of 12.
+- `test/test_term26_a6.py`: 0 of 3 red: nothing of the daemon was changed, these are pins for a26.
+- the plants (`test/stubs/term26-plants.mjs`, each the product's old behaviour put back) over the 300 seeds with the acts: the way back by memory alone 52; asking once 0 (planted in `w25-late`, directed); a failed start that leaves "here" 1 (296); the door not asking where the conversation is 0 (planted in `w25-late`, directed); the line not kept 41; the no-conversation record forgotten 1 (48). Nothing planted: 300 of 300 clean.
+- 26S4: `test/term25-asked.test.mjs`'s pin, turned (one that picks the conversation up at 15 s is not typed into; at the last look it is).
+
+**Sentences on screen that changed**
+
+- New, the door: "Not opened in a terminal: this conversation went to a terminal, and none with it is in the app's list. The pane tries to take the conversation back. Press Enter again in a moment." (or "Run /terminal again…" with an empty box).
+- 26R2: "Not opened in a terminal: no answer came when Claude Code was asked to end here. If it has ended, the pane tries to take the conversation back. …" where it said "Claude Code could not be stopped here (no answer (sending))". A call that failed with no word of the daemon's: "…Claude Code could not be asked to end here (WHY). If it has ended all the same, the pane tries to take the conversation back. …". "could not be stopped here (WHY)" stays for a refusal the daemon answered.
+- The way back, refused beside a Claude Code the list does not show: "Could not start: this conversation is open in a terminal (claude, pid N): quit Claude Code there, then send that again" (the daemon's words, as under "Continue here"), now also said when the pane asked by itself.
+- 26H12, in the pane that opens after one closed with a line on its way to a terminal: "Back in the box: the pane closed while this line waited to be typed in a terminal: LINE. Look there before you run it again." ("And back in the box: …" beside messages that came back).
+- 26H3: "Not sent: what Claude asks above had only just come up when you pressed Enter. Your words are still in the box."
+- 26H4: the same sentence ("/ultraplan needs a claude.ai login; this conversation has none."), now with his line in the box, no "/" list over it, and gone with his next key.
+- 26Q1: "/NAME may run in a terminal's Claude Code. /terminal LINE opens one…" where it said "runs only in" ("runs only" stays where the program's list, read since his Enter, gives the name as a command nothing gates); nothing at all for a name the program switches off (`/version`, `/wellbeing`, `/pause-memory` and their other names in 2.1.331); the row of a command the program gates by a function says "terminal?" where it said "terminal" (67 of 2.1.331's 115 commands carry such a gate; `/update`'s row is one).
+- 26H11: no sentence. Before the program is read, `/doctor`, `/checkup` and `/vim` go to Claude Code as typed (2.1.331 runs /doctor headless and has no /vim); 38 names stay in the table, each a terminal's in 2.1.327 and in 2.1.331 (`test/term26-scan.test.mjs` holds that against the golden scan).
+
+**The box's table** (`test/term26-box.test.mjs`, head): sixteen refusals of `submitText`, `inTerminal` and `toTerminal`'s door walked for one behaviour: the box as he pressed Enter on it, a folded paste whole behind its token, no "/" list over the sentence, the sentence while the box stands and gone with his next key, nothing sent or opened. One column differs on purpose and is said there: ↑ has the line only where the words left the box (every row of `toTerminal`: the door takes time and his line may find the box typed in); the rows that never took the words out leave ↑ alone. One row says its sentence for as long as what it says is so (the "!" line with a file under a card: it goes when the file is taken off). The door's exits that depend on the app's timing ("one is being opened", the keyboard that did not come back, "put to sleep") go through the same `lineBack` and keep their own tests in `w25-doors`.
+
+**Pins turned** (each with its reason in the test)
+
+- The design: `pane12-terminal` (a slot that says "in a terminal" with none listed: refused with the new sentence, nothing opened; asleep and never handed off: opened as before), `term25-back` and `w25-late` (the asking doubles: refused 4 then 5 where it said six times; the door's plant and the "asked once" plant rewritten), `term25b-coming` (`route` with `coming` alone: "again"), `term25-walk` (the plants `wasOpened` and `stillEnding` were memory the way back leaned on: taken out they are no fault any more, and two tests hold that), `mention11-starts` and `transport.test` twice (26R5: one `status` before the start for a daemon that is gone).
+- 26S4: `term25-asked`. 26H4: `term24b-one`, `commands.test`.
+- 26H3 (the card's first moment passes before his Enter, as it does for a person who read it): `box5-sending`, `agents8-feedback`, `pane11-words`, `pane12-pasted`, `r16-words` twice, `sending`, `h17-box`.
+- 26Q1: `scan25-hint` six times, `term24-back`, `term25b-lived`, `term24b-kills` ("may run": those panes have no row of the name), `scan25-alias` (/update's row is gated), `scan25-walk` and its stand-in's oracle ("terminal?" opens a terminal too), `test_scan25.py` (`SCAN` 3; the golden with `off`), `test_term24.py` (a gated fixture). `test/golden/scan-2.1.331.json` made anew by the helper from the real 2.1.331: the 115 commands as they were, `gated` on 67, `off` 8 names.
+- 26H11: `term24b-one` ("stickers" where it said "vim"), `enter17-reads` ("/theme" where it said "/doctor"), `cards4-words` ("checkup" out).
+
+**25A6's hook, for a26**: the field is `meta.handed_off` in what `bridge.py status SLOT` answers (`{alive, log, meta, start}`): `"terminal"` from the answer to the stop that hands over, through every start the daemon refuses beside the terminal's Claude Code, until the start that runs Claude Code here again; `null` before and after. A living daemon answers the same under the op `status` (`meta.handed_off`); the log says `handed_off` with `to: "terminal"`, then `spawn`. The value can also be `"another Claude Code"`. In the pane: `session.handedOff`. `test/test_term26_a6.py` holds all of it; no agent file and no line of `mod/bridge.py` was touched.
+
+**What the daemon does not answer today** (not added, the design is built on the refused start): (a) a `holder` in `status` (`cmd_status` answering `holder_of(meta.session_id)`): the pane could then ask where the conversation is without asking for a start, and a refused start would not run a new daemon that reads the conversation again each time; (b) the sender's `dead` answer carrying the slot's `handed_off`: it would spare the one `status` call before a start (26R5).
+
+**Outside the functions named for this fixer, in `mod/composer.js`** (26H12 needs them; the smallest change each): `commandLeft` skips a kept entry that is a terminal's line (`&& !m.terminal`); `leftPlaced` puts a lone terminal's line into a free box as his line, not as a message; `takeLeft` says the sentence above for such lines. Nothing was needed in another fixer's file.
+
+**Left, known**
+
+- Seed 1052 of the 3,000: a line the pane kept for ↑ (the box was typed in when it came back), then the mod loaded anew: ↑ is one pane's memory, the line is gone. The fix is to keep such a line beside the draft too; not done.
+- The mod loaded anew within the seconds a terminal's program takes to start, with no record left and the terminal not yet listed: the door refuses for 5 to 20 s, then the daemon's answer decides; a start in that gap is refused only once the program is a process.
+- With no conversation yet, a reload, and a second line: it can be typed into the first terminal (seed 435 of the 3,000 in an earlier form of the walk): there is no conversation id to go by.
+- `bare` (above) is corrected by the list only.
+- A way back that the daemon refuses again and again runs a daemon for each asking (it reads the conversation's file each time): bounded by the doubling, an hour at most between two.
+- The undrawn card: Enter with words under a card that was never drawn is refused at any age (its moment begins when it comes on show); the Enter after that answers.
+
+**To look at in the app** (the stand-in claims these with nothing in `ref/` behind them)
+
+1. THE MOD LOADED ANEW WHILE A TERMINAL HAS THE CONVERSATION: `/ship high` and Enter, the terminal at its prompt, then reload the mod. The stand-in says: the calls of the pane that closed never answer, the app keeps the terminal, the new pane reads "in a terminal" from the log and does nothing while the terminal is listed; `/exit` there and the conversation is here two looks later. Also: reload between Enter and the terminal's prompt: his line must be in the new pane's box with "Back in the box: the pane closed while this line waited…".
+2. A SECOND PANE ON THE CONVERSATION: open the same slot in a second pane, Enter on `/theme` in one, then Enter on `/theme` in the other: one terminal, the second line in its box with "in one already" or "is being opened"; a message in the second pane right after the first one's Enter: "…in a terminal…", and no Claude Code beside the terminal's (`ps`).
+3. THE LINK DROPPED FOR A MINUTE: on a remote machine, `/ship high` and Enter, then cut the ssh link before the stop is answered: "no answer came when Claude Code was asked to end here"; with the link back the conversation is here within a minute, once. And: the terminal's Claude Code quits while the link is down: "Could not start: …", and here within a minute of the link coming back. (How a call fails while the link is down, and whether a far terminal dies with the link, are the stand-in's guesses.)
+4. `/version` and Enter in 2.1.331: Claude Code's own sentence, no line of the pane's. `/update` in the "/" list: "terminal?".
+
+**For the root documents** (not touched): FEATURES: the row mark "terminal?"; "/doctor before the commands are read goes to Claude Code". LOG: the hand-over goes by the list and the daemon, not by a pane's memory; `SCAN` 3 (`off`, `gated`).
+
+**The suites at the end**: node: 5,864 tests, 5,862 pass, 0 fail, 2 todo (25A6's two, on purpose). Python: 1,732 tests, OK.

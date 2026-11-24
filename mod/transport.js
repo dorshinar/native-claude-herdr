@@ -1460,6 +1460,7 @@ export class Session extends Deadlines {
   async startedWith() {
     if (this.recorded) return this.opts;
     const status = await this.status({ start: true, cut: true });
+    const start = status?.start;
     // (The slot's own word of where the conversation is, which this pane may not
     // have read in the log yet: the door asks before anything ends here, commands.js
     // `openInTerminal`. With a daemon or none: one that lives says so where its
@@ -1467,7 +1468,6 @@ export class Session extends Deadlines {
     // this pane's own word that it asked for that start says "here" until the
     // refusal is read.)
     if (status?.meta?.handed_off === 'terminal' && !this.handedOff) this.wentToTerminal();
-    const start = status?.start;
     if (!start || typeof start !== 'object') return this.opts;
     // (With what a terminal's Claude Code is given beside it: the daemon's rule in
     // its arguments, or the word that it cannot go along. bridge.py `for_terminal`.)

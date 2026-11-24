@@ -14,7 +14,7 @@ import { test } from 'node:test';
 // Red on main at 2487a1d, before pass 23's fixes of the box (23H1 a bare cursor's place,
 // 23H2 a landing read from the two texts, 23H3 a held Enter's repeat and the line, and
 // 23H4 to 23H9, which this walk found once those were in):
-//   the named seeds   31 of 73 race walks, 1 of 4 twins, 1 of 4 of 60 acts
+//   the named seeds   31 of 73 race walks, 1 of 4 twins, 1 of 5 of 60 acts
 //   race 1 to 600     6 (178, 181, 242, 511, 521, 586)
 //   twin 1 to 200     3 (156, 178, 181)
 //   60 acts, 1 to 100 1 (12)

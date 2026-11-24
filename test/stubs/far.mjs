@@ -9,7 +9,13 @@
 //     one where the daemon is dead)
 //   daemon: 'live' | 'dead' (no process: a send says so) | 'starting' (what an `ensure`
 //     that answers with a start makes of a dead one: only a send that waits for the
-//     socket, --wait-sock, reaches it)
+//     socket, --wait-sock, reaches it) | 'going' (told to stop and still there: it takes
+//     every caller and tells what would start or drive Claude Code to come again, as
+//     bridge.py does until it shuts its door: `GOING_OPS`; its `status` says `stopping`;
+//     the test makes it 'dead' when it likes)
+//   The DEFAULT answers (no `bridge.status`, no `ops`) are held against the real
+//   `bridge.py status`, `send.py` and `tail.py` by test/test_d26_far.py, which runs both:
+//   for a daemon that is dead, one that is going, a slot that never was.
 //   Every entry of `asked` and `tails` keeps the machine the call ran on (`on`), when it
 //   is not this computer; a verb the bridge does not have exits 2. What a call is told
 //   it has in time (`ensure --within <seconds>`) is kept beside its arguments
@@ -44,10 +50,29 @@ const START = {
 
 // What one read of the log answers: [header, body] for the lines from byte `from` on.
 // `more`: what else the header says (alive: false, rewound: true, g: the log's generation).
+// `n`: how many bytes the body has, which tail.py says in every header (the pane counts
+// by it; without it, as an older reader's answer, by `o - from`).
 export function piece(from, lines = [], more = {}) {
   const body = lines.map(line => `${typeof line === 'string' ? line : JSON.stringify(line)}\n`).join('');
-  return [{ from, o: from + Buffer.byteLength(body), alive: true, g: 1, ...more }, body];
+  const n = Buffer.byteLength(body);
+  return [{ from, o: from + n, n, alive: true, g: 1, ...more }, body];
 }
+
+// What send.py itself says where no daemon takes the command (its own words, which the
+// pane shows: mod/send.py `say`), and what a daemon that is ending answers (bridge.py
+// `GOING`; transport.js knows the sentence by `being put to sleep`).
+export const DEAD = {
+  ok: false,
+  error: "the pane's helper is not running: [Errno 2] No such file or directory",
+  dead: true,
+};
+export const GOING = {
+  ok: false,
+  error: 'this conversation is being put to sleep: send that again',
+};
+// The commands a daemon that is going tells to come again (test/test_d26_table.py holds
+// the real one's whole table: "ending"); the others it answers as it does alive.
+const GOING_OPS = new Set(['user', 'bash', 'cd', 'control', 'trust', 'restart', 'rewind', 'interrupt']);
 
 // Time that went by on the far side while a call waited there: the caller's clock has
 // moved on by as much (a held clock moves, a real one is read that much later from now on).
@@ -164,8 +189,9 @@ export function farSide({
       // A daemon that was just started has no socket yet: only a send that waits for it
       // (--wait-sock) reaches it; any other finds nobody, as one sent a moment too early.
       if (far.daemon === 'starting' && option('--wait-sock') !== null) far.daemon = 'live';
-      if (far.daemon !== 'live')
-        return out({ ok: false, error: 'bridge is not running', dead: true });
+      if (far.daemon === 'going') {
+        if (GOING_OPS.has(cmd.op)) return out(GOING);
+      } else if (far.daemon !== 'live') return out(DEAD);
       // What the daemon passes on to Claude Code: a request as it is, or its own Send now.
       const sendNow = cmd.op === 'interrupt' && cmd.send_now === true && !Object.hasOwn(ops, 'interrupt');
       const request = sendNow
@@ -229,9 +255,18 @@ export function farSide({
       if (far.daemon === 'dead' && said?.start) far.daemon = 'starting';
       return out(said);
     }
+    // `status` as the real one says it: always what the next start is given (`start`:
+    // nothing kept here), and of a daemon that is going that it is (`meta.stopping`).
     const said =
       answer(bridge, verb, args.slice(5)) ??
-      (verb === 'status' ? { alive: far.daemon !== 'dead', log: true, meta: {} } : NOTHING[verb]);
+      (verb === 'status'
+        ? {
+            alive: far.daemon !== 'dead',
+            meta: far.daemon === 'going' ? { stopping: true } : {},
+            log: true,
+            start: {},
+          }
+        : NOTHING[verb]);
     if (said === LOST) return new Promise(() => {});
     if (said instanceof Error)
       return { code: 1, stdout: '', stderr: said.message };

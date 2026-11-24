@@ -76,20 +76,40 @@ for (const account of ['vertex', 'claude.ai'])
     assert.deepEqual(flags, []);
   });
 
-// OPEN, FOUND BY THIS WALK (the ledger: "Left by scan25"): in that moment the names of
-// the start are no rows of the list yet, so "/doctor" typed whole picks the one row
-// that holds the word, the program's /skill-doctor, and Enter opens a terminal for it:
-// Claude Code ends here for a name it said it has. The pick is the list's (composer.js
-// and input.js, not this walk's files). Held as it is, to the letter: a walk that
-// stops finding it turns this.
+// 25Q5, FOUND BY THIS WALK and held here to the letter until it was mended (the ledger:
+// "Left by scan25", "Left by term25b2"): in that moment the names of the start are no
+// rows of the list yet, and "/doctor" typed whole picked the one row that holds the
+// word, the program's /skill-doctor: Enter opened a terminal for it, and Claude Code
+// ended here for a name it said it has. The list picks no row for such a word now
+// (composer.js `namesOther`), and the walk has nothing to say; the fault is a plant
+// below.
 for (const account of ['vertex', 'claude.ai'])
-  test(`every name, before Claude Code's list came, login ${account}, Enter on the list's pick: one name is another row's`, async t => {
+  test(`every name, before Claude Code's list came, login ${account}, Enter on the list's pick`, async t => {
     const { flags } = await walk(t, { start: 'init', account, way: 'open' });
-    assert.deepEqual(flags, [
-      `PICK: /doctor (open, init, ${account}): the picked row is /skill-doctor`,
-      `L: /doctor (open, init, ${account}): a name the running Claude Code said it has opened a terminal`,
-    ]);
+    assert.deepEqual(flags, []);
   });
+
+// 25T7: he typed "/" before Claude Code had said a line, and its lines came after.
+for (const way of ['closed', 'open'])
+  test(`every name, "/" typed before Claude Code's lines came, login vertex, Enter with the list ${way}`, async t => {
+    const { flags, routes } = await walk(t, {
+      start: 'start',
+      account: 'vertex',
+      way,
+      early: true,
+    });
+    assert.deepEqual(flags, []);
+    assert.deepEqual(tally(routes), WENT.vertex);
+  });
+test('every name, "/" typed before Claude Code\'s start line came and no list yet, login vertex, Enter with the list closed', async t => {
+  const { flags } = await walk(t, {
+    start: 'init',
+    account: 'vertex',
+    way: 'closed',
+    early: true,
+  });
+  assert.deepEqual(flags, []);
+});
 
 // -- the walk finds what is planted ----------------------------------------------------------
 
@@ -152,6 +172,44 @@ planted(
   ]
 );
 
+for (const account of ['vertex', 'claude.ai'])
+  planted(
+    'the list picks its best row for the whole name of another command',
+    { start: 'init', account, way: 'open' },
+    [
+      `PICK: /doctor (open, init, ${account}): the picked row is /skill-doctor`,
+      `L: /doctor (open, init, ${account}): a name the running Claude Code said it has opened a terminal`,
+    ]
+  );
+// (Found only by the walk that types "/" first: in the others the rows are first made
+// with all of Claude Code's lines there, and the plant changes nothing.)
+planted(
+  'the rows are made once, never again',
+  { start: 'init', account: 'vertex', way: 'closed', early: true },
+  [
+    'L/N: /doctor (closed, init, vertex) went to terminal, a person expects claude',
+    'L: /doctor (closed, init, vertex): a name the running Claude Code said it has opened a terminal',
+  ]
+);
+// (With its list there Enter knows the name is Claude Code's by the list itself: what
+// a person sees is the command listed twice, once as the terminal's.)
+planted(
+  'the rows are made once, never again',
+  { start: 'start', account: 'vertex', way: 'open', early: true },
+  [
+    'TWICE: /doctor (open, start, vertex): 2 rows of the list have that name (/doctor, claude; /doctor, terminal)',
+  ]
+);
+test('…and where no "/" was typed before the lines, that plant changes nothing (why 25T7 walks the other order)', async t => {
+  const { flags } = await walk(t, {
+    start: 'start',
+    account: 'vertex',
+    way: 'closed',
+    plant: PLANTS['the rows are made once, never again'],
+  });
+  assert.deepEqual(flags, []);
+});
+
 test('every plant has its test', () => {
   assert.deepEqual(Object.keys(PLANTS), [
     'the reading names no login',
@@ -159,5 +217,7 @@ test('every plant has its test', () => {
     'Enter knows no row of the list',
     'another name of a command Claude Code runs opens a terminal',
     'every command is refused for the login',
+    'the list picks its best row for the whole name of another command',
+    'the rows are made once, never again',
   ]);
 });

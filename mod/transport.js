@@ -910,13 +910,30 @@ export const ROUTES = {
   stop: () => NEVER,
 };
 
+// Whether a terminal was asked for with a session's conversation and is not known to
+// be there yet (`coming`, below). The hand-over's one record says it (builtins.js
+// HandOver, which names itself here when it is loaded: this file imports nothing of
+// the pane's doors).
+let coming = () => false;
+export function terminalComingBy(ask) {
+  coming = ask;
+}
+// What the person's own word is refused with where it met the hand-over (`again`).
+const AGAIN = `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`;
+
 // What is done with `cmd`, in one word. `at`: how the conversation stands for it;
 // `dead`: the command was sent and found no daemon, `ended`: one that ended under it.
+// `coming`: the conversation's terminal was asked of the app and nobody can know yet
+// whether its Claude Code runs: the command stands as one that met the hand-over
+// (`left`), so nothing starts Claude Code here on the conversation. (The daemon refuses
+// a start beside a terminal's Claude Code by finding its process, bridge.py
+// `holder_of`, and in the moment after the ask there is none yet: a message, or
+// "Continue here", started Claude Code here, and the terminal's came up beside it.)
 // (A command the table does not know starts nothing.)
 export function route(cmd, how = {}, at = {}) {
   const terminal = at.handedOff ? '+T' : '';
   const stands = at.dead
-    ? at.handedOff && at.ended
+    ? at.handedOff && (at.ended || at.coming)
       ? 'left'
       : `none${terminal}`
     : at.unwoken
@@ -1530,9 +1547,13 @@ export class Session extends Deadlines {
   // on, and not told to start Claude Code again.
   wakeHere() {
     const read = this.link === 'live' && (this.state.run.state === 'exited' || this.handedOff);
-    return read
-      ? this.send({ op: 'restart', resume: true, reason: 'wake' }, 60000, { takeBack: true })
-      : this.takeBack();
+    const cmd = { op: 'restart', resume: true, reason: 'wake' };
+    if (read) return this.send(cmd, 60000, { takeBack: true });
+    // (With nobody to ask, the table's word for the same command: not while the
+    // conversation's terminal is still coming up, `route`.)
+    const at = { dead: true, handedOff: this.handedOff, coming: coming(this) };
+    if (route(cmd, { takeBack: true }, at) === 'again') return Promise.reject(new Error(AGAIN));
+    return this.takeBack();
   }
 
   // A daemon started from here a moment ago: it may not have written its pid, or its
@@ -2619,16 +2640,13 @@ export class Session extends Deadlines {
     const once = (ms, waitSock = 0) =>
       this.guard(sendTo(this.machine, this.slot, cmd, { timeout: ms, waitSock }), ms + 6000, 'sending');
     const word = at =>
-      route(cmd, how, { unwoken: this.unwoken, handedOff: this.handedOff, ...at });
+      route(cmd, how, { unwoken: this.unwoken, handedOff: this.handedOff, coming: coming(this), ...at });
     // A word that is not `send`, carried out: the command's answer, or the line that
     // says why it was not sent.
     const carry = async said => {
       if (said === 'refuse') throw new Error(whyNot({ handedOff: true }));
       // (The person's own word, which met the hand-over: the same one does it.)
-      if (said === 'again')
-        throw new Error(
-          `this conversation just went to a terminal: send that again to bring it back (${QUIT_THERE})`
-        );
+      if (said === 'again') throw new Error(AGAIN);
       // `replace`, `wake`, `back`, `fresh`, `hold`: a daemon is started, and the command
       // waits for its socket. (One that starts Claude Code as the command asks has done it.)
       const begun = await this.takeBack(said === 'fresh' || said === 'hold' ? said : 'wake');

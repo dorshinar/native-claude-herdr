@@ -166,7 +166,7 @@ async function besideThis(v, from) {
 }
 
 // /terminal, and Enter on a command only the terminal's Claude Code has (composer.js
-// `inTerminal`): the conversation goes on in a terminal. True when one was asked for;
+// `toTerminal`): the conversation goes on in a terminal. True when one was asked for;
 // else the pane's line says why not.
 // One process per conversation: this pane's is gone before the terminal's starts
 // (transport.js `handOff`). With no conversation yet (nobody logged in, say) the
@@ -184,8 +184,8 @@ async function besideThis(v, from) {
 // pane. A line that cannot stand in a prompt as one line of his is refused before
 // anything ends here.
 // `own`: he typed /terminal himself (a sentence names the command only then).
-// `box`: the box as he pressed Enter on it ({ text, pastes }, composer.js `inTerminal`),
-// for where the line comes back later (`lineBack`).
+// `box`: the box as he pressed Enter on it ({ text, pastes }, composer.js `toTerminal`:
+// both doors with a line), for where the line comes back later (`lineBack`).
 // Where it is refused after Claude Code has ended here (the keyboard did not come back
 // to this pane; a terminal took the conversation meanwhile), the record says that the
 // conversation left, and the pane takes it back when nothing has it (builtins.js `back`).
@@ -449,7 +449,9 @@ export const COMMANDS = [
     description: 'Continue in a terminal beside the pane; with words: over the pane, typed there, not sent',
     hint: '[what to type there]',
     // With words behind it, those are typed into that Claude Code's prompt, for him to
-    // press Enter on there: "/terminal /doctor" (`openInTerminal`).
+    // press Enter on there: "/terminal /doctor" (`openInTerminal`). From the box that
+    // is composer.js `toTerminal`'s, which keeps the box for where the line comes
+    // back: only plain /terminal is run from here.
     run: (v, args, cx) => openInTerminal(v, cx, args.trim() || null, true),
   },
   {
@@ -944,27 +946,17 @@ const HAS_LOGIN = {
   'console-profile': a => !a.subscriptionType && !a.tokenSource && !(a.apiProvider && a.apiProvider !== 'firstParty'),
 };
 
-// The row builtins.js `named` answered last, for `needsLogin` to read the command's
-// `availability` from: Enter asks `named` whether the line is a command of the
-// terminal's and then `needsLogin` of the same name, in one step (composer.js
-// `submitText`), and hands on the name alone. Taken once, and only for that name.
-let answered = null;
-export function namedAs(name, row) {
-  answered = row ? { name, row } : null;
-}
-
 // What the pane says where a command of the terminal's needs a login this conversation
 // has not; null where nothing lacks. `account`: what Claude Code said of the login when
 // it started (`state.session.account`); null when it never did. `row`: the command's
-// row (builtins.js `named`); left out, the one `named` just answered for this name.
+// row, as builtins.js `named` found it for this Enter (composer.js `submitText` hands
+// it over: it was left in this module between the two calls, for whoever asked next
+// by the same name, whichever pane had asked `named` last); none: the table of before.
 // By the row's `availability` where the reading of the program said one (a list: a
 // login that has ONE of them; null: every login); by the table of before where the row
 // says nothing of it (no reading is known). Asked before anything else of Enter on a
 // terminal's command.
-export function needsLogin(name, account, row) {
-  const last = answered;
-  answered = null;
-  if (row === undefined) row = last?.name === name ? last.row : null;
+export function needsLogin(name, account, row = null) {
   const said = row?.availability;
   const needs = said !== undefined ? said : Object.hasOwn(NEEDS_LOGIN, name) ? LOGINS_OF[NEEDS_LOGIN[name]] : null;
   // (No list, an empty one, a word the pane does not know: the terminal's Claude Code

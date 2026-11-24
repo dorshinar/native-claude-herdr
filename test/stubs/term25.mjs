@@ -17,7 +17,21 @@
 //   the daemon ends Claude Code here after its time and is gone then (bridge.py
 //             `stop`); a start beside a Claude Code that has the conversation open is
 //             refused, with the log's `handed_off` line (bridge.py `holder_of`), whether
-//             the app lists that terminal or not.
+//             the app lists that terminal or not. As bridge.py answers (25T3: this
+//             daemon was kinder, and what the kindness hid is in the ledger's "Left by
+//             term25b2"):
+//               - while it is being stopped, whatever would start Claude Code or is a
+//                 word of the person's is told to come again (GOING: bridge.py `going`,
+//                 `starts`, `woken`): a message, a restart;
+//               - a message or a restart that reaches a daemon whose Claude Code is
+//                 gone starts it (`woken`, `op_restart`), and where a Claude Code has
+//                 the conversation that is REFUSED, in the daemon's sentence
+//                 (`self.elsewhere`), not answered ok;
+//               - the daemon sees a holder among the PROCESSES (`holder_of`): the
+//                 terminal's Claude Code is one only some time after the app was
+//                 asked for the terminal (`startMs`, drawn: 0 to 400 ms). Until then
+//                 no rule of the daemon keeps a start here from running beside it:
+//                 the pane's own record has to (25R4).
 //   a terminal's Claude Code says no status (or "working") until its prompt is up,
 //             then "idle"; it may end at any moment, by itself or by an act.
 // What nothing in ref/ or the ledger's live facts backs, and the world does all the
@@ -25,7 +39,13 @@
 // the ledger's "Left by term25"): how long the app takes to list a terminal and its
 // pane (here 0 to 6.5 s); that a split of a zoomed pane is shown zoomed in its place
 // (`carries`, both ways); that a list misses its terminals for a moment (`miss`); how
-// long `pane.focus` takes and that it shows the pane's tab.
+// long `pane.focus` takes and that it shows the pane's tab; how long the app takes to
+// start the terminal's program, and that it lists a terminal as live no sooner than
+// its program runs (`startMs`: "live" is the app's word for a program that runs).
+// `pane.zoom` gives the pane it shows alone the keyboard, where its tab is the one
+// shown (ref/AGENTS.md: "pane.zoom also makes the pane its tab's focused one (the tab
+// isn't selected); on the zoomed pane it unzooms and focus stays"; 25T8: this app left
+// the keyboard where it was).
 //
 // The clock is the pane's (pane.mjs `holdClock`, held by term24.mjs): `w.passes(ms)`
 // moves it a tenth of a second at a time, and the world's lists are read at the
@@ -48,6 +68,11 @@ const START = {
   cwd: '/w',
   meta: {},
 };
+// What a daemon that is being stopped answers (bridge.py GOING), and one whose start
+// found the conversation in a terminal's Claude Code (bridge.py `start`, `elsewhere`).
+const GOING = 'this conversation is being put to sleep: send that again';
+const elsewhere = pid =>
+  `this conversation is open in a terminal (claude, pid ${pid}): quit Claude Code there, then send that again`;
 const KEY = { space: ' ' };
 const spelled = keys =>
   keys
@@ -84,7 +109,8 @@ const list = (name, get) =>
 // The world. `how`:
 //   id        the conversation ('S'; null: none yet)
 //   plan(n)   what the n-th terminal the app is asked for is, each in ms from the ask:
-//             { listMs (0; null: the open fails, nothing runs), paneMs (after it is
+//             { listMs (0; null: the open fails, nothing runs), startMs (when its
+//             program is a process: 0; it is listed no sooner), paneMs (after it is
 //             listed: 0), promptMs (null: its prompt never comes), livesMs (null: until
 //             an act ends it), before (its status until the prompt: undefined, or
 //             'working'), stranger: { argv, status, afterMs } (another terminal that
@@ -125,6 +151,9 @@ export async function world(t, how = {}) {
     failed: 0, // `terminal.open` asks that made nothing
     typed: [], // what herdr-core was asked to press: { at, address, keys, … }
     entered: [], // the terminal lines he pressed Enter on: { text, at }
+    his: [], // …each to its end: { box, text, at, fate } (`fate`: 'typed' | 'box' | 'said', null: not yet)
+    words: [], // the messages he pressed Enter on, by their words
+    told: [], // what the daemon answered each message that reached it: { text, ok }
     lines: [], // log lines on their way: { at, d }
     focusing: [], // `pane.focus` on its way: { at, pane }
     flags: [],
@@ -150,7 +179,12 @@ export async function world(t, how = {}) {
     at >= x.openedAt &&
     at < Math.min(x.endAt, x.ended ?? Infinity);
   const has = x => picksUp(x.argv, id);
-  const holders = at => [...w.terms, ...w.others].filter(x => alive(x, at) && has(x));
+  // (Whom the daemon finds with the conversation: a process, which a terminal's
+  // program is `startMs` after the app was asked for the terminal.)
+  const holders = at =>
+    [...w.terms, ...w.others].filter(
+      x => alive(x, at) && has(x) && at >= (x.heldAt ?? x.openedAt)
+    );
   // What time alone has done since the last look: a terminal whose Claude Code ended is
   // off the lists, its pane closed, its zoom over, and the native pane is named again.
   const sync = () => {
@@ -293,7 +327,17 @@ export async function world(t, how = {}) {
         d: { type: 'spawn', argv: ['--resume', id], cwd: '/w', resume: id },
       });
     }
-    return by === 'ensure' ? START : { ok: true };
+    if (by === 'ensure') return START;
+    return holder
+      ? { ok: false, error: elsewhere(4000 + (holder.n ?? 0)) }
+      : { ok: true };
+  };
+  // What a daemon answers to a word that needs Claude Code here (bridge.py `starts`):
+  // being stopped, to come again; with Claude Code gone, it is started for it, or the
+  // start is refused.
+  const taken = () => {
+    if (w.stopping) return { ok: false, error: GOING };
+    return w.here ? { ok: true } : start('restart');
   };
   const m = await terminalPane(t, {
     id,
@@ -322,15 +366,13 @@ export async function world(t, how = {}) {
       },
       ops: {
         stop,
-        restart: () => start('restart'),
-        user: () =>
-          w.here
-            ? { ok: true }
-            : {
-                ok: false,
-                error:
-                  'this conversation is open in a terminal (claude, pid 4000): quit Claude Code there, then send that again',
-              },
+        restart: () =>
+          w.stopping ? { ok: false, error: GOING } : start('restart'),
+        user: cmd => {
+          const reply = taken();
+          w.told.push({ text: cmd.text, ok: reply.ok !== false });
+          return reply;
+        },
         ...how.far?.ops,
       },
       bridge: {
@@ -389,7 +431,9 @@ export async function world(t, how = {}) {
       const split = paneNamed(w.focus.pane);
       const zoomed = Boolean(carries && split?.zoomed);
       if (split?.zoomed) split.zoomed = false;
-      const listAt = at + (made.listMs ?? 0);
+      // (Listed as live no sooner than its program runs.)
+      const startMs = made.startMs ?? 0;
+      const listAt = at + Math.max(made.listMs ?? 0, startMs);
       const x = {
         n,
         address: `t${n}`,
@@ -397,6 +441,7 @@ export async function world(t, how = {}) {
         argv: args.argv,
         folder: args.folder,
         openedAt: at,
+        heldAt: at + startMs,
         listAt,
         paneAt: listAt + (made.paneMs ?? 0),
         idleAt:
@@ -434,6 +479,15 @@ export async function world(t, how = {}) {
       const on = !pane.zoomed;
       if (on) for (const each of [w.native, ...w.terms]) each.zoomed = false;
       pane.zoomed = on;
+      // (Shown alone, it is its tab's focused pane; the tab is not selected for it.
+      // Shown with the others again, the keyboard stays where it is.)
+      const tab = pane === w.native ? TAB : pane.tab;
+      if (on && w.focus.tab === tab)
+        w.focus = {
+          pane: args.pane,
+          tab,
+          terminal: pane === w.native ? null : pane.address,
+        };
       return null;
     }
     if (name === 'pane.focus')
@@ -478,10 +532,18 @@ export async function world(t, how = {}) {
     if (!w.flags.some(f => f.name === name))
       w.flags.push({ name, what, step: w.step });
   };
-  const seen = { typed: 0, clip: cx.clipboard, box: '', put: null };
+  const seen = { typed: 0, clip: cx.clipboard, box: '', put: null, view: '' };
   const check = (where, own = false) => {
     sync();
     const at = now();
+    // (For reading a seed, TERM25_TRACE=2: every change of what he sees.)
+    if (process.env.TERM25_TRACE === '2') {
+      const view = `box ${JSON.stringify(box())}, line ${JSON.stringify(said())}, terminals ${lives()
+        .map(x => `${x.address}${x.zoomed ? ' alone' : ''}`)
+        .join(' ')}, here ${w.here}, typed ${w.typed.length}`;
+      if (view !== seen.view) console.log(`    ${where}: ${view}`);
+      seen.view = view;
+    }
     // Never two Claude Codes with the conversation.
     const with_ = holders(at).length + (w.here ? 1 : 0);
     if (with_ > 1)
@@ -508,7 +570,9 @@ export async function world(t, how = {}) {
           'typed',
           `${where}: keys into ${k.address}, which is ${k.live ? 'not at its prompt' : 'not there'}`
         );
-      if (k.here)
+      // (Of a conversation: with none yet, a message of his starts a new one here,
+      // and the terminal's plain Claude Code has another.)
+      if (k.here && id)
         flag('late', `${where}: typed with the conversation here again`);
       if (k.other?.old)
         flag(
@@ -572,12 +636,36 @@ export async function world(t, how = {}) {
         );
       seen.clip = cx.clipboard;
     }
-    // Nothing but his own act changes words that stand in the box.
-    if (!own && seen.box.trim() && box() !== seen.box)
-      flag(
-        'over',
-        `${where}: the box held ${JSON.stringify(seen.box)}, now ${JSON.stringify(box())}`
-      );
+    // Nothing but his own act changes words that stand in the box. One thing may come
+    // to stand ABOVE them, on lines of its own, with his words whole under it: a
+    // message of his that the daemon did not take (the box's one rule for words that
+    // come back, composer.js `above`), and then the pane says that it was not sent.
+    // (A message refused while Claude Code was ending here, and a line the door
+    // refused meanwhile: both are his, the message above the line.)
+    if (!own && seen.box.trim() && box() !== seen.box) {
+      const now = box();
+      const above = now.endsWith(`\n${seen.box}`)
+        ? now.slice(0, -seen.box.length - 1).split('\n')
+        : null;
+      const owed = text =>
+        w.words.filter(word => word === text).length -
+        w.told.filter(m => m.ok && m.text === text).length;
+      const back =
+        above !== null &&
+        above.every(
+          line => owed(line) >= now.split('\n').filter(l => l === line).length
+        );
+      if (!back)
+        flag(
+          'over',
+          `${where}: the box held ${JSON.stringify(seen.box)}, now ${JSON.stringify(now)}`
+        );
+      else if (!/Not sent/.test(`${c.error ?? ''} ${v.error ?? ''}`))
+        flag(
+          'over',
+          `${where}: ${JSON.stringify(above.join(' / '))} came back above ${JSON.stringify(seen.box)} and nothing says that it was not sent (line: ${JSON.stringify(said())})`
+        );
+    }
     // A line the pane put into the box does not open the "/" list over what says why.
     if (!own && box() !== seen.box) seen.put = box();
     if (seen.put !== null && box() !== seen.put) seen.put = null;
@@ -587,6 +675,53 @@ export async function world(t, how = {}) {
         `${where}: the "/" list is open over the line (${JSON.stringify(said())})`
       );
     seen.box = box();
+    // Every line he entered for a terminal comes to an end he can see: typed there
+    // (once: `typed`, above), or in the box again, or said in a sentence of the
+    // pane's that names it. Looked at from his Enter on, whenever anything changed;
+    // one that has come to none when the walk is over is lost (`ends`).
+    for (const line of w.his) {
+      if (line.fate) continue;
+      const key =
+        line.text === null
+          ? null
+          : w.typed.find(
+              k => !k.for && k.text === line.text && k.at >= line.at
+            );
+      if (key) {
+        key.for = line;
+        line.fate = 'typed';
+      } else if (box().includes(line.box)) line.fate = 'box';
+      else if (line.text !== null && (said() ?? '').includes(line.text))
+        line.fate = 'said';
+    }
+    // The zoom, whenever a terminal of this pane is live. With his line typed into it
+    // the terminal fills the tab for as long as it lives, unless he showed both panes
+    // himself; and where the pane says that the line was NOT typed ("Type it there
+    // yourself"), the pane that says so is not hidden behind the terminal.
+    for (const x of w.terms) {
+      if (!alive(x, at) || x.tab !== TAB) continue;
+      if (
+        (x.typings ?? 0) > 0 &&
+        !x.zoomed &&
+        at - x.paneAt >= 2000 &&
+        w.unzoomed < x.openedAt
+      )
+        flag(
+          'beside',
+          `${where}: his line is typed into ${x.address}, and the terminal is not shown alone any more`
+        );
+      if (x.zoomed && /Type it there yourself/.test(said() ?? ''))
+        flag(
+          'hidden',
+          `${where}: the pane says ${JSON.stringify(said())} behind ${x.address}, which fills the tab`
+        );
+    }
+  };
+  // A line he presses Enter on for a terminal. `text`: what stands in the terminal's
+  // prompt for it (null: nothing can, a paste folded in it).
+  const entering = (inBox, text) => {
+    w.his.push({ box: inBox, text, at: now(), fate: null });
+    if (text !== null) w.entered.push({ text, at: now() });
   };
 
   Object.assign(w, {
@@ -722,9 +857,11 @@ export async function world(t, how = {}) {
       if (!w.wipe()) return false;
       m.type(text);
       seen.box = box();
-      if (line !== null) w.entered.push({ text: line, at: now() });
+      if (line !== null) entering(text, line);
+      else if (!text.startsWith('/')) w.words.push(text);
       return w.enter();
     },
+    entering,
     // "Continue here", where the pane shows it.
     async continueHere() {
       if (covered() || away() || !v.session.handedOff) return false;
@@ -781,6 +918,12 @@ export async function world(t, how = {}) {
           'back',
           `every terminal ended 20 s ago, the pane is looked at, and ${v.session.handedOff ? 'it still says the conversation is in a terminal' : 'no Claude Code runs here'} (line: ${JSON.stringify(said())})`
         );
+      for (const line of w.his)
+        if (!line.fate)
+          flag(
+            'lost',
+            `his line ${JSON.stringify(line.box)} was not typed in a terminal, is not in the box (${JSON.stringify(box())}), and no sentence of the pane's named it (line now: ${JSON.stringify(said())})`
+          );
       return w.flags;
     },
   });
@@ -845,6 +988,8 @@ export function planOf(seed, acts = null) {
     livesMs: pick(r, [null, null, null, null, 200, 800, 2500, 20000]),
     before: pick(r, [undefined, 'working']),
   }));
+  const late = rng(seed ^ 0x5bd1e995);
+  for (const term of terms) term.startMs = pick(late, [0, 0, 100, 300, 400]);
   const world = {
     id: r() < 0.85 ? 'S' : null,
     focusMs: pick(r, [0, 0, 100, 400]),
@@ -862,11 +1007,12 @@ export function planOf(seed, acts = null) {
     terms,
   };
   const n = 5 + Math.floor(r() * 12);
-  return {
-    seed,
-    world,
-    acts: acts ?? Array.from({ length: n }, () => pick(r, BAG)),
-  };
+  // (The second door with a paste: every other "pasted", by the other stream, so that
+  // a seed's walk is otherwise the one it was.)
+  const drawn = Array.from({ length: n }, () => pick(r, BAG)).map(act =>
+    act === 'pasted' && late() < 0.5 ? 'pastedterm' : act
+  );
+  return { seed, world, acts: acts ?? drawn };
 }
 
 // One walk: the flags a person would raise, by name ([{ name, what, step }]).
@@ -899,6 +1045,15 @@ export async function walk({ world: how, acts }, plant = null) {
         if (!w.wipe()) return;
         w.type('/bug ');
         await w.paste();
+        w.entering(w.box(), null);
+        await w.enter();
+      },
+      // The same by the other door: "/terminal /bug " and the pasted log.
+      pastedterm: async () => {
+        if (!w.wipe()) return;
+        w.type('/terminal /bug ');
+        await w.paste();
+        w.entering(w.box(), null);
         await w.enter();
       },
       // ↑ and Enter: the line he sent last, again.
@@ -907,13 +1062,17 @@ export async function walk({ world: how, acts }, plant = null) {
         w.m.c.listKey('up', w.m.cx);
         await w.over('↑', true);
         const text = w.box();
-        if (/^\/(ship|theme)/.test(text))
-          w.entered.push({ text: text.trim(), at: Date.now() });
+        // (A line recalled with what was a paste written out is more than one line:
+        // nothing of it can stand in a prompt.)
+        const one = !text.includes('\n');
+        if (/^\/(ship|theme|bug)/.test(text))
+          w.entering(text, one ? text.trim() : null);
         else if (/^\/terminal \S/.test(text))
-          w.entered.push({
-            text: text.replace(/^\/terminal\s+/, '').trim(),
-            at: Date.now(),
-          });
+          w.entering(
+            text,
+            one ? text.replace(/^\/terminal\s+/, '').trim() : null
+          );
+        else if (text.trim() && !text.startsWith('/')) w.words.push(text);
         await w.enter();
       },
       x: () => void w.type('x'),
@@ -940,6 +1099,14 @@ export async function walk({ world: how, acts }, plant = null) {
       w.step = i;
       await does[act]();
       await w.over(`act ${i} ${act}`, ['x', 'wipe'].includes(act));
+      // (For reading a seed: what he sees after each act.)
+      if (process.env.TERM25_TRACE)
+        console.log(
+          `  ${i} ${act}: box ${JSON.stringify(w.box())}, line ${JSON.stringify(w.said())}, terminals ${w
+            .lives()
+            .map(x => `${x.address}${x.zoomed ? ' alone' : ''}`)
+            .join(' ')}, here ${w.here}, typed ${JSON.stringify(w.typed.map(k => k.text))}`
+        );
     }
     w.step = acts.length;
     await w.ends();

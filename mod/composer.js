@@ -1120,10 +1120,24 @@ export class Composer {
     return [this.tokenNote(), this.underNote()].filter(Boolean).map(note => [note.text, note.stays]);
   }
 
-  // …said: each for as long as it holds.
+  // …said: each for as long as it holds, BESIDE what the pane's line says already of
+  // something that still holds. (A line that was not typed in a terminal: "Type it
+  // there yourself (it is on the clipboard): /ship +bot", said while the conversation
+  // is there. A message that Claude Code's end had refused came back to the box in
+  // that moment, and the note about the box's words took the sentence's place before
+  // a frame showed it: his line was on the clipboard, and nothing said so.) Each
+  // sentence once, however many times it is owed.
   sayNotes(notes) {
-    if (notes.length === 1) this.v.errorWhile(...notes[0]);
-    else if (notes.length) this.v.errorOf(notes);
+    if (!notes.length) return;
+    const had = this.v.lineNow();
+    const parts = had?.stays ? [[had.text, had.stays], ...notes] : notes;
+    const holding = () => parts.filter(([, stays]) => stays());
+    let held = holding();
+    const said = () => [...new Set(held.map(([text]) => (typeof text === 'function' ? text() : text)).filter(Boolean))];
+    this.v.errorWhile(
+      () => said().join(' '),
+      () => (held = holding()).length > 0
+    );
   }
 
   // …and where nobody else says a line (a kept draft that came back above the box's
@@ -1803,21 +1817,38 @@ export class Composer {
       cx.notify();
       return null;
     }
+    return this.toTerminal(read.text, typed, read.text, false, cx);
+  }
+
+  // His line leaves the box for a terminal: THE ONE WAY, for both doors. Enter on a
+  // command of the terminal's (`inTerminal`: the line is the box's own), and /terminal
+  // with words behind it (`submitText`: the line is those words, "/terminal /ship
+  // high"; the pane's own hint sends him to that door, builtins.js `hint`).
+  //   line   what is typed into the terminal's prompt (commands.js `openInTerminal`)
+  //   typed  the box as he pressed Enter on it; `said`: the same, its pastes written out
+  //   own    he typed /terminal himself (a sentence names the command only then)
+  // The box is kept as it stands, a paste behind its token, and comes back whole where
+  // the door refuses and where the line fails later (`lineBack`): with its "/terminal "
+  // where he typed that. (By /terminal the box was cleared as for any command of the
+  // pane's and the line handed on alone: every refusal lost it, "/terminal /bug " with
+  // a pasted log was always refused and the paste was gone, and what failed later came
+  // back without the command he had typed.)
+  async toTerminal(line, typed, said, own, cx) {
     // (The box as it stands, a paste behind its token: `clear` empties the pastes.)
     const box = { text: typed, pastes: new Map(this.pastes) };
     this.clear(cx);
     // (His line, for ↑: as he typed it, to run again by his own Enter. With a paste
     // folded in it, written out: ↑ keeps no paste, and the line may not come back
     // into a box he typed in meanwhile.)
-    this.wentAs(box.pastes.size ? read.text : typed, false);
+    this.wentAs(box.pastes.size ? said : typed, false);
     this.v.error = null;
     // (Refused: his line is his again, under the pane's line that says why.)
-    if (!(await openInTerminal(this.v, cx, read.text, false, box))) this.lineBack(box, this.v.error, cx);
+    if (!(await openInTerminal(this.v, cx, line, own, box))) this.lineBack(box, this.v.error, cx);
     cx.notify();
     return null;
   }
 
-  // His line was taken out of the box for a terminal (`inTerminal`) and did not get
+  // His line was taken out of the box for a terminal (`toTerminal`) and did not get
   // there: it is his again. The one way back, for a refusal and for what fails later
   // (builtins.js `typeThere`). `box`: as he pressed Enter on it ({ text, pastes },
   // above); `why`: what the pane's line says of it.
@@ -1867,14 +1898,35 @@ export class Composer {
   }
 
   // The "/" list for a text, or null.
+  // The row it picks by itself is the one Enter runs (`submitText`), and what he sees
+  // highlighted: the best row for the word typed (input.js `highlighted`). Not where
+  // that word is the whole name of ANOTHER command (`namesOther`): no row is picked
+  // then, Enter does what the name says, as with the list closed, ↓ moves to the first
+  // row and Tab completes to it. A pick he moved to himself stands (`Picks.at`).
   slash(text) {
     const query = slashQuery(text);
     if (query === null) return null;
     const items = matches(this.commands(), query);
     if (!items.length) return null;
-    return this.listed('slash', text, items, highlighted(items), (item, cx) =>
-      this.complete(item, cx)
-    );
+    const best = highlighted(items);
+    const first = best >= 0 && this.namesOther(query, items[best]) ? -1 : best;
+    return this.listed('slash', text, items, first, (item, cx) => this.complete(item, cx));
+  }
+
+  // Whether `name`, typed whole behind the "/", is a command that Enter carries out
+  // under that name and that is not `row`: one of the pane's, one the running Claude
+  // Code said it has (`named`: its list, its skills, the names of its start), one of
+  // the terminal's (`terminalFor`). Such a name has a row of its own, which is the
+  // list's first, except in two moments: before Claude Code's own list has come the
+  // names of its start are no rows yet, and before the program's commands are read the
+  // terminal's are none. ("/doctor" and Enter in the first: the one row that held the
+  // word was the program's /skill-doctor, which runs in a terminal: Claude Code ended
+  // here, for a name it had said it has. "/theme" in the second, beside a skill
+  // "theme-factory": the skill ran.)
+  namesOther(name, row) {
+    if (!name || row.name === name || (row.aliases ?? []).includes(name)) return false;
+    const read = reads(`/${name}`, { files: this.files.length > 0, commands: this.named() });
+    return read.kind === 'pane' || (read.kind === 'claude' && (read.known || Boolean(this.terminalFor(read))));
   }
 
   // What floats over the box now: earlier prompts while they are looked through, files
@@ -2880,6 +2932,11 @@ export class Composer {
     }
     if (read.kind === 'shell') return this.shellLine(read.line, cx);
     if (read.kind === 'pane') {
+      // "/terminal LINE": his line goes to a terminal, by the way Enter on a command of
+      // the terminal's takes (`toTerminal`: the box kept, and his again where it does
+      // not get there). Plain /terminal is a command of the pane's as any other.
+      const there = read.command.name === 'terminal' ? read.args.trim() : '';
+      if (there) return this.toTerminal(there, typed, said, true, cx);
       // /plan, /fork, /background keep what is behind their name, to be sent next: only
       // the name goes, and the rest of the box stays as it stands, a paste behind its
       // token (put back written out, one that began with "!" made the box a shell line,
@@ -2897,8 +2954,9 @@ export class Composer {
     // place says which those are: `terminalFor`.) Not one the terminal has only with a
     // login this conversation lacks: nothing ends here for it, and the pane says what
     // is missing.
-    if (person && this.terminalFor(read)) {
-      const lacks = needsLogin(read.name, this.session.state.session.account);
+    const row = person ? this.terminalFor(read) : null;
+    if (row) {
+      const lacks = needsLogin(read.name, this.session.state.session.account, row);
       if (!lacks) return this.inTerminal(read, typed, cx, stood !== undefined);
       this.clear(cx);
       this.error = lacks;

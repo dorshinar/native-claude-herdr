@@ -38,8 +38,9 @@ for (const [name, second, line] of [
     await w.line(second, line);
     assert.equal(w.said(), BEING_OPENED);
     assert.equal(w.stops, 1, 'no second stop is asked of the daemon');
-    // (His second line is his again; /terminal is the pane's own command, and gone.)
-    assert.equal(w.box(), second.startsWith('/terminal') ? '' : second);
+    // (His second line is his again, by either door (25C2: "/terminal /doctor" was
+    // gone); plain /terminal is the pane's own command, and gone.)
+    assert.equal(w.box(), second === '/terminal' ? '' : second);
     await w.seconds(3);
     assert.equal(opened(w), 1, 'one terminal for one conversation');
     assert.equal(w.lives().length, 1);

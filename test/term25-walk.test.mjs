@@ -13,17 +13,30 @@
 //   wrong      never into a terminal listed before his Enter, or of another conversation
 //   clip       his clipboard written only where a terminal is there for the line
 //   elsewhere  the terminal opens beside this pane; beside: typed into, it fills the tab
-//   over       nothing but his own act changes words that stand in the box
+//   over       nothing but his own act changes words that stand in the box; a message
+//              of his that the daemon did not take may come back ABOVE them, and then
+//              the pane says that it was not sent
 //   paste      a pasted text he pressed Enter on went out or is behind its token still
 //   list       no "/" list over the pane's line about a line it put back
 //   silent     an Enter on words did something, or the pane says why not
+//   lost       every line he entered for a terminal, by either door, came to an end he
+//              can see: typed there once, or in the box again, or named in a sentence
+//              of the pane's (25T4: his line was judged at the Enter alone)
+//   hidden     where the pane says "Type it there yourself", it is not behind a
+//              terminal that fills the tab (25T4: the zoom was judged of a typed line
+//              alone); beside, also: a terminal that has his line stays shown alone
 //   back       every terminal ended, the pane looked at for twenty seconds: the
 //              conversation is here, and the pane does not say "terminal"
+// The daemon of this world answers as bridge.py does (25T3: a message while Claude Code
+// is being ended here is told to come again; a start beside a terminal's Claude Code is
+// refused; that Claude Code is a process only some time after the app was asked): what
+// the kinder one hid is planted below (25R4, the note that took a sentence's place).
 // The two walks of pass 25's lenses (/tmp/mc-p25-r `p25r-walk.mjs`, 13 acts; /tmp/mc-p25-s
 // `p25s-walk.mjs`, worlds of terminals) are this one: their acts, their oracles' rules,
 // and a world that can do what theirs could not.
-// And the oracle is held to find what it is for: six faults a person would notice,
-// planted one at a time, each found within the first seeds of this suite.
+// And the oracle is held to find what it is for: twelve faults a person would notice,
+// planted one at a time, each found within the first seeds of this suite (one by the
+// seed that found it in the product).
 //   TERM25_FROM, TERM25_SEEDS: other seeds (default: 1, 300).
 import './stubs/register-tree.mjs';
 
@@ -33,6 +46,7 @@ import { test } from 'node:test';
 import { planOf, shrunk, walk } from './stubs/term25.mjs';
 
 const { HandOver } = await import('../mod/builtins.js');
+const { Composer } = await import('../mod/composer.js');
 
 const FROM = Number(process.env.TERM25_FROM ?? 1);
 const SEEDS = Number(process.env.TERM25_SEEDS ?? 300);
@@ -124,6 +138,77 @@ const PLANTS = [
       });
     },
   },
+  {
+    name: 'a start here while the terminal is coming up is not refused (25R4)',
+    flag: 'two',
+    all() {
+      const was = HandOver.prototype.coming;
+      HandOver.prototype.coming = () => false;
+      return () => (HandOver.prototype.coming = was);
+    },
+  },
+  {
+    name: 'a line that did not get into a terminal is not put back, and nothing says it (25T4)',
+    flag: 'lost',
+    each: w => {
+      w.m.c.lineBack = () => {};
+    },
+  },
+  {
+    name: '/terminal with words hands the line on without the box, as any command of the pane (25C2)',
+    flag: 'lost',
+    each: w => {
+      const { c, v } = w.m;
+      const by = c.toTerminal.bind(c);
+      c.toTerminal = (line, typed, said, own, cx) => {
+        if (!own) return by(line, typed, said, own, cx);
+        c.clear(cx);
+        return v.runLocal('terminal', line, cx, { person: true });
+      };
+    },
+  },
+  {
+    // (Found by 7 of the suite's 300 seeds, the first of them 45 and 50.)
+    name: 'both panes are not shown again where the line is not typed (25T4)',
+    flag: 'hidden',
+    seeds: Array.from({ length: 20 }, (_, i) => 41 + i),
+    each: () => {
+      const app = globalThis.__runs;
+      const asked = new Set();
+      globalThis.__runs = (name, args) => {
+        if (name !== 'pane.zoom') return app(name, args);
+        if (asked.has(args?.pane)) return null;
+        asked.add(args?.pane);
+        return app(name, args);
+      };
+    },
+  },
+  {
+    name: 'the terminal is zoomed twice: his line is typed into one that is not shown alone (25T4)',
+    flag: 'beside',
+    each: () => {
+      const app = globalThis.__runs;
+      globalThis.__runs = (name, args) => {
+        if (name === 'pane.zoom') app(name, args);
+        return app(name, args);
+      };
+    },
+  },
+  {
+    // (Seed 123 found it in the product: "/ship +bot" not typed, two messages that
+    // Claude Code's end had refused back in the box in the same moment.)
+    name: "a note about the box's words takes the place of the sentence that says where his line is",
+    flag: 'lost',
+    seeds: [123],
+    all() {
+      const was = Composer.prototype.sayNotes;
+      Composer.prototype.sayNotes = function (notes) {
+        if (notes.length === 1) this.v.errorWhile(...notes[0]);
+        else if (notes.length) this.v.errorOf(notes);
+      };
+      return () => (Composer.prototype.sayNotes = was);
+    },
+  },
 ];
 const LOOKED = 40; // seeds looked through for a plant
 
@@ -133,7 +218,9 @@ for (const plant of PLANTS)
     try {
       let found = 0;
       let firstSeed = null;
-      for (let seed = FROM; seed < FROM + LOOKED; seed += 1) {
+      const seeds =
+        plant.seeds ?? Array.from({ length: LOOKED }, (_, i) => FROM + i);
+      for (const seed of seeds) {
         const flags = await walk(planOf(seed), plant.each ?? null);
         if (!flags.some(f => f.name === plant.flag)) continue;
         found += 1;
@@ -141,7 +228,7 @@ for (const plant of PLANTS)
       }
       assert.ok(
         found >= 1,
-        `${found} of the first ${LOOKED} seeds raise "${plant.flag}" (first: ${firstSeed})`
+        `${found} of the ${seeds.length} seeds looked through raise "${plant.flag}" (first: ${firstSeed})`
       );
     } finally {
       out?.();
@@ -152,4 +239,5 @@ test('…and with nothing planted those seeds raise nothing (the plants were tak
   for (let seed = FROM; seed < FROM + 20; seed += 1)
     assert.deepEqual(await walk(planOf(seed)), [], `seed ${seed}`);
   assert.equal(Object.hasOwn(HandOver.prototype, 'from'), false);
+  assert.deepEqual(await walk(planOf(123)), [], 'seed 123');
 });

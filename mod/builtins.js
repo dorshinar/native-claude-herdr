@@ -30,8 +30,7 @@ import {
 
 import { TERMINAL_ONLY, commandNamed, resumedIn } from './commands.js';
 import { plainLine, unhidden } from './format.js';
-import { MOD } from './transport.js';
-import { namedAs } from './commands.js';
+import { MOD, terminalComingBy } from './transport.js';
 
 const NAMED = /^[a-z][a-z0-9_:-]{0,48}$/; // a command's name as builtins.py says it
 const LOGIN = /^[a-z][a-z0-9-]{0,39}$/; // a word of a command's `availability`, as builtins.py says it
@@ -177,7 +176,7 @@ export function unfit(line) {
 //     second terminal opened, two Claude Codes on one conversation, his line twice in
 //     the first one's prompt.)
 //   - `typeThere` finds the terminal by what the record says was asked, and which
-//     terminals were listed then (`askedFor`); `typeInto` types nothing while the
+//     terminals were listed then (`openedFor`); `typeInto` types nothing while the
 //     conversation is here again.
 //   - `back` learns from it that a terminal was opened from here: also where that
 //     terminal's Claude Code ended before `back`'s own look found it in the list, and
@@ -238,6 +237,14 @@ export class HandOver {
     return this.left && !this.by.handedOff;
   }
 
+  // Whether the terminal was asked of the app for a conversation that left this pane,
+  // and nobody can know yet whether its Claude Code runs: it has not been in the app's
+  // list, and its time to be listed is not over. Nothing starts Claude Code here on
+  // the conversation meanwhile (transport.js `route` asks, for every pane of the slot).
+  coming() {
+    return this.left && Boolean(this.asked) && !this.settled();
+  }
+
   // It is over. What it knows stays for `back` where a conversation left this pane,
   // until that is here again (`forget`).
   end() {
@@ -258,6 +265,8 @@ export function handOverOf(session) {
   if (had?.by.closed) had.forget();
   return had?.by.closed ? null : had;
 }
+
+terminalComingBy(session => handOverOf(session)?.coming() ?? false);
 
 // A hand-over begins (commands.js `openInTerminal`, which asked `handOverOf` first).
 export function handOverBegins(session, what) {
@@ -364,7 +373,7 @@ export async function typeInto(v, address, text, seen = false, record = null) {
 // asks neither that the terminal is new nor what it runs: a new terminal listed a look
 // before the asked one got his line once it said idle.)
 const sameProgram = (listed, asked) => listed === asked || listed.slice(listed.lastIndexOf('/') + 1) === asked;
-const askedFor = asked =>
+const openedFor = asked =>
   asked
     ? (terminals().find(
         t =>
@@ -390,7 +399,7 @@ function programOf(argv) {
 // is over: the live one that was not listed before the ask, picks the conversation up
 // (`resumedIn`) and has the asked program among its words. Nothing has shown the app
 // listing a terminal's words other than as they were asked; this is for an app that
-// does, and it is asked last, never first: see `askedFor`.
+// does, and it is asked last, never first: see `openedFor`.
 function pickedUp(id, asked) {
   if (!id || !asked) return null;
   const program = programOf(asked.argv);
@@ -419,7 +428,7 @@ function lineBack(v, cx, record, text) {
 // `record`: the terminal is looked for, and where a line is to stand in the new Claude
 // Code's prompt it is typed there. `opened`: what the app answered, { pane, terminal }
 // (`herdr-app do` answers so; a mod's `run` is answered nothing: the terminal is then
-// the one the app lists as it was asked for, `askedFor`). `said`: a line the hand-over
+// the one the app lists as it was asked for, `openedFor`). `said`: a line the hand-over
 // itself left to say. The record is over when this returns.
 //   - The terminal and its pane are looked for together, LISTED_MS in all and so many
 //     looks: the panes' list may have the pane a look later than the terminals' list
@@ -434,9 +443,12 @@ function lineBack(v, cx, record, text) {
 //     ends the app closes that pane, the zoom ends, and the native pane is back whole
 //     with the keyboard.
 //   - Then the line is typed (`typeInto`). Where it could not be, both panes are shown
-//     again (where this zoomed), and the pane says the line for him to type, with it on
-//     the clipboard. Where the terminal's Claude Code ended first, or the conversation
-//     is here again: no clipboard, the line is his again.
+//     again, and the pane says the line for him to type, with it on the clipboard.
+//     Whoever had shown the terminal alone: where the app showed it in the place of a
+//     native pane he had zoomed, it was left so, and "Type it there yourself (it is on
+//     the clipboard)" stood in a pane behind it, with nothing in the terminal to say
+//     that a line was meant to be there. Where the terminal's Claude Code ended first,
+//     or the conversation is here again: no clipboard, the line is his again.
 // (With no line, plain /terminal, nothing is typed and nothing follows here: the
 // clock's look, `back`, finds the terminal or says that none came.)
 export async function typeThere(v, cx, record, opened, said = null) {
@@ -450,7 +462,7 @@ export async function typeThere(v, cx, record, opened, said = null) {
   for (let look = 0; ; look += 1) {
     const last = look >= LISTED_MS / LIST_NAP_MS || Date.now() >= until;
     if (!address) {
-      address = (askedFor(record.asked) ?? (last ? pickedUp(id, record.asked) : null))?.address ?? null;
+      address = (openedFor(record.asked) ?? (last ? pickedUp(id, record.asked) : null))?.address ?? null;
       seen = Boolean(address);
       if (seen) record.seen = true;
     }
@@ -473,7 +485,7 @@ export async function typeThere(v, cx, record, opened, said = null) {
   record.end();
   if (!why) return true;
   // (Only where it is still shown alone: he may have shown both panes himself.)
-  if (zoomed && shown()) runApp('pane.zoom', { pane });
+  if (shown()) runApp('pane.zoom', { pane });
   if (why === ENDED_THERE || why === TAKEN_BACK) {
     // Its Claude Code ended before the prompt came up: the app closed that terminal,
     // so there is nowhere to type the line and nothing to put on his clipboard for.
@@ -504,7 +516,7 @@ export async function typeThere(v, cx, record, opened, said = null) {
 class Builtins {
   constructor() {
     this.commands = []; // what the program defines: [{ name, aliases, description, hint }]
-    this.askedFor = null; // the version it was last asked for
+    this.askedFor = null; // the version the program's commands were last asked for (no terminal: `openedFor`)
     this.known = false; // …and that asking was answered
     this.asking = false;
     this.tries = 0;
@@ -601,15 +613,18 @@ class Builtins {
     const free = name => !taken.has(name) && !commandNamed(name);
     this.free = free;
     const own = new Set(this.commands.map(c => c.name));
+    // (Not a name that is another command's own: that command has its row. 2.1.331's
+    // "routines" is a command and another name of /schedule: it stood in both rows,
+    // and which of the two Enter went by was the order of the program's list.)
+    const others = c => c.aliases.filter(a => free(a) && !own.has(a));
     const rows = [];
     for (const c of this.commands) {
       if (free(c.name)) {
-        rows.push({ ...c, aliases: c.aliases.filter(free), source: IN_TERMINAL, order: 9 });
+        rows.push({ ...c, aliases: others(c), source: IN_TERMINAL, order: 9 });
         continue;
       }
       if (taken.has(c.name)) continue;
-      // (Not a name that is another command's own: that command has its row.)
-      const [name, ...aliases] = c.aliases.filter(a => free(a) && !own.has(a));
+      const [name, ...aliases] = others(c);
       if (!name) continue;
       const description = plainLine(`Claude Code's own /${c.name}${c.description ? `: ${c.description}` : ''}`, 200);
       rows.push({ ...c, name, aliases, description, source: IN_TERMINAL, order: 9 });
@@ -634,9 +649,8 @@ class Builtins {
     let row = this.kept.byName.get(name) ?? null;
     if (!row && !(this.known && this.commands.length) && TERMINAL_ONLY.has(name) && this.free(name))
       row = { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 };
-    // (What the command needs of a login is asked next, by the name alone: commands.js
-    // `needsLogin` reads it from this row. The table's row says nothing of it.)
-    namedAs(name, row);
+    // (What the command needs of a login is asked of this row: commands.js `needsLogin`.
+    // The table's row says nothing of it.)
     return row;
   }
 

@@ -128,15 +128,21 @@ test('25A2: an app that shows the new terminal beside: asked once', async t => {
   }
 });
 
-test("25A2: a line that is not typed shows both panes again only where the pane's own ask showed the terminal alone", async t => {
-  // Shown alone by the app: left so (he had the tab zoomed).
+// (25T4: it was "…only where the pane's own ask showed the terminal alone": shown alone
+// by the app in the place of his zoomed pane, the terminal was left over the pane that
+// said "Type it there yourself". The walk's `hidden`, seeds 1685 and 2445.)
+test('25A2: a line that is not typed shows both panes again, whoever showed the terminal alone: the pane that says so is seen', async t => {
+  // Shown alone by the app (he had the tab zoomed): one ask, which shows both.
   const carried = await world(t, { carries: true });
   carried.zoomNative();
   await carried.line('/ship +bot', '/ship +bot');
   await carried.seconds(2);
-  assert.deepEqual(carried.m.ran('pane.zoom'), []);
-  assert.equal(carried.terms[0].zoomed, true);
+  assert.deepEqual(carried.m.ran('pane.zoom'), [{ pane: 'p1' }]);
+  assert.equal(carried.terms[0].zoomed, false);
+  assert.equal(carried.covered(), false);
+  assert.match(carried.said(), /Type it there yourself \(it is on the clipboard\): \/ship \+bot$/);
   assert.equal(carried.m.cx.clipboard, '/ship +bot');
+  assert.deepEqual(carried.flags, []);
   carried.m.v.session.close();
   // Shown alone by the pane: both again.
   const w = await world(t, { carries: false });

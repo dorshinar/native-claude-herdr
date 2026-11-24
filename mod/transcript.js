@@ -2908,13 +2908,63 @@ const OPEN = {
 // to the background has ended as a call: "Background work" has what it does now.)
 const hides = row => (row.kind === 'tool' ? settled(row) : !row.streaming);
 
-// A call or a thought the person unfolded themselves: it stays out of a folded run too
-// (a call they were reading when its run folded over it went from under their eyes).
-const byHand = (v, row) =>
-  v.open.size > 0 &&
-  (row.kind === 'tool'
-    ? v.open.get(ids.tool(v.key, row)) === true
-    : row.kind === 'thinking' && v.open.get(ids.thinking(v.key, row)) === true);
+// The calls and the thoughts the person unfolded themselves, by the row's id: each stays
+// out of a folded run too (a call they were reading when its run folded over it went
+// from under their eyes). Read once a frame from where the folds are kept: { tool,
+// thinking: the rows' ids, said: all of it in a word, '' for none }. (It was asked there
+// for every row behind a line at every frame, with a name made for each: 20,000 rows
+// behind lines were 23 ms of each frame, before the frame's budget was looked at.)
+function byHand(v) {
+  const hand = { tool: new Set(), thinking: new Set(), said: '' };
+  if (!v.open.size) return hand;
+  const tool = ids.tool(v.key, { id: '' });
+  const thinking = ids.thinking(v.key, { id: '' });
+  for (const [name, on] of v.open) {
+    if (on !== true || typeof name !== 'string') continue;
+    if (name.startsWith(tool)) hand.tool.add(name.slice(tool.length));
+    else if (name.startsWith(thinking)) hand.thinking.add(name.slice(thinking.length));
+    else continue;
+    hand.said += `${name}\n`;
+  }
+  return hand;
+}
+const handed = (hand, row) => hand[row.kind]?.has(row.id) === true;
+
+// The rows of a run that stand under its line while it is folded, as their places among
+// the rows, in order: the ones that do not go behind it (`seen`: the run says which, from
+// when it was found) and the ones the person unfolded themselves (`hand`). Kept for the
+// run until that changes: a frame asks for the next such row and looks at none of the
+// others (it asked each row of the run, at every frame).
+const sightOf = new WeakMap(); // a run → { said, list }
+function inSight(run, rows, hand) {
+  if (!hand.said) return run.seen;
+  const had = sightOf.get(run);
+  if (had?.said === hand.said) return had.list;
+  const list = [];
+  for (let i = run.start, n = 0; i <= run.end; i += 1) {
+    if (run.seen[n] === i) {
+      n += 1;
+      list.push(i);
+    } else if (handed(hand, rows[i])) list.push(i);
+  }
+  sightOf.set(run, { said: hand.said, list });
+  return list;
+}
+
+// The last of some places, in order, that is at or before `i`; `none` where there is none.
+function lastUpTo(places, i, none) {
+  let low = 0;
+  let high = places.length - 1;
+  let found = none;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (places[mid] <= i) {
+      found = places[mid];
+      low = mid + 1;
+    } else high = mid - 1;
+  }
+  return found;
+}
 
 // Some kinds by number, in the order each first came: "Bash ×8, Read ×4, Edit". (The
 // numbers of a run's line are grouped, as every count on screen: "Bash ×5,000".)
@@ -3090,13 +3140,17 @@ function broughtUp(rows, had, low, last, look) {
     while (keep > 0 && old[keep - 1].end >= from) keep -= 1;
   }
   const fresh = runsIn(rows, from, last, look);
+  // (`seen` too: a thought that was thought, a call that got steps of its own change
+  // nothing of what the line says.)
   const same = (a, b) =>
     a.start === b.start &&
     a.end === b.end &&
     a.id === b.id &&
     a.name === b.name &&
     a.count === b.count &&
-    a.what === b.what;
+    a.what === b.what &&
+    a.seen.length === b.seen.length &&
+    a.seen.every((at, n) => at === b.seen[n]);
   if (old.length - keep === fresh.length && fresh.every((run, n) => same(run, old[keep + n])))
     return old;
   return [...old.slice(0, keep), ...fresh];
@@ -3121,12 +3175,14 @@ function lastUser(rows, from, none) {
   return none;
 }
 
-// The runs among the rows from `from` up to but not `to`, by a look.
+// The runs among the rows from `from` up to but not `to`, by a look. `seen`: which of
+// a run's rows do not go behind its line (`hides`), as their places among the rows.
 function runsIn(rows, from, to, look) {
   const runs = [];
   let start = -1;
   let counted = 0;
   let needed = false;
+  let seen = [];
   // Where the stretch of `kin` the row at hand is of begins, or -1. (Read back from the
   // first row once: the rows may be read from the middle of a stretch.)
   const kin = look.kin ?? null;
@@ -3141,7 +3197,9 @@ function runsIn(rows, from, to, look) {
         start = i;
         counted = 0;
         needed = false;
+        seen = [];
       }
+      if (!hides(rows[i])) seen.push(i);
       if (look.counts(rows[i])) counted += 1;
       if (!needed && look.needs(rows[i])) needed = true;
     } else {
@@ -3153,6 +3211,7 @@ function runsIn(rows, from, to, look) {
           end,
           id,
           ...(kin && stretch < start ? { name: `${id}+${rows[start].id}` } : null),
+          seen,
           ...look.says(rows, start, end),
         });
       }
@@ -3223,10 +3282,13 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   // Whether a run is unfolded: by the person or a find, and, where every call folds, with
   // everything open (Ctrl+O), unless the person folded this one since.
   const unfolded = of => Boolean(isOpen(v, of.id, look.live && v.allOpen === true));
-  // Whether a row of the run `of` stays behind the run's line. The one place that says
-  // so: the drawing below and the count of the rows whose view was lost both ask here
-  // (it stood twice, and a rule of what stays in sight had to be written into both).
-  const behind = (of, row) => !unfolded(of) && hides(row) && !byHand(v, row);
+  // The row of the folded run `of` at or before row `i` that stands under the run's
+  // line; the place before the run's first row where there is none. The rows between
+  // that one and `i` are behind the line. The one place that says so: the drawing below
+  // and the count of the rows whose view was lost both ask here (it stood twice, and a
+  // rule of what stays in sight had to be written into both).
+  const hand = byHand(v);
+  const stays = (of, i) => lastUpTo(inSight(of, rows, hand), i, of.start - 1);
   let from = rows.length;
   let cut = false;
   let left = calls;
@@ -3248,13 +3310,20 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     left -= CAPS.fold;
   };
   let run = null; // the run the row at hand is of
+  let shut = false; // and whether that run is folded
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
-    if (!run || i < run.start) run = runAt(i);
-    // A row behind its run's line takes nothing of the frame; the line stands where the
-    // run begins, over what is drawn of it.
-    if (run && behind(run, rows[i])) {
-      from = i;
-      if (i === run.start) line(run, false);
+    if (!run || i < run.start) {
+      run = runAt(i);
+      shut = run !== null && !unfolded(run);
+    }
+    // The rows behind their run's line take nothing of the frame, and none of them is
+    // looked at: on to the next row of the run that stands under the line, or to the
+    // line, which stands where the run begins, over what is drawn of it.
+    const next = shut ? stays(run, i) : i;
+    if (next < i) {
+      from = next + 1;
+      i = next + 1;
+      if (next < run.start) line(run, false);
       continue;
     }
     if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
@@ -3269,11 +3338,16 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
       if (plain && lost === 0) {
         for (let j = i, room = limit - built.length; j >= floor && room > 0; j -= 1) {
           const of = runAt(j);
+          const stay = of && !unfolded(of) ? stays(of, j) : j;
           // (Its run's line takes a row's room, once, whether the run's first row is
           // behind it or drawn under it: where it is drawn, the line was not counted,
           // and a row more than the frame draws was given a share.)
+          if (stay < j) {
+            if (stay < of.start) room -= 1;
+            j = stay + 1;
+            continue;
+          }
           if (of && j === of.start) room -= 1;
-          if (of && behind(of, rows[j])) continue;
           room -= 1;
           if (views.plain(rows[j])) lost += 1;
         }
@@ -3299,7 +3373,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     }
     from = i;
     if (el) built.push({ row: rows[i], el });
-    if (run && i === run.start) line(run, unfolded(run));
+    if (run && i === run.start) line(run, !shut);
   }
   built.reverse();
   let prev = null;

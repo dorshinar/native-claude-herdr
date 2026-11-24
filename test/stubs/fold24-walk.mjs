@@ -41,8 +41,8 @@ export const PLANTS = {
   ],
   // What he unfolded himself goes behind its run's line.
   hand: [
-    'const behind = (of, row) => !unfolded(of) && hides(row) && !byHand(v, row);',
-    'const behind = (of, row) => !unfolded(of) && hides(row);',
+    'const handed = (hand, row) => hand[row.kind]?.has(row.id) === true;',
+    'const handed = () => false;',
   ],
 };
 

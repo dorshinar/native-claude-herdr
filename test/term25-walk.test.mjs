@@ -31,7 +31,7 @@
 // is being ended here is told to come again; a start beside a terminal's Claude Code is
 // refused; that Claude Code is a process only some time after the app was asked): what
 // the kinder one hid is planted below (25R4, the note that took a sentence's place).
-// Since w25 it also answers a stop before Claude Code is gone, one stop in six of
+// Since w25 it also answers a stop before Claude Code is gone, one stop in five of
 // those that take time, and lists one terminal in eighteen later than the pane
 // waits for one (26.5 s): 9 of the suite's 300 seeds raised "back" for it, 8 of
 // them by the stop (planted below). What a terminal later than the wait hid before

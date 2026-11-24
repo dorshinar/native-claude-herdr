@@ -18,16 +18,7 @@
 // on it, and the rows /help draws of them.
 import { focused, readTextFile, run as runApp, terminals } from 'herdr';
 
-import {
-  handOverBegins,
-  handOverOf,
-  heldThere,
-  listedBy,
-  paneNow,
-  seenThere,
-  typeThere,
-  unfit,
-} from './builtins.js';
+import { handOverBegins, handOverOf, heldThere, listedBy, paneNow, typeThere, unfit } from './builtins.js';
 import { closeFind, findCommand, findTyped, openFind, stepFind } from './findbar.js';
 import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
@@ -306,9 +297,8 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       v.error =
         "In the terminal Claude Code runs under your own --settings alone: my-claude's rule that it may not write in my-claude's own folder does not go along.";
     // (Not waited for: the app lists the terminal a moment later, and the prompt there
-    // takes seconds to come up. With no line nothing is typed: the record is over,
-    // the terminal is looked for as often as a typing would (builtins.js `seenThere`:
-    // one that ends at once is seen so), and the clock's look does the rest, `back`.)
+    // takes seconds to come up. With no line nothing follows here: the record is over,
+    // and the clock's look finds the terminal, builtins.js `back`.)
     if (line !== null) {
       followed = true;
       const said = unruled ? v.error : null;
@@ -319,7 +309,7 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
           record.end();
         }
       });
-    } else if (id) cx.spawn(async () => seenThere(v, record));
+    }
     return true;
   } finally {
     if (!followed) record.end();

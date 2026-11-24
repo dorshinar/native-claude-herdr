@@ -172,16 +172,13 @@ test('once the terminal is in the list the daemon answers for itself, as it did:
   assert.deepEqual(w.flags, []);
 });
 
-// (Five seconds: w25, test/w25-late.test.mjs.)
-test('the app never lists the terminal: his message is told to come again for those twenty seconds, then the pane takes the conversation back by itself', async t => {
+test('the app never lists the terminal: his message is told to come again for those five seconds, then the pane takes the conversation back by itself', async t => {
   const w = await made(t, { plan: () => ({ listMs: null }) });
   await w.line('/terminal');
   await w.line('hello');
   assert.equal(w.m.c.error, `Not sent: ${AGAIN}`);
   assert.equal(w.starts, 0);
-  await w.seconds(18);
-  assert.equal(w.starts, 0);
-  await w.seconds(5);
+  await w.seconds(8);
   assert.equal(w.starts, 1);
   assert.equal(w.here, true);
   assert.equal(w.m.v.session.handedOff, false);
@@ -235,14 +232,12 @@ test('`coming`: from the ask until the terminal was in the list, or its time to 
   assert.equal(
     record.coming(),
     true,
-    'plain /terminal: the app has its twenty seconds'
+    'plain /terminal: the app has its five seconds'
   );
   record.seen = true;
   assert.equal(record.coming(), false);
   record.seen = false;
-  record.asked.at = Date.now() - 19000;
-  assert.equal(record.coming(), true);
-  record.asked.at = Date.now() - 20000;
+  record.asked.at = Date.now() - 5000;
   assert.equal(record.coming(), false);
   // With a line: until the typing found it, or gave up.
   const typed = new HandOver(session, {

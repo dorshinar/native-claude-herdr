@@ -26,9 +26,10 @@ const NOT_LISTED =
 // (It was "The terminal did not open, or closed again at once: the app listed none
 // with this conversation within 5 seconds. The pane takes the conversation back.":
 // nobody knows the first of a terminal the app may list late, and the daemon may
-// refuse the second. The typing's words. w25, test/w25-late.test.mjs.)
+// refuse the second. The typing's words; plain /terminal keeps its five seconds.
+// w25, test/w25-late.test.mjs.)
 const PLAIN_NOT_LISTED =
-  "No terminal with this conversation appeared in the app's list within 20 seconds. The pane tries to take the conversation back.";
+  "No terminal with this conversation appeared in the app's list within 5 seconds. The pane tries to take the conversation back.";
 const here = w => w.here && !w.m.v.session.handedOff;
 
 // Second by second until the conversation is here again: how many seconds, or null.
@@ -60,18 +61,14 @@ test('a terminal that lives 300 ms ("No conversation found"): the line is his ag
   assert.deepEqual(w.flags, []);
 });
 
-// (It said PLAIN_NOT_LISTED of this terminal, which was in the list for 300 ms: the
-// clock's look, once a second, had not found it. Now a look does (builtins.js
-// `seenThere`): the conversation is back as after any terminal that ended, with
-// nothing to say, and not after the twenty seconds a terminal has to be listed.)
-test('the same after a plain /terminal: taken back within seconds, as after any terminal that ended', async t => {
+test('the same after a plain /terminal: said, and taken back', async t => {
   const w = await world(t, { plan: () => ({ livesMs: 300 }) });
   await w.line('/terminal');
   assert.equal(w.m.v.session.handedOff, true);
   assert.equal(w.said(), null);
   const at = await untilHere(w, 30);
-  assert.ok(at !== null && at <= 4, `here again after ${at} s`);
-  assert.equal(w.said(), null);
+  assert.ok(at !== null && at <= 12, `here again after ${at} s`);
+  assert.equal(w.said(), PLAIN_NOT_LISTED);
   assert.equal(w.starts, 1);
   assert.deepEqual(w.flags, []);
 });
@@ -93,14 +90,14 @@ test('the app never lists a terminal (the open failed): no clipboard, the line i
   assert.deepEqual(w.flags, []);
 });
 
-test('…and after a plain /terminal: said after twenty seconds, and taken back', async t => {
+test('…and after a plain /terminal: said after five seconds, and taken back', async t => {
   const w = await world(t, { plan: () => ({ listMs: null }) });
   await w.line('/terminal');
-  await w.seconds(19);
+  await w.seconds(4);
   assert.equal(w.said(), null);
   assert.equal(w.starts, 0);
   const at = await untilHere(w, 30);
-  assert.ok(at !== null && at <= 4, `here again after ${at + 19} s`);
+  assert.ok(at !== null && at <= 8, `here again after ${at + 4} s`);
   assert.equal(w.said(), PLAIN_NOT_LISTED);
   assert.deepEqual(w.flags, []);
 });
@@ -147,7 +144,7 @@ test('a Claude Code the app does not list still has the conversation: the pane a
   // record's word is taken so often, HandOver `wasOpened`.)
   const w = await world(t, { plan: () => ({ listMs: 600000 }) });
   await w.line('/terminal');
-  await w.seconds(28);
+  await w.seconds(12);
   assert.equal(w.refused, 1, 'one start asked for, and refused');
   await w.seconds(92);
   assert.equal(w.refused, 6);

@@ -44,18 +44,25 @@ const TRIES = 3; // …and how often in all, for one version
 // says no status until he answered: the terminal stays over the tab meanwhile.
 const PROMPT_MS = 120000;
 const KEYS_MS = 10000; // what herdr-core is given to press the keys
-// How long the app has to list the terminal it was asked to open. Nothing is lost by
-// the wait but time, and only where the app made no terminal: his line is held and
-// comes back whole, and the conversation is taken back. Concluded too early, a
-// terminal that came up after all had a second one opened beside it by his next
-// Enter: two Claude Codes on one conversation. (It was five seconds. Nothing has
-// shown how long the app can take.)
+// How long the app has to list the terminal it was asked to open, where a line of
+// his waits to be typed there (`typeThere`). Nothing is lost by that wait but time,
+// and only where the app made no terminal: the line is held and comes back whole,
+// and the conversation is taken back. Concluded early, a terminal that came up
+// after all had not his line, and his next Enter opened a second one beside it.
+// (It was five seconds. Nothing has shown how long the app can take.)
 const LISTED_MS = 20000;
-// What the wait was, kept where waiting longer keeps a prompt that is up from his
-// line: the terminal's pane has so long once the terminal is known (without the
-// pane the line is typed all the same), and from so long after the ask a terminal
-// that is not listed as it was asked for is taken by the conversation and the
-// program (`pickedUp`).
+// What the wait was, kept where waiting longer loses something:
+//   - plain /terminal: nothing of his waits, and nobody looks at the app's list but
+//     the clock, once a second. A terminal that opened and ended within that second
+//     ("No conversation found") was never seen: the pane would say "in a terminal"
+//     for twenty seconds over a terminal that flashed and went. (A look of its own
+//     for that, a tenth of a second apart, kept everything that waits for what the
+//     pane spawned waiting with it.) What a conclusion that comes early costs there
+//     is held another way: `unseen`, `wasOpened`, `Builtins.late`;
+//   - the terminal's pane has so long once the terminal is known (without the pane
+//     the line is typed all the same);
+//   - from so long after the ask, a terminal that is not listed as it was asked for
+//     is taken by the conversation and the program (`pickedUp`).
 const SOON_MS = 5000;
 const LIST_NAP_MS = 100; // …between two looks at its lists
 // A terminal the app never listed: how soon `back` is told again that one was opened
@@ -229,11 +236,11 @@ export class HandOver {
   // Whether the terminal asked for has had its time: it was in the app's list, or the
   // look for it is over. With a line that look is the typing's (`typeThere`, which
   // ends the record); with none (plain /terminal) nobody types, the record is over
-  // once the app was asked, and the clock's look (`back`) has LISTED_MS to find it.
+  // once the app was asked, and the clock's look (`back`) has SOON_MS to find it.
   settled() {
     if (this.seen) return true;
     if (!this.over) return false;
-    return this.line !== null || !this.asked || Date.now() - this.asked.at >= LISTED_MS;
+    return this.line !== null || !this.asked || Date.now() - this.asked.at >= SOON_MS;
   }
 
   // Whether nothing else may be opened for the slot: it is still under way. (With a
@@ -472,12 +479,12 @@ function pickedUp(id, asked) {
   return resumedIn(id, fresh);
 }
 
-// A look other than the clock's found the hand-over's terminal in the app's list: the
-// record says so, and the pane's own watch has the terminal from this look, as from
-// a look of the clock's (`Builtins.has`, which the door asks). The record alone ends
-// what keeps the door shut (`underWay`), and the clock looks once a second. (Seed
-// 1122 of the walk: /terminal, its terminal seen here, the app's list missing it a
-// moment later, Enter on "/ship high" within that second: a second terminal.)
+// A look other than the clock's found the hand-over's terminal in the app's list (the
+// typing's): the record says so, and the pane's own watch has the terminal from this
+// look, as from a look of the clock's (`Builtins.has`, which the door asks). The
+// record alone ends what keeps the door shut (`underWay`), and the clock looks once
+// a second: a typing that is over at once (a line with a character the pane cannot
+// type) left the door to a watch that had not looked yet.
 function sawThere(v, record) {
   record.seen = true;
   if (!record.id || v.session.state.session.id !== record.id) return;
@@ -491,8 +498,8 @@ function sawThere(v, record) {
 // Code ended here for it, and `back` asks for the conversation back. "Tries": the
 // daemon refuses the start where a Claude Code has the conversation, and one the app
 // lists late has it. It said "The pane takes the conversation back.")
-const NOT_LISTED = (id, left) =>
-  `${id ? 'no terminal with this conversation' : 'no new terminal'} appeared in the app's list within ${LISTED_MS / 1000} seconds.${left ? ' The pane tries to take the conversation back.' : ''}`;
+const NOT_LISTED = (id, left, ms = LISTED_MS) =>
+  `${id ? 'no terminal with this conversation' : 'no new terminal'} appeared in the app's list within ${ms / 1000} seconds.${left ? ' The pane tries to take the conversation back.' : ''}`;
 const capital = text => text[0].toUpperCase() + text.slice(1);
 
 // His line did not get into a terminal's prompt, and is his again (composer.js
@@ -597,22 +604,6 @@ export async function typeThere(v, cx, record, opened, said = null) {
   else v.error = text;
   cx.notify();
   return false;
-}
-
-// Plain /terminal for a conversation that left this pane: nobody types, and the
-// clock looks at the app's list once a second (`back`). A terminal that opened and
-// ended within that second ("No conversation found") was never seen, and the pane
-// gave it the whole of LISTED_MS before it took the conversation back: five seconds
-// then, twenty now. So it is looked for here as the typing looks for its own, and
-// no longer: this only says that a terminal with the conversation was in the list
-// (`seen`), and `back` does the rest.
-export async function seenThere(v, record) {
-  const until = Date.now() + LISTED_MS;
-  for (let look = 0; look < LISTED_MS / LIST_NAP_MS && Date.now() < until; look += 1) {
-    if (record.seen || record.takenBack()) return;
-    if (resumedIn(record.id)) return void sawThere(v, record);
-    await v.session.nap(LIST_NAP_MS);
-  }
 }
 
 class Builtins {
@@ -851,7 +842,7 @@ class Builtins {
         const until = Date.now() + SAID_MS;
         // (It began "The terminal did not open, or closed again at once:": nobody
         // knows that of a terminal the app may list late. The typing's words.)
-        v.errorWhile(capital(NOT_LISTED(id, true)), () => Date.now() < until);
+        v.errorWhile(capital(NOT_LISTED(id, true, SOON_MS)), () => Date.now() < until);
         cx.notify();
       }
     }

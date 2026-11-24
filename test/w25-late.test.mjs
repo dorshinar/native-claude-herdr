@@ -13,9 +13,13 @@
 //     just refused to start here.
 // Now (mod/builtins.js LISTED_MS, HandOver `wasOpened`, `unseen`, `kept`, `back`,
 // `late`; mod/commands.js `openInTerminal`):
-//   - the wait is twenty seconds: nothing is lost by it but time where the app made no
-//     terminal (what that costs is pinned below). The wait for the terminal's PANE,
-//     without which the line is typed all the same, is the five it was;
+//   - the wait is twenty seconds where a line of his waits to be typed: nothing is
+//     lost by it but time where the app made no terminal (what that costs is pinned
+//     below). It stays five where waiting loses something: plain /terminal (nobody
+//     looks at the list but the clock, once a second: a terminal that opens and
+//     ends within the second is not seen, and the pane would say "in a terminal"
+//     for twenty seconds over one that flashed and went), and the terminal's PANE,
+//     without which the line is typed all the same;
 //   - the sentence says "tries to take";
 //   - after a terminal that never was in the list, nothing else opens for the
 //     conversation until it is here again;
@@ -141,15 +145,15 @@ test('"/terminal /doctor", the terminal listed 24 s after the ask: the line come
   assert.deepEqual(w.flags, []);
 });
 
-test('plain /terminal, the terminal listed 24 s after the ask: the same, with no line to speak of', async t => {
-  const w = await made(t, { plan: () => ({ listMs: 24000 }) });
+test('plain /terminal (its wait is the five seconds it was), the terminal listed 9 s after the ask: the same, with no line to speak of', async t => {
+  const w = await made(t, { plan: () => ({ listMs: 9000 }) });
   await w.line('/terminal');
-  await w.seconds(19.5);
+  await w.seconds(4.5);
   assert.equal(w.said(), null);
   await w.seconds(1.5);
   assert.equal(
     w.said(),
-    `N${NONE.slice(1)}`,
+    `N${NONE.slice(1).replace('20 seconds', '5 seconds')}`,
     'it began "The terminal did not open, or closed again at once:"'
   );
   await w.seconds(1.5);
@@ -217,7 +221,7 @@ test('planted: a start the daemon refused is asked for once: the pane stays "in 
 test('…and a Claude Code the list never shows that lives on is asked for six times in all, in the daemon\'s words; then it is his word ("Continue here")', async t => {
   const w = await made(t, { plan: () => ({ listMs: 1e9 }) });
   await w.line('/terminal');
-  await w.seconds(34);
+  await w.seconds(20);
   assert.equal(w.refused, 2);
   assert.match(
     w.said() ?? '',
@@ -305,30 +309,34 @@ test("the terminal's pane has the five seconds it had: a line is typed without t
   );
 });
 
-// (Seed 1122 of the walk, with the look that plain /terminal has now, builtins.js
-// `seenThere`: the record said "seen", the door was open again, and the pane's watch,
-// which the clock keeps once a second, had not looked yet.)
-test("plain /terminal, the terminal in the list at once, and the app's list misses it within the second: Enter on a command for the terminal opens no second one", async t => {
+// (A typing that is over at once ends what keeps the door shut, `underWay`, and the
+// pane's watch, which the clock keeps once a second, had not looked yet. The
+// typing's look tells the watch now: builtins.js `sawThere`. Seed 1122 of the walk
+// showed the same of a look that plain /terminal had for a while.)
+test("a line the pane cannot type is over at once (\"/ship +bot\"), and the app's list misses the terminal within the second: Enter on a command for the terminal opens no second one", async t => {
   const w = await made(t, { plan: () => ({ promptMs: 60000 }) });
-  await w.line('/terminal');
+  await w.line('/ship +bot', '/ship +bot');
+  assert.match(w.said(), /Type it there yourself/);
+  w.unzoom();
   await w.passes(200);
   w.miss(1000);
-  await w.line('/ship high', '/ship high');
+  await w.line('/theme', '/theme');
   assert.equal(w.terms.length, 1);
   assert.equal(w.said(), ALREADY);
-  assert.equal(w.box(), '/ship high');
-  await w.seconds(5);
-  assert.equal(w.starts + w.refused, 0);
+  assert.equal(w.box(), '/theme');
   assert.deepEqual(w.flags, []);
 });
 
-test('plain /terminal and a terminal that ends at once ("No conversation found", 300 ms): the conversation is here again within four seconds, not after the twenty a terminal has to be listed', async t => {
+test('plain /terminal and a terminal that ends at once ("No conversation found", 300 ms), which no look of the clock found: said after the five seconds it was, and the conversation is here again', async t => {
   const w = await made(t, { plan: () => ({ livesMs: 300 }) });
   await w.line('/terminal');
-  await w.seconds(4);
+  await w.seconds(8);
   assert.equal(w.starts, 1);
   assert.equal(away(w), false);
-  assert.equal(w.said(), null);
+  assert.equal(
+    w.said(),
+    `N${NONE.slice(1).replace('20 seconds', '5 seconds')}`
+  );
   assert.deepEqual(w.flags, []);
 });
 

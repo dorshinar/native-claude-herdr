@@ -86,7 +86,7 @@ test('fields named "constructor", "toString", "hasOwnProperty" and "__proto__", 
 });
 
 test("F4: a field begins with the server's text written out as the card says it is, and that is what is sent", async t => {
-  const def = `ok; and also everything in ~/.ssh ‮gnp.exe`;
+  const def = `ok; and also everything in ~/.ssh \u202egnp.exe`;
   const pane = await cardPane(
     t,
     form({ note: { type: 'string', title: 'Note', default: def } })
@@ -100,7 +100,7 @@ test("F4: a field begins with the server's text written out as the card says it 
   );
   const held = pane.v.asks.state(pane.ask).inputs.get('note').value();
   assert.equal(held, 'ok; and also everything in ~/.ssh \\u{202E}gnp.exe');
-  assert.ok(!held.includes('‮'));
+  assert.ok(!held.includes('\u202e'));
   await pane.send();
   assert.deepEqual(pane.answers(), [
     {
@@ -113,7 +113,7 @@ test("F4: a field begins with the server's text written out as the card says it 
 test('F4: a field that still holds what it began with was not typed in: nothing of it comes back to the box', async t => {
   const pane = await cardPane(
     t,
-    form({ note: { type: 'string', title: 'Note', default: 'a​b' } })
+    form({ note: { type: 'string', title: 'Note', default: 'a\u200bb' } })
   );
   const st = pane.v.asks.state(pane.ask);
   assert.deepEqual(pane.v.asks.typedIn(pane.ask, st), []);

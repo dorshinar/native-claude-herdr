@@ -64,7 +64,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { baseName, cost, duration, homeOf, oneLine, shortPath, tokens, unhidden } from './format.js';
+import { baseName, cost, duration, homeOf, oneLine, plainLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
@@ -122,6 +122,8 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
+// Characters of a name in a notification's title (a plugin's, the conversation's).
+const NAMED = 60;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 // Under a conversation whose helper and Claude Code were ended from outside in the middle
 // of a turn. "Asleep" would read as if it had come to rest by itself.
@@ -1222,15 +1224,18 @@ export default class MyClaude extends View {
   }
 
   // A line of Claude Code or of a plugin, as one of Herdr's notifications.
+  // (Every word of a notification that is not the pane's own is one plain line of a
+  // bounded length, format.js `plainLine`: a plugin's name, the conversation's title
+  // (a model's words), what a plugin or Claude Code says. NAMED: a name in a title.)
   raise(toast) {
     if (!toast?.text || toast.cancelled || checking()) return;
     try {
       notify({
         // A plugin's words go under the pane's own word for who sent them.
         title: toast.plugin
-          ? `Plugin ${toast.plugin}`
-          : (this.session.state.session.title ?? 'Claude Code'),
-        body: oneLine(toast.text, 240),
+          ? `Plugin ${plainLine(toast.plugin, NAMED)}`
+          : plainLine(this.session.state.session.title ?? '', NAMED) || 'Claude Code',
+        body: plainLine(toast.text, 240),
         level: 'info',
         timeout: toast.timeout ?? 6000,
       });
@@ -1264,7 +1269,8 @@ export default class MyClaude extends View {
         status,
         space: tab ? (spaces().find(x => x.tabs.some(t => t.id === tab))?.id ?? null) : null,
         tab,
-        title: s.session.title ?? null,
+        // (One plain line, as every word of it that leaves the pane: `plainLine`.)
+        title: s.session.title ? plainLine(s.session.title, 200) : null,
         cwd: this.cwd,
         machine: this.p.machine ?? null,
         at: Date.now(),
@@ -1462,7 +1468,7 @@ export default class MyClaude extends View {
       this.publish(this.standing());
     }
     const s = this.session.state;
-    const title = unhidden(s.session.title ?? '') || baseName(this.cwd) || 'Claude';
+    const title = plainLine(s.session.title ?? '', NAMED) || plainLine(baseName(this.cwd), NAMED) || 'Claude';
     try {
       if (broke) {
         const exit = s.run.exit;
@@ -1474,14 +1480,14 @@ export default class MyClaude extends View {
         playSound('blocked');
         notify({
           title: broke === 'cut' ? `${title} was cut off` : `${title} stopped`,
-          body: oneLine(why, 140),
+          body: plainLine(why, 140),
           level: 'warning',
         });
       } else if (alert.kind === 'blocked') {
         playSound('blocked');
         notify({
           title: `${title} needs you`,
-          body: oneLine(this.askSummary(s.asks[0]), 140),
+          body: plainLine(this.askSummary(s.asks[0]), 140),
           level: 'warning',
         });
       } else {
@@ -1489,7 +1495,7 @@ export default class MyClaude extends View {
         const last = lastOf(s, 'text');
         notify({
           title: `${title} finished`,
-          body: oneLine(last?.text ?? '', 140),
+          body: plainLine(last?.text ?? '', 140),
           level: 'success',
         });
       }
@@ -2001,7 +2007,7 @@ export default class MyClaude extends View {
       cx.write_to_clipboard(text);
       notify({
         title: 'Conversation exported',
-        body: `Copied to the clipboard. Saved ${named ? `as ${name} ` : ''}in ${shortPath(folder)}`,
+        body: plainLine(`Copied to the clipboard. Saved ${named ? `as ${name} ` : ''}in ${shortPath(folder)}`, 240),
         level: 'success',
         timeout: 8000,
       });

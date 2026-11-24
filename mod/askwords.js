@@ -96,6 +96,56 @@ function placeNamed(destination) {
   return name.length > PLACE ? `${name.slice(0, PLACE)}…` : name;
 }
 
+// Why Claude Code asks, as a permission card says it under the call (asks.js
+// `permissionBody`), where the request says it: Claude Code's reason (`decision_reason`:
+// a check of its own, "Contains brace with quote character (expansion obfuscation)"),
+// then the rule of his settings that says to ask (`matched_ask_rule`: { source,
+// tool_name, rule_content }). Neither is skipped by "bypass permissions", and a card
+// that came in that mode said nothing of it but the reason, in the card's smallest
+// letters: the first line then begins with BYPASS_TOO.
+// Each is one plain line (format.js `plainLine`: colour codes out, a character that
+// does not show written out, every break a blank) of so many characters at most: the
+// reason is Claude Code's, but a rule's text is whoever wrote the settings file (a
+// project's is in its repository). A tool's name that is no name is not said as one.
+const WHY = 600; // characters of the reason
+const ASK_RULE = 160; // …of a rule's text
+const TOOL_NAMED = /^[A-Za-z][A-Za-z0-9_.:-]{0,99}$/;
+export const BYPASS_TOO = 'Asked in bypass mode too';
+// (Claude Code's reason that says nothing: not drawn, as before.)
+const NO_REASON = 'This command requires approval';
+// Whose rule it is, in his words, with the verb: where SCOPES says the places "Always
+// allow" writes to, this says the same places as what he keeps there, and the ones
+// only a rule that is there already can come from.
+const RULE_OF = {
+  userSettings: 'Your user settings say',
+  projectSettings: "This project's settings say",
+  localSettings: "This project's local settings say",
+  policySettings: "Your organization's settings say",
+  flagSettings: 'The settings this conversation was started with say',
+  cliArg: 'An argument this conversation was started with says',
+  session: 'A rule of this conversation says',
+};
+export function askRuleSays(rule) {
+  if (!record(rule)) return '';
+  // (A text: a list of one text reads as that text where a table is asked for it.)
+  const source = typeof rule.source === 'string' ? plainLine(rule.source, PLACE) : '';
+  const whose = Object.hasOwn(RULE_OF, source) ? RULE_OF[source] : source ? `A rule from ${source} says` : 'A rule of yours says';
+  if (typeof rule.tool_name !== 'string' || !TOOL_NAMED.test(rule.tool_name)) return `${whose} to ask for this call.`;
+  const content = typeof rule.rule_content === 'string' ? plainLine(rule.rule_content, ASK_RULE) : '';
+  return `${whose} to ask for ${rule.tool_name}${content ? `(${content})` : ''}.`;
+}
+export function whyReason(req) {
+  const reason = record(req) && typeof req.decision_reason === 'string' ? plainLine(req.decision_reason, WHY) : '';
+  return reason === NO_REASON ? '' : reason;
+}
+// The lines, in order; `bypass`: the mode is "bypass permissions" as the card is drawn.
+// (`reason`, `rule`: as the card kept them, where it did.)
+export function whyLines(req, bypass, reason = whyReason(req), rule = askRuleSays(req?.matched_ask_rule)) {
+  const lines = [reason, rule].filter(Boolean);
+  if (bypass && lines.length) lines[0] = `${BYPASS_TOO}: ${lines[0]}`;
+  return lines;
+}
+
 // What "don't ask again" would do, in words: [{ scope, what }], one for each place its
 // parts go to, the widest first. (The first part's place was said for all: a rule for
 // this conversation and one for everywhere read "this conversation: …", and both were

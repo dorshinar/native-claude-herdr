@@ -372,22 +372,25 @@ const FAULTS = [
     45,
     { O2: 45 },
   ],
-  // (25B1 as it was, in its two halves.)
+  // (25B1 as it was, in its two halves. fold25b: they were 30 and 36: a page of the
+  // long walks is forty children since 25C1, so their pages are other pages, and O6
+  // asks what stands under the line that was clicked. The plants of pass 25's second
+  // wave are in test/fold25b-walk.test.mjs.)
   [
     'pushed',
     'a run’s line is drawn only by the page that reaches the run’s first row',
     4000,
     ['long=1'],
-    30,
-    { O7: 30 },
+    32,
+    { O7: 32 },
   ],
   [
     'stay',
     'a click on a run’s line leaves the window the conversation’s last rows: the line he clicked goes, or the rows over it',
     4000,
     ['long=1'],
-    36,
-    { O6: 36 },
+    43,
+    { O6: 43 },
   ],
   // (24C3b as it was: one walk of the sixty, seed 3000, the one that was excused.)
   [

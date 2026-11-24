@@ -3252,6 +3252,7 @@ function shapeOf(v, rows, floor) {
   const { runs } = folded(rows, changes(v), look);
   const hand = byHand(v);
   return {
+    rows,
     runAt(i) {
       const of = runOver(runs, i);
       return of && of.start >= floor ? of : null;
@@ -3261,26 +3262,78 @@ function shapeOf(v, rows, floor) {
   };
 }
 
-// The rows from row `top` on as a frame draws them, counted by the children they are: a
-// row each; a run's line, where the run begins, or over row `top` for a run that begins
-// before it; nothing for the rows behind a folded run's line. { n: how many children,
-// `most` at most; until: the first row they do not hold, `upTo` at most }: a frame of
-// `n` children that ends before row `until` begins at row `top`. (Every step is a child
-// more or the end of a folded run: twice `most` steps and one at the most.)
+// What a frame draws of the rows, as its children: a row each; a run's line, where the
+// run begins, or over the oldest row drawn of a run that begins before it; nothing for
+// the rows behind a folded run's line. The one walk of it, from a row on towards the
+// older rows (`way` -1: as a frame is drawn) or the newer (1): the drawing, the count of
+// the rows whose view was lost and the count the window is moved by (`heldFrom`) all go
+// by it. (Each went through the runs by itself, and what a frame has room for was a
+// rule written into all three.)
+class Children {
+  constructor(shape, way) {
+    this.shape = shape;
+    this.way = way;
+    this.of = null; // the run the walk is in: its line is counted
+    this.shut = false; // and whether that run is folded
+    this.came = false; // the last step came into that run
+    this.at = 0;
+    this.cost = 0;
+  }
+
+  // The walk as it stood before its last step, to go on beside this one from the same
+  // row (a count of what is still to come).
+  again() {
+    const twin = new Children(this.shape, this.way);
+    if (!this.came) {
+      twin.of = this.of;
+      twin.shut = this.shut;
+    }
+    return twin;
+  }
+
+  // What comes at row `i` in a frame that has `n` children and draws `most`: false where
+  // it has no room for it. Else `at`: `i` where the row is a child; where it is behind
+  // its run's line, the run's next row on the way that stands under the line, or the
+  // place past the run (the rows between are behind the line). `cost`: the children
+  // this is: the row, and the line of a run the walk comes into here. (So a row of a run
+  // is drawn only where there is room for the run's line as well. A frame draws its
+  // first row whatever its room.) `of`, `shut`: the row's run.
+  step(i, n, most) {
+    let cost = 0;
+    this.came = !this.of || i < this.of.start || i > this.of.end;
+    if (this.came) {
+      this.of = this.shape.runAt(i);
+      this.shut = this.of !== null && !this.shape.unfolded(this.of);
+      if (this.of) cost = 1;
+    }
+    const of = this.of;
+    if (!this.shut) this.at = i;
+    else if (this.way < 0) this.at = lastUpTo(this.shape.sight(of), i, of.start - 1);
+    else this.at = firstFrom(this.shape.sight(of), i, of.end + 1);
+    if (this.at === i) cost += 1;
+    this.cost = cost;
+    return n === 0 || n + cost <= most;
+  }
+}
+
+// The rows from row `top` on as a frame draws them, counted by the children they are
+// (`Children`). { n: how many children, `most` at most; until: the first row they do
+// not hold, `upTo` at most }: a frame of `n` children that ends before row `until`
+// begins at row `top`. A row that shows nothing is no child, and is held whatever the
+// room (left out for want of room, an answer of no word was the one "newer" row of
+// "Show later (1 newer)", and a click on that brought nothing). (Every step is a child
+// more, a row that shows nothing or the end of a folded run.)
 function heldFrom(shape, top, most, upTo) {
-  const { runAt, unfolded, sight } = shape;
-  const over = runAt(top);
-  let n = over && over.start < top ? 1 : 0;
+  const walk = new Children(shape, 1);
+  let n = 0;
   let until = top;
   while (until < upTo) {
-    const i = until;
-    const of = runAt(i);
-    const stay = of && !unfolded(of) ? firstFrom(sight(of), i, of.end + 1) : i;
-    const line = of && i === of.start ? 1 : 0;
-    const cost = stay > i ? line : 1 + line;
-    if (n + cost > most) break;
+    const room = walk.step(until, n, most);
+    const row = walk.at === until;
+    const cost = walk.cost - (row && !shows(shape.rows[until]) ? 1 : 0);
+    if (!room && n > 0 && n + cost > most) break;
     n += cost;
-    until = stay > i ? Math.min(stay, upTo) : i + 1;
+    until = row ? until + 1 : Math.min(walk.at, upTo);
   }
   return { n, until };
 }
@@ -3369,7 +3422,11 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 // `floor`: a run that begins before it is not folded, its steps from `floor` on are
 // drawn one by one. Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it, anew: how many rows it drew that have
-// a view from the next frame on }.
+// a view from the next frame on; until: the first row after what the frame holds (the
+// rows from `until` on that stand behind the line of a run it draws are held: they are
+// no "newer" rows that a click on "Show later" would bring); held: what the rows of the
+// pane's conversation from a row on are as a frame draws them (`heldFrom`), asked by
+// what moves the window (scroll.js `held`) of the rows as they are then }.
 // `views`: the rows' own views (rowviews.js). A row that has one is that view in this
 // frame, and costs it nothing; one the pane draws itself here has its view from the next.
 export function recentRows(
@@ -3379,17 +3436,21 @@ export function recentRows(
 ) {
   const began = Date.now();
   const built = [];
-  const { runAt, unfolded, sight } = shapeOf(v, rows, floor);
-  // The row of the folded run `of` at or before row `i` that stands under the run's
-  // line; the place before the run's first row where there is none. The rows between
-  // that one and `i` are behind the line. The one place that says so: the drawing below
-  // and the count of the rows whose view was lost both ask here (it stood twice, and a
-  // rule of what stays in sight had to be written into both).
-  const stays = (of, i) => lastUpTo(sight(of), i, of.start - 1);
-  // Whether a frame of `n` children has no room for a row of a run and the run's line.
-  // (A frame draws one row whatever its room.)
-  const full = n => n > 0 && n + 2 > limit;
+  const shape = shapeOf(v, rows, floor);
+  const { runAt, unfolded, sight } = shape;
+  // What the frame draws, row by row from its newest: which rows are children, which
+  // are behind their run's line, and what the frame has room for (`Children`: the one
+  // place that says so, for the drawing below and for the count of the rows whose view
+  // was lost).
+  const walk = new Children(shape, -1);
+  let n = 0; // the frame's children so far, the line of the run at hand among them
   let from = Math.min(until, rows.length);
+  let reach = from;
+  const last = reach > floor ? runAt(reach - 1) : null;
+  if (last && last.end >= reach && !unfolded(last))
+    reach = firstFrom(sight(last), reach, last.end + 1);
+  // (Nor is a row that shows nothing.)
+  while (reach < rows.length && !shows(rows[reach])) reach += 1;
   let cut = false;
   let left = calls;
   // And the characters they give the colourer, all together: what one row may. (A row
@@ -3409,24 +3470,19 @@ export function recentRows(
     built.push({ row: { kind: 'tool' }, name: lineName(of), el: foldLine(v, of, open) });
     left -= CAPS.fold;
   };
-  let run = null; // the run the row at hand is of
-  let shut = false; // and whether that run is folded
-  for (let i = from - 1; i >= floor && built.length < limit; i -= 1) {
-    if (!run || i < run.start) {
-      run = runAt(i);
-      shut = run !== null && !unfolded(run);
-    }
+  for (let i = from - 1; i >= floor && walk.step(i, n, limit); i -= 1) {
+    const { of: run, shut, cost } = walk;
     // The rows behind their run's line take nothing of the frame, and none of them is
     // looked at: on to the next row of the run that stands under the line, or to the
     // line, which stands where the run begins, over what is drawn of it.
-    const next = shut ? stays(run, i) : i;
+    const next = walk.at;
     if (next < i) {
+      n += cost;
       from = next + 1;
       i = next + 1;
       if (next < run.start) line(run, false);
       continue;
     }
-    if (run && full(built.length)) break;
     if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
       cut = true;
       break;
@@ -3437,21 +3493,12 @@ export function recentRows(
       // the frame ends, and the next one has no such row before this one.)
       const plain = anew === 0 && Boolean(views?.plain(rows[i]));
       if (plain && lost === 0) {
-        for (let j = i, n = built.length; j >= floor && n < limit; j -= 1) {
-          const of = runAt(j);
-          const stay = of && !unfolded(of) ? stays(of, j) : j;
-          // (Its run's line is a child of the frame, once, whether the run's first row
-          // is behind it, drawn under it, or on an earlier page: where the row is drawn,
-          // the line was not counted, and a row more than the frame draws was given a
-          // share.)
-          if (stay < j) {
-            if (stay < of.start) n += 1;
-            j = stay + 1;
-            continue;
-          }
-          if (of && full(n)) break;
-          n += of && j === of.start ? 2 : 1;
-          if (views.plain(rows[j])) lost += 1;
+        // (The same walk, on from this row: what the frame goes on to draw.)
+        const ahead = walk.again();
+        for (let j = i, m = n; j >= floor && ahead.step(j, m, limit); j -= 1) {
+          m += ahead.cost;
+          if (ahead.at < j) j = ahead.at + 1;
+          else if (views.plain(rows[j])) lost += 1;
         }
       }
       const paid = rowBudget(Math.max(plain ? Math.floor(theirs / lost) : left, LEAST), chars);
@@ -3474,6 +3521,8 @@ export function recentRows(
       if (el && (views?.want(rows[i]) ?? true)) anew += 1;
     }
     from = i;
+    // (A row that shows nothing is no child.)
+    n += el ? cost : cost - 1;
     if (el) built.push({ row: rows[i], el });
     if (run && i === run.start) line(run, !shut);
   }
@@ -3502,5 +3551,11 @@ export function recentRows(
     users,
     ids: built.map(b => b.row.id ?? null),
     names: built.map(b => b.row.id ?? b.name),
+    until: reach,
+    held(top, most, upTo, under = 0) {
+      const live = v.session?.state?.items;
+      const now = Array.isArray(live) ? live : rows;
+      return heldFrom(shapeOf(v, now, under), top, most, Math.min(upTo, now.length));
+    },
   };
 }

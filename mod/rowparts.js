@@ -14,7 +14,7 @@
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
 import { asJson, baseName, joined, plural, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
-import { diagram, diagramCost, sourceSize } from './mermaid-layout.js';
+import { diagram, diagramCost, sound, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { errorHelp } from './states.js';
 import {
@@ -723,7 +723,7 @@ function diagramWords(source) {
   // even laid out: mermaid.js.)
   if (sourceSize(source).large) return null;
   const d = diagram(source) ?? scene(source);
-  if (!d || diagramCost(d) > CAPS.diagram) return null;
+  if (!d || !sound(d) || diagramCost(d) > CAPS.diagram) return null;
   const words = [];
   const walk = (value, key) => {
     if (typeof value === 'string') {

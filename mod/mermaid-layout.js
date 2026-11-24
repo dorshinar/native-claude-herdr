@@ -80,6 +80,30 @@ const LARGE = { lines: 120, chars: 6000, items: 240, line: 1000 };
 // here (`diagram` answers null, and it shows as its source).
 const MOST = 5000;
 const TOO_MANY = new Error('too many nodes and edges');
+// Whether every number a layout holds is one: a quadrant's point "[.., .]", a pie's
+// value of 400 digits, a bar "[5, 1.79e308]" lay out to NaN or an infinity, and what
+// the kit makes of a width that is no number is not known. Such a layout is none: the
+// diagram shows as its source (mermaid.js `laid`), and a find reads the source
+// (rowparts.js). One walk of the layout, each thing in it once: 0.1 ms for a flowchart
+// of 240 nodes and edges, made once for a source.
+export function sound(layout) {
+  const seen = new Set();
+  const todo = [layout];
+  while (todo.length) {
+    const value = todo.pop();
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return false;
+    } else if (value && typeof value === 'object' && !seen.has(value)) {
+      seen.add(value);
+      for (const inner of value instanceof Map || value instanceof Set
+        ? value.values()
+        : Object.values(value))
+        todo.push(inner);
+    }
+  }
+  return true;
+}
+
 export function sourceSize(source) {
   const text = String(source);
   // (Only a flowchart is cut at ";": a sequence diagram's sixty messages, a ";" behind

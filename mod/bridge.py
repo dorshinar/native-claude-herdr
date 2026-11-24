@@ -4914,6 +4914,10 @@ class Shut(RuntimeError):
     """Nothing can be written to Claude Code: it is gone, or its input was closed to end it."""
 
 
+class NotRun(RuntimeError):
+    """A "!" line's shell is not started: the daemon is ending (see Daemon.shell)."""
+
+
 class Stuck(RuntimeError):
     """Another write to Claude Code is in the way, and has been for too long."""
 
@@ -5121,7 +5125,7 @@ class Most:
         return start[:half] + "\n… [%d characters cut] …\n" % (len(start) - half + self.lost + len(end) - half) + end[-half:]
 
 
-def apart(argv, cwd, env, limit, running=None):
+def apart(argv, cwd, env, limit, running=None, begin=None):
     """Runs a command of the person's in a process group of its own, for `limit` seconds
     at most: what it wrote (stdout, stderr: each a Most), how it ended, whether it was stopped, and,
     where something it started still holds its output, its group with the thread that
@@ -5133,11 +5137,17 @@ def apart(argv, cwd, env, limit, running=None):
     that read and dropped: with its output closed under it, it would end at its next
     word. At the limit the whole group is told to end, and made to a moment later:
     ended alone, the shell left its children running (a pipeline, a build).
-    `running`: where its process is kept while it runs (see Daemon.end_shells)."""
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            bufsize=0, start_new_session=True)
-    if running is not None:
-        running.add(proc)
+    `running`: where its process is kept while it runs (see Daemon.end_shells).
+    `begin`: what is given the start (the process made and kept in `running`, one
+    step) to take or to refuse by raising: see Daemon.shell."""
+    def start():
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                bufsize=0, start_new_session=True)
+        if running is not None:
+            running.add(proc)
+        return proc
+
+    proc = begin(start) if begin else start()
     said = {proc.stdout: Most(), proc.stderr: Most()}
     reading = set(said)
     deadline = time.time() + limit
@@ -5443,6 +5453,7 @@ class Daemon:
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.left_by = {}  # …and the line that left it, by its group: said when it is ended with the daemon (see end_shells)
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
+        self.shell_starts = threading.Lock()  # held while a "!" line's shell is started, and while the daemon's end lists the shells (see shell)
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
         self.said_unruled = False  # the pane was told that Claude Code does not hold it (once: see say_unruled)
         self.unruled_next = False  # …and is told again by the next Claude Code that is started (see op_restart)
@@ -7964,11 +7975,7 @@ class Daemon:
         # yes, so the log says it.
         refused = self.woken()
         if refused:
-            # (Not known as taken any more: the same line sent again is a new one.)
-            with self.sending:
-                if cmd.get("uuid") in self.written:
-                    self.written.remove(cmd.get("uuid"))
-            self.note("error", text="%s was not run: %s" % (fenced(command), refused["error"]))
+            self.not_run(cmd, command, refused["error"])
             return
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
@@ -7992,6 +7999,16 @@ class Daemon:
             self.shells.discard(threading.current_thread())
             self.shell_lines.pop(threading.current_thread(), None)
             self.save()
+
+    def not_run(self, cmd, command, why):
+        """A "!" line that was answered yes does not run after all (see run_shell, and
+        shell for one the daemon's end overtook): the log says so, the one sentence
+        for both, and the line is not known as taken any more: the same line sent
+        again is a new one."""
+        with self.sending:
+            if cmd.get("uuid") in self.written:
+                self.written.remove(cmd.get("uuid"))
+        self.note("error", text="%s was not run: %s" % (fenced(command), why))
 
     def end_shells(self):
         """The daemon ends, and what still runs of the person's "!" commands with it, each
@@ -8020,8 +8037,15 @@ class Daemon:
         shell that has ended is collected first: see group_refuses). Gone by then, it
         has ended; one that may be signalled by then is waited for and made to end
         as the others are.
-        Last, the lines whose shells were ended write their own rows' ends: lines_say."""
+        Last, the lines whose shells were ended write their own rows' ends: lines_say.
+        The list of the shells is taken under the lock each of them is started under
+        (see shell: a line that begins in this moment is in the list, or is not run).
+        Waited for no longer than SHELL_ENDS_S: a start that does not come back (the
+        folder of a mount that is gone) holds no daemon's end."""
+        listed = self.shell_starts.acquire(timeout=SHELL_ENDS_S)
         running = list(self.shell_procs)
+        if listed:
+            self.shell_starts.release()
         deaf = set()  # the groups that are there and took no signal
 
         def told(groups, sig):
@@ -8104,7 +8128,22 @@ class Daemon:
             self.save()
 
     def shell(self, cmd, command, uid, out_uuid):
-        self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+        def begin(start):
+            """The line's row, and its shell started and listed, in one step with the
+            look at whether the daemon is ending, under the lock its end takes the list
+            of shells under (see end_shells). The line's thread looked last in `woken`
+            and nothing looked after: a stop a moment behind that look had its list
+            before the shell was in it. The shell was started all the same and nobody
+            ended it: the command ran on with no daemon and no end of its row, the end
+            waited its whole SHELL_SAYS_S for the line, and the slot's file said
+            `shells: 1` beside `shells_ended`, so the next start said nothing of it.
+            The row under the lock too: a line that is not run has none."""
+            with self.shell_starts:
+                if self.stopping:
+                    raise NotRun(GOING)
+                self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+                return start()
+
         # (Told to the Claude Code that runs now and to no later one: a command that
         # outlived a /clear told its output to the new conversation.)
         claude = self.claude_now()
@@ -8113,7 +8152,7 @@ class Daemon:
         try:
             # In a group of its own, which is ended whole at the limit (see apart).
             out, err, code, stopped, left = apart([env.get("SHELL") or user_shell(), "-c", command], self.cwd, env,
-                                                    float(cmd.get("timeout") or 120), self.shell_procs)
+                                                    float(cmd.get("timeout") or 120), self.shell_procs, begin)
             stdout = out.text(30000)
             stderr = err.text(30000)
             if stopped:
@@ -8123,6 +8162,9 @@ class Daemon:
                 with self.left_lock:
                     self.shells_left = self.left_running() + [left]
                     self.left_by[left[0]] = command
+        except NotRun as e:
+            self.not_run(cmd, command, str(e))
+            return
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))

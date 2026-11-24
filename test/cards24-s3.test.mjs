@@ -123,7 +123,9 @@ test("Claude Code's own notification: under the conversation's title as one plai
   assert.equal(toasts()[1].title, 'Claude Code');
 });
 
-test('"needs you": the title, the tool\'s name as a server says it and the command are one plain line', async () => {
+// (25C4: the body began with the request's own `display_name`, "Bash\u{7} ✓ Allowed":
+// the tool is named by its own name now, as the card's heading names it.)
+test('"needs you": the title, the tool\'s own name and the command are one plain line, and what the request calls the tool is not said', async () => {
   const { cx, logged, state } = await pane();
   state.session.title = `deploy ${RLO}\nnow`;
   logged('c', {
@@ -139,7 +141,7 @@ test('"needs you": the title, the tool\'s name as a server says it and the comma
   cx.elapse(2000);
   const [toast] = toasts();
   assert.equal(toast.title, 'deploy \\u{202E} now needs you');
-  assert.equal(toast.body, 'Bash\\u{7} ✓ Allowed: make \\u{202E}clean rm -rf ~');
+  assert.equal(toast.body, 'Bash: make \\u{202E}clean rm -rf ~');
   assert.ok(plain(toast.title) && plain(toast.body));
 });
 

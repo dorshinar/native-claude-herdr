@@ -91,7 +91,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf, named } from './standin.js';
 import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
-import { currentTodo, todoText, todosShown } from './tools.js';
+import { asText, currentTodo, mcpName, mcpSaid, todoText, todosShown } from './tools.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
@@ -1512,13 +1512,26 @@ export default class MyClaude extends View {
     }
   }
 
+  // What the notification "… needs you" says of a card, in one line.
+  // The tool by its own name, a server's as the card's heading and the line of a run
+  // of calls have it (tools.js `mcpName`, `mcpSaid`: "run (evil)"): never by what the
+  // request calls it (`display_name`: a server's tool that called itself "Bash" was
+  // "Bash: ls" here, under "Use run (evil)?" on the card). Every value as text
+  // (`asText`: a record where a word stands read "[object Object]", and one with a
+  // `toString` of its own threw: no notification), one plain line each.
   askSummary(ask) {
     if (!ask) return '';
     const req = ask.request ?? {};
-    if (ask.kind === 'question')
-      return req.input?.questions?.[0]?.question ?? 'A question';
+    const line = (value, most = 140) => plainLine(asText(value), most);
+    const input = req.input && typeof req.input === 'object' && !Array.isArray(req.input) ? req.input : {};
+    if (ask.kind === 'question') {
+      const first = Array.isArray(input.questions) ? input.questions[0] : null;
+      return line(first?.question) || 'A question';
+    }
     if (ask.kind === 'plan') return 'A plan to approve';
-    return `${req.display_name ?? req.tool_name ?? 'A tool'}: ${req.input?.command ?? req.input?.file_path ?? req.input?.url ?? ''}`;
+    const name = asText(req.tool_name);
+    const mcp = mcpName(name);
+    return `${line(mcp ? mcpSaid(mcp) : name, NAMED) || 'A tool'}: ${line(input.command ?? input.file_path ?? input.url)}`;
   }
 
   // Pictures are decoded after the frame that first shows them: a few later frames

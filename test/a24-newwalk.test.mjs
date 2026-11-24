@@ -48,6 +48,10 @@ const NAMED = {
   // excuse it wholesale (the lens' four: the app's start). The mod is right, and the
   // stand-in app says so by the time since the pane went: test/a24b-twice.test.mjs.
   twice: [16021470, 1241, 1318, 2308, 20070],
+  // 24A45: a pane still there at the end, "Trying again." (a fresh seed's: he closed
+  // the pane in its place while the document could not be read, and the try that
+  // learned of it asked for nothing: test/a24b-tries.test.mjs).
+  spent: [52110591],
   // Not held against the mod (the engine's `known`), and nothing else is wrong in them.
   // (10719554, a fresh seed's: a key's pane the stand-in app put behind the pane of
   // the key before, which the app had not named yet.)
@@ -112,10 +116,10 @@ test(
 );
 
 test(
-  'a split key’s pane: the seeds in which a pane that had just gone was named to the app once more (24A44)',
+  'a split key’s pane: the seeds in which a pane that had just gone was named to the app once more (24A44), and in which a try was spent on learning of an ask that failed (24A45)',
   { timeout: LIMIT },
   async t => {
-    await walked(t, NAMED.twice);
+    await walked(t, [...NAMED.twice, ...NAMED.spent]);
   }
 );
 

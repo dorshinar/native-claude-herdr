@@ -459,6 +459,25 @@ export class Scroll {
     if (this.skip) this.leave(); // the end is not among the rows drawn
   }
 
+  // What is drawn changed shape under the person's hand so that other rows fit the
+  // window: a run of calls unfolded by its line, or folded (transcript.js `turnRun`).
+  // As in `window`, no row leaves the top of what is drawn, so the line that was
+  // clicked stays where it is: the window begins where it did, is as many children as
+  // it takes to hold what it held, up to what a frame can draw, and what is past that is
+  // left out with the newest; where there is room again, it reaches as far as it did
+  // when following. `held(most, upTo)` says what the rows from the window's first row
+  // on are, drawn: { n: children, `most` at most, until: the first row they do not
+  // hold, `upTo` at most }. `floor`: the window's first row from here on (as a find's).
+  span(held, floor = this.floor) {
+    const count = this.count ?? 0;
+    const need = held(MAX_ROWS, count - this.skip).n;
+    const { n, until } = held(Math.max(this.base, need), count);
+    this.limit = Math.max(this.base, n);
+    this.floor = floor;
+    this.skip = Math.max(0, count - until);
+    if (this.skip) this.leave();
+  }
+
   // "Show earlier" and "Show later": the page turns under the view, which stays where the
   // person reads.
   page(where) {

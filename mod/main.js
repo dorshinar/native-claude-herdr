@@ -3034,10 +3034,11 @@ export default class MyClaude extends View {
     // changed (rowviews.js).
     const views = this.rows;
     views.begin(JSON.stringify(theme()));
-    const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
+    const view = recentRows(this, all, {
       limit,
       budget: BUDGET_MS,
       floor,
+      until,
       views,
       calls: frameCalls(this.lean),
     });

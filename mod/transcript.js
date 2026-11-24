@@ -2951,6 +2951,21 @@ function inSight(run, rows, hand) {
   return list;
 }
 
+// The first of some places, in order, that is at or after `i`; `none` where there is none.
+function firstFrom(places, i, none) {
+  let low = 0;
+  let high = places.length - 1;
+  let found = none;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (places[mid] >= i) {
+      found = places[mid];
+      high = mid - 1;
+    } else low = mid + 1;
+  }
+  return found;
+}
+
 // The last of some places, in order, that is at or before `i`; `none` where there is none.
 function lastUpTo(places, i, none) {
   let low = 0;
@@ -3226,7 +3241,76 @@ function runsIn(rows, from, to, look) {
 // fold is kept under, but for a run that does not begin its stretch (`kin`).
 const lineName = run => run.name ?? run.id;
 
-// The line of a run: a click on it unfolds the run, or folds it.
+// How the rows are drawn where runs fold, for a frame and for what works out where a
+// frame begins and ends: `runAt(i)`, the run the row at `i` is drawn in (not one that
+// begins before `floor`); `unfolded(run)`: by the person or a find, and, where every
+// call folds, with everything open (Ctrl+O), unless the person folded this one since;
+// `sight(run)`: the rows of a folded run that stand under its line (`inSight`).
+function shapeOf(v, rows, floor) {
+  const look = v.toolsOpen === true ? OPEN : FOLDED;
+  const { runs } = folded(rows, changes(v), look);
+  const hand = byHand(v);
+  return {
+    runAt(i) {
+      const of = runOver(runs, i);
+      return of && of.start >= floor ? of : null;
+    },
+    unfolded: of => Boolean(isOpen(v, of.id, look.live && v.allOpen === true)),
+    sight: of => inSight(of, rows, hand),
+  };
+}
+
+// The rows from row `top` on as a frame draws them, counted by the children they are: a
+// row each; a run's line, where the run begins, or over row `top` for a run that begins
+// before it; nothing for the rows behind a folded run's line. { n: how many children,
+// `most` at most; until: the first row they do not hold, `upTo` at most }: a frame of
+// `n` children that ends before row `until` begins at row `top`. (Every step is a child
+// more or the end of a folded run: twice `most` steps and one at the most.)
+function heldFrom(shape, top, most, upTo) {
+  const { runAt, unfolded, sight } = shape;
+  const over = runAt(top);
+  let n = over && over.start < top ? 1 : 0;
+  let until = top;
+  while (until < upTo) {
+    const i = until;
+    const of = runAt(i);
+    const stay = of && !unfolded(of) ? firstFrom(sight(of), i, of.end + 1) : i;
+    const line = of && i === of.start ? 1 : 0;
+    const cost = stay > i ? line : 1 + line;
+    if (n + cost > most) break;
+    n += cost;
+    until = stay > i ? Math.min(stay, upTo) : i + 1;
+  }
+  return { n, until };
+}
+
+// A click on a run's line unfolds the run, or folds it, and the line stays where it was
+// clicked: what is drawn from the window's first row down to the line is what it was,
+// the run's first rows come under the line, and what a frame has no room for is left out
+// with the newest rows ("Show later"), as rows are that come under a view that reads
+// further up (scroll.js `window`). Folded again, the window has its end back. (The
+// window was the conversation's last rows whatever was unfolded: at the click on the
+// line of a run of a hundred calls the line went behind "Show earlier" with the run's
+// first sixty, the view stood in the run's last third, and nothing in sight folded it
+// again.) A run folded from a later page of it, where its line stands over the page's
+// first row: the window begins at the run from there on, the line its first child still.
+function turnRun(v, run, open, cx) {
+  fold(v, run.id, !open, cx);
+  const rows = v.session?.state?.items;
+  const pos = v.pos;
+  if (!Array.isArray(rows) || !rows.length || typeof pos?.span !== 'function') return;
+  let top = Math.max(0, Math.min(pos.before ?? 0, rows.length - 1));
+  let floor = pos.floor ?? 0;
+  const now = shapeOf(v, rows, floor).runAt(Math.min(run.start, rows.length - 1));
+  if (open && now && top > now.start && top <= now.end) {
+    top = now.start;
+    floor = now.start;
+  }
+  const shape = shapeOf(v, rows, floor);
+  pos.span((most, upTo = rows.length) => heldFrom(shape, top, most, Math.min(upTo, rows.length)), floor);
+}
+
+// The line of a run: a click on it unfolds the run, or folds it (`turnRun`).
 function foldLine(v, run, open) {
   const t = v.t;
   return h_flex()
@@ -3241,7 +3325,7 @@ function foldLine(v, run, open) {
     .text_size(SIZE.small)
     .text_color(t.dim)
     .hover(st => st.bg(t.hover).text_color(t.muted))
-    .on_click((_e, cx) => fold(v, run.id, !open, cx))
+    .on_click((_e, cx) => turnRun(v, run, open, cx))
     .child(icon(open ? 'chevron-down' : 'chevron-right', 11))
     .child(div().flex_none().child(run.count))
     .child(div().flex_1().min_w(0).truncate().child(run.what));
@@ -3262,34 +3346,38 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 // start or after the mod was loaded again, six heavy rows were a frame of 37,000 calls,
 // which the kit cut short, and the one after it, with fewer rows, as well.)
 // A run of tool calls is folded into one line (`FOLDED`), with what must be seen of it
-// under the line.
-// No row before `floor` is drawn: a run that begins before it is not folded, its steps
-// from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
+// under the line. The line stands where the run begins, and over the oldest row drawn
+// where the run begins before that row: on every page of a long run, by the same name,
+// so that the run folds, or unfolds, from wherever the person is in it. (Drawn only by
+// the frame that reached the run's first row, the line of a run longer than a frame was
+// gone at the click that unfolded it.) It is one of the frame's `limit` children: a row
+// of a run is drawn where there is room for the line as well.
+// No row from `until` on is drawn (the newer rows a window leaves out: the runs are
+// those of every row, so a line says its whole run on every page), and none before
+// `floor`: a run that begins before it is not folded, its steps from `floor` on are
+// drawn one by one. Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it, anew: how many rows it drew that have
 // a view from the next frame on }.
 // `views`: the rows' own views (rowviews.js). A row that has one is that view in this
 // frame, and costs it nothing; one the pane draws itself here has its view from the next.
-export function recentRows(v, rows, { limit, budget, floor = 0, views = null, calls = Infinity }) {
+export function recentRows(
+  v,
+  rows,
+  { limit, budget, floor = 0, until = rows.length, views = null, calls = Infinity }
+) {
   const began = Date.now();
   const built = [];
-  const look = v.toolsOpen === true ? OPEN : FOLDED;
-  const { runs } = folded(rows, changes(v), look);
-  // The run a row is of, where it is drawn as one: not one that begins before `floor`.
-  const runAt = i => {
-    const of = runOver(runs, i);
-    return of && of.start >= floor ? of : null;
-  };
-  // Whether a run is unfolded: by the person or a find, and, where every call folds, with
-  // everything open (Ctrl+O), unless the person folded this one since.
-  const unfolded = of => Boolean(isOpen(v, of.id, look.live && v.allOpen === true));
+  const { runAt, unfolded, sight } = shapeOf(v, rows, floor);
   // The row of the folded run `of` at or before row `i` that stands under the run's
   // line; the place before the run's first row where there is none. The rows between
   // that one and `i` are behind the line. The one place that says so: the drawing below
   // and the count of the rows whose view was lost both ask here (it stood twice, and a
   // rule of what stays in sight had to be written into both).
-  const hand = byHand(v);
-  const stays = (of, i) => lastUpTo(inSight(of, rows, hand), i, of.start - 1);
-  let from = rows.length;
+  const stays = (of, i) => lastUpTo(sight(of), i, of.start - 1);
+  // Whether a frame of `n` children has no room for a row of a run and the run's line.
+  // (A frame draws one row whatever its room.)
+  const full = n => n > 0 && n + 2 > limit;
+  let from = Math.min(until, rows.length);
   let cut = false;
   let left = calls;
   // And the characters they give the colourer, all together: what one row may. (A row
@@ -3311,7 +3399,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   };
   let run = null; // the run the row at hand is of
   let shut = false; // and whether that run is folded
-  for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
+  for (let i = from - 1; i >= floor && built.length < limit; i -= 1) {
     if (!run || i < run.start) {
       run = runAt(i);
       shut = run !== null && !unfolded(run);
@@ -3326,6 +3414,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
       if (next < run.start) line(run, false);
       continue;
     }
+    if (run && full(built.length)) break;
     if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
       cut = true;
       break;
@@ -3336,19 +3425,20 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
       // the frame ends, and the next one has no such row before this one.)
       const plain = anew === 0 && Boolean(views?.plain(rows[i]));
       if (plain && lost === 0) {
-        for (let j = i, room = limit - built.length; j >= floor && room > 0; j -= 1) {
+        for (let j = i, n = built.length; j >= floor && n < limit; j -= 1) {
           const of = runAt(j);
           const stay = of && !unfolded(of) ? stays(of, j) : j;
-          // (Its run's line takes a row's room, once, whether the run's first row is
-          // behind it or drawn under it: where it is drawn, the line was not counted,
-          // and a row more than the frame draws was given a share.)
+          // (Its run's line is a child of the frame, once, whether the run's first row
+          // is behind it, drawn under it, or on an earlier page: where the row is drawn,
+          // the line was not counted, and a row more than the frame draws was given a
+          // share.)
           if (stay < j) {
-            if (stay < of.start) room -= 1;
+            if (stay < of.start) n += 1;
             j = stay + 1;
             continue;
           }
-          if (of && j === of.start) room -= 1;
-          room -= 1;
+          if (of && full(n)) break;
+          n += of && j === of.start ? 2 : 1;
           if (views.plain(rows[j])) lost += 1;
         }
       }
@@ -3375,6 +3465,9 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     if (el) built.push({ row: rows[i], el });
     if (run && i === run.start) line(run, !shut);
   }
+  // (The run the oldest row drawn is of begins on an earlier page: its line over the row.)
+  const over = from < until ? runAt(from) : null;
+  if (over && over.start < from) line(over, unfolded(over));
   built.reverse();
   let prev = null;
   const users = []; // where the person's messages are among the elements

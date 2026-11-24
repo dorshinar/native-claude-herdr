@@ -6665,3 +6665,71 @@ Nothing here was seen drawn: every line below that is on screen needs a look in 
   stay in sight?); the card that can only be denied; the hints in empty fields; a
   plugin's toast.
 - **The suites**: node (`H17_SEEDS=40`): 4,772 tests, 4,771 pass, 1 cancelled at its 30 s: `test/agents7-standin.test.mjs` "5T2: stand-ins signalled the moment their fifo is there…" (24 shell stand-ins, each signalled and waited for): the same alone, twice, and the same against a copy of the tree with HEAD's `mod/` (/tmp/mc-cards24/head): not this branch's. python: 1,454 ran in 326 s, 4 failures, all `test_daemon6b.WhoIsCallingFromAnotherPane` (each counts one pane's daemon more among a caller's parents than it started: this session's own parents hold one): the same 4 in that copy, and no python file is changed here. Lint 0. Both want a run by the main session after the merge.
+
+## From Dor, and from the session running inside his pane (2026-11-24, from about 07:20 UTC)
+
+The session was restarted by Dor INSIDE his own my-claude pane (the fourteenth
+install: slot `p725e8204baf4`, this conversation's id): the main session and its
+fixers now run below a pane's daemon. What that showed:
+
+- **FB9 (Dor: "Claude code now includes a new /ship command, why don't I have it
+  available?"; "I want my claude to support everything claude supports without
+  having to reimplement everything")**: `/ship` is in 2.1.330 and 2.1.331 (`aliases:
+  ["ship"]`); a headless session does not list it at its start and answers it with
+  "Nothing started. Claude Code's built-in /ship doesn't start in this kind of
+  session. Run claude in a terminal, and type it there." (run: a throwaway `claude -p
+  "/ship terms"`). The binary's gate: it starts in the terminal UI, or where the
+  host's entrypoint is `claude-vscode` or the desktop app. Decided (the main
+  session): the GENERIC TERMINAL FALLBACK: a "/" command that neither the pane nor
+  the headless Claude Code has is carried out by the real `claude --resume` on the
+  same conversation in a terminal pane, with the command typed, and the pane takes
+  the conversation back when that ends (`/terminal` does half of it). Not taken
+  without Dor's word: naming the pane as the VS Code host to Claude Code (it would
+  misreport the client).
+- [ ] **FB10 (Dor: "you're on bypass mode, don't ask me every second … for
+  permissions i mean")**: read from this conversation's own log: two cards, both
+  Claude Code's own check "Contains brace with quote character (expansion
+  obfuscation)" on a fixer's `cat > file <<'EOF'` with JS in it: bypass mode does
+  not skip that check. Done at once: every agent writes files with the Write tool
+  and runs code from files; the rule is in both common briefs. For the PANE: is
+  there anything it should do with such a card in bypass mode (say WHY Claude Code
+  asks though the mode is bypass: the card's `decision_reason` is on the wire)? To
+  be looked at with the cards.
+- [ ] **24D3 (medium; seen by three fixers and the main session)**: the daemon is the
+  subreaper of everything Claude Code starts (`adopt_orphans`) and collects an
+  adopted process only when it "has been over for two looks in a row" (`reap`, the
+  1 Hz look): a dead orphan stands as a zombie for one to two seconds, and to
+  `kill -0`, `tail --pid`, a pid file's check it is ALIVE meanwhile. In a terminal's
+  Claude Code such a process goes to init and is collected at once. Seen: this
+  repo's own `agents7-standin` "5T2" takes 47 s below a pane's daemon and 0.9 s once
+  orphans are collected at once (d24's wrapper); in the whole node suite it is
+  ended at its 30 s limit, every run. For a person: test suites and tools that
+  Claude runs in the pane and that wait for a process they did not start are slower
+  by seconds per process, or time out, and only in the pane. Fix: collect an adopted
+  process at once (on SIGCHLD or a fast look), telling it from the daemon's own
+  children by a registry of what the daemon itself started (the two-looks rule
+  exists so that a wait is not taken from a child of the daemon's own).
+- [ ] **24T30 (low; ran)**: two tests are not hermetic below a pane's daemon:
+  `test_daemon6b.WhoIsCallingFromAnotherPane` (4 tests: each finds one pane daemon
+  more among a caller's parents than it started: the real one above the suite), and
+  `agents7-standin` 5T2 (24D3). Fix the first in the test (the walk up the parents
+  ends at the test's own root, or the real daemon above is not counted); the second
+  goes with 24D3.
+- [ ] **24R1b (the rest of 24R1; r24)**: against the real `tail.py`, a log's start and
+  a `--past` piece are shorter than `o - from` by design and the header does not say
+  by how much: such a read cut on a line's end is still taken whole (the lens' seed
+  158 still flags). `tail.py` needs `"n": <len(body)>` in its header; the JS side
+  takes an older reader without it as before.
+- [ ] **24Q3b (the daemon's half of 24Q3; cards24)**: keep the asked
+  `permission_suggestions` beside `self.asked[rid]` (`bridge.py` near 7536) and
+  `uncut` each `updatedPermissions` item in `op_respond` (near 8575); the pane then
+  offers "Always allow" again for a rule the log's copy had cut.
+- [ ] **24R5 (low; r24's walk, seed 2000482)**: a pane asleep on an older log:
+  `lookAgain` hears "no daemon" and never reads the newer log. The walk counts it
+  without failing.
+- Seen on the way: the node runtime's folder under pnpm's global store was replaced
+  in the middle of a suite run (07:57 UTC: 494 files "spawn … ENOENT"): not the
+  repo's; the run was repeated. An Edit of `mod/main.js` by the main session's Edit
+  TOOL was rewritten whole by another repo's formatter hook (oxfmt): the file was
+  rebuilt from its two parents; this repo's JS is changed by scripts, never by that
+  tool, in a session that starts in the wiz repo.

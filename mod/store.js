@@ -200,6 +200,33 @@ export function applyLines(state, text) {
   return count;
 }
 
+// What went wrong where a line of the log could not be read or a part of the pane could
+// not be drawn, as the line in its place says it: the kind of fault, in a person's
+// words. Never the JS message ("Cannot read properties of null (reading 'content')" is
+// nothing to act on, and it can quote what the line held): that is kept where whoever
+// debugs looks (a row's `fault`, the status sheet's "Not understood", the pane's `faults`).
+export function faultSays(e) {
+  if (e instanceof RangeError) return 'it is too large or nested too deep';
+  if (e instanceof TypeError) return 'it has a shape my-claude does not know';
+  return 'my-claude ran into a fault of its own';
+}
+
+// A name the protocol or the store gives a thing (a line's type, a row's kind, a tool),
+// where it is a plain word: such a line says it as it is. Any other is not said at all:
+// it may be content, and no line of this kind quotes any.
+export const plainWord = value => (typeof value === 'string' && /^[\w.-]{1,40}$/.test(value) ? value : null);
+
+// Which kind of line of the log one is, for the line that says it could not be read:
+// whose it is and its type, with the word under that where it has one ("Claude Code's
+// system/task_started"). Nothing of what it holds.
+const WHOSE = { c: "Claude Code's", u: "the pane's own", b: "the helper's", h: "the conversation file's" };
+function lineKind(env, d) {
+  const type = plainWord(d?.type);
+  const under = plainWord(d?.subtype ?? d?.event?.type ?? d?.request?.subtype ?? d?.response?.subtype);
+  const whose = Object.hasOwn(WHOSE, env.k) ? WHOSE[env.k] : 'a';
+  return `${whose} ${type ? `${type}${under ? `/${under}` : ''}` : 'unnamed'} line`;
+}
+
 export function apply(state, env) {
   if (!env || typeof env !== 'object') return;
   if (typeof env.s === 'number') state.seq = env.s;
@@ -212,12 +239,21 @@ export function apply(state, env) {
     else if (env.k === 'b') fromBridge(state, d, at);
     else if (env.k === 'h') fromHistory(state, d, at);
   } catch (e) {
+    // The row says which kind of line it was and the kind of fault (`faultSays`), not
+    // the JS message. That is for whoever debugs: on the row (`fault`: no part of a
+    // row draws it), and counted with the kinds of line the pane has no reading for,
+    // which the status sheet lists ("Not understood").
+    const kind = lineKind(env, d);
+    const fault = String(e?.message ?? e).slice(0, 200);
+    const counted = `could not read ${kind} (${fault})`;
+    state.unknown.set(counted, (state.unknown.get(counted) ?? 0) + 1);
     note(
       state,
       at,
       'error',
-      `my-claude could not read an event: ${e?.message ?? e}`,
-      'store'
+      `my-claude could not read an event (${kind}): ${faultSays(e)}. The lines after it are read.`,
+      'store',
+      { fault }
     );
   } finally {
     applying = null;
@@ -902,11 +938,15 @@ function assistant(state, message, parent, at, wrapper) {
 // What a tool call means for the pane beyond its row: the checklist.
 function afterToolUse(state, row) {
   if (row.name === 'TodoWrite' && Array.isArray(row.input?.todos)) {
-    state.todos = row.input.todos.map(t => ({
-      content: t.content,
-      status: t.status,
-      activeForm: t.activeForm,
-    }));
+    // (The list's records: a model's call is what it wrote, and an item that is none
+    // threw here, the whole message with it. The checklist shows the rest.)
+    state.todos = row.input.todos
+      .filter(t => t && typeof t === 'object')
+      .map(t => ({
+        content: t.content,
+        status: t.status,
+        activeForm: t.activeForm,
+      }));
   }
 }
 
@@ -1012,11 +1052,14 @@ function taskListFrom(state, row) {
         activeForm: row.input?.activeForm,
       });
   } else if (row.name === 'TaskList' && Array.isArray(s.tasks)) {
-    state.todos = s.tasks.map(t => ({
-      id: t.id,
-      content: t.subject,
-      status: t.status,
-    }));
+    // (Its records, as for `TodoWrite`.)
+    state.todos = s.tasks
+      .filter(t => t && typeof t === 'object')
+      .map(t => ({
+        id: t.id,
+        content: t.subject,
+        status: t.status,
+      }));
   }
 }
 
@@ -1942,7 +1985,9 @@ function system(state, d, at) {
       return;
     }
     case 'background_tasks_changed':
-      state.background = d.tasks ?? [];
+      // (The list's records: one that is no list, or holds what is no task, was read by
+      // every frame, which counts what runs for the pane's heading, and threw there.)
+      state.background = Array.isArray(d.tasks) ? d.tasks.filter(task => task && typeof task === 'object') : [];
       return;
     case 'permission_denied': {
       const tool = state.tools.get(d.tool_use_id);
@@ -2748,7 +2793,9 @@ function controlResponse(state, resp) {
   // came with. See screens.js `reloadPlugins`.)
   const reloaded = asked === 'reload_plugins';
   if (reloaded && Array.isArray(r.plugins)) state.session.plugins = r.plugins;
-  if (Array.isArray(r.models)) state.models = r.models;
+  // (Its records: the model's name under the box and its list are drawn at every frame,
+  // and one that is no record threw there.)
+  if (Array.isArray(r.models)) state.models = r.models.filter(model => model && typeof model === 'object');
   // A hello's list is taken where none is known, or the one known is another Claude
   // Code's (`commandsOld`): not over what this one said later (`commands_changed`; a log
   // that starts over has both lines, each once).
@@ -3338,9 +3385,12 @@ export function lastOf(state, kind) {
 // Nor is a task that was paused: it has ended (tasks.js), and Claude Code names it in no
 // later list; one that still does is a list not said again yet.
 const pausedIn = (state, task) => taskPaused(state.tasks.get(task?.task_id)?.status);
+// (The list as its readers take it: a state put together by hand may hold anything.)
+const backgroundOf = state =>
+  Array.isArray(state.background) ? state.background.filter(task => task && typeof task === 'object') : [];
 export function ownBackground(state) {
-  return (state.background ?? []).filter(
-    task => !task?.ambient && !task?.off_host && !pausedIn(state, task)
+  return backgroundOf(state).filter(
+    task => !task.ambient && !task.off_host && !pausedIn(state, task)
   );
 }
 
@@ -3454,7 +3504,7 @@ export function tasksShown(state) {
 }
 
 function tasksNow(state) {
-  const elsewhere = (state.background ?? []).filter(task => task?.off_host && !task.ambient);
+  const elsewhere = backgroundOf(state).filter(task => task.off_host && !task.ambient);
   const live = [...ownBackground(state), ...elsewhere].map(b => {
     const known = state.tasks.get(b.task_id) ?? {};
     return {
@@ -3471,7 +3521,7 @@ function tasksNow(state) {
   // (What is in the background and not the conversation's own is not listed as an
   // agent's call or as ended either.)
   const seen = new Set(
-    (state.background ?? []).filter(b => !pausedIn(state, b)).map(b => b.task_id)
+    backgroundOf(state).filter(b => !pausedIn(state, b)).map(b => b.task_id)
   );
 
   const agents = [];
@@ -3549,12 +3599,12 @@ export function modelInUse(state, asked) {
   // An answer names its model without the "[1m]" the session's own word for it has.
   const same = s.modelUsed && s.model && isModel(modelParts(s.modelUsed), modelParts(s.model));
   const named = s.pendingModel ?? (same ? s.model : (s.modelUsed ?? s.model)) ?? state.settings?.model ?? told;
-  let entry = models.find(x => x.value === named) ?? null;
+  let entry = models.find(x => x?.value === named) ?? null;
   if (!entry) {
     const id = modelParts(named);
     let best = -1;
     for (const x of models) {
-      const of = x.resolvedModel ? modelParts(x.resolvedModel) : null;
+      const of = x?.resolvedModel ? modelParts(x.resolvedModel) : null;
       if (!of || !isModel(id, of)) continue;
       const fit = of.name.length * 4 + (of.long === id.long ? 2 : 0) + (x.value === told ? 1 : 0);
       if (fit > best) [best, entry] = [fit, x];

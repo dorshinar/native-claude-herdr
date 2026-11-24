@@ -194,14 +194,23 @@ export function responseFor(ask, key, text) {
 // from the box for it went to nobody.
 export const noSays = ask => ask?.kind !== 'elicitation';
 
+// The questions of a question card and the options of one, as every reader of them
+// counts them: the records of the list. A list that is none asks nothing, and an item
+// that is none is no question and no option. (The card read `.header` of null, or
+// `.every` of a number, at every frame; one reader that skipped what another counted
+// would pick the option next to the one that was clicked.)
+const records = list => (Array.isArray(list) ? list.filter(item => record(item)) : []);
+export const questionsOf = ask => records(ask?.request?.input?.questions);
+export const optionsOf = q => records(q?.options);
+
 // The answers of a question card, as AskUserQuestion wants them.
 export function questionResponse(ask, picked, other) {
   const req = ask.request ?? {};
-  const questions = req.input?.questions ?? [];
+  const questions = questionsOf(ask);
   const answers = {};
   questions.forEach((q, index) => {
     const chosen = picked.get(index) ?? [];
-    const labels = chosen.map(i => q.options?.[i]?.label).filter(Boolean);
+    const labels = chosen.map(i => optionsOf(q)[i]?.label).filter(Boolean);
     const free = (other.get(index) ?? '').trim();
     if (free) labels.push(free);
     if (labels.length) answers[q.question] = labels.join(', ');
@@ -209,53 +218,174 @@ export function questionResponse(ask, picked, other) {
   return { behavior: 'allow', updatedInput: { ...(req.input ?? {}), answers } };
 }
 
+// (A card with no question that can be read has nothing to answer: it is skipped. "Every
+// one of none" was a yes, and Enter sent an answer to questions nobody saw.)
 export function questionsAnswered(ask, picked, other) {
-  const questions = ask.request?.input?.questions ?? [];
-  return questions.every(
-    (_, index) =>
-      (picked.get(index) ?? []).length > 0 || (other.get(index) ?? '').trim()
+  const questions = questionsOf(ask);
+  return (
+    questions.length > 0 &&
+    questions.every(
+      (_, index) => (picked.get(index) ?? []).length > 0 || Boolean((other.get(index) ?? '').trim())
+    )
   );
 }
 
 // -- MCP elicitation: a server asks for a few values --------------------------------------------
 
-// The fields of the form a server asks for, in its order.
-export function elicitFields(req) {
-  const props = req?.requested_schema?.properties ?? {};
-  const required = new Set(req?.requested_schema?.required ?? []);
-  const order = (req?.property_order ?? []).filter(k => k in props);
-  for (const k of Object.keys(props)) if (!order.includes(k)) order.push(k);
-  return order.map(key => {
-    const p = props[key] ?? {};
-    const many = p.oneOf ?? p.anyOf;
-    const options = Array.isArray(p.enum)
-      ? p.enum.map((value, i) => ({ value, label: String(p.enumNames?.[i] ?? value) }))
-      : Array.isArray(many) && many.every(o => 'const' in o)
-        ? many.map(o => ({ value: o.const, label: String(o.title ?? o.const) }))
-        : null;
-    const type = options
+// How much of a server's form a card holds, whatever the form's size. A form is a record
+// of fields with no maximum (Claude Code 2.1.330 passes on what the server sent), and
+// its card is drawn again at every frame and read at every key: every field of a form
+// of 1,000 was 39 to 49 ms a frame, of 10,000 half a second, and the pane stood still
+// under a card nobody could decline. So: `fields` of them, `choices` to click over all
+// its fields together (each choice is an element: 15 calls of the kit), and so many
+// characters of a title, a description, a choice's words, a field's name in an id.
+// (A real form asks for a few values. Forty fields to type in are some 1,600 calls,
+// two hundred choices 3,000: under half of what a frame takes, as a card's coloured
+// pieces are, rowparts.js `cardPieces`.) A form with more fields than these is not
+// answered here (`elicitUnshown`).
+export const FORM = { fields: 40, choices: 200, title: 200, description: 600, choice: 80, key: 80, order: 10000 };
+
+const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+const finite = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const NO_FORM = { fields: [], total: 0, more: 0 };
+
+// What a request's form is, worked out once for the request (it does not change while
+// its card is open): { fields, total, more }. `fields`: those a card holds; `more`: how
+// many it does not. One pass over the form's names when it is first asked for, then
+// nothing that grows with the form.
+const forms = new WeakMap();
+function formOf(req) {
+  if (!record(req)) return NO_FORM;
+  const schema = record(req.requested_schema);
+  const had = forms.get(req);
+  if (had && had.schema === schema && had.props === schema?.properties && had.order === req.property_order)
+    return had.form;
+  const form = readForm(req, schema);
+  forms.set(req, { schema, props: schema?.properties, order: req.property_order, form });
+  return form;
+}
+
+// A form whose shape is off is read as far as it can be: `properties` that is no record
+// is no form (a text has "fields" 0, 1, 2…: its card threw at every frame), `required`
+// and `property_order` that are no lists name nothing, a field that is no record is a
+// plain text field under its name, a choice that is none makes the field a text field.
+function readForm(req, schema) {
+  const props = record(schema?.properties);
+  if (!props) return NO_FORM;
+  const all = Object.keys(props);
+  if (!all.length) return NO_FORM;
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  // The server's order first, then the others as the form has them. (Each name once,
+  // and no further into a list of names than `order`: a list of a million names that
+  // are no fields was read through for every field.)
+  const keys = [];
+  const taken = new Set();
+  const order = Array.isArray(req.property_order) ? req.property_order : [];
+  for (let i = 0; i < order.length && i < FORM.order && keys.length < FORM.fields; i += 1) {
+    const key = order[i];
+    if (typeof key !== 'string' || taken.has(key) || !Object.hasOwn(props, key)) continue;
+    taken.add(key);
+    keys.push(key);
+  }
+  for (let i = 0; i < all.length && keys.length < FORM.fields; i += 1)
+    if (!taken.has(all[i])) keys.push(all[i]);
+  let choices = FORM.choices; // what is left of them for the fields that follow
+  const fields = keys.map((key, index) => {
+    const p = record(props[key]) ?? {};
+    const listed = listedOf(p, choices);
+    if (listed) choices -= listed.options.length;
+    const type = listed
       ? 'enum'
       : p.type === 'boolean'
         ? 'boolean'
         : p.type === 'number' || p.type === 'integer'
           ? p.type
           : 'string';
+    const options = listed?.options ?? null;
+    // (What a yes-or-no starts with is a yes or a no, as a list's is one of its choices:
+    // `listedOf`.)
+    let def = listed ? listed.def : p.default;
+    if (type === 'boolean' && def !== true && def !== false) def = undefined;
+    const name = String(p.title ?? key);
     return {
       key,
-      title: p.title ?? key,
-      description: p.description ?? '',
+      // (Its name in the ids of its elements: a name of a megabyte was written three
+      // times a frame.)
+      id: key.length <= FORM.key ? key : `${key.slice(0, FORM.key)}…#${index}`,
+      title: shortened(name, FORM.title),
+      description: shortened(String(p.description ?? ''), FORM.description),
       type,
       options,
+      optionsMore: listed?.more ?? 0,
       required: required.has(key),
-      def: p.default,
-      format: p.format ?? null,
-      min: p.minimum ?? null,
-      max: p.maximum ?? null,
-      minLength: p.minLength ?? null,
-      maxLength: p.maxLength ?? null,
+      def,
+      format: typeof p.format === 'string' ? shortened(p.format, FORM.key) : null,
+      min: finite(p.minimum),
+      max: finite(p.maximum),
+      minLength: finite(p.minLength),
+      maxLength: finite(p.maxLength),
     };
   });
+  return { fields, total: all.length, more: all.length - fields.length };
 }
+
+// The choices a field lists (`enum`, or `oneOf` / `anyOf` of constants), as far as a
+// card has room for them: { options, more, def }, or null for a field that lists none.
+// `options`: the first `room` of them; `more`: how many there are besides, which cannot
+// be picked here. One pass over the list, when the form is read.
+//   - An item the log put where the middle of a long list was (bridge.py `lists_cut`)
+//     is no choice: it says how many are missing, and they count as `more`. (It was a
+//     choice to click, and its words the answer.)
+//   - `def`: what the form starts with, where that is a choice that shows as picked:
+//     one of `options` (a choice further down the list than a card holds takes the
+//     last place among them). Any other value went with the answer and showed nowhere.
+function listedOf(p, room) {
+  const many = p.oneOf ?? p.anyOf;
+  const plain = Array.isArray(p.enum);
+  const list = plain ? p.enum : Array.isArray(many) ? many : null;
+  if (!list) return null;
+  const names = plain && Array.isArray(p.enumNames) ? p.enumNames : [];
+  const value = i => (plain ? list[i] : list[i].const);
+  const option = i => ({
+    value: value(i),
+    label: shortened(String(plain ? (names[i] ?? list[i]) : (list[i].title ?? list[i].const)), FORM.choice),
+  });
+  const options = [];
+  let more = 0;
+  let def = p.default;
+  let further = -1; // where the choice it starts with is, past the ones shown
+  for (let i = 0; i < list.length; i += 1) {
+    const cut = typeof list[i] === 'string' ? ITEMS_CUT.exec(list[i]) : null;
+    if (cut) {
+      more += Number(cut[1]);
+      continue;
+    }
+    if (!plain && !(record(list[i]) && 'const' in list[i])) return null;
+    if (options.length < room) options.push(option(i));
+    else {
+      more += 1;
+      if (further < 0 && def !== undefined && value(i) === def) further = i;
+    }
+  }
+  if (def !== undefined && !options.some(o => o.value === def)) {
+    if (further >= 0 && options.length) options[options.length - 1] = option(further);
+    else def = undefined;
+  }
+  return { options, more, def };
+}
+
+// The fields of the form a server asks for, in its order: those a card holds (`FORM`).
+export const elicitFields = req => formOf(req).fields;
+
+// How many fields of the form a card does not hold. Such a form is not answered here:
+// an answer would say nothing of fields the person never saw, some of them needed, and
+// a yes to what was not shown is no yes. It is declined, or answered where it is shown
+// whole.
+export const elicitUnshown = req => formOf(req).more;
+
+// What the card of such a form says, and what its yes is refused with.
+export const unshownSays = more =>
+  `${grouped(more)} more ${more === 1 ? 'field is' : 'fields are'} not shown: this form can only be declined here. Decline it, or answer it in a terminal.`;
 
 // What the form holds as the answer's content, or what is wrong with it:
 // { content } | { error, key }. `values`: Map of key → string | boolean | option value.
@@ -291,10 +421,10 @@ export function elicitAnswer(fields, values) {
   return { content };
 }
 
+// (Asked several times a frame and at every key: by what was worked out of the request
+// once, not by counting its fields again.)
 export const isForm = ask =>
-  ask?.kind === 'elicitation' &&
-  ask.request?.mode !== 'url' &&
-  Object.keys(ask.request?.requested_schema?.properties ?? {}).length > 0;
+  ask?.kind === 'elicitation' && ask.request?.mode !== 'url' && formOf(ask.request).total > 0;
 
 // What the log left out of the strings of a request: the daemon cuts a string over 60,000
 // characters in its middle and marks the place (bridge.py `shrink`). The card holds the

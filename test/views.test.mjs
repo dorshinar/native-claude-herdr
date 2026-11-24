@@ -539,7 +539,8 @@ test('views: a row that cannot be drawn says so in its place, in its view as in 
     },
   };
   const p = pane([text('a1', 'fine'), bad]);
-  const said = 'This row could not be drawn: no words';
+  // (23R4: the kind of row and of fault, not the JS message.)
+  const said = 'This row could not be drawn (text): my-claude ran into a fault of its own.';
   assert.ok(texts(p.frame()).includes(said));
   p.settle();
   assert.deepEqual(p.draws(), [1, 1]);

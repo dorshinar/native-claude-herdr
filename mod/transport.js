@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
+import { apply, applyLines, createState, faultSays, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -16,6 +16,13 @@ const CATCH_UP = 4000000; // bytes asked for in one read while the log holds mor
 const CATCH_UP_LEAST = 250000; // …halved each time such a read did not arrive in time, down to this
 const FIRST_READ_MS = 30000; // what the first read of a log is given: megabytes, in one answer
 const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in time, up to this
+// Reads that bring nothing and come back at once: the first QUICK in a row are followed
+// by the next at once, each one after them no sooner than EMPTY_MS after it was asked
+// for (`breathe`).
+const QUICK = 3;
+const EMPTY_MS = 500;
+// What a read fails with where the reader's answer names no place in the log (`inLog`).
+const NO_PLACE = 'the log reader answered something else than a place in the log';
 const RENEW_MS = 60000; // a daemon of an earlier build: how soon the far side is asked again
 // A question whose answer is late is asked a second time (`twice`): how late, for each.
 const STATUS_AGAIN_MS = 2500;
@@ -533,9 +540,20 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   } catch {
     throw new Error(`the log reader answered something else: ${out.slice(0, 160)}`);
   }
-  if (header.error) throw new Error(header.error);
+  // (Its first line is an object. `null`, a number or a list is JSON too, and a read of
+  // `.error` off `null` was a TypeError, which was the pane's offline line.)
+  if (!header || typeof header !== 'object' || Array.isArray(header))
+    throw new Error(`the log reader answered something else: ${out.slice(0, 160)}`);
+  if (header.error) throw new Error(String(header.error));
   return { header, body: cut < 0 ? '' : out.slice(cut + 1) };
 }
+
+// Whether a reader's answer names a place in the log: where it read to (`o`) and, for
+// `from` too, where it read from, each a whole number of bytes from 0. One that does
+// not is a read that failed (the loop's pause, then again): taken as it came, an `o`
+// that was no number left the place at 0 or made it a text.
+const inLog = (header, from = false) =>
+  Number.isInteger(header.o) && header.o >= 0 && (!from || (Number.isInteger(header.from) && header.from >= 0));
 
 const sleep = (cx, ms) =>
   new Promise(resolve => cx.timer.after(ms, () => resolve()));
@@ -1048,6 +1066,7 @@ export class Session extends Deadlines {
     // -- the daemon
     this.starting = null; // a start that is under way (`ensure`): a Flight, asked `as` one of ASKINGS' words
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
+    this.quick = 0; // reads in a row that brought nothing and came back at once (`breathe`)
     this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)
@@ -1875,6 +1894,7 @@ export class Session extends Deadlines {
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
+          if (!inLog(first.header)) throw new Error(NO_PLACE);
           // (One that came by its second asking brought the smallest piece: that says
           // nothing of how the link carries megabytes, and gave back what misses took.)
           if (!first.again) this.arrived(first.took, patience);
@@ -1908,7 +1928,15 @@ export class Session extends Deadlines {
             await this.sleepUntilWoken(cx, slot);
             continue;
           }
-          if (this.offset === 0) continue;
+          // A log that holds nothing yet is read again: with a pause where such reads
+          // come back at once (`breathe`: one that is not for a daemon just started
+          // waits for nothing on the far side, and went round again at once, with no
+          // pause, for as long as the log stayed empty).
+          if (this.offset === 0) {
+            await this.breathe(cx, began);
+            continue;
+          }
+          this.quick = 0;
         }
         failures = 0;
         this.at('stream');
@@ -1923,7 +1951,14 @@ export class Session extends Deadlines {
         failures += 1;
         this.at(`failed: ${e?.message ?? e}`);
         this.link = 'offline';
-        this.error = String(e?.message ?? e);
+        // A fault of the pane's own while it read (not of the link, whose words are its
+        // own): the kind of fault, as the row of a line that could not be read says it
+        // (store.js `faultSays`). The JS message is in the phase above, which the
+        // status sheet shows beside the link.
+        this.error =
+          e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
+            ? `my-claude could not go on reading the log: ${faultSays(e)}. It tries again.`
+            : String(e?.message ?? e);
         cx.notify();
         await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(failures, 5)));
       }
@@ -2003,7 +2038,13 @@ export class Session extends Deadlines {
         this.offset = 0;
         return;
       }
-      if (header.from === null || header.from === undefined) continue; // its turn never came
+      if (header.from === null || header.from === undefined) {
+        // (Its turn never came. The reader waited for it; one that says so at once,
+        // again and again, is slowed: `breathe`.)
+        await this.breathe(cx, done.asked);
+        continue;
+      }
+      if (!inLog(header, true)) throw new Error(NO_PLACE);
       if (header.o > header.from)
         ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
       else if (!header.more && !ready.size) this.behind = false;
@@ -2047,7 +2088,30 @@ export class Session extends Deadlines {
       // The piece came by its second asking (a miss: `readPast`). What is read next is
       // read by a new client: the lost one may have moved this one's place on.
       if (done.again) return;
+      // (News, or nothing after the reader's wait: the next read at once. Nothing, said
+      // at once, again and again: slowed.)
+      if (took) this.quick = 0;
+      else if (header.o === header.from) await this.breathe(cx, done.asked);
     }
+  }
+
+  // A read brought nothing (an empty log, "not your turn", no news). The reader waits
+  // on the far side before it says so (seconds: for news, for its turn, for a daemon
+  // just started), and the next read then goes out at once, as ever. One that says
+  // "nothing" at once is asked again at once QUICK times in a row; from then on each
+  // such read is followed by the next no sooner than EMPTY_MS after it was asked for,
+  // until a read brings something or waited. Every round of the loop is held to that:
+  // the loop had no pause of its own, and a reader that did not wait (the first read
+  // of a log that is not a new daemon's is asked not to) was asked again without end,
+  // a process on Claude's machine each time. `asked`: when the read was asked for.
+  async breathe(cx, asked) {
+    const took = Date.now() - asked;
+    if (took >= EMPTY_MS) {
+      this.quick = 0;
+      return;
+    }
+    this.quick += 1;
+    if (this.quick > QUICK) await sleep(cx, EMPTY_MS - took);
   }
 
   // What was just read is the past (`opening`: a log's start, a piece of a long one, the

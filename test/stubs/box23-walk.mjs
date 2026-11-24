@@ -574,11 +574,14 @@ async function walk(mac, acts, mode) {
           // (A place that may be this very one, among others: before or behind.)
           const ends = x.touched && x.e > x.s && x.e === e.at && !e.del;
           if (x.e > x.s && !still) moveAnchor(x, e);
+          else if (!same && !still) moveAnchor(x, e);
           if (ends) x.e += e.ins.length;
-          if (same) {
+          // (…and one that began inside what this one took the place of: what is left
+          // of its selection begins behind this one's text. boxmarks.js `moved`.)
+          if (same || (x.s === e.at && e.del > 0 && !still)) {
             x.s = e.at + e.ins.length;
             x.e = Math.max(x.e, x.s);
-          } else if (x.e === x.s && !still) moveAnchor(x, e);
+          }
           if (!made) x.touched = true;
         });
     }

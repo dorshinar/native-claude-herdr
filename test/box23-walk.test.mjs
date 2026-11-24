@@ -37,8 +37,9 @@ const NAMED = {
     7, 99, 154, 195, 353, 764, 835, 876, 886, 1491, 1931, 2001731, 2003592, 2007632,
     2015505, 2018317, 5000092, 5003520, 5004467, 5012438, 5014927,
     // …and faults (23H4: what the marks remember of a text; 23H5: `unbroken` and ↑
-    // say their change; 23H6: Enter over a selected line break):
-    2001620, 2003377, 2006780, 2010657, 2014907, 2014877, 5005783,
+    // say their change; 23H6: Enter over a selected line break; 23H7: a place inside
+    // what an edit took):
+    2001620, 2003377, 2006780, 2010657, 2014907, 2014877, 5005783, 7014849,
   ],
   twin: [1227, 81, 1109, 1223],
 };

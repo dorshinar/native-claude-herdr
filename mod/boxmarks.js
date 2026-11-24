@@ -72,10 +72,16 @@ export const applied = (text, e) =>
 // Where a place of the text before an edit is in the text after it: before the edit as
 // it was, behind it as much further on as the text grew, inside what went at the edit's
 // start. (The cursor, what is selected, a paste's landing: `Composer.above`, `cutCopy`.)
-export const moved = (e, place) =>
-  place > e.at || (e.pushes && place === e.at)
-    ? Math.max(e.at, place + e.ins.length - e.del)
-    : place;
+// (Inside what went: at the start, as said. It was as far from the edit's end as before,
+// which for a long text put in place of a selection is a place inside that text: a
+// paste keyed over the last word of what an earlier paste then took the place of went
+// into the earlier one's token, and that paste was gone. Not where the words are the
+// same under another token, `keeps`: a place inside them is as far into them.)
+export const moved = (e, place) => {
+  if (!(place > e.at || (e.pushes && place === e.at))) return place;
+  if (place < e.at + e.del && !e.keeps) return e.at;
+  return Math.max(e.at, place + e.ins.length - e.del);
+};
 
 // A copy's mark after an edit, null where the edit reached into its lines. (Whether
 // they are still lines of their own in the text after it is asked there: `across`.)

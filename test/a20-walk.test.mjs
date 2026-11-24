@@ -94,7 +94,12 @@ test('20C5: a split key in a tab of another machine: the pane in its place is as
           pane: `far/${NEW}`,
           direction: 'right',
           mod: 'my-claude',
-          props: { cwd: '/far/work', machine: 'far', from: NEW },
+          // (24A21 turned the machine: the pane he was in has a slot of its own and a
+          // folder and names no machine, so its conversation runs on this computer
+          // (main.js `identity`), and the new one starts where that one is: by the
+          // document, as that pane's copy would say it. No copy of it is here: it was
+          // the machine of the space, as for a pane with no word of its own.)
+          props: { cwd: '/far/work', machine: null, from: NEW },
         },
       ]
     );

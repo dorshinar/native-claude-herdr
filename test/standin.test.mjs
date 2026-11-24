@@ -296,9 +296,25 @@ test('the block goes first where the native pane is the first pane of its tab, a
   assert.deepEqual(tabOf(again.doc, TB[1]).root.children.at(-1).size, { px: 0 });
   // One that traded places with a pane has that pane's place: trading back comes first
   // (see traded), and a block is never moved out of a place that is not its own.
+  // (24A1: for as long as the pane it traded with sits in the place of no room. That
+  // pane closed there, nobody is left to trade with: the block goes to its end, sized
+  // as its own again, and nothing else in the document differs.)
   const traded = withStandIn(doc(), TB[1], 't9', NEW);
   tabOf(traded, TB[1]).root.children.at(-1).size = { weight: 0.5 };
+  tabOf(traded, TB[1]).root.children[0].size = { px: 0 };
   assert.equal(atItsEnd(traded, TB[1], 't9', P[1]), null);
+  const stranded = withStandIn(doc(), TB[1], 't9', NEW);
+  tabOf(stranded, TB[1]).root.children.at(-1).size = { weight: 0.5 };
+  const home = atItsEnd(stranded, TB[1], 't9', P[1]);
+  assert.deepEqual(ids(home.doc), [NEW, P[1], split]);
+  assert.deepEqual(tabOf(home.doc, TB[1]).root.children[0].size, { px: 0 });
+  assert.equal(
+    JSON.stringify(withoutBlock(home.doc, NEW)),
+    JSON.stringify(doc())
+  );
+  const atEnd = atItsEnd(stranded, TB[1], 't9', P[3]);
+  assert.deepEqual(ids(atEnd.doc), [P[1], split, NEW], 'at its end, and sized again');
+  assert.deepEqual(tabOf(atEnd.doc, TB[1]).root.children.at(-1).size, { px: 0 });
   // And never in a tab of an unknown make.
   const odd = withStandIn(doc(), TB[1], 't9', NEW);
   tabOf(odd, TB[1]).root.children[1].type = 'stack';

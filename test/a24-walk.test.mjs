@@ -1,0 +1,293 @@
+// tools/test.sh node test/a24-walk.test.mjs
+// Pass 24's agent lens walked the pane's part as one of Herdr's agents with two random
+// walks, each with an oracle that knows only what the person did; they run here from
+// now on (the third, of a split key's pane, needs another stand-in app:
+// test/a24-newwalk.test.mjs). A CHANGE TO mod/agent*.js OR mod/standin.js RUNS THIS.
+// - stubs/a24-walk.mjs: a pane's life (tabs, splits, a second pane on a conversation,
+//   closes, the mod loaded anew, the app started again, calls held, the app's list
+//   late): Herdr names each pane once, says how it stands, and every pane has room;
+// - stubs/a24-keywalk.mjs: the keyboard's way from a stand-in to its pane.
+// Every flag is a failure: a walk that fails is shrunk and written out in the message.
+//
+// Red on main at 8403abc, before pass 24's fixes (24A1, 24A2, 24A40, 24A43 and what the
+// walks found once those were in: see the ledger, "Left by a24"):
+//   the pane's life, seeds 1 to 1200            33 (the lens' run: 22 no room, 10 two
+//                                                  stand-ins, 1 a stand-in's block
+//                                                  with room)
+//   …with the app's list 1,100 ms late, 1 to 500  18; 5,000 ms late: 30
+//   …two panes of one conversation, 1 to 600    12 (10 no room, 2 told another state)
+//   the keyboard's way, seeds 1001 to 1400      19 of 400 (the lens' run)
+//
+// The planted faults (each engine's PLANTS) are the tests of the oracles themselves:
+// each is walked over seeds on which the oracle must flag it. The lens planted two in
+// agent.js and one lived, `letGo` keeping what was told (`told`): its walk drew a
+// second pane on a conversation once in fifty acts. The walks of two panes of one
+// conversation (`pair`, the "twins" table) kill it on the code it was planted in (at
+// 8403abc: seed 29 of them, shrunk to newTab, pair, wait, press, status, close: "pane
+// 2 is blocked and Herdr was told idle"). Since then what is told belongs to one
+// terminal (agent.js `toldTo`) and `letGo`'s forgetting decides nothing any more: the
+// plant cannot die, and is not walked here. What took its place is walked: `alone`.
+//
+// More walks than the suite's: A24_SEEDS=3000 tools/test.sh node test/a24-walk.test.mjs
+// (fresh seeds from A24_FROM on; without it the fresh seeds are drawn from the clock,
+// and a failure names its seed).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import * as keys from './stubs/a24-keywalk.mjs';
+import { kindOf, once, plan, shrunk } from './stubs/a24-walk.mjs';
+
+// The seeds the lens' walks failed on (/tmp/p24-agent/walk/head-{a,b,c}.out), by what
+// they showed then, and what the fixer's own walks found after the first fixes.
+const NAMED = {
+  // 24A1: a native pane left in a stand-in's place with no room.
+  room: [
+    8, 59, 91, 114, 227, 381, 458, 551, 628, 717, 797, 836, 847, 857, 869, 876,
+    923, 1060, 1151, 1175, 1191, 1196, 1373, 1455, 1545, 1621, 1644, 1648, 1757,
+    1807, 1831, 1895, 1898, 1923,
+  ],
+  // 24A2: a pane that does not run with two or three stand-ins.
+  twice: [
+    145, 146, 225, 236, 285, 353, 405, 652, 846, 991, 1376, 1854, 2104, 2276,
+    2333,
+  ],
+  // A stand-in's block left in a closed pane's place (standin.js `atItsEnd`).
+  stranded: [1095],
+  // …of 22 acts: no room, two stand-ins; 100228 (a write for the pane's room met
+  // another writer's change as the order changed: found after 24A1's first fix);
+  // 100620 (a copy went by the name of a pane that had closed: agentkeys.js
+  // `standsFor`).
+  long: [
+    100036, 100050, 100118, 100178, 100213, 100228, 100247, 100266, 100315,
+    100349, 100354, 100362, 100406, 100450, 100453, 100487, 100526, 100683,
+    100737, 100620,
+  ],
+  // …with the app's list late for every terminal started (24A2, at 1,100 and 5,000 ms).
+  late1100: [131, 146, 214, 225, 236, 242, 283, 285, 353, 398, 408, 454],
+  late5000: [
+    50, 56, 61, 131, 145, 146, 214, 225, 236, 242, 283, 285, 299, 305, 315, 335,
+    353, 360, 387, 398, 405, 408, 449, 454,
+  ],
+  // …two panes of one conversation, 16 acts: a stand-in told to one that ended (290,
+  // 482: agent.js `sweep`), no room (the rest), and the lens' plant's own seed (29).
+  twins: [29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571],
+};
+const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
+const MORE = Number(process.env.A24_SEEDS) || 0;
+const FROM = Number(process.env.A24_FROM) ||
+  1000000 + (Math.floor(performance.timeOrigin) % 100000000);
+
+// The suite gives a test 30 s; these have a limit of their own, and stop drawing
+// seeds well before it (the first `must` of them are walked whatever the time).
+const LIMIT = 170000;
+
+// `how`: { acts, mode, lag, plant }; the calls of a closed pane never answer on even
+// seeds, as in the lens' runs.
+const howOf = (seed, how) => ({
+  drop: seed % 2 === 0,
+  lag: how.lag ?? null,
+  plant: how.plant ?? null,
+});
+async function walked(
+  t,
+  seeds,
+  how = {},
+  budget = 100000,
+  must = seeds.length
+) {
+  const until = performance.now() + budget;
+  const bad = [];
+  let ran = 0;
+  for (const seed of seeds) {
+    if (ran >= must && performance.now() > until) break;
+    const fails = await once(
+      plan(seed, how.acts ?? 14, how.mode),
+      howOf(seed, how)
+    );
+    ran += 1;
+    if (fails.length) bad.push({ seed, fails });
+  }
+  if (ran < seeds.length)
+    t.diagnostic(`${ran} of ${seeds.length} walks in ${budget / 1000} s`);
+  const told = [];
+  for (const { seed, fails } of bad.slice(0, 2)) {
+    const less = await shrunk(
+      plan(seed, how.acts ?? 14, how.mode),
+      howOf(seed, how),
+      kindOf(fails[0]),
+      performance.now() + 8000
+    );
+    told.push(
+      `seed ${seed} (${JSON.stringify(how)}): ${fails.join(' ;; ')}\n  ${JSON.stringify(less)}`
+    );
+  }
+  assert.equal(
+    bad.length,
+    0,
+    `${bad.length} of ${ran} walks have a flag (seeds ${bad.map(b => b.seed).join(' ')}):\n${told.join('\n')}`
+  );
+  return ran;
+}
+
+test(
+  "a pane's life: the seeds the lens named (no room, two stand-ins, a block stranded), 14 and 22 acts",
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, [...NAMED.room, ...NAMED.twice, ...NAMED.stranded]);
+    await walked(t, NAMED.long, { acts: 22 });
+  }
+);
+
+test(
+  "a pane's life: the app's list 1,100 and 5,000 ms late for every terminal started, the seeds that failed so",
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, NAMED.late1100, { lag: 1100 });
+    await walked(t, NAMED.late5000, { lag: 5000 });
+  }
+);
+
+test(
+  "a pane's life: two panes of one conversation, the seeds that failed",
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, NAMED.twins, { acts: 16, mode: 'twins' });
+  }
+);
+
+test(
+  "a pane's life: 300 walks more, as the lens drew them, at the list's own lag and at 0, 800, 1,100 and 5,000 ms",
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, range(1, 100), {}, 8000, 30);
+    for (const lag of [0, 800, 1100, 5000])
+      await walked(t, range(2401 + lag, 50), { lag }, 4000, 10);
+  }
+);
+
+test(
+  "a pane's life: the oracle flags the planted faults (none ends where the app lists two stand-ins; the oldest is not told anew once it is alone)",
+  { timeout: LIMIT },
+  async () => {
+    for (const [plant, seeds, how, kind] of [
+      ['extras', [85, 134, 171, 225], {}, 'agents'],
+      ['alone', [290, 482], { acts: 16, mode: 'twins' }, 'state'],
+    ])
+      for (const seed of seeds) {
+        const fails = await once(
+          plan(seed, how.acts ?? 14, how.mode),
+          howOf(seed, { ...how, plant })
+        );
+        assert.ok(
+          fails.some(f => kindOf(f) === kind),
+          `${plant}, seed ${seed}: ${fails.join(' ;; ') || 'no flag'}`
+        );
+        // …and nothing without the plant (the walk is clean: the flag is the plant's).
+        const clean = await once(
+          plan(seed, how.acts ?? 14, how.mode),
+          howOf(seed, how)
+        );
+        assert.deepEqual(clean, [], `seed ${seed} without the plant`);
+      }
+  }
+);
+
+// -- the keyboard's way -------------------------------------------------------------------
+
+async function keyed(t, seeds, budget = 60000, must = seeds.length) {
+  const until = performance.now() + budget;
+  const bad = [];
+  let ran = 0;
+  for (const seed of seeds) {
+    if (ran >= must && performance.now() > until) break;
+    const got = await keys.once(seed);
+    if (got.skip) continue;
+    ran += 1;
+    if (got.fails.length) bad.push({ seed, ...got });
+  }
+  if (ran < seeds.length)
+    t.diagnostic(`${ran} of ${seeds.length} key walks in ${budget / 1000} s`);
+  const told = [];
+  for (const { seed, fails, acts } of bad.slice(0, 2)) {
+    const less = await keys.shrunk(seed, acts, null, performance.now() + 5000);
+    told.push(`seed ${seed}: ${fails.join(' ;; ')}\n  ${JSON.stringify(less)}`);
+  }
+  assert.equal(
+    bad.length,
+    0,
+    `${bad.length} of ${ran} key walks have a flag (seeds ${bad.map(b => b.seed).join(' ')}):\n${told.join('\n')}`
+  );
+  return ran;
+}
+
+test(
+  "the keyboard's way: the seeds the lens named (24A40: 1062; 24A43: 1026, 1075, 1210) and its two runs",
+  { timeout: LIMIT },
+  async t => {
+    // (10719647, a fresh seed's: he pressed in the pane and went to the agent again
+    // before any frame saw the first command land.)
+    await keyed(t, [1026, 1062, 1075, 1210, 10719647]);
+    await keyed(t, [...range(1, 150), ...range(1001, 400)], 15000, 150);
+  }
+);
+
+test(
+  "the keyboard's way: the oracle flags the planted faults (a press not looked at, asked again at every frame, nothing taken when the app names the pane)",
+  { timeout: LIMIT },
+  async () => {
+    for (const [plant, seeds, words] of [
+      ['press', [36, 150, 207], /took the keyboard … time\(s\) after he went/],
+      ['again', [4, 13, 23], /^asked again while on its way/],
+      ['again', [1, 6], /^more than five pane\.focus/],
+      ['late', [1, 5, 6], /never took the keyboard into its box/],
+    ])
+      for (const seed of seeds) {
+        const got = await keys.once(seed, null, plant);
+        assert.ok(
+          got.fails.some(f => words.test(keys.kindOf(f))),
+          `${plant}, seed ${seed}: ${got.fails.join(' ;; ') || 'no flag'}`
+        );
+        assert.deepEqual((await keys.once(seed)).fails, [], `seed ${seed}`);
+      }
+  }
+);
+
+// -- fresh seeds ----------------------------------------------------------------------------
+
+test(
+  `fresh seeds for some seconds, from ${FROM}: a pane's life (as the lens drew them, late lists, two panes of one conversation) and the keyboard's way`,
+  { timeout: LIMIT },
+  async t => {
+    let ran = 0;
+    ran += await walked(t, range(FROM, 400), {}, 3500, 5);
+    ran += await walked(
+      t,
+      range(FROM + 1000, 400),
+      { acts: 16, mode: 'twins' },
+      3500,
+      5
+    );
+    for (const lag of [800, 5000])
+      ran += await walked(t, range(FROM + 2000 + lag, 200), { lag }, 1500, 3);
+    ran += await keyed(t, range(FROM, 400), 3000, 10);
+    t.diagnostic(`${ran} fresh walks from ${FROM}`);
+  }
+);
+
+if (MORE)
+  test(
+    `${MORE} fresh walks of each kind from ${FROM}`,
+    { timeout: 900000 },
+    async t => {
+      await walked(t, range(FROM, MORE), {}, 250000, 0);
+      await walked(
+        t,
+        range(FROM, MORE),
+        { acts: 16, mode: 'twins' },
+        250000,
+        0
+      );
+      await walked(t, range(FROM, MORE), { lag: 1100 }, 150000, 0);
+      await keyed(t, range(FROM, MORE), 150000, 0);
+    }
+  );

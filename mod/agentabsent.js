@@ -34,6 +34,7 @@ import {
   placeOf,
   stateOf,
   takesBlock,
+  terminalsOf,
 } from './standin.js';
 import { bridge, slotName } from './transport.js';
 
@@ -58,6 +59,14 @@ let makingFor = null; // and the pane it is for, as the app names it
 // not: the Agents that cannot know its conversation, for as long as each is there, met:
 // how often in a row its block met another writer's change (see standFor) }.
 const tried = new Map();
+// The stand-in that was started for such a pane, by its name → its address as the app
+// names it: from `hc run`'s answer until the app's list has the terminal. How long
+// after the answer that is, nobody measured: a look in between (another copy's, a
+// second later; the next one after a block's write met another writer's change) found
+// none listed and started another, each with a block of its own, and Herdr named the
+// pane two or three times until its tab was shown. So what was started is known here,
+// and whether it lives is the core's word (agent.js `unlisted`), not a time.
+const startedFor = new Map();
 
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
 export function absentAnew() {
@@ -68,6 +77,7 @@ export function absentAnew() {
   making = null;
   makingFor = null;
   tried.clear();
+  startedFor.clear();
   for (const copy of copies) copy.absentAt = 0;
 }
 
@@ -374,10 +384,24 @@ export function standForAbsent(agent, now) {
       .map(p => p.terminal)
       .filter(Boolean)
   );
+  const listed = terminals();
+  // (What was started for a pane is the list's from the moment the list has it.)
+  for (const [name, address] of startedFor)
+    if (listed.some(t => t.address === address)) startedFor.delete(name);
+  // A pane's stand-in is the oldest the app lists for it, for everyone who looks
+  // (`standFor`, agent.js `keepOldest`): with a younger one shown and the oldest not,
+  // the oldest gets its block here and the younger ends (`oneTooMany`), and at no
+  // moment is the pane on no list. And what was started for it and is not listed yet,
+  // where its block is shown.
+  const oldest = new Map();
+  for (const s of standIns({}, listed).sort(byAge)) {
+    const name = named(s.machine, s.pane);
+    if (!oldest.has(name)) oldest.set(name, s.address);
+  }
   const have = new Set(
-    standIns()
-      .filter(s => shown.has(s.address))
-      .map(s => named(s.machine, s.pane))
+    [...oldest, ...startedFor]
+      .filter(([, address]) => shown.has(address))
+      .map(([name]) => name)
   );
   const own = new Set([...copies].map(c => c.paneId));
   const when = p => tried.get(p.pane)?.at ?? 0;
@@ -409,6 +433,27 @@ export function standForAbsent(agent, now) {
       makingFor = null;
     })
   );
+}
+
+// The stand-ins of a machine that are one too many, as the app names them: of a pane
+// that no copy of this app holds, all but the oldest the app lists. A pane's own copy
+// ends those of its pane (agent.js `keepOldest`, and by the same rule: the oldest
+// stays, for everyone who looks); a pane with no copy had nobody to. One too many is
+// what an `hc run` leaves that answered after its asker was gone (the mod's files were
+// saved, its pane closed, its deadline passed): nobody has its address, it gets no
+// block, and where the pane was stood for meanwhile it lived on beside that one until
+// the pane's tab was shown. Asked by a pane that runs, at its sweep (agent.js).
+export function oneTooMany(machine) {
+  const held = new Set([...copies].map(c => c.paneId));
+  const first = new Set();
+  const more = [];
+  for (const s of standIns({ machine }).sort(byAge)) {
+    const name = named(machine, s.pane);
+    if (held.has(name)) continue;
+    if (first.has(name)) more.push(s.address);
+    else first.add(name);
+  }
+  return more;
 }
 
 // `name`, `tab`: the pane and its tab as the app names them; `record`: what a pane
@@ -448,8 +493,23 @@ async function standFor(agent, { pane: name, tab }, record) {
     return;
   }
   // One that lives without a block is taken (an earlier try met a newer document); one
-  // with a block, here or elsewhere, is for its own pane to look into.
+  // with a block, here or elsewhere, is for its own pane to look into. The oldest the
+  // app lists; with none listed, one the core has all the same (the app's list comes
+  // after `hc run`'s answer): the terminal of a block in the pane's tab (written before
+  // the mod's files were saved: the module began anew since), or what was started here
+  // and has no block yet. Never a second one while the first lives.
   let address = standIns({ machine, pane }).sort(byAge)[0]?.address ?? null;
+  if (!address) {
+    // (Not what the app lists: such a terminal is known, and is not this pane's.)
+    const listed = new Set(terminals().map(t => t.address));
+    const may = [
+      ...terminalsOf(doc.value, at.tab).map(t => named(machine, t)),
+      ...[startedFor.get(name)].filter(Boolean),
+    ].filter(a => !listed.has(a));
+    address = (await agent.unlisted([...new Set(may)], pane))?.address ?? null;
+    if (agent.closed) return;
+    if (!address) startedFor.delete(name);
+  }
   if (address && placeOf(doc.value, bare(address))) return;
   // Before anything is started: a tab that takes a block, in a layout the app reads, on
   // a machine that is not switched off.
@@ -472,6 +532,7 @@ async function standFor(agent, { pane: name, tab }, record) {
         : (doc.value.spaces?.find(s => s.id === at.space)?.folder ?? null);
     address = await agent.start(says.lines, folder, { machine, pane, slot });
     started = address;
+    startedFor.set(name, address);
   }
   if (agent.closed) return;
   // (What was started here ends here; one that was found is the list's, as it was.)

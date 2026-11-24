@@ -146,12 +146,40 @@ export const FEED = [
   'exit 3',
 ].join('\n');
 
+// A text cut to `max` characters (UTF-16 units, as a text's length counts them), never
+// between the two halves of one character: half a character is no text, and whoever
+// reads the line (a shell, the app's list) is given a lone surrogate.
+const cutWhole = (text, max) => {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+};
 const plainLine = (text, max) =>
-  String(text ?? '')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
-    .trim()
-    .slice(0, max);
+  cutWhole(
+    String(text ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
+      .trim(),
+    max
+  );
+// A folder as the stand-in is told it, or null. The stand-in's `cd` takes the line's
+// text as the folder's name (the script quotes it, and the feed writes each line as it
+// is), so the name is told to the character: folded like a title (two blanks, a
+// no-break space, U+3000, a tab, a blank at its end: one space each, or none) it
+// named a folder that is not there, the `cd` failed with nothing said, and Herdr went
+// on showing the folder before. What cannot be told whole is not told: a name with a
+// line break in it (a line ends there, and the rest would be read as a line of its
+// own), one over a thousand characters (cut, it names another folder), one that is
+// no path from the root, or no text at all.
+const FOLDER_MOST = 1000;
+const folderLine = cwd =>
+  typeof cwd === 'string' &&
+  cwd.startsWith('/') &&
+  cwd.length <= FOLDER_MOST &&
+  // eslint-disable-next-line no-control-regex
+  !/[\n\u0000]/.test(cwd)
+    ? cwd
+    : null;
 
 // What a stand-in is told about its pane. `status` is the pane's own word (Herdr's four);
 // "done" is said as "idle": Herdr itself knows whether the person saw a turn end.
@@ -175,8 +203,8 @@ export function linesFor({ status, kind, title, cwd }) {
     // the app's list of agents shows this line.)
     `t ${unhidden(plainLine(title, 80)) || 'Claude Code'}`,
   ];
-  const folder = plainLine(cwd, 1000);
-  if (folder.startsWith('/')) lines.push(`d ${folder}`);
+  const folder = folderLine(cwd);
+  if (folder) lines.push(`d ${folder}`);
   return lines;
 }
 
@@ -207,6 +235,13 @@ export function* modPanes(doc, mod) {
           pane: block.id,
           props: block.content.props ?? {},
         };
+}
+
+// Every block of a tab in a machine's document, a terminal's or a mod's, in the
+// document's order: their ids (newpane.js: which pane a key's pane was split off).
+export function blocksIn(doc, tab) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  return [...blocksOf(at?.tab.root)].map(block => block.id ?? null);
 }
 
 // A pane of the mod by its id: { space, tab, pane, props }; null when no such pane is
@@ -379,15 +414,20 @@ export function atItsEnd(doc, tab, terminal, pane) {
   if (!place || place.tab !== bare(tab) || !isStandInBlock(place.block))
     return null;
   // In a place sized by weight it has traded places with a pane (see traded): that
-  // place is the pane's, and is not given up here.
-  if (typeof place.block.size?.px !== 'number') return null;
+  // place is the pane's, and is not given up here. But a pane that was closed in the
+  // stand-in's place left nobody to trade with (no pane of the tab sits in a place
+  // sized in px), and the block stayed in a pane's place for good, wherever in the tab
+  // that was: then it goes to its end as one that was moved, sized as its own again.
+  const root = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab))?.tab.root;
+  const astray = typeof place.block.size?.px !== 'number';
+  if (astray && [...blocksOf(root)].some(b => !isStandInBlock(b) && inPx(b)))
+    return null;
   const out = withoutBlock(doc, place.block.id);
   if (!out) return null;
   const first = belongsFirst(out, tab, pane);
-  const root = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab))?.tab.root;
   const at = root?.children?.findIndex(c => c?.id === place.block.id) ?? -1;
   const beyond = first ? root.children.slice(0, at) : root.children.slice(at + 1);
-  if (at >= 0 && beyond.every(isStandInBlock)) return null;
+  if (!astray && at >= 0 && beyond.every(isStandInBlock)) return null;
   const next = withStandIn(out, tab, terminal, place.block.id, first);
   return next ? { doc: next, block: place.block.id, first } : null;
 }
@@ -447,6 +487,45 @@ export function traded(doc, tab, terminal, standIns = []) {
   return others.length === 1 && typeof others[0].id === 'string'
     ? { standIn: own.id, other: others[0].id }
     : null;
+}
+
+// The other side of that trade: a native pane (`pane`: its block's id) that sits in a
+// stand-in's place, sized in px. The stand-in's own copy trades the two back (`traded`).
+// A stand-in that nobody trades for (its pane's copy is gone) is the pane's to trade
+// with: { standIn, terminal } (its block's id, its terminal), where one stand-in's block
+// is in a place not sized in px and this pane is the one pane in a place that is. And
+// with no such stand-in left (it ended while it had the pane's place, and the app took
+// its block out) nothing is there to trade with, and the pane had no room for good:
+// then { doc }, the document with that block's `size` gone and nothing else changed. A
+// block with no `size` is what the app itself writes for a pane it sized by nothing
+// (a tab's first pane, a pane beside one that was never dragged): no number is written
+// that the app was not seen to take. Only for a place of no room at all (`px: 0`): one
+// with a little room was dragged to it, and is the person's. Null where the pane's
+// place is its own, where it is not clear who has which, and for a tree that is not
+// of the known make (see knownNode: such a one is never written to).
+export function roomless(doc, tab, pane, standIns = []) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  if (!at) return null;
+  const blocks = [...blocksOf(at.tab.root)];
+  const isStandIn = b =>
+    typeof b.content?.terminal === 'string' &&
+    (b.max === 0 || standIns.includes(b.content.terminal));
+  const lost = blocks.filter(b => !isStandIn(b) && inPx(b) && b.max !== 0);
+  const own = lost.find(
+    b => b.id === bare(pane) && typeof b.content?.mod === 'string'
+  );
+  if (!own) return null;
+  const away = blocks.filter(b => isStandIn(b) && !inPx(b));
+  if (away.length === 1 && lost.length === 1 && typeof away[0].id === 'string')
+    return { standIn: away[0].id, terminal: away[0].content.terminal };
+  if (away.length || own.size.px !== 0) return null;
+  if (!knownDoc(doc)) return null;
+  const next = JSON.parse(JSON.stringify(doc));
+  const into = writableTab(next, tab);
+  const mine = [...blocksOf(into?.root)].filter(b => b.id === own.id);
+  if (mine.length !== 1) return null;
+  delete mine[0].size;
+  return { doc: next };
 }
 
 // Stand-ins whose native pane is gone. `panes`: the ids of the mod's panes on a machine;

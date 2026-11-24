@@ -9,6 +9,7 @@ import { bound } from './keymap.js';
 import { isPaneId, named } from './standin.js';
 
 const MOMENT = 300; // after the pane ran a command from its stand-in: the command's own time to act
+const AGAIN_MOST = 1000; // the longest wait before the keyboard is asked for again, while it has not come (see frame)
 const ASK_EVERY = 1000; // how often the app's list is read for a terminal it does not have (see labelled)
 const KEPT = 5000; // how long what the list said of a terminal is kept after it was last asked about
 
@@ -99,8 +100,11 @@ export class Handover {
     bindKeys(cx);
     this.agent = agent;
     this.fromAt = 0; // when the pane last ran a command from its stand-in (see from)
-    this.handed = []; // when the keyboard was last handed to the pane
-    this.came = null; // the last time it was: { at, mark: how much the box held then, pane, terminal }
+    // The last time the keyboard was handed to the pane, one coming of it: { at, mark:
+    // how much the box held then, pane, terminal, asks: how often `pane.focus` was run
+    // for it, againAt: not again before, here: the app named the pane, over: it is
+    // not looked for any more (it came, or he went on) }.
+    this.came = null;
     this.took = new Map(); // texts passed on to it (see typed): how much of each is in the box
     this.again = false; // a redraw is on its way (see frame)
   }
@@ -160,7 +164,14 @@ export class Handover {
     }
     const { pane, slot } = labelled(terminal);
     if (!pane || !slot || slot !== agent.view.slot || !agent.wanted) return null;
-    if (own) return pane === own ? pane : null;
+    // A name the app lists no pane by is no name to go by here: that pane closed. (A
+    // second pane of a conversation that read the document before its own block was in
+    // it took the first pane's name, and the first was closed: the copy finds out at
+    // its next look, which a failure puts off by seconds (agent.js `locate`), and all
+    // that time nobody handed the keyboard on from its own pane's stand-in. Asked of
+    // the app's list only here, with a stand-in of this conversation in front.)
+    if (own && (pane === own || panes().some(p => p.pane === own)))
+      return pane === own ? pane : null;
     // (One that knows no name and holds a pane: that pane's alone. The other pane's
     // stand-in is its own copy's to answer for.)
     if (held && pane !== agent.paneId) return null;
@@ -185,6 +196,7 @@ export class Handover {
   // run from it (see `from`) went nowhere: it is meant for the pane.
   frame(cx) {
     if (this.agent.closed) return;
+    this.arrived(cx);
     const terminal = focused()?.terminal;
     const pane = this.standsFor(terminal);
     if (!pane) return;
@@ -202,31 +214,64 @@ export class Handover {
     // that. Should the command have gone nowhere, the pane is drawn again then.
     if (now - this.fromAt < MOMENT)
       return this.later(cx, MOMENT - (now - this.fromAt));
-    this.handed = this.handed.filter(at => now - at < 1000);
-    // Not without end, should the pane ever fail to take the focus: once more when the
-    // second is over.
-    if (this.handed.length >= 5) return this.later(cx, 1000);
-    this.handed.push(now);
-    this.came = {
+    // One command for one coming of the keyboard. How long the app takes to carry it
+    // out is not known: asked again at every frame while the first was on its way
+    // (five times a second), what was asked late landed late, after his next jump to
+    // another agent, and the keyboard ended in the pane he had left. So it is asked
+    // again only when the one before has had its time, ever more rarely and once a
+    // second at most (a command that went nowhere: the app did not have the pane yet;
+    // not without end at every frame, should the pane ever fail to take the focus),
+    // and the pane is drawn again for it.
+    // (A press of his in the pane since the last one was asked for: the stand-in is in
+    // front after that, so he has come again, and this is a coming of its own.)
+    const out =
+      this.came &&
+      !this.came.over &&
+      this.came.terminal === terminal &&
+      (this.agent.view.keyboard?.pressedAt ?? 0) <= this.came.at
+        ? this.came
+        : null;
+    if (out && now < out.againAt)
+      return this.later(cx, Math.min(out.againAt - now, MOMENT));
+    const asks = (out?.asks ?? 0) + 1;
+    const coming = out ?? {
       at: now,
       mark: this.agent.view.boxLength(),
       pane,
       terminal,
     };
+    coming.asks = asks;
+    coming.againAt = now + Math.min(AGAIN_MOST, MOMENT * asks);
+    this.came = coming;
     run('pane.focus', { pane });
     // The app focuses the pane as a whole a moment after the command: the keyboard goes
-    // to its place inside the pane after that. Only while the person is still here:
-    // after another quick jump the keyboard is somewhere else by then, and stays there.
-    for (const ms of [40, 160])
-      cx.timer.after(ms, () => {
-        const at = focused();
-        if (
-          this.agent.closed ||
-          (at?.terminal !== terminal && at?.pane !== pane)
-        )
-          return;
-        this.agent.view.takeKeyboard();
-      });
+    // to its place inside the pane after that. Looked for 40 and 160 ms on (the time
+    // the app was seen to take), and at every frame and tick of the clock after that,
+    // whatever time it takes (`arrived`).
+    for (const ms of [40, 160]) cx.timer.after(ms, () => this.arrived(cx));
+    this.later(cx, MOMENT);
+  }
+
+  // The keyboard this pane asked for (`frame`) has come where the app names the pane:
+  // then it goes to its place inside the pane, now and once more a moment later (the
+  // app focuses the pane as a whole a moment after it names it). Only while the person
+  // is here: after another quick jump the keyboard is somewhere else, and stays there
+  // (should the command land after that, the app names the pane then, and it is taken
+  // then). Nor after a press of his in the pane since it was asked for (keyboard.js
+  // `pressed`): the keyboard is where the press put it (a text of the conversation he
+  // selects from, a field of a card), and what came 40 or 160 ms after the command
+  // took it from there.
+  arrived(cx, again = false) {
+    const coming = this.came;
+    if (!coming || this.agent.closed || (coming.over && !again)) return;
+    if (focused()?.pane !== coming.pane) return;
+    coming.over = true;
+    if ((this.agent.view.keyboard?.pressedAt ?? 0) > coming.at) return;
+    this.agent.view.takeKeyboard();
+    if (again) return;
+    cx.timer.after(120, () => {
+      if (this.came === coming) this.arrived(cx, true);
+    });
   }
 
   // What was typed while the keyboard was on its way to the pane, passed on by whoever

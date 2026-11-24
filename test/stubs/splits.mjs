@@ -503,6 +503,10 @@ export async function play(sc) {
       keys.shift();
       wasIn ??= at;
       const p = make({ new: true, ...sc.given }, tabOf(at), 'key', at);
+      // (For an oracle that asks where he was: the pane he pressed the key in, and
+      // the pane the app named as his then. stubs/a24-newwalk.mjs.)
+      p.keyFrom = at;
+      p.keyFocus = globalThis.__focused?.pane ?? null;
       at = p.id;
       copyFor(p);
       lists(p);

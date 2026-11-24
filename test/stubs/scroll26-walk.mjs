@@ -1182,7 +1182,7 @@ export async function walk(
                   d.atEnd()
                   ? null
                   : true
-                : w.finding && what !== 'next'
+                : w.finding || w.keyed !== false
                   ? null
                   : false;
           break;
@@ -1356,7 +1356,7 @@ export async function walk(
           const pushed =
             b.kids.length >= FULL &&
             b.kids.indexOf(b.eye.name) >= b.kids.length - 2 &&
-            p.later > b.later;
+            p.later > 0;
           if (under || (y1 === null && pushed)) void y1;
           else if (y1 === null && p.L?.some(x => x.name === b.eye.name))
             flags.push(

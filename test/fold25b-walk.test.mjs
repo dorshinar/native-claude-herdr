@@ -101,7 +101,7 @@ const FAULTS = [
   ],
   // (scroll26: the plants are written in the window as it is now, `start` and a
   // count of children: the same faults, other walks. `later` 43 to 41, `rowcount` 29
-  // to 26, `byrows` 1 to 34 and, by the click alone, 1 to 23.)
+  // to 26, `byrows` 1 to 35 and, by the click alone, 1 to 23.)
   // 25C1 as it was (the window counted by rows): by every sentence, and by the click's
   // alone ("after `page later` the rows drawn end later": the clause that would have
   // found 25C1. On the tree before the fix, 8 of the suite's hundred long walks: the
@@ -111,8 +111,8 @@ const FAULTS = [
     '25C1 as it was: the window is counted by rows',
     4000,
     ['long=1'],
-    34,
-    { O6: 21, P1: 13 },
+    35,
+    { O6: 22, P1: 13 },
   ],
   [
     'byrows',

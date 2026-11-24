@@ -53,9 +53,10 @@ from contextlib import redirect_stdout
 
 # A run that hangs is ended, and says where each thread stood: unittest has no time limit
 # of its own, and a daemon's test that waits for ever would hold whatever runs the suite.
+# The whole suite takes 250 s on a resting box and 530 s beside the reviewers' mutant runs.
 import faulthandler  # noqa: E402
 
-faulthandler.dump_traceback_later(float(os.environ.get("MC_TEST_LIMIT_S") or 480), exit=True)
+faulthandler.dump_traceback_later(float(os.environ.get("MC_TEST_LIMIT_S") or 900), exit=True)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "mod")

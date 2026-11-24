@@ -471,11 +471,25 @@ function readForm(req, schema) {
       max: finite(p.maximum),
       minLength: finite(p.minLength),
       maxLength: finite(p.maxLength),
-      minItems: several ? finite(p.minItems) : null,
-      maxItems: several ? finite(p.maxItems) : null,
+      ...(several ? counts(p, options.length) : { minItems: null, maxItems: null, noPick: false }),
     };
   });
   return { fields, total: all.length, more };
+}
+
+// How many of a field's choices may be picked, as counts a person can pick: whole
+// numbers (a least of 1.5 is two choices, a most of 2.5 is two), a least of none or
+// less is no bound, a most below none is none, and what is no number bounds nothing.
+// `noPick`: no number of its choices fits (a least above the most, a most of none, a
+// least above the `choices` there are): the card said "pick 3 to 1", "pick at most 0",
+// "pick 1.5 to 2" of a server's schema that held such bounds. The sentence beside the
+// field and the field's check both read these (`pickSays`, `elicitAnswer`).
+function counts(p, choices) {
+  const [least, most] = [finite(p.minItems), finite(p.maxItems)];
+  const minItems = least !== null && least > 0 ? Math.ceil(least) : null;
+  const maxItems = most !== null ? Math.max(0, Math.floor(most)) : null;
+  const noPick = (maxItems !== null && maxItems < Math.max(1, minItems ?? 1)) || (minItems !== null && minItems > choices);
+  return { minItems, maxItems, noPick };
 }
 
 // Whether a field is typed in (a text, a number): any other is clicked (a yes-or-no,
@@ -495,11 +509,30 @@ export function pickedOf(options, picked) {
 
 // What the card says beside the name of a field of several choices: how many to pick.
 // (The question card's words for its own: "pick any".)
+// Where no number of choices fits the server's bounds (`counts`), what he can do: leave
+// the field as it is where it is not needed, decline the form where it is.
 export function pickSays(field) {
+  if (field.noPick) return field.required ? 'no pick fits: decline the form' : 'pick none';
   const [least, most] = [field.minItems ?? 0, field.maxItems];
   if (most !== null && least > 0) return least === most ? `pick ${least}` : `pick ${least} to ${most}`;
   if (most !== null) return `pick at most ${most}`;
   return least > 0 ? `pick at least ${least}` : 'pick any';
+}
+
+// …and what the field's check says of such a field at Send: one sentence, with what the
+// form asks for (it said "needs at least 3 choices", then "takes at most 1 choice", in
+// turn). A needed one is refused whatever is picked.
+function noPickSays(f) {
+  const few = f.minItems !== null && f.minItems > f.options.length;
+  const asked = [
+    f.minItems !== null ? `at least ${f.minItems}${few ? ` of its ${f.options.length}` : ''}` : '',
+    f.maxItems !== null ? `at most ${f.maxItems}` : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
+  return f.required
+    ? `${named(f)} is needed, and no pick fits it (the form asks for ${asked}): decline the form`
+    : `${named(f)} takes no choice: the form asks for ${asked}`;
 }
 
 // The choices a field lists (`enum`, or `oneOf` / `anyOf` of constants), as far as a
@@ -609,6 +642,8 @@ export function elicitAnswer(fields, values) {
     // picked is an empty field, as in Claude Code's own form.)
     if (f.type === 'several') v = pickedOf(f.options, v);
     const empty = v === undefined || v === null || v === '' || (f.type === 'several' && !v.length);
+    // (No number of its choices fits the form's bounds: `counts`.)
+    if (f.noPick && (f.required || !empty)) return { error: noPickSays(f), key: f.key };
     if (empty) {
       if (f.required) return { error: `${named(f)} is needed`, key: f.key };
       continue;

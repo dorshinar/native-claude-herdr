@@ -10,7 +10,7 @@
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
 import { endDid, taskPaused, taskRuns } from './tasks.js';
-import { SKILL_SAYS, cutMarks } from './tools.js';
+import { SKILL_SAYS, asText, cutMarks } from './tools.js';
 
 export function createState() {
   return {
@@ -972,12 +972,19 @@ function afterToolUse(state, row) {
     // threw here, the whole message with it. The checklist shows the rest.)
     state.todos = row.input.todos
       .filter(t => t && typeof t === 'object')
-      .map(t => ({
-        content: t.content,
-        status: t.status,
-        activeForm: t.activeForm,
-      }));
+      .map(t => todoOf({ content: t.content, status: t.status, activeForm: t.activeForm }));
   }
+}
+
+// A to-do as the checklist keeps it: its words are text (tools.js `asText`), whatever
+// the call held in their place, and words that are not said are not kept. (The
+// checklist over the box hands them to the kit as they are: a record where a word
+// stands was handed on.)
+function todoOf(todo) {
+  for (const key of ['content', 'activeForm'])
+    if (todo[key] === undefined || todo[key] === null) delete todo[key];
+    else todo[key] = asText(todo[key]);
+  return todo;
 }
 
 // What Claude is told when a call was refused, by the person or by a rule. The wire also
@@ -1085,11 +1092,7 @@ function taskListFrom(state, row) {
     // (Its records, as for `TodoWrite`.)
     state.todos = s.tasks
       .filter(t => t && typeof t === 'object')
-      .map(t => ({
-        id: t.id,
-        content: t.subject,
-        status: t.status,
-      }));
+      .map(t => todoOf({ id: t.id, content: t.subject, status: t.status }));
   }
 }
 
@@ -1100,7 +1103,7 @@ function upsertTodo(state, id, patch) {
     todo = { id, content: '', status: 'pending' };
     state.todos.push(todo);
   }
-  for (const [k, v] of Object.entries(patch))
+  for (const [k, v] of Object.entries(todoOf(patch)))
     if (v !== undefined && v !== null) todo[k] = v;
 }
 
@@ -3469,7 +3472,8 @@ function agentEntry(row, id) {
   return {
     ...(task ?? {}),
     id,
-    description: task?.description ?? row.input?.description ?? null,
+    // (The call's own word for it is text, whatever the call holds there: `asText`.)
+    description: task?.description ?? (asText(row.input?.description) || null),
     kind: 'local_agent',
     agent: row.input?.subagent_type ?? task?.type ?? null,
     live: false,
@@ -3557,7 +3561,9 @@ function tasksNow(state) {
   const agents = [];
   for (const row of state.tools.values()) {
     if (!AGENT_CALLS.has(row.name) || !begun(row)) continue;
-    const id = row.task?.id ?? row.result?.structured?.agentId ?? row.toolId;
+    // (An agent's id is a word: an answer that holds anything else there names none.)
+    const named = row.result?.structured?.agentId;
+    const id = row.task?.id ?? (typeof named === 'string' && named ? named : row.toolId);
     if (!id || seen.has(id)) continue;
     seen.add(id);
     agents.push(agentEntry(row, id));

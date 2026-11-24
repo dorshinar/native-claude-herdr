@@ -18,6 +18,8 @@ import { diagram, diagramCost, sound, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { errorHelp } from './states.js';
 import {
+  answerTo,
+  asText,
   deniedReason,
   describe,
   diffLines,
@@ -447,9 +449,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
         pre(
           'list',
           `${id}-list`,
-          d.list
-            .map(x => (typeof x === 'string' ? x : JSON.stringify(x)))
-            .join('\n')
+          d.list.map(asText).join('\n')
         ),
       ]);
     case 'links': {
@@ -525,12 +525,10 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
       ]);
     }
     case 'question': {
-      const answers = d.answers ?? {};
+      // (Its words as text, whatever the call holds in their place: tools.js `asText`.)
       const questions = (d.questions ?? []).map(q => ({
-        question: q.question ?? '',
-        answer: answers[q.question]
-          ? [answers[q.question]].flat().join(', ')
-          : '',
+        question: asText(q.question),
+        answer: answerTo(d.answers, q.question),
       }));
       return one([
         {

@@ -11,13 +11,26 @@ const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x
 export const currentTodo = todos =>
   todos.find(t => t.status === 'in_progress') ?? todos.find(t => t.status !== 'completed');
 
+// A value of any kind as text to show: nothing for none, JSON for a list or an object.
+// Every field of a call that is a word or a line is read through this: a call is drawn
+// as its model wrote it, before Claude Code refused it for a record where a word stands
+// (which read "[object Object]", and with a `toString` key of its own threw).
+export const asText = value =>
+  value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
+
+// A count that a line says: the number where it is one, else `or`.
+const count = (value, or = 0) => (Number.isFinite(value) ? value : or);
+
 // What a to-do line says: what is being done while it is, else what is to do.
 export const todoText = todo =>
-  todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : (todo.content ?? '');
+  asText(todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : todo.content);
 
-// A value of any kind as text to show: nothing for none, JSON for a list or an object.
-const asText = value =>
-  value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
+// What was answered to a question, as text: several answers in a line, '' for none.
+// `answers`: a call's, by the question's words.
+export function answerTo(answers, question) {
+  const a = answers && typeof answers === 'object' ? answers[asText(question)] : null;
+  return Array.isArray(a) ? a.map(asText).join(', ') : asText(a);
+}
 
 // How a task ended, in a word (tasks.js `endWord`); null while it runs (or when nothing
 // is known of it). ("paused" is such a word: tasks.js.)
@@ -34,7 +47,7 @@ export function resultText(result) {
     return stripAnsi(
       c
         .filter(b => b?.type === 'text')
-        .map(b => b.text)
+        .map(b => asText(b.text))
         .join('\n')
     );
   return '';
@@ -181,7 +194,7 @@ function cutHeld(hunk, all, went) {
 const patchless = s => s?.type === 'update' && Array.isArray(s.structuredPatch) && !s.structuredPatch.length;
 // (`input`: the call's, where the answer does not repeat what was written.)
 const unchanged = (s, input) =>
-  patchless(s) && typeof s.originalFile === 'string' && s.originalFile === String(s.content ?? input?.content ?? '');
+  patchless(s) && typeof s.originalFile === 'string' && s.originalFile === asText(s.content ?? input?.content);
 // …and otherwise nobody says what changed (a file over 10 MB; a row of Claude Code's
 // session file kept without the old file; a differ that gave up): the lines that were
 // written, none of them said to be added. ("+N −0", all green, over a file that held
@@ -235,7 +248,7 @@ export function diffLines(row) {
   }
   const input = row.input ?? {};
   if (row.name === 'Write' || (s && s.type === 'create')) {
-    const content = String(input.content ?? s?.content ?? '');
+    const content = asText(input.content ?? s?.content);
     // (Numbered as a file that was read is: none behind the log's cut of a long one,
     // where nobody says how many lines went.)
     const number = lineNumbers(content, 1, null);
@@ -255,7 +268,7 @@ export function diffLines(row) {
     row.name === 'NotebookEdit'
       ? [
           {
-            old_string: s?.old_source ?? '',
+            old_string: s?.old_source,
             new_string: input.edit_mode === 'delete' ? '' : (input.new_source ?? s?.new_source ?? ''),
           },
         ]
@@ -268,8 +281,8 @@ export function diffLines(row) {
     if (index > 0) lines.push({ type: 'gap', text: '' });
     // Nothing on a side is no lines, not one empty line (a cell added or deleted).
     const linesOf = text => (text === '' ? [] : text.split('\n'));
-    const before = linesOf(String(edit.old_string ?? ''));
-    const after = linesOf(String(edit.new_string ?? ''));
+    const before = linesOf(asText(edit?.old_string));
+    const after = linesOf(asText(edit?.new_string));
     let head = 0;
     while (
       head < before.length &&
@@ -394,7 +407,7 @@ export function describe(row, cwd, home) {
   }
   if (steppedAside(row)) d.meta = 'the result comes in a later turn';
   for (const key of ['title', 'detail', 'meta'])
-    d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
+    d[key] = typeof d[key] === 'string' ? d[key] : oneLine(asText(d[key]), 200);
   // What unfolding it reads as text is text: a call refused for a value of the wrong kind
   // then shows the refusal, not a row that could not be drawn.
   for (const key of ['command', 'output', 'text', 'code', 'plan', 'prompt', 'report'])
@@ -513,7 +526,7 @@ function describeCall(row, cwd, home) {
   switch (row.name) {
     case 'Bash': {
       const out = s
-        ? stripAnsi([s.stdout, s.stderr].filter(Boolean).join('\n'))
+        ? stripAnsi([s.stdout, s.stderr].filter(Boolean).map(asText).join('\n'))
         : text;
       const lines = out ? endTrimmed(out).split('\n').length : 0;
       const task = row.task;
@@ -523,8 +536,8 @@ function describeCall(row, cwd, home) {
       const ended = taskEnded(task);
       return {
         ...base,
-        title: input.description || 'Bash',
-        detail: oneLine(input.command, 300),
+        title: asText(input.description) || 'Bash',
+        detail: oneLine(asText(input.command), 300),
         mono: true,
         body: 'output',
         open: failed || Boolean(out && out.trim()),
@@ -545,15 +558,15 @@ function describeCall(row, cwd, home) {
     case 'TaskOutput': {
       const task = s?.task && typeof s.task === 'object' ? s.task : null;
       const out = stripAnsi(
-        task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).join('\n') || text)
+        asText(task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).map(asText).join('\n') || text))
       );
-      const status = task?.status ?? s?.status ?? '';
+      const status = asText(task?.status ?? s?.status);
       const lines = out ? endTrimmed(out).split('\n').length : 0;
       return {
         ...base,
         title: 'Output',
         detail: oneLine(
-          task?.description ?? s?.command ?? input.bash_id ?? input.shell_id ?? input.task_id ?? '',
+          asText(task?.description ?? s?.command ?? input.bash_id ?? input.shell_id ?? input.task_id),
           160
         ),
         mono: true,
@@ -574,11 +587,11 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Stop task',
         detail: oneLine(
-          told?.command ?? told?.description ?? input.shell_id ?? input.task_id ?? '',
+          asText(told?.command ?? told?.description ?? input.shell_id ?? input.task_id),
           160
         ),
         mono: true,
-        meta: kind[told?.task_type] ?? '',
+        meta: kind[asText(told?.task_type)] ?? '',
         body: 'text',
         text: told?.message ?? text,
       };
@@ -622,7 +635,7 @@ function describeCall(row, cwd, home) {
     case 'Write': {
       // The log's copy of a long file is cut in its middle: the lines that are left are
       // fewer than were written ("over"), and the cut's own line is none of them.
-      const content = String(input.content ?? '');
+      const content = asText(input.content);
       const cut = cutLine(content) >= 0;
       const lines = content.split('\n').length - (cut ? 1 : 0);
       const update = s?.type === 'update';
@@ -664,7 +677,7 @@ function describeCall(row, cwd, home) {
     case 'NotebookEdit': {
       const stats = diffStats(diffLines(row));
       const mode = input.edit_mode ?? s?.edit_mode ?? 'replace';
-      const cell = input.cell_id ?? s?.cell_id;
+      const cell = asText(input.cell_id ?? s?.cell_id);
       const kind = input.cell_type ?? s?.cell_type ?? 'code';
       return {
         ...base,
@@ -675,7 +688,7 @@ function describeCall(row, cwd, home) {
         body: 'diff',
         open: true,
         path: input.notebook_path,
-        langPath: kind === 'markdown' ? 'cell.md' : `cell.${s?.language === 'python' || !s?.language ? 'py' : s.language}`,
+        langPath: kind === 'markdown' ? 'cell.md' : `cell.${s?.language === 'python' || !s?.language ? 'py' : asText(s.language)}`,
         stats,
       };
     }
@@ -684,7 +697,7 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Schedule',
         detail: oneLine(
-          [s?.humanSchedule ?? input.cron, input.prompt].filter(Boolean).join(': '),
+          [s?.humanSchedule ?? input.cron, input.prompt].filter(Boolean).map(asText).join(': '),
           160
         ),
         meta: (s?.recurring ?? input.recurring) === false ? 'once' : row.result ? 'recurring' : '',
@@ -698,7 +711,7 @@ function describeCall(row, cwd, home) {
         title: 'Scheduled jobs',
         meta: row.result && s ? plural(jobs.length, 'job') : '',
         body: jobs.length ? 'list' : 'text',
-        list: jobs.map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${oneLine(j.prompt, 120)}`),
+        list: jobs.map(j => `${asText(j.humanSchedule ?? j.cron)}: ${oneLine(asText(j.prompt), 120)}`),
         text,
       };
     }
@@ -716,7 +729,7 @@ function describeCall(row, cwd, home) {
       // their place, and a note in brackets when not all are listed.
       const heard = searchSaid(text);
       const lines = !s && ran && heard.text !== NO_FILES ? heard.text.split('\n').filter(Boolean) : [];
-      const files = s?.filenames ?? lines;
+      const files = s ? (Array.isArray(s.filenames) ? s.filenames : []) : lines;
       const notes = lines.filter(l => /^\((?:Results are truncated\.|Showing) .*\)$/.test(l));
       // The note may say how many there are in all, or at least.
       const inAll = /^\(Showing \d+ of (\d+) matching files/.exec(notes[0] ?? '');
@@ -725,11 +738,11 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Glob',
         detail:
-          (input.pattern ?? '') + (input.path ? ` in ${short(input.path)}` : ''),
+          asText(input.pattern) + (input.path ? ` in ${short(input.path)}` : ''),
         mono: true,
         meta:
           s || ran
-            ? foundCount(s?.numFiles ?? files.length - notes.length, 'file', undefined, {
+            ? foundCount(count(s?.numFiles, files.length - notes.length), 'file', undefined, {
                 cut: s ? s.truncated === true : notes.length > 0,
                 total: s ? s.totalMatches : Number((inAll ?? atLeast)?.[1]),
                 over: s ? s.countIsComplete === false : Boolean(atLeast),
@@ -737,7 +750,7 @@ function describeCall(row, cwd, home) {
               })
             : '',
         body: 'list',
-        list: files.map(f => short(f)),
+        list: files.map(f => short(f) || asText(f)),
       };
     }
     case 'Grep': {
@@ -751,14 +764,20 @@ function describeCall(row, cwd, home) {
       const total =
         said === null ? null : /\nFound (\d+) total occurrences? across \d+ files?\.[^\n]*$/.exec(said);
       const nothing = said !== null && /^(?:No (?:files|matches) found$|No entries at this offset)/.test(said);
-      const files = s?.filenames ?? (found ? found[2].split('\n').filter(Boolean) : []);
+      const files = s
+        ? Array.isArray(s.filenames)
+          ? s.filenames
+          : []
+        : found
+          ? found[2].split('\n').filter(Boolean)
+          : [];
       // How many lines, matches or files; null when not answered, or in words that do not say.
-      const count = s
+      const matched = s
         ? mode === 'content'
-          ? (s.numLines ?? text.split('\n').length)
+          ? count(s.numLines, text.split('\n').length)
           : mode === 'count'
-            ? (s.numMatches ?? 0)
-            : (s.numFiles ?? files.length)
+            ? count(s.numMatches)
+            : count(s.numFiles, files.length)
         : said === null
           ? null
           : mode === 'content'
@@ -774,8 +793,8 @@ function describeCall(row, cwd, home) {
                   : null;
       const where = [
         input.path ? short(input.path) : null,
-        input.glob ?? null,
-        input.type ? `*.${input.type}` : null,
+        asText(input.glob),
+        input.type ? `*.${asText(input.type)}` : null,
       ]
         .filter(Boolean)
         .join(' ');
@@ -786,23 +805,23 @@ function describeCall(row, cwd, home) {
         timedOut: s ? s.timedOut === true : heard.timedOut,
       };
       const meta =
-        count === null
+        matched === null
           ? ''
           : mode === 'content'
-            ? foundCount(count, 'line', undefined, part)
+            ? foundCount(matched, 'line', undefined, part)
             : mode === 'count'
-              ? foundCount(count, 'match', 'matches', part)
-              : foundCount(count, 'file', undefined, part);
+              ? foundCount(matched, 'match', 'matches', part)
+              : foundCount(matched, 'file', undefined, part);
       return {
         ...base,
         title: 'Grep',
-        detail: `${input.pattern ?? ''}${where ? `  in ${where}` : ''}`,
+        detail: `${asText(input.pattern)}${where ? `  in ${where}` : ''}`,
         mono: true,
         meta,
         // The files that match are a list; lines, and counts by file, are the answer's text.
-        body: mode === 'files_with_matches' && (said === null || count !== null) ? 'list' : 'output',
+        body: mode === 'files_with_matches' && (said === null || matched !== null) ? 'list' : 'output',
         output: s?.content ?? said ?? text,
-        list: files.map(f => short(f)),
+        list: files.map(f => short(f) || asText(f)),
       };
     }
     case 'LS':
@@ -819,10 +838,10 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Fetch',
         detail: input.url ?? '',
-        meta: s?.code ? `${s.code}` : '',
+        meta: s?.code ? asText(s.code) : '',
         body: 'text',
         text: s?.result ?? text,
-        link: input.url,
+        link: asText(input.url),
         prompt: input.prompt,
       };
     case 'WebSearch': {
@@ -834,7 +853,7 @@ function describeCall(row, cwd, home) {
         if (typeof r === 'string') said.push(r);
         else
           for (const hit of objects(r?.content))
-            if (hit.url) hits.push({ title: hit.title || hit.url, url: hit.url });
+            if (hit.url) hits.push({ title: asText(hit.title) || asText(hit.url), url: asText(hit.url) });
       }
       // With no such answer, the words Claude was given say the same: read from them.
       const heard = s ? null : searchAnswer(text);
@@ -860,10 +879,10 @@ function describeCall(row, cwd, home) {
       // report comes with the task's end.
       const detached = Boolean(s?.isAsync);
       const ended = taskEnded(task);
-      const uses =
-        s?.totalToolUseCount ??
-        task?.usage?.tool_uses ??
-        (row.children ?? []).filter(c => c.kind === 'tool').length;
+      const uses = count(
+        s?.totalToolUseCount ?? task?.usage?.tool_uses,
+        (row.children ?? []).filter(c => c.kind === 'tool').length
+      );
       const parts = [];
       if (detached && !ended) parts.push('background');
       // (One Claude waits for says how it ended by its row's own mark, once its call has
@@ -871,17 +890,15 @@ function describeCall(row, cwd, home) {
       // work" has it: store.js `agentEntry`. A pause brings no answer at all.)
       else if (ended && ended !== 'finished' && (detached || !row.result)) parts.push(ended);
       if (uses) parts.push(plural(uses, 'tool use'));
-      if (s?.totalTokens ?? task?.usage?.total_tokens)
-        parts.push(
-          `${Math.round((s?.totalTokens ?? task.usage.total_tokens) / 100) / 10}k tokens`
-        );
+      const used = count(s?.totalTokens ?? task?.usage?.total_tokens);
+      if (used) parts.push(`${Math.round(used / 100) / 10}k tokens`);
       return {
         ...base,
         title:
           input.subagent_type && input.subagent_type !== 'general-purpose'
             ? input.subagent_type
             : 'Agent',
-        detail: [input.name, input.description].filter(Boolean).join(': '),
+        detail: [input.name, input.description].filter(Boolean).map(asText).join(': '),
         meta: parts.join(' · '),
         body: 'agent',
         prompt: input.prompt ?? '',
@@ -889,8 +906,8 @@ function describeCall(row, cwd, home) {
           ? (task?.report ?? '')
           : Array.isArray(s?.content)
             ? s.content
-                .filter(b => b.type === 'text')
-                .map(b => b.text)
+                .filter(b => b?.type === 'text')
+                .map(b => asText(b.text))
                 .join('\n')
             : text,
         background: Boolean(
@@ -916,23 +933,23 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'TaskCreate': {
-      const id = s?.task?.id;
+      const id = asText(s?.task?.id);
       return {
         ...base,
         title: 'Add task',
-        detail: [id ? `#${id}` : '', input.subject ?? s?.task?.subject ?? ''].filter(Boolean).join(' '),
+        detail: [id ? `#${id}` : '', asText(input.subject ?? s?.task?.subject)].filter(Boolean).join(' '),
         body: 'text',
         text: input.description ?? s?.task?.description ?? '',
       };
     }
     case 'TaskUpdate': {
-      const id = input.taskId ?? s?.taskId;
+      const id = asText(input.taskId ?? s?.taskId);
       // The call names a task by its number; its subject comes from the list (`row.subject`).
-      const subject = input.subject ?? row.subject ?? '';
+      const subject = asText(input.subject ?? row.subject);
       const to = input.status ?? s?.statusChange?.to;
       const others = (Array.isArray(s?.updatedFields) ? s.updatedFields : Object.keys(input))
         .filter(f => !['status', 'deleted', 'taskId'].includes(f))
-        .map(f => (f === 'subject' ? 'renamed' : f === 'activeForm' ? null : f))
+        .map(f => (f === 'subject' ? 'renamed' : f === 'activeForm' ? null : asText(f)))
         .filter(Boolean);
       return {
         ...base,
@@ -962,9 +979,9 @@ function describeCall(row, cwd, home) {
         meta: row.result && s ? (tasks.length ? `${done}/${tasks.length} done` : 'none') : '',
         body: tasks.length ? 'todos' : 'text',
         todos: tasks.map(t => ({
-          content: `#${t.id ?? ''} ${t.subject ?? ''}${
+          content: `#${asText(t.id)} ${asText(t.subject)}${
             Array.isArray(t.blockedBy) && t.blockedBy.length
-              ? ` (after ${t.blockedBy.map(b => `#${b}`).join(', ')})`
+              ? ` (after ${t.blockedBy.map(b => `#${asText(b)}`).join(', ')})`
               : ''
           }`,
           status: t.status,
@@ -974,17 +991,17 @@ function describeCall(row, cwd, home) {
     }
     case 'TaskGet': {
       const task = s?.task && typeof s.task === 'object' ? s.task : null;
-      const id = input.taskId ?? task?.id;
+      const id = asText(input.taskId ?? task?.id);
       const refs = (label, ids) =>
-        Array.isArray(ids) && ids.length ? `${label} ${ids.map(b => `#${b}`).join(', ')}` : '';
+        Array.isArray(ids) && ids.length ? `${label} ${ids.map(b => `#${asText(b)}`).join(', ')}` : '';
       return {
         ...base,
         title: 'Task',
-        detail: [id ? `#${id}` : '', task?.subject ?? ''].filter(Boolean).join(' '),
-        meta: (task?.status ?? '').replace(/_/g, ' '),
+        detail: [id ? `#${id}` : '', asText(task?.subject)].filter(Boolean).join(' '),
+        meta: asText(task?.status).replace(/_/g, ' '),
         body: 'text',
         text: task
-          ? [task.description, refs('Waits for', task.blockedBy), refs('Holds up', task.blocks)]
+          ? [asText(task.description), refs('Waits for', task.blockedBy), refs('Holds up', task.blocks)]
               .filter(Boolean)
               .join('\n\n')
           : text,
@@ -1011,7 +1028,7 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: 'Skill',
-        detail: `/${input.skill ?? s?.commandName ?? ''}${input.args ? ` ${oneLine(input.args, 80)}` : ''}`,
+        detail: `/${asText(input.skill ?? s?.commandName)}${input.args ? ` ${oneLine(asText(input.args), 80)}` : ''}`,
         mono: true,
         meta: all.length > 1 ? plural(all.length, 'line') : '',
         body: 'text',
@@ -1021,10 +1038,7 @@ function describeCall(row, cwd, home) {
     case 'AskUserQuestion': {
       const qs = objects(input.questions ?? s?.questions);
       const answers = s?.answers ?? input.answers ?? null;
-      const said = q => {
-        const a = answers?.[q.question];
-        return Array.isArray(a) ? a.join(', ') : a;
-      };
+      const said = q => answerTo(answers, q.question);
       const answered = Boolean(answers) && qs.some(q => said(q));
       // Answered, the line holds the answers and the questions fold away.
       return {
@@ -1033,7 +1047,9 @@ function describeCall(row, cwd, home) {
         detail: oneLine(
           qs
             .map(q =>
-              answered ? `${q.header || q.question || ''}: ${said(q) ?? 'no answer'}` : q.header || q.question
+              answered
+                ? `${asText(q.header || q.question)}: ${answers[asText(q.question)] == null ? 'no answer' : said(q)}`
+                : asText(q.header || q.question)
             )
             .filter(Boolean)
             .join(' · '),
@@ -1090,13 +1106,13 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: 'Watch',
-        detail: oneLine(input.description ?? input.command ?? '', 160),
+        detail: oneLine(asText(input.description ?? input.command), 160),
         meta: [seen ? plural(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
           .filter(Boolean)
           .join(' · '),
         body: 'output',
         command: input.command ?? '',
-        output: [task?.lastEvent, text].filter(Boolean).join('\n\n'),
+        output: [task?.lastEvent, text].filter(Boolean).map(asText).join('\n\n'),
         taskId: task?.id ?? s?.taskId ?? null,
       };
     }
@@ -1105,7 +1121,7 @@ function describeCall(row, cwd, home) {
       let said = text;
       try {
         const parts = JSON.parse(text).contents ?? [];
-        said = parts.map(c => c.text ?? `(${c.mimeType ?? 'binary'})`).join('\n\n');
+        said = parts.map(c => asText(c.text ?? `(${asText(c.mimeType ?? 'binary')})`)).join('\n\n');
       } catch {
         // Not JSON: shown as it came.
       }
@@ -1125,7 +1141,7 @@ function describeCall(row, cwd, home) {
       try {
         const parsed = JSON.parse(text);
         list = (Array.isArray(parsed) ? parsed : (parsed.resources ?? [])).map(r =>
-          [r.server, r.uri ?? r.name].filter(Boolean).join(': ')
+          [r.server, r.uri ?? r.name].filter(Boolean).map(asText).join(': ')
         );
       } catch {
         // Nothing listed, or not JSON.
@@ -1142,7 +1158,7 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'SendMessage': {
-      const to = input.to ?? input.recipient ?? '';
+      const to = asText(input.to ?? input.recipient);
       const message = input.message ?? input.content ?? '';
       const said = typeof message === 'string' ? message : JSON.stringify(message);
       // The answer is JSON as text inside a subagent, an object at the top.
@@ -1158,7 +1174,7 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: to ? `Message to ${to}` : 'Message',
-        detail: oneLine(input.summary ?? said, 160),
+        detail: oneLine(asText(input.summary ?? said), 160),
         meta: refused ? 'not sent' : input.notify_when_idle ? 'tell me when idle' : '',
         body: 'text',
         // Not sent: why. Sent: the words themselves.
@@ -1175,7 +1191,7 @@ function describeCall(row, cwd, home) {
         title: 'List agents',
         meta: row.result && s ? (rows.length ? plural(rows.length, word) : 'none') : '',
         body: rows.length ? 'list' : 'text',
-        list: rows.map(r => [r.name ?? r.ref, r.type, r.status].filter(Boolean).join(' · ')),
+        list: rows.map(r => [r.name ?? r.ref, r.type, r.status].filter(Boolean).map(asText).join(' · ')),
         text: s?.listing ?? text,
       };
     }
@@ -1183,7 +1199,7 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: input.path ? 'Enter worktree' : 'New worktree',
-        detail: short(s?.worktreePath ?? input.path) || (input.name ?? ''),
+        detail: short(s?.worktreePath ?? input.path) || asText(input.name),
         mono: true,
         meta: s?.worktreeBranch ?? '',
         body: 'text',
@@ -1192,8 +1208,8 @@ function describeCall(row, cwd, home) {
     case 'ExitWorktree': {
       const action = s?.action ?? input.action;
       const lost = [
-        s?.discardedFiles ? plural(s.discardedFiles, 'file') : '',
-        s?.discardedCommits ? plural(s.discardedCommits, 'commit') : '',
+        count(s?.discardedFiles) ? plural(s.discardedFiles, 'file') : '',
+        count(s?.discardedCommits) ? plural(s.discardedCommits, 'commit') : '',
       ].filter(Boolean);
       return {
         ...base,
@@ -1216,14 +1232,14 @@ function describeCall(row, cwd, home) {
         return {
           ...base,
           title: 'End loop',
-          meta: s?.cancelledWakeups ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
+          meta: count(s?.cancelledWakeups) ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
           body: 'none',
         };
       const delay = s?.clampedDelaySeconds ?? input.delaySeconds;
       return {
         ...base,
         title: 'Wake up',
-        detail: oneLine(input.reason ?? '', 160),
+        detail: oneLine(asText(input.reason), 160),
         meta: Number.isFinite(delay) ? `in ${span(delay * 1000)}` : '',
         body: 'text',
         text: input.prompt ?? '',
@@ -1236,7 +1252,7 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Findings',
         detail: oneLine(
-          findings.map(f => f.short_summary || f.summary).filter(Boolean).join(' · '),
+          findings.map(f => f.short_summary || f.summary).filter(Boolean).map(asText).join(' · '),
           160
         ),
         meta:
@@ -1259,8 +1275,8 @@ function describeCall(row, cwd, home) {
       const phases = steps.filter(x => x.type === 'workflow_phase');
       const ended = taskEnded(task);
       const running = Boolean(task) && !ended;
-      const name = s?.workflowName ?? task?.workflowName ?? input.name ?? '';
-      const about = s?.summary ?? task?.description ?? '';
+      const name = asText(s?.workflowName ?? task?.workflowName ?? input.name);
+      const about = asText(s?.summary ?? task?.description);
       const n = workflowCounts(phases, agents, running);
       const usage = task?.usage && typeof task.usage === 'object' ? task.usage : {};
       const some = value => Number.isFinite(value) && value > 0;

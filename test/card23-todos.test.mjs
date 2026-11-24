@@ -34,7 +34,9 @@ test('23R3: a TodoWrite whose list holds what is no todo: the checklist shows th
   call.input.todos = [null, milk, 5, 'x', dog, [], sleep];
   const { v, cx } = await realPane({});
   t.after(() => v.session.close());
-  for (const line of lines.slice(0, at + 1)) apply(v.session.state, line);
+  // (Through the call's answer: the checklist is taken there since 24B2.)
+  assert.equal(lines[at + 1].s, 196);
+  for (const line of lines.slice(0, at + 2)) apply(v.session.state, line);
   const s = v.session.state;
   assert.deepEqual(notes(s), []);
   // (A list is no todo either, but it is a record of nothing: a line with no words.)

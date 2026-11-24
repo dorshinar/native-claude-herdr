@@ -330,7 +330,7 @@ test('what Claude Code wraps in its tags is read for what it is, the same howeve
     ['<command-name>/context</command-name>\n            <command-message>context</command-message>\n            <command-args></command-args>', ['user slash: /context'], '/context'],
     ['<command-message>loop</command-message>\n<command-name>/loop</command-name>\n<command-args>say tick</command-args>', ['user slash: /loop say tick'], '/loop say tick'],
     ['<local-command-stdout>Set model to haiku</local-command-stdout>', ['note info/command_output: Set model to haiku']],
-    ['<local-command-stderr>no such model</local-command-stderr>', ['note error/command_output: no such model']],
+    ['<local-command-stderr>no such model</local-command-stderr>', ['note error/command_error: no such model']],
     ['<bash-input>ls -la | head -5</bash-input>', ['user bash: !ls -la | head -5']],
     ['<bash-stdout>a.txt\n</bash-stdout><bash-stderr>warn</bash-stderr>', ['bash: a.txt\n|warn']],
     [

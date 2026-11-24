@@ -18,9 +18,11 @@ import { diagram, diagramCost, sound, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { errorHelp } from './states.js';
 import {
+  answerTo,
+  asText,
   deniedReason,
   describe,
-  diffLines,
+  diffOf,
   errorText,
   resultImages,
   resultText,
@@ -79,7 +81,7 @@ export const CAPS = {
   // A diagram that takes more calls than this to draw (mermaid-layout.js `diagramCost`:
   // some fifty nodes of a flowchart) shows as its source until it is asked for.
   diagram: 3000,
-  link: 12,
+  link: 28,
   frame: 60,
   head: 65,
   // The parts of an answer (words, a fenced block, words…) drawn before "show more", and
@@ -91,6 +93,25 @@ export const CAPS = {
   part: 14,
   links: 10, // search results before "show more"
   linksPage: 50, // and what each "show more" adds
+  // The other lists of items, paged the same way (`LISTS`): a review's findings, the
+  // to-dos in the row of the call that wrote them, the pictures of one message or one
+  // answer. So many show folded, a page more for each "show more", and an item costs so
+  // much of the row's budget, counted for the fullest one. (They had no cap by count
+  // and were charged nothing: a row of 135 findings, of 317 to-dos or of 247 pictures
+  // was over what a row may cost, and a TaskCreate adds to the list for a whole
+  // conversation.)
+  findings: 25,
+  findingsPage: 50,
+  finding: 48,
+  todos: 40,
+  todosPage: 100,
+  todo: 21,
+  pictures: 20,
+  picturesPage: 50,
+  picture: 26,
+  // To-dos the checklist over the box shows when it is open, around the one the list is
+  // at: that part is drawn in the pane's own frame, at every frame.
+  checklist: 20,
   steps: 15, // steps of an agent shown before "N earlier steps"
   // What "Background work" draws of an agent's steps, in calls of the kit. The sheet is
   // drawn with every frame of the pane (a row is drawn when it changed), so it is held to
@@ -163,6 +184,24 @@ export const partsFold = (key, row, count) =>
         page: CAPS.partsPage,
         window: 2 * CAPS.partsPage,
       }
+    : null;
+
+// How a list of items pages, as a block pages its lines: { after, page, cost, word }.
+// `word`: what its paging lines call an item. One page shows at once past the ones that
+// show folded: paged further, the first ones fold away (`shownRange`), so every item is
+// reached and no drawing holds more than a page of them.
+export const LISTS = {
+  links: { after: CAPS.links, page: CAPS.linksPage, cost: CAPS.link, word: 'result' },
+  findings: { after: CAPS.findings, page: CAPS.findingsPage, cost: CAPS.finding, word: 'finding' },
+  todos: { after: CAPS.todos, page: CAPS.todosPage, cost: CAPS.todo, word: 'to-do' },
+  pictures: { after: CAPS.pictures, page: CAPS.picturesPage, cost: CAPS.picture, word: 'picture' },
+};
+// …and for a find, which reads such a list as a text of `per` lines an item: the lines
+// that show with so many pages open; null for a list of `count` items that shows whole
+// (it is drawn with no paging: transcript.js `pagedList`).
+const listFold = (id, how, count, per = 1) =>
+  count > how.after
+    ? { id: ids.all(id), after: how.after * per, page: how.page * per, window: how.page * per }
     : null;
 
 // How many pages of a block are open, from what the pane keeps under the block's "show
@@ -338,15 +377,8 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
         {
           type: 'diff',
           id,
-          texts: () => [
-            lines(
-              'diff',
-              diffLines(row)
-                .map(line => line.text)
-                .join('\n'),
-              fold(id, CAPS.diff)
-            ),
-          ],
+          // (The words of its lines, and no line made: tools.js `diffOf`.)
+          texts: () => [lines('diff', diffOf(row).text(), fold(id, CAPS.diff))],
         },
       ]);
     case 'code':
@@ -447,9 +479,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
         pre(
           'list',
           `${id}-list`,
-          d.list
-            .map(x => (typeof x === 'string' ? x : JSON.stringify(x)))
-            .join('\n')
+          d.list.map(asText).join('\n')
         ),
       ]);
     case 'links': {
@@ -471,12 +501,7 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
               links
                 .map(link => `${joined(link.title)}\n${joined(link.url)}`)
                 .join('\n'),
-              {
-                id: ids.all(id),
-                after: CAPS.links * 2,
-                page: CAPS.linksPage * 2,
-                window: Infinity,
-              }
+              listFold(id, LISTS.links, links.length, 2)
             ),
             prose('answer', said),
           ],
@@ -485,27 +510,26 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
     }
     case 'findings': {
       const findings = (d.findings ?? []).map(findingOf);
+      const said = some =>
+        lines(
+          'findings',
+          some
+            .flatMap(f => [f.where, f.short || f.summary, f.label, f.short && f.summary ? f.summary : '', f.risk])
+            .filter(Boolean)
+            .map(joined)
+            .join('\n')
+        );
+      // More of them than show at once page (transcript.js `pagedList`): a finding has
+      // as many lines as it has words, so each is a text of its own, and `within` says
+      // which page it is on (its place among them, as a part's in a long answer).
+      const paged = listFold(id, LISTS.findings, findings.length);
       return one([
         {
           type: 'findings',
           id,
           findings,
-          texts: () => [
-            lines(
-              'findings',
-              findings
-                .flatMap(f => [
-                  f.where,
-                  f.short || f.summary,
-                  f.label,
-                  f.short && f.summary ? f.summary : '',
-                  f.risk,
-                ])
-                .filter(Boolean)
-                .map(joined)
-                .join('\n')
-            ),
-          ],
+          texts: () =>
+            paged ? findings.map((f, at) => ({ ...said([f]), within: { more: paged, at } })) : [said(findings)],
         },
       ]);
     }
@@ -518,19 +542,20 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
           type: 'todos',
           id,
           todos,
+          // (What the list's paging lines call an item: a TaskList's are tasks.)
+          word: row.name === 'TodoWrite' ? LISTS.todos.word : 'task',
+          // (A line each, paged as the row pages them: transcript.js `pagedList`.)
           texts: () => [
-            lines('todos', todos.map(todoText).map(joined).join('\n')),
+            lines('todos', todos.map(todoText).map(joined).join('\n'), listFold(id, LISTS.todos, todos.length)),
           ],
         },
       ]);
     }
     case 'question': {
-      const answers = d.answers ?? {};
+      // (Its words as text, whatever the call holds in their place: tools.js `asText`.)
       const questions = (d.questions ?? []).map(q => ({
-        question: q.question ?? '',
-        answer: answers[q.question]
-          ? [answers[q.question]].flat().join(', ')
-          : '',
+        question: asText(q.question),
+        answer: answerTo(d.answers, q.question),
       }));
       return one([
         {
@@ -677,6 +702,8 @@ export const failureWords = row =>
 // (Said the other way round since pass 23: markup only for the notes whose words are
 // Claude Code's own, Claude's, or the daemon's. Named one by one the plain kinds left
 // out a hook's name and output, a failed plugin install, a note with no plugin named.)
+// (What a command PRINTED is among them; what it said as its error is not, and has a
+// kind of its own, `command_error`: store.js.)
 const MARKED = new Set(['command_output', 'away', 'tool_summary', 'scheduled', 'bridge']);
 export const plainNotice = row => Boolean(row.plugin) || !MARKED.has(row.subtype);
 // Such a note's lines, the first of them.

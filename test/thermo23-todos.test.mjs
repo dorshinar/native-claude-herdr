@@ -25,13 +25,15 @@ const RECORDED = fs
   .filter(Boolean)
   .map(line => JSON.parse(line));
 const AT = RECORDED.findIndex(line => line.s === 188);
+// (The call's answer, the line after it: the checklist is taken there since 24B2.)
+const DONE = RECORDED.findIndex(line => line.s === 196);
 
 // What a frame of a real pane says after the recorded call wrote `todos`: the words of
 // the call's row and of the checklist over the box, each after its "done/all".
 async function said(t, todos) {
   const { v, cx } = await realPane({});
   t.after(() => v.session.close());
-  for (const line of RECORDED.slice(0, AT + 1)) {
+  for (const line of RECORDED.slice(0, DONE + 1)) {
     const env = structuredClone(line);
     if (line === RECORDED[AT])
       env.d.message.content.find(

@@ -10,7 +10,7 @@
 import { plural, tokens, unhidden } from './format.js';
 import { limitNote, retryCause } from './states.js';
 import { endDid, taskPaused, taskRuns } from './tasks.js';
-import { SKILL_SAYS, cutMarks } from './tools.js';
+import { SKILL_SAYS, asText, cutMarks } from './tools.js';
 
 export function createState() {
   return {
@@ -938,7 +938,6 @@ function assistant(state, message, parent, at, wrapper) {
         const said = COLOR_SAID.exec(block.text ?? '');
         if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
       }
-      if (row?.kind === 'tool') afterToolUse(state, row);
       if (row?.kind === 'tool') inLine(state, row, at);
       if (row?.kind === 'thinking' && wrapper?.thinkingDurationMs)
         row.ms = wrapper.thinkingDurationMs;
@@ -956,7 +955,6 @@ function assistant(state, message, parent, at, wrapper) {
     } else if (row.kind === 'tool') {
       row.input = block.input ?? row.input;
       if (row.state === 'streaming') row.state = 'pending';
-      afterToolUse(state, row);
       inLine(state, row, at);
     }
     touch(row);
@@ -965,19 +963,15 @@ function assistant(state, message, parent, at, wrapper) {
     state.session.modelUsed = message.model;
 }
 
-// What a tool call means for the pane beyond its row: the checklist.
-function afterToolUse(state, row) {
-  if (row.name === 'TodoWrite' && Array.isArray(row.input?.todos)) {
-    // (The list's records: a model's call is what it wrote, and an item that is none
-    // threw here, the whole message with it. The checklist shows the rest.)
-    state.todos = row.input.todos
-      .filter(t => t && typeof t === 'object')
-      .map(t => ({
-        content: t.content,
-        status: t.status,
-        activeForm: t.activeForm,
-      }));
-  }
+// A to-do as the checklist keeps it: its words are text (tools.js `asText`), whatever
+// the call held in their place, and words that are not said are not kept. (The
+// checklist over the box hands them to the kit as they are: a record where a word
+// stands was handed on.)
+function todoOf(todo) {
+  for (const key of ['content', 'activeForm'])
+    if (todo[key] === undefined || todo[key] === null) delete todo[key];
+    else todo[key] = asText(todo[key]);
+  return todo;
 }
 
 // What Claude is told when a call was refused, by the person or by a rule. The wire also
@@ -1058,9 +1052,24 @@ function timeReadBack(state, row, at, decision) {
     if (rows[i].kind === 'tool' && !rows[i].result) rows[i].startedAt = at;
 }
 
-// TaskCreate / TaskUpdate / TaskList results carry the list as structured output.
+// What a call's answer means for the pane beyond its row: the checklist. It is taken at
+// an answer that is no error, never at the call: a list Claude Code refused (a to-do of
+// the wrong shape: the call is answered with an error) stood over the box until the
+// next one, and one whose call is still being checked shows the list before it meanwhile.
+// TaskCreate / TaskUpdate / TaskList results carry the list as structured output; a
+// TodoWrite's list is the call's own (an agent's call is answered in words alone).
 function taskListFrom(state, row) {
   const s = row.result?.structured;
+  if (row.name === 'TodoWrite') {
+    const todos = row.input?.todos ?? s?.newTodos;
+    if (row.result.isError || !Array.isArray(todos)) return;
+    // (The list's records: a model's call is what it wrote, and an item that is none
+    // threw here, the whole message with it. The checklist shows the rest.)
+    state.todos = todos
+      .filter(t => t && typeof t === 'object')
+      .map(t => todoOf({ content: t.content, status: t.status, activeForm: t.activeForm }));
+    return;
+  }
   if (!s || typeof s !== 'object') return;
   if (row.name === 'TaskCreate' && s.task)
     upsertTodo(state, s.task.id, {
@@ -1085,11 +1094,7 @@ function taskListFrom(state, row) {
     // (Its records, as for `TodoWrite`.)
     state.todos = s.tasks
       .filter(t => t && typeof t === 'object')
-      .map(t => ({
-        id: t.id,
-        content: t.subject,
-        status: t.status,
-      }));
+      .map(t => todoOf({ id: t.id, content: t.subject, status: t.status }));
   }
 }
 
@@ -1100,7 +1105,7 @@ function upsertTodo(state, id, patch) {
     todo = { id, content: '', status: 'pending' };
     state.todos.push(todo);
   }
-  for (const [k, v] of Object.entries(patch))
+  for (const [k, v] of Object.entries(todoOf(patch)))
     if (v !== undefined && v !== null) todo[k] = v;
 }
 
@@ -1352,10 +1357,14 @@ function user(state, d, at, historical) {
     if (said) note(state, at, 'info', said, 'command_output');
     return;
   }
+  // What a command said as its error is a note of its own kind (`command_error`), drawn
+  // as plain lines and never as markup (rowparts.js `plainNotice`): an error carries a
+  // server's or a file's words (an MCP error, a path), where what a command printed is
+  // Claude Code's own.
   const stderr = wrapped(trimmed, 'local-command-stderr');
   if (stderr !== null) {
     if (stderr.trim())
-      note(state, at, 'error', unescaped(stderr.trim()), 'command_output');
+      note(state, at, 'error', unescaped(stderr.trim()), 'command_error');
     return;
   }
   const command = COMMAND.test(trimmed) ? tag(text, 'command-name') : null;
@@ -1804,7 +1813,7 @@ function system(state, d, at) {
         (threw === null ? content : unescaped(threw))
       ).trim();
       if (text && !COMMAND.test(text))
-        note(state, at, 'info', text, 'command_output');
+        note(state, at, 'info', text, threw === null ? 'command_output' : 'command_error');
       return;
     }
     case 'informational':
@@ -3469,7 +3478,8 @@ function agentEntry(row, id) {
   return {
     ...(task ?? {}),
     id,
-    description: task?.description ?? row.input?.description ?? null,
+    // (The call's own word for it is text, whatever the call holds there: `asText`.)
+    description: task?.description ?? (asText(row.input?.description) || null),
     kind: 'local_agent',
     agent: row.input?.subagent_type ?? task?.type ?? null,
     live: false,
@@ -3557,7 +3567,9 @@ function tasksNow(state) {
   const agents = [];
   for (const row of state.tools.values()) {
     if (!AGENT_CALLS.has(row.name) || !begun(row)) continue;
-    const id = row.task?.id ?? row.result?.structured?.agentId ?? row.toolId;
+    // (An agent's id is a word: an answer that holds anything else there names none.)
+    const named = row.result?.structured?.agentId;
+    const id = row.task?.id ?? (typeof named === 'string' && named ? named : row.toolId);
     if (!id || seen.has(id)) continue;
     seen.add(id);
     agents.push(agentEntry(row, id));

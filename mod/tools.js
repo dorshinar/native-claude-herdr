@@ -11,13 +11,38 @@ const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x
 export const currentTodo = todos =>
   todos.find(t => t.status === 'in_progress') ?? todos.find(t => t.status !== 'completed');
 
+// A value of any kind as text to show: nothing for none, JSON for a list or an object.
+// Every field of a call that is a word or a line is read through this: a call is drawn
+// as its model wrote it, before Claude Code refused it for a record where a word stands
+// (which read "[object Object]", and with a `toString` key of its own threw).
+export const asText = value =>
+  value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
+
+// A count that a line says: the number where it is one, else `or`.
+const numberOr = (value, or = 0) => (Number.isFinite(value) ? value : or);
+
+// Which to-dos of a list show where only `most` do (the checklist over the box, open):
+// those around the one the list is at, a few of the ones before it and the ones that
+// come next; of a list that is all done, its last ones. { from, to }: from `from` up to
+// but not `to`.
+export function todosShown(todos, most) {
+  if (todos.length <= most) return { from: 0, to: todos.length };
+  const current = currentTodo(todos);
+  const at = current ? todos.indexOf(current) : todos.length - 1;
+  const from = Math.max(0, Math.min(at - (most >> 2), todos.length - most));
+  return { from, to: from + most };
+}
+
 // What a to-do line says: what is being done while it is, else what is to do.
 export const todoText = todo =>
-  todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : (todo.content ?? '');
+  asText(todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : todo.content);
 
-// A value of any kind as text to show: nothing for none, JSON for a list or an object.
-const asText = value =>
-  value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
+// What was answered to a question, as text: several answers in a line, '' for none.
+// `answers`: a call's, by the question's words.
+export function answerTo(answers, question) {
+  const a = answers && typeof answers === 'object' ? answers[asText(question)] : null;
+  return Array.isArray(a) ? a.map(asText).join(', ') : asText(a);
+}
 
 // How a task ended, in a word (tasks.js `endWord`); null while it runs (or when nothing
 // is known of it). ("paused" is such a word: tasks.js.)
@@ -34,7 +59,7 @@ export function resultText(result) {
     return stripAnsi(
       c
         .filter(b => b?.type === 'text')
-        .map(b => b.text)
+        .map(b => asText(b.text))
         .join('\n')
     );
   return '';
@@ -156,21 +181,6 @@ function cutLine(code) {
   return line;
 }
 
-// What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
-// many lines it has on each side (`oldLines`: those that stay and those taken out;
-// `newLines`: those that stay and those added), and the mark how many items went. So
-// { added, removed } of the cut, or { uncounted: true } where the hunk does not say (then
-// the count of what is left is all there is). A "\ No newline" note among what went is
-// counted as a line: one too many on each side, in a hunk that ends a file without one.
-function cutHeld(hunk, all, went) {
-  const kept = mark => all.filter(l => l[0] === mark).length;
-  const stay = all.filter(l => !'+-\\'.includes(l[0])).length - 1; // (without the mark itself)
-  const added = went - (hunk.oldLines - stay - kept('-'));
-  const removed = went - (hunk.newLines - stay - kept('+'));
-  const whole = Number.isInteger(added) && Number.isInteger(removed);
-  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
-}
-
 // A Write over a file that held those very lines: Claude Code answers an update with
 // an empty patch and the file as it was. (An empty patch with no file is another
 // thing: over 10 MB it computes none, and the lines written are all there is to show.)
@@ -181,81 +191,357 @@ function cutHeld(hunk, all, went) {
 const patchless = s => s?.type === 'update' && Array.isArray(s.structuredPatch) && !s.structuredPatch.length;
 // (`input`: the call's, where the answer does not repeat what was written.)
 const unchanged = (s, input) =>
-  patchless(s) && typeof s.originalFile === 'string' && s.originalFile === String(s.content ?? input?.content ?? '');
+  patchless(s) && typeof s.originalFile === 'string' && s.originalFile === asText(s.content ?? input?.content);
 // …and otherwise nobody says what changed (a file over 10 MB; a row of Claude Code's
 // session file kept without the old file; a differ that gave up): the lines that were
 // written, none of them said to be added. ("+N −0", all green, over a file that held
 // them.)
 const unknown = (s, input) => patchless(s) && !unchanged(s, input);
 
-// Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
+// How many lines a text has (one more than its line breaks).
+function lineCount(text) {
+  let n = 1;
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) n += 1;
+  return n;
+}
+
+// How many lines of diffs were made so far, by everything that asked (`diffOf`'s
+// `lines`): what a test of a long patch counts, where a clock says nothing sure.
+export const diffTally = { made: 0 };
+
+// A diff put together from its parts, each { count, added, removed, more, make(from, to,
+// out), words(out) }: the hunks of a patch, the lines of a file that was written, one
+// edit of a call's own.
+function diffFrom(parts) {
+  const starts = [];
+  let count = 0;
+  let added = 0;
+  let removed = 0;
+  let more = false;
+  for (const part of parts) {
+    starts.push(count);
+    count += part.count;
+    added += part.added;
+    removed += part.removed;
+    more ||= part.more;
+  }
+  return {
+    count,
+    stats: more ? { added, removed, more } : { added, removed },
+    lines(from = 0, to = count) {
+      const out = [];
+      const end = Math.min(to, count);
+      if (!(from < end)) return out;
+      // The last part that begins at `from` or before it.
+      let at = 0;
+      for (let high = parts.length - 1; at < high; ) {
+        const mid = (at + high + 1) >> 1;
+        if (starts[mid] <= from) at = mid;
+        else high = mid - 1;
+      }
+      for (; at < parts.length && starts[at] < end; at += 1)
+        parts[at].make(Math.max(0, from - starts[at]), Math.min(parts[at].count, end - starts[at]), out);
+      diffTally.made += out.length;
+      return out;
+    },
+    text() {
+      const out = [];
+      for (const part of parts) part.words(out);
+      return out.join('\n');
+    },
+  };
+}
+
+// One line whatever it holds: the log's copy of a very long line has two line breaks
+// around the words that say how much of it went (bridge.py `shrink`), and every reader
+// of these lines takes each for one (transcript.js `diffRuns`, find).
+const lineWords = raw => (raw.includes('\n') ? raw.slice(1).replace(/\n/g, ' ') : raw.slice(1));
+
+// What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
+// many lines it has on each side (`oldLines`: those that stay and those taken out;
+// `newLines`: those that stay and those added), and the mark how many items went. So
+// { added, removed } of the cut, or { uncounted: true } where the hunk does not say (then
+// the count of what is left is all there is). A "\ No newline" note among what went is
+// counted as a line: one too many on each side, in a hunk that ends a file without one.
+// `lines`, `plus`, `minus`, `notes`: how many lines the hunk has left, and of each kind.
+function cutHeld(hunk, lines, plus, minus, notes, went) {
+  const stay = lines - plus - minus - notes - 1; // (without the mark itself)
+  const added = went - (hunk.oldLines - stay - minus);
+  const removed = went - (hunk.newLines - stay - plus);
+  const whole = Number.isInteger(added) && Number.isInteger(removed);
+  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
+}
+
+// The hunks of a patch, each with the gap before it. Counted once by their lines' first
+// characters, with nothing made for a line nor for a hunk (a `replace_all` across a long
+// file is thousands of hunks): a hunk's lines are made from its first one up to the last
+// asked for, the numbers counted on the way.
+const [PLUS, MINUS, NOTE, CUT] = ['+', '-', '\\', '…'].map(mark => mark.charCodeAt(0));
+const NO_LINES = [];
+const hunkLines = hunk => (Array.isArray(hunk?.lines) ? hunk.lines : NO_LINES);
+const rawLine = raw => (typeof raw === 'string' ? raw : asText(raw));
+const cutMark = (raw, mark) => mark === CUT && ITEMS_CUT.test(raw);
+// (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
+const hunksCut = hunk => typeof hunk === 'string' && ITEMS_CUT.test(hunk);
+function patchPart(patch) {
+  const starts = new Int32Array(patch.length + 1); // where each hunk begins among the lines
+  const pluses = new Int32Array(patch.length);
+  const minuses = new Int32Array(patch.length);
+  const notes = new Int32Array(patch.length);
+  const cuts = new Map(); // a hunk with lines cut out of it → what each cut held
+  let added = 0;
+  let removed = 0;
+  let more = false;
+  // The gap before a hunk: none before the first, nor behind the mark of hunks cut out
+  // (the mark is the gap between the hunks around it), which is a gap of its own kind
+  // (2: behind it there is more than is counted).
+  const gapKind = index => (hunksCut(patch[index]) ? 2 : index > 0 && !hunksCut(patch[index - 1]) ? 1 : 0);
+  for (let index = 0; index < patch.length; index += 1) {
+    const all = hunkLines(patch[index]);
+    let plus = 0;
+    let minus = 0;
+    let note = 0;
+    let went = null;
+    for (let at = 0; at < all.length; at += 1) {
+      const raw = rawLine(all[at]);
+      const mark = raw.charCodeAt(0);
+      if (mark === PLUS) plus += 1;
+      else if (mark === MINUS) minus += 1;
+      else if (mark === NOTE) note += 1;
+      else if (cutMark(raw, mark)) (went ??= []).push(Number(ITEMS_CUT.exec(raw)[1]));
+    }
+    pluses[index] = plus;
+    minuses[index] = minus;
+    notes[index] = note;
+    const gap = gapKind(index);
+    starts[index + 1] = starts[index] + (gap ? 1 : 0) + all.length - note;
+    added += plus;
+    removed += minus;
+    if (gap === 2) more = true;
+    if (went) {
+      const held = went.map(n => cutHeld(patch[index], all.length, plus, minus, note, n));
+      cuts.set(index, held);
+      for (const cut of held) {
+        added += cut.added ?? 0;
+        removed += cut.removed ?? 0;
+        more ||= Boolean(cut.uncounted);
+      }
+    }
+  }
+  // The lines of the hunk `index` from its line `from` up to but not `to` (its gap is
+  // its first).
+  function make(index, from, to, out) {
+    const hunk = patch[index];
+    const all = hunkLines(hunk);
+    const gap = gapKind(index);
+    let n = 0;
+    if (gap) {
+      if (from <= 0 && to > 0) out.push(gap === 2 ? { type: 'gap', text: '', uncounted: true } : { type: 'gap', text: '' });
+      n = 1;
+    }
+    let oldAt = hunk?.oldStart;
+    let newAt = hunk?.newStart;
+    // (Of the lines read so far.)
+    let plus = 0;
+    let minus = 0;
+    let note = 0;
+    let cut = 0;
+    for (let at = 0; at < all.length && n < to; at += 1) {
+      const raw = rawLine(all[at]);
+      const mark = raw.charCodeAt(0);
+      if (cutMark(raw, mark)) {
+        // The middle of a long patch, cut out: a gap, and behind it the numbers the
+        // file has, by the hunk's own lengths and the lines that are left.
+        const left = all.length - at - 1 - (notes[index] - note);
+        oldAt = hunk.oldStart + hunk.oldLines - (left - (pluses[index] - plus));
+        newAt = hunk.newStart + hunk.newLines - (left - (minuses[index] - minus));
+        if (n >= from) out.push({ type: 'gap', text: '', ...cuts.get(index)[cut] });
+        cut += 1;
+        n += 1;
+        continue;
+      }
+      if (mark === NOTE) {
+        note += 1;
+        continue;
+      }
+      const asked = n >= from;
+      if (mark === PLUS) {
+        if (asked) out.push({ type: 'add', text: lineWords(raw), old: null, new: newAt });
+        newAt += 1;
+        plus += 1;
+      } else if (mark === MINUS) {
+        if (asked) out.push({ type: 'del', text: lineWords(raw), old: oldAt, new: null });
+        oldAt += 1;
+        minus += 1;
+      } else {
+        if (asked) out.push({ type: 'ctx', text: lineWords(raw), old: oldAt, new: newAt });
+        oldAt += 1;
+        newAt += 1;
+      }
+      n += 1;
+    }
+  }
+  return {
+    count: starts[patch.length],
+    added,
+    removed,
+    more,
+    make(from, to, out) {
+      // The last hunk that begins at `from` or before it.
+      let index = 0;
+      for (let high = patch.length - 1; index < high; ) {
+        const mid = (index + high + 1) >> 1;
+        if (starts[mid] <= from) index = mid;
+        else high = mid - 1;
+      }
+      for (; index < patch.length && starts[index] < to; index += 1)
+        make(index, Math.max(0, from - starts[index]), to - starts[index], out);
+    },
+    words(out) {
+      for (let index = 0; index < patch.length; index += 1) {
+        if (gapKind(index)) out.push('');
+        const all = hunkLines(patch[index]);
+        for (let at = 0; at < all.length; at += 1) {
+          const raw = rawLine(all[at]);
+          const mark = raw.charCodeAt(0);
+          if (mark !== NOTE) out.push(cutMark(raw, mark) ? '' : lineWords(raw));
+        }
+      }
+    },
+  };
+}
+
+// The lines of a file that was written, none of them made until asked for: counted by
+// their line breaks, and cut out of the text from the last place asked on.
+function writtenPart(content, type) {
+  // (Numbered as a file that was read is: none behind the log's cut of a long one,
+  // where nobody says how many lines went.)
+  const number = lineNumbers(content, 1, null);
+  // The cut's own line is no line that was written: a gap that says so in its words,
+  // behind which more was added than is counted (`uncounted`).
+  const cut = cutLine(content);
+  const count = lineCount(content);
+  const reached = { line: 0, at: 0 }; // where a line asked for before begins
+  return {
+    count,
+    added: type === 'add' ? count - (cut >= 0 ? 1 : 0) : 0,
+    removed: 0,
+    more: cut >= 0,
+    make(from, to, out) {
+      let [line, at] = reached.line <= from ? [reached.line, reached.at] : [0, 0];
+      for (; line < from; line += 1) at = content.indexOf('\n', at) + 1;
+      reached.line = line;
+      reached.at = at;
+      for (; line < to; line += 1) {
+        const end = content.indexOf('\n', at);
+        const text = end < 0 ? content.slice(at) : content.slice(at, end);
+        out.push(
+          line === cut
+            ? { type: 'gap', text, uncounted: true, old: null, new: null }
+            : { type, text, old: null, new: number(line) }
+        );
+        at = end + 1;
+      }
+    },
+    words(out) {
+      out.push(content);
+    },
+  };
+}
+
+// One edit of a call's own (what was there, what stands there now): the lines both
+// begin and end with are left out but for three around, the rest taken out and added.
+// The two texts are cut into their lines once; a line of the diff is made when asked for.
+function editPart(edit, index) {
+  // Nothing on a side is no lines, not one empty line (a cell added or deleted).
+  const linesOf = text => (text === '' ? [] : text.split('\n'));
+  const before = linesOf(asText(edit?.old_string));
+  const after = linesOf(asText(edit?.new_string));
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < before.length - head &&
+    tail < after.length - head &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  )
+    tail += 1;
+  const gap = index > 0 ? 1 : 0;
+  const lead = Math.min(3, head);
+  const dels = before.length - tail - head;
+  const adds = after.length - tail - head;
+  const trail = Math.min(3, tail);
+  // The words of the line at a place among the edit's own, and its kind.
+  const at = k =>
+    k < lead
+      ? ['ctx', before[head - lead + k]]
+      : k < lead + dels
+        ? ['del', before[head + k - lead]]
+        : k < lead + dels + adds
+          ? ['add', after[head + k - lead - dels]]
+          : ['ctx', before[before.length - tail + k - lead - dels - adds]];
+  const count = gap + lead + dels + adds + trail;
+  return {
+    count,
+    added: adds,
+    removed: dels,
+    more: false,
+    make(from, to, out) {
+      for (let n = from; n < to; n += 1) {
+        if (n < gap) out.push({ type: 'gap', text: '' });
+        else {
+          const [type, text] = at(n - gap);
+          out.push({ type, text, old: null, new: null });
+        }
+      }
+    },
+    words(out) {
+      if (gap) out.push('');
+      for (let k = 0; k < count - gap; k += 1) out.push(at(k)[1]);
+    },
+  };
+}
+
+// The diff of an edit, its lines made as they are asked for: { count, stats, lines, text }.
+//   count            how many lines it has
+//   stats            how many it adds and takes out: what `diffStats` says of all of them
+//   lines(from, to)  the lines from `from` up to but not `to` (all of them, with neither):
+//                    [{ type: "add" | "del" | "ctx" | "gap", text, old, new }]
+//   text()           the words of every line, a line each: what a find reads
+// Counting reads each line's first character and makes nothing. (Every line of a patch
+// was made as an object before the first 28 showed: once for the row's "+N −M", once
+// for its body, once more for a find. A patch of 50,000 lines was 140 ms inside the
+// frame that first drew its row.)
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
 // whole hunks out says only that there is more than is counted (`uncounted`: a name of
 // its own, `more` is a card's for a row that goes on with the one before).
-export function diffLines(row) {
+// A call's diff is asked for by its row's head ("+N −M"), by its body and by a find: the
+// one made last for the same call and answer is kept (the store puts a new record in
+// their place when either changes, and never writes into one).
+const DIFFS = new WeakMap(); // a call's answer, or its input where there is none → its diff
+export function diffOf(row) {
   const s = row.result?.structured;
-  if (unchanged(s, row.input)) return [];
+  const key = s && typeof s === 'object' ? s : row.input && typeof row.input === 'object' ? row.input : null;
+  const had = key ? DIFFS.get(key) : null;
+  if (had && had.name === row.name && had.input === row.input) return had.diff;
+  const diff = diffNow(row);
+  if (key) DIFFS.set(key, { name: row.name, input: row.input, diff });
+  return diff;
+}
+
+function diffNow(row) {
+  const s = row.result?.structured;
+  if (unchanged(s, row.input)) return diffFrom([]);
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
-  const lines = [];
-  if (Array.isArray(patch) && patch.length) {
-    patch.forEach((hunk, index) => {
-      // (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
-      const hunks = typeof hunk === 'string' && ITEMS_CUT.test(hunk);
-      // (The mark is the gap between the hunks around it: none of its own for the next.)
-      const marked = index > 0 && typeof patch[index - 1] === 'string' && ITEMS_CUT.test(patch[index - 1]);
-      if (hunks) lines.push({ type: 'gap', text: '', uncounted: true });
-      else if (index > 0 && !marked) lines.push({ type: 'gap', text: '' });
-      let oldAt = hunk.oldStart;
-      let newAt = hunk.newStart;
-      const all = hunk.lines ?? [];
-      for (const [at, raw] of all.entries()) {
-        const mark = raw[0];
-        if (mark === '…' && ITEMS_CUT.test(raw)) {
-          // The middle of a long patch, cut out: a gap, and behind it the numbers the
-          // file has, by the hunk's own lengths and the lines that are left.
-          const left = all.slice(at + 1);
-          lines.push({ type: 'gap', text: '', ...cutHeld(hunk, all, Number(ITEMS_CUT.exec(raw)[1])) });
-          oldAt = hunk.oldStart + hunk.oldLines - left.filter(l => l[0] !== '+' && l[0] !== '\\').length;
-          newAt = hunk.newStart + hunk.newLines - left.filter(l => l[0] !== '-' && l[0] !== '\\').length;
-          continue;
-        }
-        // One line whatever it holds: the log's copy of a very long line has two line
-        // breaks around the words that say how much of it went (bridge.py `shrink`), and
-        // every reader of these lines takes each for one (transcript.js `diffRuns`, find).
-        const text = raw.slice(1).replace(/\n/g, ' ');
-        if (mark === '+')
-          lines.push({ type: 'add', text, old: null, new: newAt++ });
-        else if (mark === '-')
-          lines.push({ type: 'del', text, old: oldAt++, new: null });
-        else if (mark === '\\') continue;
-        else lines.push({ type: 'ctx', text, old: oldAt++, new: newAt++ });
-      }
-    });
-    return lines;
-  }
+  if (Array.isArray(patch) && patch.length) return diffFrom([patchPart(patch)]);
   const input = row.input ?? {};
-  if (row.name === 'Write' || (s && s.type === 'create')) {
-    const content = String(input.content ?? s?.content ?? '');
-    // (Numbered as a file that was read is: none behind the log's cut of a long one,
-    // where nobody says how many lines went.)
-    const number = lineNumbers(content, 1, null);
-    // The cut's own line is no line that was written: a gap that says so in its words,
-    // behind which more was added than is counted (`uncounted`).
-    const cut = cutLine(content);
-    const type = unknown(s, input) ? 'ctx' : 'add';
-    return content
-      .split('\n')
-      .map((text, i) =>
-        i === cut
-          ? { type: 'gap', text, uncounted: true, old: null, new: null }
-          : { type, text, old: null, new: number(i) }
-      );
-  }
+  if (row.name === 'Write' || (s && s.type === 'create'))
+    return diffFrom([writtenPart(asText(input.content ?? s?.content), unknown(s, input) ? 'ctx' : 'add')]);
   const edits =
     row.name === 'NotebookEdit'
       ? [
           {
-            old_string: s?.old_source ?? '',
+            old_string: s?.old_source,
             new_string: input.edit_mode === 'delete' ? '' : (input.new_source ?? s?.new_source ?? ''),
           },
         ]
@@ -264,41 +550,11 @@ export function diffLines(row) {
         : input.old_string !== undefined || input.new_string !== undefined
           ? [input]
           : [];
-  edits.forEach((edit, index) => {
-    if (index > 0) lines.push({ type: 'gap', text: '' });
-    // Nothing on a side is no lines, not one empty line (a cell added or deleted).
-    const linesOf = text => (text === '' ? [] : text.split('\n'));
-    const before = linesOf(String(edit.old_string ?? ''));
-    const after = linesOf(String(edit.new_string ?? ''));
-    let head = 0;
-    while (
-      head < before.length &&
-      head < after.length &&
-      before[head] === after[head]
-    )
-      head += 1;
-    let tail = 0;
-    while (
-      tail < before.length - head &&
-      tail < after.length - head &&
-      before[before.length - 1 - tail] === after[after.length - 1 - tail]
-    )
-      tail += 1;
-    for (let i = Math.max(0, head - 3); i < head; i += 1)
-      lines.push({ type: 'ctx', text: before[i], old: null, new: null });
-    for (let i = head; i < before.length - tail; i += 1)
-      lines.push({ type: 'del', text: before[i], old: null, new: null });
-    for (let i = head; i < after.length - tail; i += 1)
-      lines.push({ type: 'add', text: after[i], old: null, new: null });
-    for (
-      let i = before.length - tail;
-      i < Math.min(before.length, before.length - tail + 3);
-      i += 1
-    )
-      lines.push({ type: 'ctx', text: before[i], old: null, new: null });
-  });
-  return lines;
+  return diffFrom(edits.map(editPart));
 }
+
+// Every line of an edit's diff at once (a card's, which has caps of its own: asks.js).
+export const diffLines = row => diffOf(row).lines();
 
 // How many lines a diff adds and takes out: { added, removed }. What the log cut out of
 // a long patch is counted where the patch says what it was (the gap has it: `diffLines`);
@@ -394,7 +650,7 @@ export function describe(row, cwd, home) {
   }
   if (steppedAside(row)) d.meta = 'the result comes in a later turn';
   for (const key of ['title', 'detail', 'meta'])
-    d[key] = typeof d[key] === 'string' ? d[key] : oneLine(d[key] ?? '', 200);
+    d[key] = typeof d[key] === 'string' ? d[key] : oneLine(asText(d[key]), 200);
   // What unfolding it reads as text is text: a call refused for a value of the wrong kind
   // then shows the refusal, not a row that could not be drawn.
   for (const key of ['command', 'output', 'text', 'code', 'plan', 'prompt', 'report'])
@@ -513,7 +769,7 @@ function describeCall(row, cwd, home) {
   switch (row.name) {
     case 'Bash': {
       const out = s
-        ? stripAnsi([s.stdout, s.stderr].filter(Boolean).join('\n'))
+        ? stripAnsi([s.stdout, s.stderr].filter(Boolean).map(asText).join('\n'))
         : text;
       const lines = out ? endTrimmed(out).split('\n').length : 0;
       const task = row.task;
@@ -523,8 +779,8 @@ function describeCall(row, cwd, home) {
       const ended = taskEnded(task);
       return {
         ...base,
-        title: input.description || 'Bash',
-        detail: oneLine(input.command, 300),
+        title: asText(input.description) || 'Bash',
+        detail: oneLine(asText(input.command), 300),
         mono: true,
         body: 'output',
         open: failed || Boolean(out && out.trim()),
@@ -545,15 +801,15 @@ function describeCall(row, cwd, home) {
     case 'TaskOutput': {
       const task = s?.task && typeof s.task === 'object' ? s.task : null;
       const out = stripAnsi(
-        task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).join('\n') || text)
+        asText(task?.output ?? ([s?.stdout, s?.stderr].filter(Boolean).map(asText).join('\n') || text))
       );
-      const status = task?.status ?? s?.status ?? '';
+      const status = asText(task?.status ?? s?.status);
       const lines = out ? endTrimmed(out).split('\n').length : 0;
       return {
         ...base,
         title: 'Output',
         detail: oneLine(
-          task?.description ?? s?.command ?? input.bash_id ?? input.shell_id ?? input.task_id ?? '',
+          asText(task?.description ?? s?.command ?? input.bash_id ?? input.shell_id ?? input.task_id),
           160
         ),
         mono: true,
@@ -574,11 +830,11 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Stop task',
         detail: oneLine(
-          told?.command ?? told?.description ?? input.shell_id ?? input.task_id ?? '',
+          asText(told?.command ?? told?.description ?? input.shell_id ?? input.task_id),
           160
         ),
         mono: true,
-        meta: kind[told?.task_type] ?? '',
+        meta: kind[asText(told?.task_type)] ?? '',
         body: 'text',
         text: told?.message ?? text,
       };
@@ -622,14 +878,14 @@ function describeCall(row, cwd, home) {
     case 'Write': {
       // The log's copy of a long file is cut in its middle: the lines that are left are
       // fewer than were written ("over"), and the cut's own line is none of them.
-      const content = String(input.content ?? '');
+      const content = asText(input.content);
       const cut = cutLine(content) >= 0;
-      const lines = content.split('\n').length - (cut ? 1 : 0);
+      const lines = lineCount(content) - (cut ? 1 : 0);
       const update = s?.type === 'update';
       const same = unchanged(s, input);
       // (No counts for a Write that changed nothing or says nothing of what changed:
       // the row draws them in place of the words beside it.)
-      const stats = update && !same && !unknown(s, input) ? diffStats(diffLines(row)) : null;
+      const stats = update && !same && !unknown(s, input) ? diffOf(row).stats : null;
       return {
         ...base,
         title: update ? 'Update' : 'Write',
@@ -648,7 +904,7 @@ function describeCall(row, cwd, home) {
     }
     case 'Edit':
     case 'MultiEdit': {
-      const stats = diffStats(diffLines(row));
+      const { stats } = diffOf(row);
       return {
         ...base,
         title: 'Edit',
@@ -662,9 +918,9 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'NotebookEdit': {
-      const stats = diffStats(diffLines(row));
+      const { stats } = diffOf(row);
       const mode = input.edit_mode ?? s?.edit_mode ?? 'replace';
-      const cell = input.cell_id ?? s?.cell_id;
+      const cell = asText(input.cell_id ?? s?.cell_id);
       const kind = input.cell_type ?? s?.cell_type ?? 'code';
       return {
         ...base,
@@ -675,7 +931,7 @@ function describeCall(row, cwd, home) {
         body: 'diff',
         open: true,
         path: input.notebook_path,
-        langPath: kind === 'markdown' ? 'cell.md' : `cell.${s?.language === 'python' || !s?.language ? 'py' : s.language}`,
+        langPath: kind === 'markdown' ? 'cell.md' : `cell.${s?.language === 'python' || !s?.language ? 'py' : asText(s.language)}`,
         stats,
       };
     }
@@ -684,7 +940,7 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Schedule',
         detail: oneLine(
-          [s?.humanSchedule ?? input.cron, input.prompt].filter(Boolean).join(': '),
+          [s?.humanSchedule ?? input.cron, input.prompt].filter(Boolean).map(asText).join(': '),
           160
         ),
         meta: (s?.recurring ?? input.recurring) === false ? 'once' : row.result ? 'recurring' : '',
@@ -698,7 +954,7 @@ function describeCall(row, cwd, home) {
         title: 'Scheduled jobs',
         meta: row.result && s ? plural(jobs.length, 'job') : '',
         body: jobs.length ? 'list' : 'text',
-        list: jobs.map(j => `${j.humanSchedule ?? j.cron ?? ''}: ${oneLine(j.prompt, 120)}`),
+        list: jobs.map(j => `${asText(j.humanSchedule ?? j.cron)}: ${oneLine(asText(j.prompt), 120)}`),
         text,
       };
     }
@@ -716,7 +972,7 @@ function describeCall(row, cwd, home) {
       // their place, and a note in brackets when not all are listed.
       const heard = searchSaid(text);
       const lines = !s && ran && heard.text !== NO_FILES ? heard.text.split('\n').filter(Boolean) : [];
-      const files = s?.filenames ?? lines;
+      const files = s ? (Array.isArray(s.filenames) ? s.filenames : []) : lines;
       const notes = lines.filter(l => /^\((?:Results are truncated\.|Showing) .*\)$/.test(l));
       // The note may say how many there are in all, or at least.
       const inAll = /^\(Showing \d+ of (\d+) matching files/.exec(notes[0] ?? '');
@@ -725,11 +981,11 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Glob',
         detail:
-          (input.pattern ?? '') + (input.path ? ` in ${short(input.path)}` : ''),
+          asText(input.pattern) + (input.path ? ` in ${short(input.path)}` : ''),
         mono: true,
         meta:
           s || ran
-            ? foundCount(s?.numFiles ?? files.length - notes.length, 'file', undefined, {
+            ? foundCount(numberOr(s?.numFiles, files.length - notes.length), 'file', undefined, {
                 cut: s ? s.truncated === true : notes.length > 0,
                 total: s ? s.totalMatches : Number((inAll ?? atLeast)?.[1]),
                 over: s ? s.countIsComplete === false : Boolean(atLeast),
@@ -737,7 +993,7 @@ function describeCall(row, cwd, home) {
               })
             : '',
         body: 'list',
-        list: files.map(f => short(f)),
+        list: files.map(f => short(f) || asText(f)),
       };
     }
     case 'Grep': {
@@ -751,14 +1007,20 @@ function describeCall(row, cwd, home) {
       const total =
         said === null ? null : /\nFound (\d+) total occurrences? across \d+ files?\.[^\n]*$/.exec(said);
       const nothing = said !== null && /^(?:No (?:files|matches) found$|No entries at this offset)/.test(said);
-      const files = s?.filenames ?? (found ? found[2].split('\n').filter(Boolean) : []);
+      const files = s
+        ? Array.isArray(s.filenames)
+          ? s.filenames
+          : []
+        : found
+          ? found[2].split('\n').filter(Boolean)
+          : [];
       // How many lines, matches or files; null when not answered, or in words that do not say.
-      const count = s
+      const matched = s
         ? mode === 'content'
-          ? (s.numLines ?? text.split('\n').length)
+          ? numberOr(s.numLines, text.split('\n').length)
           : mode === 'count'
-            ? (s.numMatches ?? 0)
-            : (s.numFiles ?? files.length)
+            ? numberOr(s.numMatches)
+            : numberOr(s.numFiles, files.length)
         : said === null
           ? null
           : mode === 'content'
@@ -774,8 +1036,8 @@ function describeCall(row, cwd, home) {
                   : null;
       const where = [
         input.path ? short(input.path) : null,
-        input.glob ?? null,
-        input.type ? `*.${input.type}` : null,
+        asText(input.glob),
+        input.type ? `*.${asText(input.type)}` : null,
       ]
         .filter(Boolean)
         .join(' ');
@@ -786,23 +1048,23 @@ function describeCall(row, cwd, home) {
         timedOut: s ? s.timedOut === true : heard.timedOut,
       };
       const meta =
-        count === null
+        matched === null
           ? ''
           : mode === 'content'
-            ? foundCount(count, 'line', undefined, part)
+            ? foundCount(matched, 'line', undefined, part)
             : mode === 'count'
-              ? foundCount(count, 'match', 'matches', part)
-              : foundCount(count, 'file', undefined, part);
+              ? foundCount(matched, 'match', 'matches', part)
+              : foundCount(matched, 'file', undefined, part);
       return {
         ...base,
         title: 'Grep',
-        detail: `${input.pattern ?? ''}${where ? `  in ${where}` : ''}`,
+        detail: `${asText(input.pattern)}${where ? `  in ${where}` : ''}`,
         mono: true,
         meta,
         // The files that match are a list; lines, and counts by file, are the answer's text.
-        body: mode === 'files_with_matches' && (said === null || count !== null) ? 'list' : 'output',
+        body: mode === 'files_with_matches' && (said === null || matched !== null) ? 'list' : 'output',
         output: s?.content ?? said ?? text,
-        list: files.map(f => short(f)),
+        list: files.map(f => short(f) || asText(f)),
       };
     }
     case 'LS':
@@ -819,10 +1081,10 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Fetch',
         detail: input.url ?? '',
-        meta: s?.code ? `${s.code}` : '',
+        meta: s?.code ? asText(s.code) : '',
         body: 'text',
         text: s?.result ?? text,
-        link: input.url,
+        link: asText(input.url),
         prompt: input.prompt,
       };
     case 'WebSearch': {
@@ -834,7 +1096,7 @@ function describeCall(row, cwd, home) {
         if (typeof r === 'string') said.push(r);
         else
           for (const hit of objects(r?.content))
-            if (hit.url) hits.push({ title: hit.title || hit.url, url: hit.url });
+            if (hit.url) hits.push({ title: asText(hit.title) || asText(hit.url), url: asText(hit.url) });
       }
       // With no such answer, the words Claude was given say the same: read from them.
       const heard = s ? null : searchAnswer(text);
@@ -860,10 +1122,10 @@ function describeCall(row, cwd, home) {
       // report comes with the task's end.
       const detached = Boolean(s?.isAsync);
       const ended = taskEnded(task);
-      const uses =
-        s?.totalToolUseCount ??
-        task?.usage?.tool_uses ??
-        (row.children ?? []).filter(c => c.kind === 'tool').length;
+      const uses = numberOr(
+        s?.totalToolUseCount ?? task?.usage?.tool_uses,
+        (row.children ?? []).filter(c => c.kind === 'tool').length
+      );
       const parts = [];
       if (detached && !ended) parts.push('background');
       // (One Claude waits for says how it ended by its row's own mark, once its call has
@@ -871,17 +1133,15 @@ function describeCall(row, cwd, home) {
       // work" has it: store.js `agentEntry`. A pause brings no answer at all.)
       else if (ended && ended !== 'finished' && (detached || !row.result)) parts.push(ended);
       if (uses) parts.push(plural(uses, 'tool use'));
-      if (s?.totalTokens ?? task?.usage?.total_tokens)
-        parts.push(
-          `${Math.round((s?.totalTokens ?? task.usage.total_tokens) / 100) / 10}k tokens`
-        );
+      const used = numberOr(s?.totalTokens ?? task?.usage?.total_tokens);
+      if (used) parts.push(`${Math.round(used / 100) / 10}k tokens`);
       return {
         ...base,
         title:
           input.subagent_type && input.subagent_type !== 'general-purpose'
             ? input.subagent_type
             : 'Agent',
-        detail: [input.name, input.description].filter(Boolean).join(': '),
+        detail: [input.name, input.description].filter(Boolean).map(asText).join(': '),
         meta: parts.join(' · '),
         body: 'agent',
         prompt: input.prompt ?? '',
@@ -889,8 +1149,8 @@ function describeCall(row, cwd, home) {
           ? (task?.report ?? '')
           : Array.isArray(s?.content)
             ? s.content
-                .filter(b => b.type === 'text')
-                .map(b => b.text)
+                .filter(b => b?.type === 'text')
+                .map(b => asText(b.text))
                 .join('\n')
             : text,
         background: Boolean(
@@ -916,23 +1176,23 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'TaskCreate': {
-      const id = s?.task?.id;
+      const id = asText(s?.task?.id);
       return {
         ...base,
         title: 'Add task',
-        detail: [id ? `#${id}` : '', input.subject ?? s?.task?.subject ?? ''].filter(Boolean).join(' '),
+        detail: [id ? `#${id}` : '', asText(input.subject ?? s?.task?.subject)].filter(Boolean).join(' '),
         body: 'text',
         text: input.description ?? s?.task?.description ?? '',
       };
     }
     case 'TaskUpdate': {
-      const id = input.taskId ?? s?.taskId;
+      const id = asText(input.taskId ?? s?.taskId);
       // The call names a task by its number; its subject comes from the list (`row.subject`).
-      const subject = input.subject ?? row.subject ?? '';
+      const subject = asText(input.subject ?? row.subject);
       const to = input.status ?? s?.statusChange?.to;
       const others = (Array.isArray(s?.updatedFields) ? s.updatedFields : Object.keys(input))
         .filter(f => !['status', 'deleted', 'taskId'].includes(f))
-        .map(f => (f === 'subject' ? 'renamed' : f === 'activeForm' ? null : f))
+        .map(f => (f === 'subject' ? 'renamed' : f === 'activeForm' ? null : asText(f)))
         .filter(Boolean);
       return {
         ...base,
@@ -962,9 +1222,9 @@ function describeCall(row, cwd, home) {
         meta: row.result && s ? (tasks.length ? `${done}/${tasks.length} done` : 'none') : '',
         body: tasks.length ? 'todos' : 'text',
         todos: tasks.map(t => ({
-          content: `#${t.id ?? ''} ${t.subject ?? ''}${
+          content: `#${asText(t.id)} ${asText(t.subject)}${
             Array.isArray(t.blockedBy) && t.blockedBy.length
-              ? ` (after ${t.blockedBy.map(b => `#${b}`).join(', ')})`
+              ? ` (after ${t.blockedBy.map(b => `#${asText(b)}`).join(', ')})`
               : ''
           }`,
           status: t.status,
@@ -974,17 +1234,17 @@ function describeCall(row, cwd, home) {
     }
     case 'TaskGet': {
       const task = s?.task && typeof s.task === 'object' ? s.task : null;
-      const id = input.taskId ?? task?.id;
+      const id = asText(input.taskId ?? task?.id);
       const refs = (label, ids) =>
-        Array.isArray(ids) && ids.length ? `${label} ${ids.map(b => `#${b}`).join(', ')}` : '';
+        Array.isArray(ids) && ids.length ? `${label} ${ids.map(b => `#${asText(b)}`).join(', ')}` : '';
       return {
         ...base,
         title: 'Task',
-        detail: [id ? `#${id}` : '', task?.subject ?? ''].filter(Boolean).join(' '),
-        meta: (task?.status ?? '').replace(/_/g, ' '),
+        detail: [id ? `#${id}` : '', asText(task?.subject)].filter(Boolean).join(' '),
+        meta: asText(task?.status).replace(/_/g, ' '),
         body: 'text',
         text: task
-          ? [task.description, refs('Waits for', task.blockedBy), refs('Holds up', task.blocks)]
+          ? [asText(task.description), refs('Waits for', task.blockedBy), refs('Holds up', task.blocks)]
               .filter(Boolean)
               .join('\n\n')
           : text,
@@ -1011,7 +1271,7 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: 'Skill',
-        detail: `/${input.skill ?? s?.commandName ?? ''}${input.args ? ` ${oneLine(input.args, 80)}` : ''}`,
+        detail: `/${asText(input.skill ?? s?.commandName)}${input.args ? ` ${oneLine(asText(input.args), 80)}` : ''}`,
         mono: true,
         meta: all.length > 1 ? plural(all.length, 'line') : '',
         body: 'text',
@@ -1021,10 +1281,7 @@ function describeCall(row, cwd, home) {
     case 'AskUserQuestion': {
       const qs = objects(input.questions ?? s?.questions);
       const answers = s?.answers ?? input.answers ?? null;
-      const said = q => {
-        const a = answers?.[q.question];
-        return Array.isArray(a) ? a.join(', ') : a;
-      };
+      const said = q => answerTo(answers, q.question);
       const answered = Boolean(answers) && qs.some(q => said(q));
       // Answered, the line holds the answers and the questions fold away.
       return {
@@ -1033,7 +1290,9 @@ function describeCall(row, cwd, home) {
         detail: oneLine(
           qs
             .map(q =>
-              answered ? `${q.header || q.question || ''}: ${said(q) ?? 'no answer'}` : q.header || q.question
+              answered
+                ? `${asText(q.header || q.question)}: ${answers[asText(q.question)] == null ? 'no answer' : said(q)}`
+                : asText(q.header || q.question)
             )
             .filter(Boolean)
             .join(' · '),
@@ -1090,13 +1349,13 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: 'Watch',
-        detail: oneLine(input.description ?? input.command ?? '', 160),
+        detail: oneLine(asText(input.description ?? input.command), 160),
         meta: [seen ? plural(seen, 'event') : null, ended ?? (task ? 'watching' : null)]
           .filter(Boolean)
           .join(' · '),
         body: 'output',
         command: input.command ?? '',
-        output: [task?.lastEvent, text].filter(Boolean).join('\n\n'),
+        output: [task?.lastEvent, text].filter(Boolean).map(asText).join('\n\n'),
         taskId: task?.id ?? s?.taskId ?? null,
       };
     }
@@ -1105,7 +1364,7 @@ function describeCall(row, cwd, home) {
       let said = text;
       try {
         const parts = JSON.parse(text).contents ?? [];
-        said = parts.map(c => c.text ?? `(${c.mimeType ?? 'binary'})`).join('\n\n');
+        said = parts.map(c => asText(c.text ?? `(${asText(c.mimeType ?? 'binary')})`)).join('\n\n');
       } catch {
         // Not JSON: shown as it came.
       }
@@ -1125,7 +1384,7 @@ function describeCall(row, cwd, home) {
       try {
         const parsed = JSON.parse(text);
         list = (Array.isArray(parsed) ? parsed : (parsed.resources ?? [])).map(r =>
-          [r.server, r.uri ?? r.name].filter(Boolean).join(': ')
+          [r.server, r.uri ?? r.name].filter(Boolean).map(asText).join(': ')
         );
       } catch {
         // Nothing listed, or not JSON.
@@ -1142,7 +1401,7 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'SendMessage': {
-      const to = input.to ?? input.recipient ?? '';
+      const to = asText(input.to ?? input.recipient);
       const message = input.message ?? input.content ?? '';
       const said = typeof message === 'string' ? message : JSON.stringify(message);
       // The answer is JSON as text inside a subagent, an object at the top.
@@ -1158,7 +1417,7 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: to ? `Message to ${to}` : 'Message',
-        detail: oneLine(input.summary ?? said, 160),
+        detail: oneLine(asText(input.summary ?? said), 160),
         meta: refused ? 'not sent' : input.notify_when_idle ? 'tell me when idle' : '',
         body: 'text',
         // Not sent: why. Sent: the words themselves.
@@ -1175,7 +1434,7 @@ function describeCall(row, cwd, home) {
         title: 'List agents',
         meta: row.result && s ? (rows.length ? plural(rows.length, word) : 'none') : '',
         body: rows.length ? 'list' : 'text',
-        list: rows.map(r => [r.name ?? r.ref, r.type, r.status].filter(Boolean).join(' · ')),
+        list: rows.map(r => [r.name ?? r.ref, r.type, r.status].filter(Boolean).map(asText).join(' · ')),
         text: s?.listing ?? text,
       };
     }
@@ -1183,7 +1442,7 @@ function describeCall(row, cwd, home) {
       return {
         ...base,
         title: input.path ? 'Enter worktree' : 'New worktree',
-        detail: short(s?.worktreePath ?? input.path) || (input.name ?? ''),
+        detail: short(s?.worktreePath ?? input.path) || asText(input.name),
         mono: true,
         meta: s?.worktreeBranch ?? '',
         body: 'text',
@@ -1192,8 +1451,8 @@ function describeCall(row, cwd, home) {
     case 'ExitWorktree': {
       const action = s?.action ?? input.action;
       const lost = [
-        s?.discardedFiles ? plural(s.discardedFiles, 'file') : '',
-        s?.discardedCommits ? plural(s.discardedCommits, 'commit') : '',
+        numberOr(s?.discardedFiles) ? plural(s.discardedFiles, 'file') : '',
+        numberOr(s?.discardedCommits) ? plural(s.discardedCommits, 'commit') : '',
       ].filter(Boolean);
       return {
         ...base,
@@ -1216,14 +1475,14 @@ function describeCall(row, cwd, home) {
         return {
           ...base,
           title: 'End loop',
-          meta: s?.cancelledWakeups ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
+          meta: numberOr(s?.cancelledWakeups) ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
           body: 'none',
         };
       const delay = s?.clampedDelaySeconds ?? input.delaySeconds;
       return {
         ...base,
         title: 'Wake up',
-        detail: oneLine(input.reason ?? '', 160),
+        detail: oneLine(asText(input.reason), 160),
         meta: Number.isFinite(delay) ? `in ${span(delay * 1000)}` : '',
         body: 'text',
         text: input.prompt ?? '',
@@ -1236,7 +1495,7 @@ function describeCall(row, cwd, home) {
         ...base,
         title: 'Findings',
         detail: oneLine(
-          findings.map(f => f.short_summary || f.summary).filter(Boolean).join(' · '),
+          findings.map(f => f.short_summary || f.summary).filter(Boolean).map(asText).join(' · '),
           160
         ),
         meta:
@@ -1259,8 +1518,8 @@ function describeCall(row, cwd, home) {
       const phases = steps.filter(x => x.type === 'workflow_phase');
       const ended = taskEnded(task);
       const running = Boolean(task) && !ended;
-      const name = s?.workflowName ?? task?.workflowName ?? input.name ?? '';
-      const about = s?.summary ?? task?.description ?? '';
+      const name = asText(s?.workflowName ?? task?.workflowName ?? input.name);
+      const about = asText(s?.summary ?? task?.description);
       const n = workflowCounts(phases, agents, running);
       const usage = task?.usage && typeof task.usage === 'object' ? task.usage : {};
       const some = value => Number.isFinite(value) && value > 0;

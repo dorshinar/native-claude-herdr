@@ -6035,7 +6035,7 @@ server's words (`store.js:1358` would draw them as markup); whether an agent's
 and copy by a probe of its own; the pager across a page; a retry walk; 23Q1 by
 generated orders; time-dependent words.
 
-- [ ] **24B1 (low; ran `describe` / `rowTexts` and the store, not the kit)**:
+- [x] **24B1 (low; ran `describe` / `rowTexts` and the store, not the kit)**:
   `tools.js:15` (`todoText`), `:908-912`, `store.js:970-973`, `main.js:2682`: a
   call's input or structured result that holds a RECORD where a string stands (a
   model's malformed call: Claude Code answers InputValidationError, but the row is
@@ -6044,7 +6044,7 @@ generated orders; time-dependent words.
   nothing in that row); the checklist's heading hands a record to the kit (inside
   `part`; what the kit does: unverified). Fix: these fields through `tools.js`'s own
   `asText`; `store.js:973` keeps `content` / `activeForm` only as strings.
-- [ ] **24B2 (low; ran the store: `tmp/todo2.mjs`)**: `store.js:969-973`: the
+- [x] **24B2 (low; ran the store: `tmp/todo2.mjs`)**: `store.js:969-973`: the
   checklist is taken at the CALL: a TodoWrite that Claude Code refused (an error
   result) still replaces `state.todos`: the checklist over the box shows the refused
   list until the next TodoWrite. Fix: take the list at a result that is no error, as
@@ -6143,7 +6143,7 @@ Not got to: the daemon under 200,000 events a second, cards at their caps, the "
 list with 2,000 skills, how long the KIT takes to lay out one plain text of 500 KB
 (unverified live).
 
-- [ ] **24P1 (medium; ran: `counts.mjs`)**: lists with no cap by count, charged
+- [x] **24P1 (medium; ran: `counts.mjs`)**: lists with no cap by count, charged
   nothing to the row: the checklist over the box, open (`main.js:2699`: 17 calls a
   todo, in the pane's own frame at every frame: over 12,000 at 648 todos, over
   37,000 at 2,119); a ReportFindings row, open by itself (`tools.js:1248`,
@@ -6153,14 +6153,14 @@ list with 2,000 skills, how long the KIT takes to lay out one plain text of 500 
   for the whole conversation and only `deleted` takes one out; a review with every
   finding can pass 135. Fix: page them like every other block (`pagedBlock`, a cost
   per item, `spend`); the checklist a window around the current todo with "… N more".
-- [ ] **24P2 (low to medium; ran: `diffrow.mjs`)**: `tools.js:195` `diffLines` makes an
+- [x] **24P2 (low to medium; ran: `diffrow.mjs`)**: `tools.js:195` `diffLines` makes an
   object for every line of the patch before the first 28 show: 20,000 lines 57 ms,
   50,000 lines 140 ms of JS inside the pane's frame at the first drawing (later 2 to
   7 ms); find's reading of such a row 32 to 71 ms. Reach: a Write over a long file of
   short lines, a `replace_all` across one (the daemon cuts lists only past 1 MB).
   Unverified: whether the app ends such a frame. Fix (the lens': cut by count in the
   daemon; or in the pane: make only the lines that show).
-- [ ] **24P3 (low; ran)**: WebSearch says less than it costs: paged to its last page,
+- [x] **24P3 (low; ran)**: WebSearch says less than it costs: paged to its last page,
   5,000 links: 14,404 calls, said 6,120 (`transcript.js:1989`, `window: Infinity`).
 
 ## 24H: bugs-pane (at 39badf1; everything in /tmp/p24-pane/: `walks.mjs`, `walks2.mjs`, `scroll-walk.mjs`, `p24-strict.mjs`, `src/test/p24-*.mjs`, `slash-table.tsv`, `out*-*.txt`)
@@ -6315,3 +6315,161 @@ established), 23Q1's replay, `end_unsaid`, the extra key `feedback` on a deny,
   60,000 characters would be written to settings with "… [N characters cut] …" in
   its middle. Fix: keep the asked `permission_suggestions` and `uncut`
   `updatedPermissions` against them.
+## Left by rows24 (branch `agent/rows24`, from main at e98d8ca: 99488b6 (24B1), 4e962be (24B2), dfdc133 (item 6: a local command's stderr), 392d61f (24P2), 1e6c146 (24P1 with 24P3: one helper), 6fe5d01 (the store's walk); node 4755 (4754 pass; one not mine ends at its 30 s, as at e98d8ca), python 1454 (4 not mine fail, as at e98d8ca) in its tree, lint 0; new tests `test/rows24-fields` (7), `rows24-stderr` (3), `rows24-diff` (7), `rows24-lists` (20), `rows24-walk` (9) with `test/stubs/rows24-walk.mjs` and `rows24-snaps.py`; `mod/tools.js`, `rowparts.js`, `transcript.js`, `store.js` (not `faultNoted`), in `mod/main.js` the checklist over the box and three imports; no app, no live session: by tests; scratch, the probes' copies and the before/after digests in /tmp/mc-rows24/)
+
+- **24B1, done.** Every field of a call that is a word or a line is read through
+  tools.js `asText` (exported now; some seventy places in `describeCall`, `resultText`,
+  `todoText`, the diff's two texts), a count through `numberOr` (a record where a number
+  stands said "NaN k tokens"); `answerTo` is the one telling of what was answered to a
+  question (the row's head and its body each had one). rowparts.js: a question's words
+  and a list's items through the same. store.js: `todoOf` keeps a to-do's `content` /
+  `activeForm` only as text, from TodoWrite, TaskCreate, TaskUpdate and TaskList; an
+  agent's entry in "Background work" takes the call's `description` as text and an
+  `agentId` only where it is a word (the list was handed the record: the lens' own
+  harness threw on it, 14 times).
+  - The check is the lens' exhaustive one, as a test: every field of every real call
+    of the recordings (1,512 fields: a call's input, its structured result, its
+    result's content) × 11 hostile values, through the store, in a conversation of
+    THAT CALL ALONE (its lines, and those of the agents it is inside): 16,632 runs in
+    4 to 7 s, where a walk of the whole recording for each took 220 s (the lens' way:
+    11 s for 1,100). The lens counted 2,055 fields: with the `system` task lines, which
+    are Claude Code's own and are left out here. And every field of 22 rows of tools no
+    recording holds (CronList, Glob, Grep in its three modes, NotebookEdit, TaskGet,
+    ReadMcpResourceTool, …): 1,507 runs.
+  - Red before: 7 of 7 of `rows24-fields` (494 of the 16,632 runs, in 72 fields; 36 of
+    the 1,507). After: 0.
+  - Against the lens: it named four places; the fault is every template in
+    `describeCall`. No wrapper around the input and no list of "fields that may hold a
+    record" (either hides a field the next tool adds): each read says `asText`.
+  - LEFT: a field of the wire that is no call's (the lens' `hostile-all.txt`, seven
+    kinds): a piece of an answer whose `text` is a record says "[object Object]" in the
+    row; a `u` line whose `files` is no list throws in the row's drawing (its boundary
+    catches). Claude Code's and the pane's own lines: not reachable by content. And the
+    `system` task lines' `description` / `status` as records (a task's row would say
+    "[object Object]"): the same. (Between 99488b6 and 1e6c146 `format.test` is red:
+    the helper was named `count`, a name of format.js; renamed in 1e6c146.)
+- **24B2, done.** The checklist is taken in `taskListFrom`, at a TodoWrite's answer
+  that is no error, from the call's own list (an agent's call is answered in words
+  alone; `newTodos` where the input has none). Refused by Claude Code, refused by the
+  person, cut short, read back with no answer: the list before stays. A call still
+  being checked shows the list before it meanwhile. Read back: the same door.
+  - Red before: the three 24B2 tests of `rows24-fields`. The lens' walk on
+    `fixtures/todos.jsonl` is in `rows24-walk`: cut at every line, and 60 snapshots of
+    the real tail.py: the same checklist.
+  - Pins turned (each fed only the call, and feeds its answer now):
+    `card23-todos` (23R3), `thermo23-todos` (23C6, four tests), `store-gaps` ("starts
+    over begins without the old checklist").
+  - LEFT, as it was: an AGENT's TodoWrite replaces the conversation's checklist (in
+    Claude Code each agent has its own list). Not widened here: unverified what the
+    person wants over the box while an agent works.
+- **Item 6 (a local command's stderr), done.** store.js: what stands in
+  `<local-command-stderr>` is a note of its own kind, `command_error`, at both doors
+  (the person's message the session's file keeps; Claude Code's `local_command` line);
+  it is not among rowparts.js `MARKED`, so `plainNotice` says plain with no new
+  condition: plain lines in the row, plain text in a find. Stdout as it was. Levels as
+  they were (the message: error; the line: info).
+  - Red before: 3 of 3 of `rows24-stderr`. Pin turned: `store.test` names the kind
+    (`note error/command_error`).
+  - LEFT, and it needs the binary or a live look: LIVE, Claude Code sends a command's
+    error "as it is", with no tag (`local_command_output`: store.js says so, 14B2):
+    such a line cannot be told from what a command printed and is markup still. If the
+    live line has a field that says it is an error, that field should choose the kind.
+- **24P2, done, in the pane.** tools.js `diffOf(row)`: { count, stats, lines(from, to),
+  text() }. A patch is counted once by its lines' first characters, with nothing made
+  for a line nor for a hunk (typed arrays by hunk); `lines` makes the page asked for,
+  counting the numbers on the way; `text` gives a find the words and makes no line; a
+  Write's lines are counted by their breaks and cut out from the last place asked; an
+  Edit's two texts are split once. ONE diff serves a call's head ("+N −M"), its body
+  and a find (kept by the answer's record, or the input's: the store puts a new record
+  there when either changes and never writes into one: three places, read). `diffLines`
+  stays for a card (asks.js: all lines at once).
+  - Pinned by counts, no clock: `diffTally.made` (lines made as objects) and a list that
+    counts its reads: the first drawing of 50,000 lines makes 28 and reads each line
+    once; drawn again, folded, unfolded: 0 and 0; a page more: that page; paged to the
+    end: the last page; a find: 0 made. Equal to the plain rule (the old function, kept
+    in the test) for every call of the recordings, 25 shapes of the log's cuts and
+    4,000 generated patches, every range.
+  - Measured (the lens' `diffrow.mjs`, this box, load 4 to 10): first drawing of 50,000
+    lines in 6,250 hunks 105 ms → 31 to 43; in one hunk 56 → 17 to 21; the find's
+    reading 67 to 82 → 12 to 26. `describe` alone, cold, on strings as JSON gives them:
+    48 ms and 22 more for the body → 7 to 8 once. THE 20 ms IS MET FOR ONE HUNK AND NOT
+    FOR 6,250 in that probe: about 10 ms of it is any row's first drawing there (a diff
+    of 100 lines: 9 to 13), 7 to 8 the one counting pass in code that runs for the
+    first time, and the rest I did not attribute (the probe makes the patch just
+    before: collection). What the app's engine makes of cold code is not knowable here.
+  - Red before: there is no `diffOf` at e98d8ca (all 7 fail); by what they check, the
+    three of (b) and the one of the shared diff.
+  - LEFT: a permission CARD of a Write of 50,000 lines still makes every line
+    (`asks.js`, not mine; a card has caps of its own: unverified what it costs). The
+    daemon's cut (lists past 1 MB) is as it was.
+- **24P1 and 24P3, done (one commit: the search's results are the fifth list through
+  the same helper).** transcript.js `pagedList`, rowparts.js `LISTS` / `CAPS`: a list no
+  longer than what shows folded is drawn as it was and PAID (`spend`); a longer one is a
+  `pagedBlock`: its words ("Show 50 more findings (4,925 not shown)", "Show 50 results
+  before (results 1–210 not shown)", "Show less"), one page at once past the folded
+  ones, the first folding away. Folded / a page / an item's cost: findings 25 / 50 /
+  48; to-dos of a call 40 / 100 / 21 ("task" for a TaskList); pictures 20 / 50 / 26 (a
+  message's and an answer's); results 10 / 50 / 28 (was 12, and `window: Infinity`). A
+  find reads a long list by its pages as any block (findings: a text each, `within`).
+  - THE CHECKLIST OVER THE BOX: tools.js `todosShown` (around `currentTodo`: five
+    before it, the ones that come next; all done: the last ones), `CAPS.checklist` 20,
+    "… N more to-dos are not shown" above and below (format.js `notShown`). DECLARED:
+    at most 500 calls whatever the list; measured 404 over a pane with none, at 21 to
+    5,000 to-dos. The heading counts the whole list.
+  - Before → after, calls (the lens' `counts.mjs`): findings at 50 / 100: 2,462 / 4,862
+    (said 0) → 1,289 / 1,294 (said 1,200), over 6,500 at 135 → never; TodoWrite 1,079 /
+    2,095 → 902 (said 840), 317 → never; TaskList 322 → never; pictures 247 → never;
+    the checklist's frame at 50 / 100: 1,838 / 2,688 → 1,335 both, over 12,000 at 648
+    and over 37,000 at 2,119 → never (about 1 ms a frame). 24P3: 5,000 results
+    paged to the end 14,383 calls said 6,120 → 1,244 said 1,120; one page 1,795 said
+    720 → 1,808 said 1,680.
+  - The recordings: 390 rows × 4 ways = 1,516 drawings against e98d8ca (digests,
+    `/tmp/mc-rows24/before.json` and `after-p1.json`): 0 drawn otherwise; 24 say
+    another cost, all of them rows with such a list, now charged (two messages with a
+    picture 0 → 26, TaskList 0 → 42, ReportFindings 0 → 96, TodoWrite 0 → 63, a search
+    of ten results 120 → 280).
+  - Red before: 19 of 20 of `rows24-lists` (the caps handed to that tree).
+  - Pins turned, all of the search's list, which "only grew" by design of pass 6 (its
+    reason, "no line would bring them back", went when it became a `pagedBlock`; and
+    260 results at their true 28 calls are more than a row draws when asked):
+    `pane6-links` (a page at once, the line that brings the page before back),
+    `rowparts.test` (60, then 50, then 20 of 130), `find.test` (the pages a find says:
+    [0, 1], [1, 1], [2, 2] where they were none and [n, Infinity]).
+  - LEFT: (1) the FILES of one message (chips, about 12 calls each) and the questions
+    of an AskUserQuestion row have no cap by count either (draw23 named the questions):
+    not walked, not paged. (2) Pictures paged have no box to a page (they stand side by
+    side): the view is not held in place when a page of them folds away. (3) screens.js
+    draws `state.todos` too (`todoRows`): not mine, not walked.
+- **The store's walk, in.** `test/rows24-walk.test.mjs` + `test/stubs/rows24-walk.mjs`
+  (the form of box23's): pieces, snap (the REAL tail.py, run in python by
+  `stubs/rows24-snaps.py`, the lens' generator), died, mixed, hostile; 300 / 300 / 300 /
+  200 / 300 walks, 6 to 7 s alone, each test stops drawing seeds after 2 s (15 s the
+  file at the worst); `ROWS24_SEEDS=5000` for more. Out: the lens' `twice` (nothing
+  sends a line twice). Of a hostile walk only threw / rest-lost / polluted are held
+  (above: the wire's own fields). The three planted faults are tests of the oracle,
+  each seen by named seeds and passed by the tree as it is: `tasksShown` without its
+  `rev` (pieces 69: same-head), the daemon's end leaving a call's state (died 6, 39,
+  42: runs-dead), tail.py without a block's start (snap 127, 162, 198: same). A store
+  with a fault planted is loaded beside the mod's by a loader hook (`storeWith`).
+  Green at e98d8ca too (it is the lens' walk: 0 there).
+- NOT MINE AND RED HERE: `agents7-standin` "5T2: stand-ins signalled the moment their
+  fifo is there…" ends at its 30 s, in the whole run and alone, and the same at e98d8ca
+  (a copy of that tree): real processes and signals under this sandbox. And python:
+  four of `test_daemon6b.WhoIsCallingFromAnotherPane` count one caller more than they
+  expect ((1, 0) for (0, 0)), in the whole run, alone, and the same at e98d8ca; no
+  python of the mod is touched on this branch (who started this session is counted,
+  it seems: unverified).
+- Live looks: the checklist open on a long list (do the two "… N more to-dos are not
+  shown" lines read right over and under the window; is five before the current one
+  the right lead); a ReportFindings row of 30 (25 show, "Show 5 more findings"); a
+  message with over 20 pictures (the paging line under pictures that wrap, in the
+  bubble's right-aligned column); a search of 60 results paged twice ("Show 60 results
+  before"); a failed slash command's error with a heading in it, read back; the first
+  frame of a `replace_all` over a long file.
+- For the root documents: FEATURES: "a long list in a row (findings, to-dos,
+  pictures, search results) shows its first items and pages"; "the checklist over the
+  box shows the to-dos around the current one". LOG: a kit-call cost per item
+  (finding 48, to-do 21 in a row and 17 over the box, picture 26, search result 28);
+  cold code counts 50,000 lines' first characters in 7 to 8 ms in node; the store
+  replaces a call's `input` and `result` records and never writes into them (`diffOf`
+  keeps a diff by them).

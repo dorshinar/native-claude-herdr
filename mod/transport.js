@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { OWN_FAULT, apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
+import { OWN_FAULT, apply, applyLines, createState, isBusy, notSent, readBack, shownMode, spoken, startOver, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -2020,7 +2020,8 @@ export class Session extends Deadlines {
           this.heardAt = Date.now();
           // (A pane that read along and whose log starts over under it: `cutLoose`.)
           const given = this.opening ? this.state.returned.splice(0) : this.cutLoose();
-          reset(this.state);
+          // (All but the mode the pane said the next start is given: store.js `startOver`.)
+          startOver(this.state);
           if (first.body) applyLines(this.state, first.body);
           // Messages a Stop gave back in the past were given back then: not again now
           // (`asPast`). (What the log before this one gave back to a pane that read

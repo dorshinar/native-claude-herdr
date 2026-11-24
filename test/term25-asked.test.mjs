@@ -89,7 +89,9 @@ test('where the asked one never comes, a new terminal that only names the conver
 
 test('an app that lists the terminal by other words than were asked: found when its time to list one is over, by the conversation and the program', async t => {
   // (Asked behind `env`, listed as the program that `env` became. Nothing has shown the
-  // app doing so; where it does, the line is typed five seconds later, not never.)
+  // app doing so; where it does, the line is typed twenty seconds later, not never.
+  // 26S4: at the LAST look alone, as term25 had it. It was asked at every look from
+  // the fifth second on: whatever picked the conversation up meanwhile got the line.)
   const w = await world(t, {
     start: { cwd: '/w', drop_env: ['CLAUDECODE'] },
     plan: () => ({
@@ -106,9 +108,9 @@ test('an app that lists the terminal by other words than were asked: found when 
     '--resume',
     'S',
   ]);
-  await w.seconds(3);
+  await w.seconds(18);
   assert.deepEqual(w.typed, [], 'not before');
-  await w.seconds(5);
+  await w.seconds(4);
   assert.deepEqual(typedInto(w), ['t1']);
   assert.equal(w.said(), null);
 });

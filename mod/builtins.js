@@ -536,8 +536,11 @@ function programOf(argv) {
 // is over: the live one that was not listed before the ask, picks the conversation up
 // (`resumedIn`) and has the asked program among its words. Nothing has shown the app
 // listing a terminal's words other than as they were asked; this is for an app that
-// does, and it is asked late (from SOON_MS after the ask), never first: see
-// `openedFor`.
+// does, and it is asked at the LAST look alone, never first: see `openedFor`. (The
+// twenty seconds are for the terminal that was ASKED for. Asked at every look from
+// the fifth second on, this took whatever picked the conversation up meanwhile: his
+// own `claude -r ID`, typed in a shell beside the pane fifteen seconds after his
+// Enter, got the line.)
 function pickedUp(id, asked) {
   if (!id || !asked) return null;
   const program = programOf(asked.argv);
@@ -615,14 +618,12 @@ export async function typeThere(v, cx, record, opened, said = null) {
   let pane = typeof opened?.pane === 'string' ? opened.pane : null;
   // (An address the app answered has not been seen in its list yet.)
   let seen = false;
-  const began = Date.now();
-  const until = began + LISTED_MS;
+  const until = Date.now() + LISTED_MS;
   let known = null; // the terminal is known since: { look, at }
   for (let look = 0; ; look += 1) {
     const last = look >= LISTED_MS / LIST_NAP_MS || Date.now() >= until;
-    const late = last || look >= SOON_MS / LIST_NAP_MS || Date.now() - began >= SOON_MS;
     if (!address) {
-      address = (openedFor(record.asked) ?? (late ? pickedUp(id, record.asked) : null))?.address ?? null;
+      address = (openedFor(record.asked) ?? (last ? pickedUp(id, record.asked) : null))?.address ?? null;
       seen = Boolean(address);
       if (seen) sawThere(v, record);
     }

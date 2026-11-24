@@ -54,7 +54,9 @@ test("a version: asked once, on Claude's machine, and the commands nobody else h
   // Asked no more: not by the clock, not by a key, not by the list.
   await m.seconds(200);
   m.type('/sh');
-  assert.deepEqual(names(m).slice(0, 2), ['bug', 'ship'], '("share" is another name of /bug)');
+  // (/bug is there for its other name "share": behind /ship, whose own name begins so.
+  // It stood first: 26H5.)
+  assert.deepEqual(names(m).slice(0, 2), ['ship', 'bug'], '("share" is another name of /bug)');
   m.c.commands();
   await m.over();
   assert.equal(m.scans.length, 1);

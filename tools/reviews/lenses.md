@@ -29,7 +29,7 @@ code: the next pass reviews it like any other.
 
 ## Lenses
 
-- **bugs-daemon**: correctness of `mod/bridge.py`, `mod/tail.py`, `mod/send.py`,
+- **bugs-daemon**: correctness of `mod/bridge.py`, `mod/tail.py`, `mod/send.py`, `mod/builtins.py`,
   `mod/transport.js`, `mod/commands.js`, `mod/sheet.js`, `mod/screens.js`,
   `mod/screens-text.js`: anything written or sent the
   person did not ask for, command execution, paths from ids, secrets shown or logged,
@@ -41,7 +41,7 @@ code: the next pass reviews it like any other.
   give the same rows; rows drawn while a tool's input still streams (every `input.*` may be
   missing); notices shown twice or never; maps that only grow; cache keys.
 - **bugs-pane**: `mod/main.js`, `mod/keyboard.js`, `mod/scroll.js`, `mod/composer.js`, `mod/boxmarks.js`, `mod/input.js`,
-  `mod/find.js`, `mod/findbar.js`, `mod/asks.js`, `mod/askwords.js`, `mod/newpane.js`, `mod/sheets.js`, `mod/steps.js`, `mod/kept.js`, `mod/quote.js`, `mod/clipboard.jxa`: redraw loops, rows as retained views
+  `mod/find.js`, `mod/findbar.js`, `mod/builtins.js`, `mod/asks.js`, `mod/askwords.js`, `mod/newpane.js`, `mod/sheets.js`, `mod/steps.js`, `mod/kept.js`, `mod/quote.js`, `mod/clipboard.jxa`: redraw loops, rows as retained views
   (`mod/rowviews.js`: a row not drawn again when it should be, a released view mounted, views
   that pile up), the scroll state as a
   whole (stuck away from the end, yanked while reading), find and prompt search, cards and

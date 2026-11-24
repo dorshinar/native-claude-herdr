@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import { logged } from './stubs/pane.mjs';
 import { terminalPane } from './stubs/term24.mjs';
 
-const { DOES_NOT_START } = await import('../mod/builtins.js');
+const { UNAVAILABLE_HERE } = await import('../mod/builtins.js');
 
 // The pane after "/terminal": its conversation in the terminal t9, which runs.
 async function inTerminal(t, typed = '/terminal') {
@@ -153,8 +153,10 @@ test('a conversation that is here takes nothing back', async t => {
 
 const SAID =
   "Nothing started. Claude Code's built-in /later doesn't start in this kind of session. Run claude in a terminal, and type it there.";
-// Claude Code's answer as it comes (2.1.331): in Claude's name, marked as a command's.
-const answer = text => ({
+// Claude Code's answer as it comes (2.1.331): in Claude's name, marked as a command's,
+// with its own word of what the answer is (the recorded line:
+// test/golden/ship-2.1.331.jsonl; the pane's hint goes by that word).
+const answer = (text, kind = 'unavailable_headless') => ({
   type: 'assistant',
   message: {
     id: 'm1',
@@ -163,6 +165,7 @@ const answer = text => ({
     content: [{ type: 'text', text }],
   },
   local_command_source: `<local-command-stdout>${text}</local-command-stdout>`,
+  local_command_outcome: { kind },
 });
 
 test('a name nobody knows goes to Claude Code as before; where it answers "doesn\'t start in this kind of session", the pane says how to run it', async t => {
@@ -172,7 +175,7 @@ test('a name nobody knows goes to Claude Code as before; where it answers "doesn
   await m.over();
   assert.deepEqual(m.asked(), ['user /later now please']);
   assert.deepEqual(m.app, []);
-  assert.ok(SAID.includes(DOES_NOT_START));
+  assert.equal(answer(SAID).local_command_outcome.kind, UNAVAILABLE_HERE);
   logged(m.v, m.cx, 'c', answer(SAID));
   assert.equal(m.line(), null);
   await m.seconds(1);
@@ -192,7 +195,7 @@ test('any other answer says nothing', async t => {
   m.type('/later');
   await m.enter();
   await m.over();
-  logged(m.v, m.cx, 'c', answer('Unknown command: /later'));
+  logged(m.v, m.cx, 'c', answer('Unknown command: /later', 'unknown'));
   await m.seconds(3);
   assert.equal(m.line(), null);
 });

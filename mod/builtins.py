@@ -1,4 +1,4 @@
-"""builtins.py scan [--bin PATH] [--version V] [--state DIR] [--fresh]
+"""builtins.py scan [--bin PROGRAM] [--version V] [--state DIR] [--fresh]
 
 The slash commands that Claude Code's own program defines, read from the program's text:
 the pane lists them under "/" beside its own and those a headless Claude Code names, and
@@ -6,8 +6,14 @@ runs one in a terminal (commands.js `openInTerminal`). The pane runs this on Cla
 machine as it runs send.py: the source in one argument (builtins.js `scan`).
 
 Prints one JSON object and ends with 0, whatever happened:
-  {"version", "binary", "commands": [{"name", "aliases", "kind", "description", "hint"}],
-   "marks", "left_out", "ms", "cached"}, and "reason" where it has no commands to say.
+  {"version", "binary", "commands": [{"name", "aliases", "kind", "description", "hint",
+   "availability"}], "marks", "left_out", "ms", "cached"}, and "reason" where it has no
+commands to say. "availability": the logins Claude Code offers the command to, as its
+literal says (["claude-ai", "console-profile"]: a login that has one of them); null
+where the literal has no such field (every login) or it is no list of plain words.
+`--bin`: the program the daemon said it started (the pane hands it on); `--version`: what
+that Claude Code said it is. A program that names another version is not this
+conversation's: a reason, no command, nothing kept.
 
 How it reads. Claude Code is one file of some hundred megabytes that holds its JavaScript
 as text. A command is an object literal there: {type:"local-jsx",name:"config",
@@ -40,7 +46,7 @@ import stat
 import sys
 import time
 
-SCAN = 1  # the reading's rules and the cache's layout: what another number kept is not read
+SCAN = 2  # the reading's rules and the cache's layout: what another number kept is not read
 BLOCK = 8 << 20  # bytes read at a time while the marks are looked for
 BACK = 12000  # how far before a mark its literal may begin
 LITERAL = 48000  # how long a literal may be
@@ -55,6 +61,8 @@ KINDS = ("local-jsx", "local", "prompt")
 # (`type:"local` is the mark of two kinds: one pass over the file fewer.)
 MARKS_OF = [b'type:"local', b'type:"prompt"', b"userFacingName", b"menuDescription:", b"argumentHint:", b"aliases:["]
 NAME = re.compile(r"[a-z][a-z0-9_:-]{0,48}")
+LOGIN = re.compile(r"[a-z][a-z0-9-]{0,39}")  # a word of `availability`: "claude-ai", "console-profile"
+LOGINS = 8  # …and how many of them a command says at most
 VERSION = re.compile(rb"// Version: (\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,24})")
 
 SIGN = re.compile(rb"[{}\[\]()\"'`/,]")
@@ -233,6 +241,17 @@ def named(text):
     return isinstance(text, str) and NAME.fullmatch(text) is not None
 
 
+def offered(value):
+    """`availability:["claude-ai","console"]` as the list it is, None for anything else
+    (a variable, a condition, more words than LOGINS, a word that is none): the pane
+    refuses a command only by what it can read here."""
+    value = value.strip()
+    if value[:1] != b"[" or value[-1:] != b"]" or STRING.sub(b"", value[1:-1]).replace(b",", b"").strip():
+        return None
+    words = strings(value[1:-1])
+    return words if len(words) <= LOGINS and all(LOGIN.fullmatch(word) for word in words) else None
+
+
 def command(buf, fields):
     """The command a literal's fields are, None where they are none, or "unnamed" where
     they are one whose name stands nowhere as a string."""
@@ -267,7 +286,8 @@ def command(buf, fields):
     for other in facing + aliases:
         if other != name and other not in others:
             others.append(other)
-    return {"name": name, "aliases": others[:8], "kind": kind, "description": " ".join(description.split())[:400], "hint": " ".join(plain("argumentHint").split())[:160]}
+    availability = offered(value("availability")) if fields.get("availability", (0, 0, b"("))[2] == b":" else None
+    return {"name": name, "aliases": others[:8], "kind": kind, "description": " ".join(description.split())[:400], "hint": " ".join(plain("argumentHint").split())[:160], "availability": availability}
 
 
 def marks(fd, size, until):
@@ -379,6 +399,12 @@ def read(path, until=None):
                         for key in ("description", "hint", "kind"):
                             had[key] = had[key] or one[key]
                         had["aliases"] = (had["aliases"] + [a for a in one["aliases"] if a not in had["aliases"]])[:8]
+                        # (Offered as either literal says: the one that names logins
+                        # where the other names none, a login that either names.)
+                        if had["availability"] is None or one["availability"] is None:
+                            had["availability"] = one["availability"] if had["availability"] is None else had["availability"]
+                        else:
+                            had["availability"] = (had["availability"] + [w for w in one["availability"] if w not in had["availability"]])[:LOGINS]
                 break
         if cut and not reason:
             # (Not "no command table": that is said of a wrapper script, read to its end.)
@@ -393,12 +419,13 @@ def read(path, until=None):
 
 
 def program(given=None, version=None):
-    """The program this conversation runs: the one named, else `claude` as the shell
-    finds it (as bridge.py `find_claude`), its links followed. Where another version
-    is asked for and stands beside it under that name (the installer keeps each version
-    as a file named for it, and `claude` is a link to the newest), that one: the link
-    moves on with an update, a running conversation does not."""
-    path = given or shutil.which("claude")
+    """The program this conversation runs: the one named (a bare name as the PATH has
+    it, which is how the daemon's start finds it), else `claude` as the shell finds it
+    (as bridge.py `find_claude`), its links followed. Where another version is asked
+    for and stands beside it under that name (the installer keeps each version as a
+    file named for it, and `claude` is a link to the newest), that one: the link moves
+    on with an update, a running conversation does not."""
+    path = (shutil.which(given) or given) if given else shutil.which("claude")
     for guess in ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
         if path:
             break
@@ -484,8 +511,16 @@ def scan(args):
             found = read(path, began + SECONDS)
         except Exception as e:
             return {"commands": [], "binary": path, "reason": "%s could not be read: %s" % (path, getattr(e, "strerror", None) or e)}
-        if found["commands"] and not found.get("reason"):
-            keep(folder, path, stamp, found)
+    # Which program is `claude` was decided twice (the daemon: its login shell's PATH;
+    # here: herdr-core's, then four places), and with two installs the list of one was
+    # answered for a conversation that runs the other. Whatever led here: a program
+    # that names another version than this conversation's Claude Code said is not its
+    # program. (One that names none is read as it is: nothing says it is another.)
+    asked, said = flag("--version"), found.get("version")
+    if asked and isinstance(said, str) and re.fullmatch(r"\d+\.\d+\.\d+[0-9A-Za-z.+-]*", asked) and said != asked:
+        return {"commands": [], "binary": path, "version": said, "reason": "%s is Claude Code %s, and this conversation runs %s" % (path, said, asked)}
+    if not cached and found["commands"] and not found.get("reason"):
+        keep(folder, path, stamp, found)
     return dict(found, binary=path, cached=cached, ms=int((time.time() - began) * 1000))
 
 

@@ -826,8 +826,10 @@ export const TERMINAL_ONLY = new Set([
 // Of those, the ones Claude Code offers only to some logins (their `availability` in
 // 2.1.327): without that login the terminal has no such command either, so the pane says
 // what is missing instead of opening one. "anthropic": claude.ai or an API key of the
-// Console, not Bedrock or Vertex. Asked before anything else of Enter on a terminal's
-// command, whatever the program's list says (the list names a command, not who has it).
+// Console, not Bedrock or Vertex. The table for as long as the program's own commands
+// are not read, as TERMINAL_ONLY is: a row of that reading says the `availability` its
+// command has in the program that runs (`needsLogin`). (2.1.331 offers four more to a
+// claude.ai login alone, /access among them, and three to a Console profile too.)
 const NEEDS_LOGIN = {
   app: 'claude.ai',
   desktop: 'claude.ai',
@@ -845,19 +847,57 @@ const NEEDS_LOGIN = {
   'install-github-app': 'anthropic',
 };
 
+// The table's two words as the program writes them (`availability`).
+const LOGINS_OF = { 'claude.ai': ['claude-ai'], anthropic: ['claude-ai', 'console'] };
+// Where a token came from that may be a claude.ai subscriber's: Claude Code says the
+// plan of a subscriber it knows as one, and of a token from the environment only this.
+const MAY_BE_CLAUDE_AI = new Set(['claude.ai', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR', 'CCR_OAUTH_TOKEN_FILE']);
+// Whether a login has what one word of `availability` asks, as far as what Claude Code
+// said of the login tells (2.1.331 decides it so: "claude-ai" a claude.ai subscriber;
+// "console" no subscriber, at Anthropic itself; "console-profile" signed in with a
+// Console profile, of which the account says neither a plan nor where a token came
+// from). false only where the pane knows it has not: the refusal ends nothing here,
+// and a wrong one would keep him from a command he has.
+const HAS_LOGIN = {
+  'claude-ai': a => Boolean(a.subscriptionType) || MAY_BE_CLAUDE_AI.has(a.tokenSource),
+  console: a => !a.subscriptionType && !(a.apiProvider && a.apiProvider !== 'firstParty'),
+  'console-profile': a => !a.subscriptionType && !a.tokenSource && !(a.apiProvider && a.apiProvider !== 'firstParty'),
+};
+
+// The row builtins.js `named` answered last, for `needsLogin` to read the command's
+// `availability` from: Enter asks `named` whether the line is a command of the
+// terminal's and then `needsLogin` of the same name, in one step (composer.js
+// `submitText`), and hands on the name alone. Taken once, and only for that name.
+let answered = null;
+export function namedAs(name, row) {
+  answered = row ? { name, row } : null;
+}
+
 // What the pane says where a command of the terminal's needs a login this conversation
 // has not; null where nothing lacks. `account`: what Claude Code said of the login when
-// it started (`state.session.account`); null when it never did.
-export function needsLogin(name, account) {
-  const needs = Object.hasOwn(NEEDS_LOGIN, name) ? NEEDS_LOGIN[name] : null;
-  const claudeAi = Boolean(account?.subscriptionType) || account?.tokenSource === 'claude.ai';
-  if (needs === 'claude.ai' && !claudeAi)
-    return account
-      ? `/${name} needs a claude.ai login; this conversation has none.`
-      : `/${name} needs a claude.ai login. With one, it opens in /terminal.`;
-  if (needs === 'anthropic' && account?.apiProvider && account.apiProvider !== 'firstParty')
-    return `/${name} needs a login at Anthropic; this conversation has none.`;
-  return null;
+// it started (`state.session.account`); null when it never did. `row`: the command's
+// row (builtins.js `named`); left out, the one `named` just answered for this name.
+// By the row's `availability` where the reading of the program said one (a list: a
+// login that has ONE of them; null: every login); by the table of before where the row
+// says nothing of it (no reading is known). Asked before anything else of Enter on a
+// terminal's command.
+export function needsLogin(name, account, row) {
+  const last = answered;
+  answered = null;
+  if (row === undefined) row = last?.name === name ? last.row : null;
+  const said = row?.availability;
+  const needs = said !== undefined ? said : Object.hasOwn(NEEDS_LOGIN, name) ? LOGINS_OF[NEEDS_LOGIN[name]] : null;
+  // (No list, an empty one, a word the pane does not know: the terminal's Claude Code
+  // says what an account lacks.)
+  if (!Array.isArray(needs) || !needs.length || !needs.every(word => Object.hasOwn(HAS_LOGIN, word))) return null;
+  const only = needs.every(word => word === 'claude-ai');
+  // (Nothing known of the login: a command for claude.ai alone is not opened.)
+  if (!account) return only ? `/${name} needs a claude.ai login. With one, it opens in /terminal.` : null;
+  if (needs.some(word => HAS_LOGIN[word](account))) return null;
+  if (only) return `/${name} needs a claude.ai login; this conversation has none.`;
+  if (!needs.includes('claude-ai')) return `/${name} needs another login than this conversation has.`;
+  if (needs.includes('console')) return `/${name} needs a login at Anthropic; this conversation has none.`;
+  return `/${name} needs a claude.ai login or a Console profile; this conversation has neither.`;
 }
 
 // -- scripted ------------------------------------------------------------------------------------

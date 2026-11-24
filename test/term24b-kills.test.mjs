@@ -19,7 +19,8 @@ const woken = m =>
 const SAID =
   "Nothing started. Claude Code's built-in /later doesn't start in this kind of session. Run claude in a terminal, and type it there.";
 // Claude Code's answer to a command it does not start (2.1.331): in Claude's name,
-// marked as a command's.
+// marked as a command's, with its own word of what the answer is (the recorded line:
+// test/golden/ship-2.1.331.jsonl; the pane's hint goes by that word).
 const answer = text => ({
   type: 'assistant',
   message: {
@@ -29,6 +30,7 @@ const answer = text => ({
     content: [{ type: 'text', text }],
   },
   local_command_source: `<local-command-stdout>${text}</local-command-stdout>`,
+  local_command_outcome: { kind: 'unavailable_headless' },
 });
 
 // -- the scan ----------------------------------------------------------------------------

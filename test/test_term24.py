@@ -113,10 +113,10 @@ class MadeUp(unittest.TestCase):
         self.assertNotIn("reason", self.found)
 
     def test_plain(self):
-        self.assertEqual(self.by["alpha"], {"name": "alpha", "aliases": ["al", "alph"], "kind": "local-jsx", "description": "Alpha does it", "hint": "<x>"})
+        self.assertEqual(self.by["alpha"], {"name": "alpha", "aliases": ["al", "alph"], "kind": "local-jsx", "description": "Alpha does it", "hint": "<x>", "availability": None})
 
     def test_a_name_that_is_a_variable_is_the_string_in_userFacingName_or_the_first_alias(self):
-        self.assertEqual(self.by["ship"], {"name": "ship", "aliases": [], "kind": "", "description": "Ship menu words", "hint": "[low|high] [<pr#>]"})
+        self.assertEqual(self.by["ship"], {"name": "ship", "aliases": [], "kind": "", "description": "Ship menu words", "hint": "[low|high] [<pr#>]", "availability": None})
         self.assertEqual(self.by["ship:steward"]["description"], "Steward menu words")
         self.assertEqual(self.by["ship:steward"]["hint"], "[stop]")
 
@@ -151,7 +151,7 @@ class MadeUp(unittest.TestCase):
         self.assertEqual(self.by["either"]["hint"], "")
 
     def test_written_twice_is_one_command(self):
-        self.assertEqual(self.by["twice"], {"name": "twice", "aliases": ["two", "again"], "kind": "local", "description": "Twice said", "hint": ""})
+        self.assertEqual(self.by["twice"], {"name": "twice", "aliases": ["two", "again"], "kind": "local", "description": "Twice said", "hint": "", "availability": None})
 
     def test_escapes_and_halves(self):
         self.assertEqual(self.by["esc"]["description"], "Café — it's \"quoted\" \U0001f600 \U0001f600 A")

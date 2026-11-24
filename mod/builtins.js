@@ -14,7 +14,7 @@
 //     ("/ship" commits and pushes only where it can tell that he typed it himself: the
 //     pane relays his line and leaves the deciding key to him.)
 //   - takes the conversation back when that Claude Code has ended (`back`), and says how
-//     to run a command that answered "doesn't start in this kind of session" (`hint`).
+//     to run a command that Claude Code said this kind of session cannot run (`hint`).
 // The hand-over itself is /terminal's (commands.js `openInTerminal`).
 import {
   appHome,
@@ -30,8 +30,10 @@ import {
 import { TERMINAL_ONLY, commandNamed, resumedIn } from './commands.js';
 import { plainLine, unhidden } from './format.js';
 import { MOD } from './transport.js';
+import { namedAs } from './commands.js';
 
 const NAMED = /^[a-z][a-z0-9_:-]{0,48}$/; // a command's name as builtins.py says it
+const LOGIN = /^[a-z][a-z0-9-]{0,39}$/; // a word of a command's `availability`, as builtins.py says it
 const VERSION = /^\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,24}$/;
 const MOST = 300; // rows taken of one answer
 const SCAN_MS = 20000; // what the reading is given there (it takes two seconds, and none where it is kept)
@@ -50,12 +52,22 @@ const NAP_MS = 500; // between two looks for the prompt of the terminal's Claude
 const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
 // The word on a row of the "/" list, where a skill says "skill" and a plugin its name.
 export const IN_TERMINAL = 'terminal';
-// Claude Code's own words for a command that only its terminal UI runs (2.1.331).
-export const DOES_NOT_START = "doesn't start in this kind of session";
+// Claude Code's own word for a command this kind of session cannot run and its
+// terminal can (`local_command_outcome.kind`, kept on the note: store.js). By the word,
+// not by the words: 2.1.331 says "doesn't start in this kind of session" of four names
+// and "/NAME isn't available in this environment." of every other, all under this.
+export const UNAVAILABLE_HERE = 'unavailable_headless';
+// …and its words, under the same word, for a command a setting turned off ("Nothing
+// started. Claude Code's built-in /ship is turned off while CLAUDE_CODE_DISABLE_SHIP is
+// set."): a terminal's Claude Code would not run that one either.
+const TURNED_OFF = / is turned off while /;
 
 // What the helper answered, as rows the pane can trust the shape of: each name one a
 // person can type, each description and hint one plain line (a character that does not
 // show is written out, format.js `plainLine`), capped as the list's other rows are.
+// `availability`: the logins the program offers the command to (commands.js
+// `needsLogin`), a list of at most eight plain words, or null: every login, and
+// whatever else stands there (nothing is refused by what the pane cannot read).
 export function scanned(said) {
   const out = [];
   const seen = new Set();
@@ -80,6 +92,10 @@ export function scanned(said) {
         .slice(0, 8),
       description: text(c.description, 200),
       hint: text(c.hint, 80),
+      availability:
+        Array.isArray(c.availability) && c.availability.length <= 8 && c.availability.every(word => typeof word === 'string' && LOGIN.test(word))
+          ? [...c.availability]
+          : null,
     });
   }
   return out;
@@ -88,16 +104,25 @@ export function scanned(said) {
 // One asking of Claude's machine: the commands of the program this conversation runs.
 // The helper's source goes in one argument, as send.py's does (transport.js `sendTo`):
 // it is small, and a file of its own in the state folder would be one more thing to
-// place and to check. `version`: what Claude Code said it is; the program is the one
-// the pane's options name, else `claude` as the shell there finds it (builtins.py
-// `program`).
+// place and to check. `version`: what Claude Code said it is. The program: the one the
+// daemon said it started (its start line, store.js `spawn`: one answer to "which
+// program is claude" for the daemon and for this reading; the helper's own search
+// looks on herdr-core's PATH, the daemon's on the login shell's, and with two installs
+// the pane listed the commands of the one that does not run). Where the start line
+// names none: the one the pane's options name, else `claude` as the shell there finds
+// it (builtins.py `program`). Whichever it comes to, the helper answers no command of
+// a program that names another version than `version`.
 async function scan(session, version) {
   const source = await readTextFile(`${appHome()}/mods/${MOD}/builtins.py`);
   if (!source) throw new Error("builtins.py is missing from the mod's folder");
   const args = ['-I', '-c', source, 'scan'];
   if (VERSION.test(version ?? '')) args.push('--version', version);
-  const named = session.opts?.env?.MY_CLAUDE_BIN;
-  if (typeof named === 'string' && named) args.push('--bin', named);
+  const started = session.state.session.program;
+  // (One line of a path, as an argument can carry it.)
+  // eslint-disable-next-line no-control-regex
+  const path = value => typeof value === 'string' && value !== '' && value.length <= 1024 && !/[\u0000-\u001F\u007F]/.test(value);
+  const named = path(started) ? started : session.opts?.env?.MY_CLAUDE_BIN;
+  if (path(named)) args.push('--bin', named);
   const call = exec('python3', args, { on: session.machine, timeout: SCAN_MS });
   const result = await session.guard(
     call,
@@ -354,6 +379,13 @@ class Builtins {
   // pane has (commands.js) nor the running Claude Code has said it knows (its list, its
   // skills, the names of its start: composer.js `named`), by any name of theirs. Made
   // again only when one of those lists is another: the list asks at every key.
+  // A command whose NAME the pane has for a command of its own (the program's
+  // `restart`, which runs only in its terminal, beside the pane's /restart) is still
+  // the program's under its other names that nobody has: they are a row ("/update"),
+  // which says whose command it is. (The whole command was dropped: "/update" had no
+  // row and went to the headless Claude Code, which knows no such command.) Not a
+  // command whose name the running Claude Code said: it runs that one itself, under
+  // its other names too.
   rows(state) {
     const session = state.session ?? {};
     const key = [
@@ -372,14 +404,20 @@ class Builtins {
       for (const name of [c?.name, ...(c?.aliases ?? [])]) taken.add(name);
     const free = name => !taken.has(name) && !commandNamed(name);
     this.free = free;
-    const rows = this.commands
-      .filter(c => free(c.name))
-      .map(c => ({
-        ...c,
-        aliases: c.aliases.filter(free),
-        source: IN_TERMINAL,
-        order: 9,
-      }));
+    const own = new Set(this.commands.map(c => c.name));
+    const rows = [];
+    for (const c of this.commands) {
+      if (free(c.name)) {
+        rows.push({ ...c, aliases: c.aliases.filter(free), source: IN_TERMINAL, order: 9 });
+        continue;
+      }
+      if (taken.has(c.name)) continue;
+      // (Not a name that is another command's own: that command has its row.)
+      const [name, ...aliases] = c.aliases.filter(a => free(a) && !own.has(a));
+      if (!name) continue;
+      const description = plainLine(`Claude Code's own /${c.name}${c.description ? `: ${c.description}` : ''}`, 200);
+      rows.push({ ...c, name, aliases, description, source: IN_TERMINAL, order: 9 });
+    }
     const byName = new Map(
       rows.flatMap(row => [row.name, ...row.aliases].map(name => [name, row]))
     );
@@ -397,11 +435,13 @@ class Builtins {
   // program's), and Enter on it opens the terminal as on any other.
   named(name, state) {
     this.rows(state);
-    const row = this.kept.byName.get(name) ?? null;
-    if (row || (this.known && this.commands.length)) return row;
-    return TERMINAL_ONLY.has(name) && this.free(name)
-      ? { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 }
-      : null;
+    let row = this.kept.byName.get(name) ?? null;
+    if (!row && !(this.known && this.commands.length) && TERMINAL_ONLY.has(name) && this.free(name))
+      row = { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 };
+    // (What the command needs of a login is asked next, by the name alone: commands.js
+    // `needsLogin` reads it from this row. The table's row says nothing of it.)
+    namedAs(name, row);
+    return row;
   }
 
   // His "/" line went to Claude Code as it is (composer.js `submitText`): what comes
@@ -410,10 +450,12 @@ class Builtins {
     this.slash = { name, text, from: state.items.length, at: Date.now() };
   }
 
-  // Claude Code answered his "/" line with the words of a command that only its
-  // terminal UI runs: the pane says, in its line, how to run it. (For a name the
-  // program's text did not give: the others never get here, Enter on them opens the
-  // terminal.) News, not a failure.
+  // Claude Code answered his "/" line with its word for a command that only its
+  // terminal UI runs (UNAVAILABLE_HERE): the pane says, in its line, how to run it.
+  // (For a name the program's text did not give, or while that text is not read: the
+  // others never get here, Enter on them opens the terminal.) News, not a failure.
+  // Not where the answer says a setting turned the command off: Claude Code's own
+  // sentence stands, and the pane promises nothing of a terminal.
   hint(v, cx) {
     const sent = this.slash;
     if (!sent) return;
@@ -424,7 +466,8 @@ class Builtins {
         row =>
           row.kind === 'notice' &&
           row.subtype === 'command_output' &&
-          String(row.text).includes(DOES_NOT_START)
+          row.outcome === UNAVAILABLE_HERE &&
+          !TURNED_OFF.test(String(row.text))
       );
     if (!said) return;
     this.slash = null;

@@ -19,7 +19,13 @@
 //  P4 the new conversation starts where he was: the folder (and machine) of the pane he
 //     pressed the key in, where that pane has a conversation that began, else the
 //     terminal's folder. (Only where the app named that pane as his at the key: a key
-//     pressed in a pane that did not have the keyboard yet is the app's to place.)
+//     pressed in a pane that did not have the keyboard yet is the app's to place. Nor
+//     a key whose own pane the stand-in app split a later key's pane off before the
+//     app named it: the stand-in splits a key's pane off the pane IT takes him to be
+//     in, at once the pane of the key before, where the app splits the pane it names
+//     (the new one is named some 75 ms after it was made). The mod goes by where a
+//     key's pane stands, behind the pane he was in: a pane the stand-in put behind
+//     another than the app would takes that one's word.)
 // What it does not hold against the mod (`known`): P1 (a) after the app started again
 // in the moment between the mod's ask to close a pane and its going (the pane is closed
 // once more by the next module, which the stub counts as a pane that is not there: the
@@ -27,7 +33,10 @@
 // P1 (e) where the app refused a close for a while and a later key's panes came to
 // stand between a pane and the pane in its place (the lens' seeds 1096, 3003: when
 // the closes are asked again, in one moment, the room of the first goes to a pane
-// that is itself being closed: left as it is, the ledger's "Left by a24").
+// that is itself being closed: left as it is, the ledger's "Left by a24"); P1 (a)
+// "trades places with" a pane that he closed himself in the moment before (the lens'
+// seed 17050: the mod goes by a document some tens of ms old, in which the pane in
+// its place still stood; the app trades nothing with a pane that is gone).
 import { drawn, play, seeded } from './splits.mjs';
 
 const ACTS = [
@@ -134,6 +143,8 @@ export async function runOne(sc, held) {
   for (const problem of out.problems) {
     if (again && /^\(a\) pane\.(close|swap) of /.test(problem)) continue;
     if (notes.failed && problem.startsWith('(e) ')) continue;
+    const traded = /^\(a\) \S+ trades places with (\S+),/.exec(problem);
+    if (traded && out.P.find(x => x.id === traded[1])?.by === 'him') continue;
     faults.push(`P1 ${problem}`);
   }
   // P2
@@ -159,7 +170,10 @@ export async function runOne(sc, held) {
       );
   }
   // P4
-  for (const p of out.P.filter(x => x.how === 'key')) {
+  const pressed = out.P.filter(x => x.how === 'key');
+  const misplaced = id =>
+    pressed.some(q => q.keyFrom === id && q.keyFocus !== q.keyFrom);
+  for (const p of pressed.filter(x => !misplaced(x.id))) {
     const from = out.P.find(x => x.id === p.keyFrom);
     const got = out.P.filter(x => x.props?.from === p.id);
     for (const g of got) {

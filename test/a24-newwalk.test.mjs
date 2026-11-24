@@ -1,0 +1,127 @@
+// tools/test.sh node test/a24-newwalk.test.mjs
+// The third of pass 24's agent lens' walks: the life of a pane a split key made
+// (stubs/a24-newwalk.mjs, in the stand-in app of stubs/splits.mjs: the real mod/main.js
+// and mod/newpane.js). The oracle is a person's: one key, one conversation, where he
+// was; no pane blank over two seconds; nothing left at the end. A CHANGE TO
+// mod/newpane.js RUNS THIS. Every fault is a failure: a scenario that fails is shrunk
+// and written out in the message. (The other two walks: test/a24-walk.test.mjs.)
+//
+// Red on main at 8403abc, before 24A20, 24A21 and 24A22: 28 of seeds 1 to 450 (24 a
+// pane blank over two seconds after the mod was loaded anew, 6 a conversation started
+// in another folder than the key's); of the lens' 10,235: its P1 (c) and P4 lists.
+// The oracle's teeth are those seeds: this module's parts are not planted from
+// outside (its state is the module's own).
+//
+// More: A24_SEEDS=2000 tools/test.sh node test/a24-newwalk.test.mjs (from A24_FROM on).
+import './stubs/register-tree.mjs';
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { holdClock } from './stubs/pane.mjs';
+
+const held = holdClock();
+const { classOf, runOne, scenario, shrunk } =
+  await import('./stubs/a24-newwalk.mjs');
+
+const NAMED = {
+  // 24A22: blank for more than two seconds (the mod loaded anew under a pane that waits).
+  blank: [
+    1, 5, 55, 98, 109, 125, 126, 139, 176, 243, 271, 275, 280, 285, 307, 328,
+    384, 387, 405, 406, 430, 443,
+  ],
+  // 24A21, 24A20: started in another folder than the key's (311 to 361: a reload
+  // between the key and the ask; the 14,000s to 17,000s: two keys seen by one
+  // document, the lens' fourth oracle).
+  where: [
+    311, 315, 318, 351, 357, 361, 14107, 14312, 14238, 15130, 15176, 16033,
+    16063, 16312, 16330, 17068, 17106, 17162, 17238, 17328, 17412,
+  ],
+  // What the fixer's first tries of 24A20 broke, each a rule that was too simple (a
+  // word of a key pressed in a pane to replace is a word; the pane before a key's pane
+  // comes first, however near the one behind it is).
+  tried: [236, 359, 440],
+  // Not held against the mod (the engine's `known`), and nothing else is wrong in them.
+  // (10719554, a fresh seed's: a key's pane the stand-in app put behind the pane of
+  // the key before, which the app had not named yet.)
+  known: [1241, 1318, 2308, 1096, 3003, 17050, 10719554],
+};
+const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
+const MORE = Number(process.env.A24_SEEDS) || 0;
+const FROM =
+  Number(process.env.A24_FROM) ||
+  1000000 + (Math.floor(performance.timeOrigin) % 100000000);
+const LIMIT = 170000;
+
+async function walked(t, seeds, budget = 100000, must = seeds.length) {
+  const until = performance.now() + budget;
+  const bad = [];
+  let ran = 0;
+  let checked = 0;
+  for (const seed of seeds) {
+    if (ran >= must && performance.now() > until) break;
+    const got = await runOne(scenario(seed), held);
+    ran += 1;
+    checked += got.checked;
+    if (got.faults.length) bad.push({ seed, faults: got.faults });
+  }
+  if (ran < seeds.length)
+    t.diagnostic(`${ran} of ${seeds.length} scenarios in ${budget / 1000} s`);
+  const told = [];
+  for (const { seed, faults } of bad.slice(0, 2)) {
+    const less = await shrunk(
+      scenario(seed),
+      classOf(faults[0]),
+      held,
+      performance.now() + 8000
+    );
+    told.push(
+      `seed ${seed}: ${faults.join(' ;; ')}\n  ${JSON.stringify(less)}`
+    );
+  }
+  assert.equal(
+    bad.length,
+    0,
+    `${bad.length} of ${ran} scenarios have a fault (seeds ${bad.map(b => b.seed).join(' ')}):\n${told.join('\n')}`
+  );
+  return { ran, checked };
+}
+
+test(
+  'a split key’s pane: the seeds that were blank for more than two seconds (24A22)',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, NAMED.blank);
+  }
+);
+
+test(
+  'a split key’s pane: the seeds that started in another folder than the key’s (24A20, 24A21), and what the first tries broke',
+  { timeout: LIMIT },
+  async t => {
+    const { checked } = await walked(t, [...NAMED.where, ...NAMED.tried]);
+    assert.ok(checked >= 15, `the oracle looked at ${checked} keys’ folders`);
+  }
+);
+
+test(
+  'a split key’s pane: the seeds whose flag is not held against the mod have no other fault',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, NAMED.known);
+  }
+);
+
+test(
+  `a split key’s pane: fresh seeds for some seconds, from ${FROM}`,
+  { timeout: LIMIT },
+  async t => {
+    const { ran } = await walked(t, range(FROM, 300), 5000, 5);
+    t.diagnostic(`${ran} fresh scenarios from ${FROM}`);
+  }
+);
+
+if (MORE)
+  test(`${MORE} fresh scenarios from ${FROM}`, { timeout: 900000 }, async t => {
+    await walked(t, range(FROM, MORE), 800000, 0);
+  });

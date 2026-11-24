@@ -74,7 +74,7 @@ test('23H4: what a paste was keyed over deleted and undone, where it begins as w
   await m.paste('P');
   typedOver(m, { start: 1, end: 4 }, '');
   assert.equal(m.c.text(), 'x z');
-  undone(m, 'x yy z');
+  undone(m, 'x yy z', { start: 1, end: 4 });
   await m.lands('');
   await over(m);
   // (Read from the two texts the words came back one character further on: "not what
@@ -89,7 +89,9 @@ test('23H4: his key over what a paste was keyed over wrote its first letter agai
   await m.paste('x');
   typedOver(m, { start: 0, end: 4 }, 'a');
   assert.equal(m.c.text(), 'aL2');
-  undone(m, 'aL1\nL2', 4);
+  // (What his key took is selected again, as the app was seen to leave an undone
+  // deletion: the two texts alone would say "L1⏎".)
+  undone(m, 'aL1\nL2', { start: 0, end: 4 });
   await m.lands('');
   await over(m);
   // (Read from the two texts his key took "L1⏎" and the undo put that back: "not all

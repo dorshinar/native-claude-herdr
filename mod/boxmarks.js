@@ -272,12 +272,17 @@ export class BoxMarks {
     // the last one (the copies stand at the top, and he types below their line break): seen by one
     // comparison of what stands before, with no reading of the change. (Each key read
     // the whole box otherwise, for as long as a copy stood in it.)
+    // (Behind them where it BEGAN: the cursor stands at its end, as far behind its
+    // start as the text grew. Words an undo put back before a place, the same as those
+    // that stand there, were a change "behind" it by where they end.)
     const reach = this.reach;
     const past =
       now.length > reach && this.text.length > reach && this.were?.text !== now && !this.undone(now, caret);
     if (
       this.idle ||
-      (past && (caret === null || caret > reach) && now.startsWith(this.text.slice(0, reach + 1)))
+      (past &&
+        (caret === null || caret - Math.max(1, now.length - this.text.length) >= reach) &&
+        now.startsWith(this.text.slice(0, reach + 1)))
     ) {
       if (!own) this.were = null;
       this.text = now;

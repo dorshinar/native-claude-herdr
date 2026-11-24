@@ -4,8 +4,20 @@
 //
 // The acts (`ACTS`, 44 kinds): typing, the caret, selecting, deleting, ⌘V of nine
 // clipboards whose read answers 0 to 3 acts later (`race`) or at once (`twin`), the five
-// ways to send, Esc, Tab, ↑ ↓, undo with the cursor in three places, chips, a card
-// arriving / taken back / answered elsewhere, time, a send that fails.
+// ways to send, Esc, Tab, ↑ ↓, undo (below), chips, a card arriving / taken back /
+// answered elsewhere, time, a send that fails.
+//
+// The undo of this stand-in (the `undo` act, and `undone` for a test's own scene) is
+// the field's as far as it was seen, and a guess beyond that:
+//   SEEN LIVE (the test app 0.1.17, 2026-11-24): all selected, Backspace, one undo:
+//     the text is back in ONE change and SELECTED WHOLE (a letter typed next takes its
+//     place); a second undo takes off one typed letter (a letter is a step of its own).
+//   GENERALISED from that: whatever a change took out, more than one character of it,
+//     comes back selected, wherever it stood, and where the change had put words in
+//     its place too (a word typed over a selection).
+//   NOT SEEN: where the cursor stands after the undo of a change that took one
+//     character or none (a typed letter taken off, a Backspace undone): a bare cursor
+//     at one of three places, by the act's number.
 //
 // The oracle (what a flag says, by its kind):
 //   field                   a key of his made another text than a plain field would
@@ -853,10 +865,12 @@ async function walk(mac, acts, mode) {
       if (T() !== now || h.before.startsWith('!') !== c.bang)
         return void (hist = []);
       const back = h.before.slice(h.at, h.at + h.del);
+      // (What the change took comes back selected; one character or none: a bare
+      // cursor at one of three places. The module's head.)
       const at = [h.at, h.at + h.del, h.before.length][Math.floor(a * 3)];
+      const range = h.del > 1 ? { start: h.at, end: h.at + h.del } : { start: at, end: at };
       // The text as it was has the places it had; a read keyed since goes across the
-      // change as the pane reads it (the cursor: where the kit leaves it after an undo
-      // is not known, and the walk tries three places).
+      // change as the pane reads it (by the cursor: the end of what is selected).
       seen.push({ text: now, anchors: places() });
       const next = h.n === changes; // the undo of his very last change
       const e = { at: h.at, del: h.ins.length, ins: back };
@@ -868,11 +882,11 @@ async function walk(mac, acts, mode) {
         if (snap && now === h.before)
           b.alts = [...snap.alts.map(x => ({ ...x })), ...b.alts.filter(x => !snap.alts.some(z => sameAlt(z, x)))];
         else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
-        else across(b, readings(e, now, h.before, at));
+        else across(b, readings(e, now, h.before, range.end));
       }
       changes += 1;
       c.input.set_value(c.bang ? h.before.slice(1) : h.before);
-      c.setRange({ start: at, end: at });
+      c.setRange(range);
       c.input.say('change', {});
       if (T() !== h.before) {
         // (OPEN, the ledger's "Left by box23b": the box knows the text before his last
@@ -1076,10 +1090,20 @@ export const over = async m => {
   for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
   if (!m.c.pasting) await m.cx.settle();
 };
-// His undo, as the field says it: the text as it was, in one change.
-export const undone = (m, text, caret = text.length) => {
+// His undo, as the field says it: the text as it was, in one change, and what came
+// back selected where it is more than one character (the module's head: seen live for
+// a deletion of all). `at`: what is selected after it where the two texts do not say
+// (the change had written a part of what it took again), or a bare cursor's place
+// (a number: where the app was not seen, one character back or none).
+export const undone = (m, text, at = null) => {
+  const { head, tail } = changedSpan(m.c.text(), text);
+  const back = { start: head, end: text.length - tail };
   m.c.input.set_value(m.c.bang ? text.slice(1) : text);
-  m.c.setRange({ start: caret, end: caret });
+  m.c.setRange(
+    typeof at === 'number'
+      ? { start: at, end: at }
+      : (at ?? (back.end - back.start > 1 ? back : { start: text.length, end: text.length }))
+  );
   m.c.input.say('change', {});
 };
 // What is selected, typed over.

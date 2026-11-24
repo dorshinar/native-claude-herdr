@@ -472,8 +472,10 @@ export class Composer {
   marksTo(now, own) {
     this.lapseMarks();
     // (The cursor, where the box holds this text and the change was his: it says where
-    // his key ended.)
-    const caret = own && now === this.text() ? (this.range()?.start ?? null) : null;
+    // his key ended. The end of what is selected: an undo leaves what it brought back
+    // selected, seen live, and by where that begins "foo " back in front of "foo" was
+    // read as put in behind it: a paste keyed inside the second landed in the first.)
+    const caret = own && now === this.text() ? (this.range()?.end ?? null) : null;
     for (const m of this.marks.read(now, own, caret)) this.session.inBox(m);
   }
 

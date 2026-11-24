@@ -9,6 +9,10 @@ stayed in the slot. The daemon's end waits for the threads of the lines whose sh
 ended (one bound for all of them, SHELL_SAYS_S), and says `shells_ended` and its last
 word behind that.
 
+22D2, the far side's half (the pane's: d22-held.test.mjs): the pane's clock asks
+`ensure --replace` through a turn while it knows the older daemon as held by a job. Over
+a daemon whose Claude Code is in a turn that asking replaces and signals nothing.
+
 22D3: a group that refuses a signal (EPERM) was read as another user's at once. One
 whose members have all ended and are not collected yet may answer the same way for a
 moment (said of macOS, not checked: nobody here can run one): its job had ended, and the
@@ -19,6 +23,7 @@ Run: timeout 200 python3 -m unittest discover -s test -p 'test_d22.py' -v
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -355,6 +360,134 @@ class ADaemonsProcessThatEndsUnderALine(d21.Jobs):
 
     def test_sigterm(self):
         self.holds("term")
+
+
+OLD = "/somewhere/bridge_0123.py"  # the file of an older build's daemon
+
+
+class TheClocksAskingUnderATurn(unittest.TestCase):
+    """22D2, the far side. While the pane knows the older daemon as held by a job its
+    clock now asks `ensure --replace` through a turn too (transport.js `renew`). Over a
+    daemon whose Claude Code is in a turn that asking replaces nothing, whatever else
+    has let go meanwhile: the daemon is told `status` and no more (a stop "if you
+    rest" where it had said that it rests, which it refuses under its own lock), no
+    process is signalled, and nothing is written to Claude Code. With a real daemon and
+    its own answers (the tables of answers: test_daemon9a, test_d20, test_silent)."""
+
+    def at_rest(self, slot):
+        d, claude = tb.running(slot)
+        tb.answer_to(d, claude, "initialize", {})
+        d.on_message({"type": "system", "subtype": "session_state_changed", "state": "idle"})
+        d.save()
+        return d, claude
+
+    def in_a_turn(self, slot):
+        d, claude = self.at_rest(slot)
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}), {"ok": True})
+        d.on_message({"type": "system", "subtype": "session_state_changed", "state": "running"})
+        d.save()
+        self.assertEqual((d.meta()["state"], bridge.holds(d.meta())), ("running", ["turn"]))
+        return d, claude
+
+    def asked(self, d, file, before_the_stop=None, answers=True):
+        """The clock's asking by a helper over the real daemon `d`, which says `file` of
+        itself: the answer, what the daemon was told, the signals sent. `answers`:
+        False for a daemon that gives no answer in time."""
+        told, signals = [], []
+
+        def talk(_slot, cmd, timeout=130):
+            told.append({name: value for name, value in cmd.items() if name != "timeout"})
+            if not answers:
+                raise socket.timeout("timed out")
+            if cmd["op"] == "stop" and before_the_stop:
+                before_the_stop()
+            reply = d.handle(dict(cmd))
+            return dict(reply, meta=dict(reply["meta"], file=file)) if isinstance(reply.get("meta"), dict) else reply
+
+        with mock.patch.object(bridge, "daemon_pid", lambda _slot: None if d.stopping else 4242), mock.patch.object(bridge, "talk", talk), \
+                mock.patch.object(bridge, "is_daemon", lambda pid, _slot: pid == 4242), \
+                mock.patch.object(bridge, "is_stopped", lambda pid: False), \
+                mock.patch.object(bridge, "daemon_ended", lambda _slot, within=0: True), \
+                mock.patch.object(bridge.os, "kill", lambda pid, sig: signals.append((pid, sig))):
+            reply = tb.said(bridge.cmd_ensure, d.slot, {"cwd": d.cwd, "replace": True})
+        return reply, told, signals
+
+    def untouched(self, d, claude, written):
+        """The daemon goes on, and its Claude Code was written nothing since `written`."""
+        self.assertEqual((d.stopping, d.replaced, d.running()), (False, False, True))
+        self.assertEqual(claude.got[written:], [])
+        self.assertEqual(claude.asked("interrupt"), [])
+        self.assertIsNone(claude.poll())
+        self.assertEqual(tb.notes(d, "bridge_exit") + tb.notes(d, "exit"), [])
+
+    def test_an_older_daemon_that_the_turn_alone_holds(self):
+        d, claude = self.in_a_turn("d22d2a")
+        written = len(claude.got)
+        reply, told, signals = self.asked(d, OLD)
+        self.assertEqual((reply["started"], reply["stale"], reply["holds"], "start" in reply), (False, True, ["turn"], False))
+        self.assertEqual((told, signals), ([{"op": "status"}], []))
+        self.untouched(d, claude, written)
+
+    def test_this_builds_daemon(self):
+        d, claude = self.in_a_turn("d22d2b")
+        written = len(claude.got)
+        reply, told, signals = self.asked(d, os.path.abspath(bridge.__file__))
+        self.assertEqual((reply["started"], reply["stale"], "holds" in reply, "start" in reply), (False, False, False, False))
+        self.assertEqual((told, signals), ([{"op": "status"}], []))
+        self.untouched(d, claude, written)
+
+    def test_a_question_that_waits(self):
+        d, claude = self.in_a_turn("d22d2c")
+        d.on_message({"type": "control_request", "request_id": "q1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
+        written = len(claude.got)
+        reply, told, signals = self.asked(d, OLD)
+        self.assertEqual((reply["stale"], reply["holds"], "start" in reply), (True, ["turn", "question"], False))
+        self.assertEqual((told, signals), ([{"op": "status"}], []))
+        self.untouched(d, claude, written)
+
+    def test_a_turn_that_begins_between_the_look_and_the_stop(self):
+        # The pane says "a turn" of a turn the daemon has not been told yet: it says
+        # that it rests, and is told to stop if it does. The message is there first.
+        d, claude = self.at_rest("d22d2d")
+        written = len(claude.got)
+
+        def a_message():
+            self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}), {"ok": True})
+
+        reply, told, signals = self.asked(d, OLD, before_the_stop=a_message)
+        self.assertEqual((told, signals), ([{"op": "status"}, {"op": "stop", "resting": True}], []))
+        self.assertEqual((reply["started"], reply["stale"], reply["holds"], "start" in reply), (False, True, ["turn"], False))
+        self.assertEqual((d.stopping, d.replaced, d.running()), (False, False, True))
+        self.assertEqual(([m["type"] for m in claude.got[written:]], claude.asked("interrupt")), (["user"], []))
+
+    def test_a_daemon_that_gives_no_answer_in_a_turn(self):
+        d, claude = self.in_a_turn("d22d2e")
+        written = len(claude.got)
+        reply, told, signals = self.asked(d, OLD, answers=False)
+        self.assertEqual((reply.get("silent"), reply["meta"]["state"], "start" in reply), (True, "running", False))
+        self.assertEqual((told, signals), ([{"op": "status"}], []))
+        self.untouched(d, claude, written)
+
+    def test_a_daemon_that_gives_no_answer_and_whose_file_says_that_it_rests(self):
+        # The pane knows of a turn the slot's file does not say yet (it is written by
+        # the daemon that gives no answer), and the log is quiet: asked plainly, such a
+        # daemon is taken for hung and told to end. Not for the clock.
+        d, claude = self.at_rest("d22d2g")
+        long_ago = time.time() - bridge.QUIET_S - 3600
+        os.utime(d.log.path, (long_ago, long_ago))
+        written = len(claude.got)
+        reply, told, signals = self.asked(d, OLD, answers=False)
+        self.assertEqual((reply.get("silent"), reply["meta"]["state"], "start" in reply), (True, "idle", False))
+        self.assertEqual((told, signals), ([{"op": "status"}], []))
+        self.untouched(d, claude, written)
+
+    def test_at_rest_the_same_asking_replaces_it(self):
+        # (What makes the cells above say something: this asking does replace.)
+        d, _claude = self.at_rest("d22d2f")
+        reply, told, signals = self.asked(d, OLD)
+        self.assertEqual((told, signals), ([{"op": "status"}, {"op": "stop", "resting": True}], []))
+        self.assertIn("serve", reply["start"]["argv"])
+        self.assertEqual((d.stopping, d.replaced), (True, True))
 
 
 if __name__ == "__main__":

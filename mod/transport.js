@@ -1544,10 +1544,22 @@ export class Session extends Deadlines {
   // meanwhile, the far side finds none and answers a start, and a conversation that
   // sleeps would be started unasked (one that went to a terminal, beside the terminal's
   // own Claude Code). Nor over a link that is lost.
+  // A turn or a card that waits stops the asking only where nothing else is known to
+  // hold the daemon: there the answer is known ("it stays"), and the turn's end asks.
+  // While `held` the asking goes on through a turn: what the pane knows may be of a
+  // daemon that is gone. Another pane's asking replaced it once the job was over, the
+  // answer here said nothing of the build (`starting`, `silent`, `frozen`: they leave
+  // `stale` and `held` as they were), and a turn began on the new daemon: asked nothing,
+  // the pane withheld Send now through that whole turn, under a line that named a job
+  // long over. And a job that ends within a turn is learned of there (`held` goes, the
+  // line names the turn, and the asking stops until the turn's end). The far side
+  // replaces nothing under a turn and tells the daemon nothing but `status`
+  // (bridge.py `cmd_ensure`: test_d22.py holds it): the turn pays one short call a
+  // minute, as a held pane at rest does.
   async renew() {
     if (!this.stale || this.closed || this.recorded || this.starting) return;
     if (this.link !== 'live' || this.handedOff) return;
-    if (isBusy(this.state) || this.state.asks.length) return;
+    if (!this.held && (isBusy(this.state) || this.state.asks.length)) return;
     const now = Date.now();
     if (now < (this.renewAt ?? 0)) return;
     this.renewEvery = this.held ? RENEW_MS : Math.min(this.renewEvery + RENEW_MS, 15 * RENEW_MS);

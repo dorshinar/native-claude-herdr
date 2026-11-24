@@ -5475,6 +5475,7 @@ class Daemon:
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
         self.shell_by = {}  # …and the line of each shell (see end_shells)
+        self.lines_met = set()  # the threads of the lines that the daemon's end waits for, until each is over (see lines_say)
         self.shell_lines = {}  # …and the line each of those threads runs, once it has begun (see jobs_held)
         self.shells_ended = False  # the daemon's end has ended what was left of them (see run, jobs_orphaned)
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
@@ -8138,6 +8139,7 @@ class Daemon:
         try:
             running = list(self.shell_procs)
             lines = dict(self.shell_by)
+            self.lines_met.update(list(self.shells))
             with self.left_lock:
                 left = self.left_running()
                 by = dict(self.left_by)
@@ -8231,11 +8233,21 @@ class Daemon:
         either: as many threads as there are such shells still running are left.
         Nor is the thread that asks (a thread does not wait for itself), nor one that
         was counted at its command's answer and has not begun (see handle): it says
-        that the line was not run, or says nothing."""
+        that the line was not run, or says nothing.
+        A line's thread is waited for until it is OVER, not until it is counted no
+        more: it leaves `shells` before its closing save (which says the count
+        without it), and asked for those that are counted the wait ended there, or
+        never began (a line whose shell died at the word is counted no more long
+        before the end comes here): the process could still end inside that save
+        (seen as a test of this wait that failed on a loaded machine: the thread
+        lived where `run` returned). So: every thread that was counted when the end
+        listed what is to end (`lines_met`, see end_shells), or at a look here."""
         me = threading.current_thread()
         deadline = time.time() + SHELL_SAYS_S
+        met = self.lines_met
         while time.time() < deadline:
-            lines = [line for line in list(self.shells) if line is not me and line.is_alive()]
+            met.update(list(self.shells))
+            lines = [line for line in met if line is not me and line.is_alive()]
             if len(lines) <= len([proc for proc in deaf if proc.poll() is None]):
                 break
             time.sleep(0.02)

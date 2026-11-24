@@ -42,9 +42,19 @@ class AShellATestLeftWaiting(unittest.TestCase):
         def running(slot, **opts):
             d, claude = real("t12t9a", **opts)
             took = d.handle
+
             # (Ten seconds for the command, not two minutes: a loop nobody lets go is
-            # ended by the daemon then, with another code, and this test still fails.)
-            d.handle = lambda cmd: took(dict(cmd, timeout=10) if cmd.get("op") == "bash" else cmd)
+            # ended by the daemon then, with another code, and this test still fails.
+            # And the line has begun before the test goes on to fail: one that the
+            # end of its daemon overtakes before its shell is started is not run at
+            # all, since 23D1, and the test's own end is such an end.)
+            def handle(cmd):
+                answer = took(dict(cmd, timeout=10) if cmd.get("op") == "bash" else cmd)
+                if cmd.get("op") == "bash" and answer == {"ok": True}:
+                    until(lambda: d.shell_procs or tb.notes(d, "bash_done"), 30)
+                return answer
+
+            d.handle = handle
             made.append(d)
             return d, claude
 

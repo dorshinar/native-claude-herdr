@@ -48,6 +48,7 @@ from unittest import mock
 
 import test_bridge as tb
 import test_d21 as d21
+from test_daemon9a import a_command_that_waits
 
 bridge = tb.bridge
 tail = tb.tail
@@ -224,17 +225,50 @@ class AStopAsALineBegins(d21.Jobs):
         self.assertEqual(d.handle({"op": "bash", "command": "echo one; echo two >&2; exit 3", "uuid": "r1", "timeout": 20}), {"ok": True, "again": True})
         # Two lines at once: each has its row and its end, and the second starts while
         # the first runs (the lock is held for the start alone): the first ends only
-        # once the second ran.
-        flag = os.path.join(d.cwd, "second-ran")
-        for uuid, command in (("s1", "while [ ! -e %s ]; do sleep 0.05; done; echo s1" % flag), ("s2", "touch %s; echo s2" % flag)):
-            self.assertEqual(d.handle({"op": "bash", "command": command, "uuid": uuid, "timeout": 20}), {"ok": True})
+        # once the second ran. (It waits by the suite's own line: see test_tests12.)
+        waits, gate = a_command_that_waits(self, 20)
+        for uuid, command in (("s1", waits["command"]), ("s2", "touch %s; echo s2" % gate)):
+            self.assertEqual(d.handle({"op": "bash", "command": command, "uuid": uuid, "timeout": 30}), {"ok": True})
             self.assertTrue(tb.until(lambda: any(e["d"].get("uuid") == uuid for e in tb.log_of(d) if e["d"].get("type") == "bash"), 10))
-        self.assertTrue(tb.until(lambda: len(tb.notes(d, "bash_done")) == 3, 15))
+        self.assertTrue(tb.until(lambda: len(tb.notes(d, "bash_done")) == 3, 15), "the second line waited for the first")
         self.assertEqual(sorted((note["uuid"], note["stdout"], note["code"]) for note in tb.notes(d, "bash_done")[1:]),
-                         [("s1", "s1\n", 0), ("s2", "s2\n", 0)])
+                         [("s1", "", 0), ("s2", "s2\n", 0)])
         self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
         thread.join(20)
         self.assertFalse(thread.is_alive())
+
+    def test_the_end_waits_for_a_lines_closing_save(self):
+        # (Not one of pass 23's items: d22's wait, found short by its own test under
+        # load.) The line's thread has written its row's end, is counted no more, and
+        # stands in its closing save: the daemon's end waits for it all the same,
+        # else its process ends inside that save.
+        d, thread = self.serves("d23d1e")
+        _line, shell = self.runs(d)
+        line, = list(d.shells)
+        there, go = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+        real = d.save
+
+        def save():
+            if threading.current_thread() is line and tb.notes(d, "bash_done"):
+                there.set()
+                go.wait(40)
+            return real()
+
+        d.save = save
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 40.0):
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            self.assertTrue(there.wait(20), "the line's shell was not ended")
+            self.assertNotIn(line, d.shells)
+            thread.join(1.5)
+            waited = thread.is_alive()
+            go.set()
+            thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(waited, "the daemon said its last word under a line that was still saving")
+        self.assertTrue(tb.until(lambda: not line.is_alive(), 10))
+        self.assertTrue(tb.until(lambda: not bridge.alive(shell), 3))
+        self.assertEqual([kind for kind in tb.kinds(d) if kind in ("bash_done", "bridge_exit")], ["bash_done", "bridge_exit"])
 
 
 def there(pid):

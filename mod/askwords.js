@@ -375,9 +375,11 @@ export const elicitFields = req => formOf(req).fields;
 // shown is no yes. It is declined, or answered where it is shown whole.
 export const elicitUnshown = req => formOf(req).more;
 
-// What the card of such a form says, and what its yes is refused with.
+// What the card of such a form says, and what its yes is refused with. (The way to fill
+// it in is true as said: /terminal under the card ends Claude Code here and takes the
+// conversation along, not the form, which is gone with the Claude Code that asked.)
 export const UNSHOWN_SAYS =
-  'This form has more fields or choices than are shown: it can only be declined here. Decline it, or answer it in a terminal.';
+  'This form has more fields or choices than are shown: it can only be declined here. Decline it; to fill it in, go on in a terminal with /terminal and have Claude ask again.';
 
 // What the form holds as the answer's content, or what is wrong with it:
 // { content } | { error, key }. `values`: Map of key → string | boolean | option value.

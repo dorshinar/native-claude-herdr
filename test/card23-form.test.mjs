@@ -126,7 +126,7 @@ test('23R1: a form of 10,000 fields says what it does not show, and is declined 
     const line = UNSHOWN_SAYS;
     assert.equal(
       line,
-      'This form has more fields or choices than are shown: it can only be declined here. Decline it, or answer it in a terminal.'
+      'This form has more fields or choices than are shown: it can only be declined here. Decline it; to fill it in, go on in a terminal with /terminal and have Claude ask again.'
     );
     assert.ok(said.includes(line), JSON.stringify(said.slice(-12)));
     // Its first fields are named, none is a field to type in, and there is no Send.

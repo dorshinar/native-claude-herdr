@@ -3,6 +3,12 @@
 // end, an app that opens terminals and answers as Herdr 0.1.17 does, and a far side that
 // answers the reading of the program's commands (mod/builtins.py) when the test says.
 // The clock is held (pane.mjs `holdClock`): `m.seconds(n)` is the pane's clock.
+// What this app does NOT do, each of which the real one does: it lists a terminal in the
+// tick it is asked for, its daemon answers a stop at once, a terminal ends only when a
+// test empties the list, the split is beside no pane in particular, and nothing refuses
+// a start beside a terminal's Claude Code. A test of the hand-over's timing, of where
+// the terminal opens or of the way back stands on term25.mjs (`world`), which is this
+// pane over an app and a daemon that take their time. (25R1 and 25R2 lived here.)
 import './register-tree.mjs';
 
 import { onMac } from './mac.mjs';

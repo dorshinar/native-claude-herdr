@@ -122,7 +122,11 @@ const { foldRuns } = await import('../../mod/transcript.js');
 const TOOLS = ['Bash', 'Read', 'Edit', 'Skill', 'mcp__notion__notion-search'];
 const ENDS = ['done', 'done', 'done', 'done', 'error', 'denied', 'interrupted'];
 const FROM = 3; // a run folds from so many rows that are done with
-const NEAR = 40; // rows over a line that stay whatever its click does to the window
+// Rows over a line that stay whatever its click does to the window: a screen of them.
+// (Rows further up may leave: where the frame had no room under the line, and where the
+// run folded brings the conversation's end in view, which is followed again, by a window
+// of forty.)
+const NEAR = 20;
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -649,9 +653,9 @@ function carry(w, act, n) {
       if (!still) w.late.push(`O6 the line he clicked (${a}) is gone`);
       else if (!w.open) {
         // (The rows: a line over them stands over the oldest one drawn, and another
-        // row of its run may have come under it. More rows may have come before them;
-        // and where the frame had no room under the line, the first of them may have
-        // left, a screen and more over the line: NEAR of them are still there.)
+        // row of its run may have come under it. More rows may have come before them,
+        // and the first of them may have left, a screen and more over the line: NEAR
+        // of them are still there.)
         const row = id => !id.startsWith('fold:');
         const over = before.slice(0, before.indexOf(a)).filter(row);
         const now = after.slice(0, after.indexOf(still)).filter(row);

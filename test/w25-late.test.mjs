@@ -41,7 +41,7 @@ import { test } from 'node:test';
 
 import { planOf, walk, world } from './stubs/term25.mjs';
 
-const { HandOver } = await import('../mod/builtins.js');
+const { builtinsOf } = await import('../mod/builtins.js');
 
 const NONE =
   "no terminal with this conversation appeared in the app's list within 20 seconds. The pane tries to take the conversation back.";
@@ -187,29 +187,31 @@ test('the terminal is never listed and its Claude Code ends after the start here
 // (The walk does not within the suite's seeds: 0 of 300 for either. A terminal later
 // than twenty seconds is one in eighteen, and his Enter has to fall behind the wait
 // and before the listing.)
+// (26R4: the door goes by the fact now, with a record or none: a conversation the
+// pane says is in a terminal is not handed over again. `unseen` only words the
+// sentence. So the plant is a door that does not ask where the conversation is.)
 test('planted: the door is open after a terminal that never was in the list: a second terminal, and the world\'s person says "two"', async t => {
-  const was = HandOver.prototype.unseen;
-  HandOver.prototype.unseen = () => false;
-  t.after(() => (HandOver.prototype.unseen = was));
   const w = await made(t, { plan: () => ({ listMs: 24000, promptMs: 1000 }) });
   await w.line('/terminal /doctor', '/doctor');
   await w.seconds(22.2);
   w.entering(w.box(), '/doctor');
+  // (Until the door has asked for the stop: what follows goes by the pane's word.)
+  const session = w.m.v.session;
+  const stops = w.stops;
+  Object.defineProperty(session, 'handedOff', {
+    configurable: true,
+    get: () => w.stops > stops && Boolean(session.state.run.handedOff),
+  });
   await w.enter();
+  delete session.handedOff;
   assert.equal(w.terms.length, 2);
   assert.deepEqual(names(w), ['two']);
 });
 
 test('planted: a start the daemon refused is asked for once: the pane stays "in a terminal", and the world\'s person says "back"', async t => {
-  const was = HandOver.prototype.wasOpened;
-  const told = new WeakSet();
-  HandOver.prototype.wasOpened = function (who) {
-    if (told.has(this) || !was.call(this, who)) return false;
-    told.add(this);
-    return true;
-  };
-  t.after(() => (HandOver.prototype.wasOpened = was));
   const w = await made(t, { plan: () => ({ listMs: 26500, livesMs: 23000 }) });
+  // (26R4: how often the daemon is asked is the watch's now, builtins.js `wait`.)
+  builtinsOf(w.m.v).wait = () => Infinity;
   await w.line('/terminal /doctor', '/doctor');
   await w.seconds(28);
   assert.deepEqual(
@@ -218,7 +220,10 @@ test('planted: a start the daemon refused is asked for once: the pane stays "in 
   );
 });
 
-test('…and a Claude Code the list never shows that lives on is asked for six times in all, in the daemon\'s words; then it is his word ("Continue here")', async t => {
+// (26R4: six times in a minute, and then never again: one that outlived the minute
+// left the pane "in a terminal" until his word. Now ever more rarely, for as long
+// as the pane is looked at: after 10, 20, 40, 80 seconds.)
+test('…and a Claude Code the list never shows that lives on is asked for again and again, ever more rarely, in the daemon\'s words; and his word ("Continue here") has it at once when that one quit', async t => {
   const w = await made(t, { plan: () => ({ listMs: 1e9 }) });
   await w.line('/terminal');
   await w.seconds(20);
@@ -228,9 +233,9 @@ test('…and a Claude Code the list never shows that lives on is asked for six t
     /^Could not start: this conversation is open in a terminal \(claude, pid 4001\): quit Claude Code there/
   );
   await w.seconds(60);
-  assert.equal(w.refused, 6);
+  assert.equal(w.refused, 4);
   await w.seconds(120);
-  assert.equal(w.refused, 6, 'no oftener');
+  assert.equal(w.refused, 5, 'no oftener');
   assert.equal(w.starts, 0);
   assert.equal(away(w), true);
   // (Nothing opens beside it meanwhile.)

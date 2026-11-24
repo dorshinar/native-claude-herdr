@@ -203,8 +203,10 @@ const commandSaid = m => !attached(m) && saidHere(m.text);
 const commandBack = (m, commands) => commandSaid(m) || (!attached(m) && namesCommand(m.text, commands));
 // …and of what a pane that closed left on its way (`init`, `takeAside`): a message that
 // was sent, not a draft, not the words of an answer to a card, not a "!" line.
+// (Nor a line that was on its way into a terminal's prompt, `terminal`: it is in no
+// log and on no ledger, so nothing would keep it for ↑: it lands in the box.)
 const commandLeft = (m, commands) =>
-  Boolean(m.text) && !m.draft && !m.card && !m.line && commandBack({ text: m.text, files: m.files }, commands);
+  Boolean(m.text) && !m.draft && !m.card && !m.line && !m.terminal && commandBack({ text: m.text, files: m.files }, commands);
 const FOLDERS = 1000; // the folders one listing of a folder brings; with that many it may hold more
 const FOLDERS_MS = 60000; // how long such a listing is believed
 const DATA = `data/${MOD}`; // in the app's home: pictures pasted or dropped
@@ -747,6 +749,10 @@ export class Composer {
   // that do not (`commandsPlaced`). `free`: the box holds nothing. A command that lands
   // stands as it was typed (`typedSo`: its `pastes`).
   leftPlaced(left, free) {
+    // (A line that waited to be typed in a terminal, where it is all there is: as he
+    // typed it, for his Enter to run again. With anything else it is words above,
+    // as a message that comes back, and the line that says so names it: `takeLeft`.)
+    if (free && left.length === 1 && left[0].terminal) return [[{ ...left[0], pastes: [] }], []];
     const known = this.named();
     // (One a pane before kept for ↑ is for ↑ again, a "!" line too: `up`.)
     const commands = left.filter(m => m.up || commandLeft(m, known));
@@ -841,7 +847,12 @@ export class Composer {
     // (A "!" line runs, it does not arrive; and where the box is no "!" line now (the
     // line stands behind a token above a kept draft, or inside one), Enter says its
     // words to Claude: said, since nothing else in the box shows it.)
-    const lines = unsure.every(m => m.line);
+    // (A line that waited to be typed in a terminal's prompt, `toTerminal`: it was
+    // sent nowhere, and nothing above shows it. Said by itself, behind what is said
+    // of the rest, and by its words: it may stand in the box as a token.)
+    const waited = unsure.filter(m => m.terminal);
+    const sent = unsure.filter(m => !m.terminal);
+    const lines = sent.length > 0 && sent.every(m => m.line);
     const [came, again] = lines ? ['ran', 'running it again'] : ['arrived', 'sending it again'];
     // (Where the pane made a token of what he typed, that is what is said: `tokenNote`.)
     const note = this.tokenNote();
@@ -854,12 +865,18 @@ export class Composer {
           ? ' Enter here says it to Claude as words, not as a shell command.'
           : ''
     }${under ? ` ${under.text}` : ''}`;
-    const said = {
-      text: unsure.every(m => m.card)
+    const ofSent = !sent.length
+      ? ''
+      : sent.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
-        : unsure.every(m => m.drafted)
+        : sent.every(m => m.drafted)
           ? `Still in the box: this was sent, and nothing said that it ${came}. Look above before ${again}.${asWords}`
-          : `Back in the box: the pane closed while this was being sent. It may or may not have ${lines ? 'run' : 'arrived'}: look above before ${again}.${asWords}`,
+          : `Back in the box: the pane closed while this was being sent. It may or may not have ${lines ? 'run' : 'arrived'}: look above before ${again}.${asWords}`;
+    const ofWaited = !waited.length
+      ? ''
+      : `${sent.length ? 'And back' : 'Back'} in the box: the pane closed while this line waited to be typed in a terminal: ${waited.map(m => oneLine(m.text, 80)).join(', ')}. Look there before you run it again.${sent.length ? '' : asWords}`;
+    const said = {
+      text: [ofSent, ofWaited].filter(Boolean).join(' '),
       stays: () => unsure.some(there) || Boolean(note?.stays()) || Boolean(under?.stays()),
     };
     this.v.errorWhile(said.text, said.stays);
@@ -1833,17 +1850,32 @@ export class Composer {
   // pane's and the line handed on alone: every refusal lost it, "/terminal /bug " with
   // a pasted log was always refused and the paste was gone, and what failed later came
   // back without the command he had typed.)
+  // From his Enter until the line stands in the terminal's prompt (up to two minutes:
+  // Claude Code may ask a question of its own first), or is his again, it is nowhere
+  // but in the hand-over's memory: the box was cleared. So it is kept beside the draft
+  // for that time, as a message on its way is (`keepUnsent`; `terminal`: what the next
+  // pane says of it, `takeLeft`): the mod loaded anew meanwhile lost it with no word.
+  // `box.release` takes it out again: here after a refusal, and by whoever follows the
+  // open (commands.js `openInTerminal`) once the line is typed, back, or said.
   async toTerminal(line, typed, said, own, cx) {
     // (The box as it stands, a paste behind its token: `clear` empties the pastes.)
     const box = { text: typed, pastes: new Map(this.pastes) };
     this.clear(cx);
+    const written = box.pastes.size ? said : typed;
+    const kept = (this.keptSeq = (this.keptSeq ?? 0) + 1);
+    this.keepUnsent(kept, { text: written, files: [], terminal: true });
+    box.release = () => this.keepUnsent(kept, null);
     // (His line, for ↑: as he typed it, to run again by his own Enter. With a paste
     // folded in it, written out: ↑ keeps no paste, and the line may not come back
     // into a box he typed in meanwhile.)
-    this.wentAs(box.pastes.size ? said : typed, false);
+    this.wentAs(written, false);
     this.v.error = null;
-    // (Refused: his line is his again, under the pane's line that says why.)
-    if (!(await openInTerminal(this.v, cx, line, own, box))) this.lineBack(box, this.v.error, cx);
+    // (Refused: his line is his again, under the pane's line that says why. In the box
+    // first, then out of the kept file: never in neither.)
+    if (!(await openInTerminal(this.v, cx, line, own, box))) {
+      this.lineBack(box, this.v.error, cx);
+      box.release();
+    }
     cx.notify();
     return null;
   }

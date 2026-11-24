@@ -9,10 +9,15 @@
 // a start beside a terminal's Claude Code. A test of the hand-over's timing, of where
 // the terminal opens or of the way back stands on term25.mjs (`world`), which is this
 // pane over an app and a daemon that take their time. (25R1 and 25R2 lived here.)
+// What its daemon does as bridge.py's does (pass 26: it answered a restart "ok" and
+// its log said nothing, so the pane said "in a terminal" for good after its own start,
+// and it answered `status` with no word of its Claude Code): a restart is told in the
+// log (`spawn`), and `status` says whether its Claude Code runs (`meta.claude_pid`:
+// gone after a stop, there again after a restart).
 import './register-tree.mjs';
 
 import { onMac } from './mac.mjs';
-import { holdClock, looked, settled } from './pane.mjs';
+import { holdClock, logged, looked, settled } from './pane.mjs';
 
 await import('../../mod/main.js');
 const { builtinsOf, scanned } = await import('../../mod/builtins.js');
@@ -91,15 +96,48 @@ export async function terminalPane(
     start = { cwd: '/w' },
   } = {}
 ) {
+  // (The daemon's Claude Code, and the pane its log is read by, once that stands.)
+  const daemon = { runs: true, pane: null };
+  const spawned = () => {
+    daemon.runs = true;
+    const at = daemon.pane;
+    if (at)
+      Promise.resolve().then(() =>
+        logged(at.v, at.cx, 'b', {
+          type: 'spawn',
+          argv: ['--resume', id],
+          cwd: '/w',
+          resume: id,
+        })
+      );
+  };
+  // (Whatever a test answers a stop with: its Claude Code is gone, or going.)
+  const stop = far.ops?.stop ?? GONE;
   const m = await onMac(t, {
     far: {
       daemon: 'live',
       ...far,
       ops: {
-        stop: GONE,
         user: { ok: true },
-        restart: { ok: true },
+        restart: () => {
+          spawned();
+          return { ok: true };
+        },
+        // (A conversation the log says went to a terminal is not run by this
+        // daemon: a test that writes that line says what the daemon said.)
+        status: () => ({
+          ok: true,
+          meta: {
+            session_id: id,
+            claude_pid:
+              daemon.runs && !daemon.pane?.v.session.handedOff ? 4242 : null,
+          },
+        }),
         ...far.ops,
+        stop: cmd => {
+          daemon.runs = false;
+          return typeof stop === 'function' ? stop(cmd) : stop;
+        },
       },
       bridge: {
         status: { alive: true, log: true, meta: { session_id: id }, start },
@@ -109,6 +147,7 @@ export async function terminalPane(
     pane,
   });
   const { v } = m;
+  daemon.pane = m;
   if (id) v.session.state.session.id = id;
   globalThis.__ran = m.app = [];
   globalThis.__terminals = m.terminals = [];

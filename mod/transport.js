@@ -934,11 +934,16 @@ const AGAIN = `this conversation just went to a terminal: send that again to bri
 // a start beside a terminal's Claude Code by finding its process, bridge.py
 // `holder_of`, and in the moment after the ask there is none yet: a message, or
 // "Continue here", started Claude Code here, and the terminal's came up beside it.)
+// Whatever the asking pane says of where the conversation is (`handedOff` is its own
+// reading of the log): the other pane of the slot handed it over, and a message here
+// before this pane had read the log's line stood as one to a conversation asleep, and
+// started Claude Code. `ended` with `handedOff`: the daemon's own word that it ended
+// for a terminal under this command (`Session.send` asks the slot).
 // (A command the table does not know starts nothing.)
 export function route(cmd, how = {}, at = {}) {
   const terminal = at.handedOff ? '+T' : '';
   const stands = at.dead
-    ? at.handedOff && (at.ended || at.coming)
+    ? (at.handedOff && at.ended) || at.coming
       ? 'left'
       : `none${terminal}`
     : at.unwoken
@@ -1455,6 +1460,13 @@ export class Session extends Deadlines {
   async startedWith() {
     if (this.recorded) return this.opts;
     const status = await this.status({ start: true, cut: true });
+    // (The slot's own word of where the conversation is, which this pane may not
+    // have read in the log yet: the door asks before anything ends here, commands.js
+    // `openInTerminal`. With a daemon or none: one that lives says so where its
+    // start was refused beside a terminal's Claude Code, bridge.py `held_by`, and
+    // this pane's own word that it asked for that start says "here" until the
+    // refusal is read.)
+    if (status?.meta?.handed_off === 'terminal' && !this.handedOff) this.wentToTerminal();
     const start = status?.start;
     if (!start || typeof start !== 'object') return this.opts;
     // (With what a terminal's Claude Code is given beside it: the daemon's rule in
@@ -1515,7 +1527,14 @@ export class Session extends Deadlines {
     if (old && !(await this.untilGone())) return false;
     const dead = reply.dead || old;
     // (A daemon that was gone already has nothing running; nor has a recorded conversation.)
-    if (!dead && !reply.recorded && reply.gone !== true) return false;
+    if (!dead && !reply.recorded && reply.gone !== true) {
+      // Claude Code still runs here, and the daemon goes on ending it: its answer
+      // says where the conversation goes once that is in its log (bridge.py `stop`,
+      // `put_down`). The pane says so from here on, not a read of the log later: in
+      // that moment a second Enter met a conversation that was "here".
+      if (reply.handed_off === 'terminal') this.wentToTerminal();
+      return false;
+    }
     this.wentToTerminal();
     // A daemon in its last moments still holds the slot and writes its state last: the
     // far side waits three seconds for that and then answers `busy`, so that it is
@@ -1537,9 +1556,23 @@ export class Session extends Deadlines {
   // of the pane's own; the daemon's first lines say the same when they come.
   // `as`: how the start is asked for: 'wake', or 'fresh' (on a new conversation), or
   // 'hold' (with Claude Code left to the command that follows): see `ASKINGS`.
+  // Where the asking fails (the link, the helper: no daemon was started as far as the
+  // pane knows), a conversation that was in a terminal is in a terminal still: the
+  // pane's own word that it is being started here is taken back, unless the log told
+  // of a start meanwhile (the asking arrived, its answer was lost). (It stood: "Could
+  // not start: ssh: …" over a pane that no longer said "in a terminal", and the way
+  // back, which goes by that word, never asked again.)
   async takeBack(as = 'wake') {
+    const away = this.handedOff;
+    const spawned = this.state.run.spawnedAt ?? null;
     apply(this.state, { k: 'b', t: Date.now(), d: { type: 'taken_back' } });
-    const reply = await this.ensure(as);
+    let reply;
+    try {
+      reply = await this.ensure(as);
+    } catch (e) {
+      if (away && !this.handedOff && (this.state.run.spawnedAt ?? null) === spawned) this.wentToTerminal();
+      throw e;
+    }
     this.wake?.();
     return reply; // (what the far side said: whether a daemon was started)
   }
@@ -2670,6 +2703,25 @@ export class Session extends Deadlines {
       ended = true;
       reply = await once(timeout);
     }
+    // Nobody was there, and this pane did not know: it read on in a daemon's log
+    // as if one were, or has read nothing yet. The daemon ended under the pane, and
+    // why is in lines this pane has not read. The slot says it (`status`): for a
+    // terminal, the command met the hand-over, whichever pane asked for that (the
+    // table's `left`). (By this pane's own reading alone a message sent in that
+    // moment started Claude Code beside the terminal's.) Not where the pane knows
+    // that the conversation sleeps (`stopped`: it asked the slot when it found the
+    // log at its end, and is told of a change by its clock's look, `lookAgain`).
+    // (Only for a command the answer changes anything for: a stop or an answer to a
+    // card is sent as it is wherever the conversation is, and /clear or /resume goes
+    // on in another conversation either way.)
+    const unsure = () => route(cmd, how, { dead: true }) !== route(cmd, how, { dead: true, handedOff: true, ended: true });
+    if (reply.dead && !ended && !this.handedOff && this.link !== 'stopped' && unsure()) {
+      const left = await this.status().catch(() => null);
+      if (inTerminal(left)) {
+        this.wentToTerminal();
+        ended = true;
+      }
+    }
     if (reply.dead) {
       const then = word({ dead: true, ended });
       // (Nobody is there, and nobody is started for it: that is the answer.)
@@ -2678,6 +2730,8 @@ export class Session extends Deadlines {
     }
     if (reply.ok === false) {
       const refused = new Error(reply.error ?? 'Claude Code refused it');
+      // (The daemon's own word, as against an asking that failed or got no answer.)
+      refused.answered = true;
       // (The daemon's word for an answer to a question that waits no more, which is no
       // send that failed: bridge.py `handle`, "respond"; asks.js `respond`.)
       if (reply.over) refused.over = true;

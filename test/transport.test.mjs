@@ -122,7 +122,10 @@ test('a message wakes a dead daemon: ensure, then the message again', async () =
   const calls = farSide({ status: {}, send: () => ((n += 1) === 1 ? DEAD : { ok: true }) });
   const s = session();
   await s.send({ op: 'user' }, 1000);
-  assert.deepEqual(calls.filter(c => c !== 'boot'), ['send', 'ensure', 'send']);
+  // (26R5: before it starts anything for a daemon that is gone, a pane that has read
+  // no word of a hand-over asks the slot whether the conversation went to a terminal:
+  // another pane may have handed it over. Here it did not: the start, as before.)
+  assert.deepEqual(calls.filter(c => c !== 'boot'), ['send', 'status', 'ensure', 'send']);
 });
 
 test('a conversation handed to a terminal is started here only by a message', async () => {
@@ -260,7 +263,8 @@ test('ask: a sleeping conversation is left asleep, and woken only when told to',
     data: { fine: true },
     id: 'r',
   });
-  assert.deepEqual(woken.filter(c => c !== 'boot'), ['send', 'ensure', 'send']);
+  // (…and the slot is asked first where the conversation is: 26R5, as for a message.)
+  assert.deepEqual(woken.filter(c => c !== 'boot'), ['send', 'status', 'ensure', 'send']);
 });
 
 test('ask: a conversation handed to a terminal is never started for a question', async () => {

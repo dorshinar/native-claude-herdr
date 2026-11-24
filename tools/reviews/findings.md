@@ -5696,3 +5696,18 @@ commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING say
   helper"; "!" line / "shell line" / "shell command"; "answered something unexpected"
   / "something else"; "No earlier conversation in this folder" / "…conversations…";
   "Press Enter again" / "once more"; three wordings of a cut; "an event (… line)".
+
+## Live look after d23 (the main session, the test app 0.1.17, main at 3f8bea8 and after: node 4581 before d23's tests, python 1454 (531 s at load 48), lint 0)
+
+- Synced, `errors []`; the sleeping conversation woke with a message, on the new
+  helper.
+- 23T20 seen: `!sh -c 'trap "" TERM; sleep 300'; echo over` (the slot: `shells: 1`;
+  zsh 3310492, `sleep 300` 3310497 deaf to TERM), then /exit: 8 s later both
+  processes are gone, the slot says `alive: false`, `state: stopped`, `shells: 0`,
+  `shells_ended: true`; the rows: "exit -15", then "`!sh -c …` ran, but Claude was not
+  told: Claude Code is not running", then "This conversation is asleep".
+- The python suite's own limit was 480 s; beside the reviewers' mutant runs the
+  suite took 531 s and was ended at 480 with no test red: the limit is 900 s now.
+- Not seen: 23D1's refused line (a stop within a millisecond of a line's answer),
+  23D2 (no holder of Claude Code's pipe is known), 23D3 (an MCP tool with such an
+  object in its input).

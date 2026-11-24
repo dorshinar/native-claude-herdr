@@ -25,9 +25,36 @@
 // tools.js `asText`: planted in a copy of the tree, /tmp/mc-t24); the first four are
 // tests here.
 //
+// 25B2 (pass 25's bugs-rows lens): six more faults planted in store.js, each one a
+// person would notice; five lived through every kind at the suite's seeds (0 of 1,400
+// walks each), the sixth was seen by 33 `snap` walks of 300, 2 of them among the 80 a
+// run of the suite always walks. So eight more scenes, one fact each (stubs/
+// rows24-walk.mjs: failed, denied, printed, asks, thought, words, said, turn), some of
+// it asked in the MIDDLE of a scene (`check`): a call answered with an error says
+// "failed"; a refusal says "denied"; what a call printed is in its row; a call Claude
+// Code asks him about says "needs you" while its card stands; a thought's message
+// ends the thinking; finished words are the message's own. Each of the six is seen by
+// all 300 of the suite's scene seeds now (all of the first 80).
+// Then eleven faults of c25's own, by the pass's rule ("an oracle that takes the
+// code's word finds nothing"): the walk as it was saw two of them (the checklist one
+// to-do short: 300 of 300 by `refused`; a call that says only its name after a
+// snapshot: 61 of 300 `snap` walks, 9 of the first 80) and none of the other nine (0
+// of 1,400 each). Each of those has its scene or its clause now: his message twice
+// (300 of 300, `said`), a note twice (300, `error`: ONE row), the cost counted again
+// (293, `turn`), a turn that never ends (291, `turn`), an allowed call that still
+// says "needs you" (300, `asks`), an answer that shows only its last piece (300,
+// `words`), a call with no answer that keeps its spinner after the turn (300,
+// `turn`), a turn's row with the whole conversation's cost (293, `turn`), a thought
+// that came whole with no row (300, `thought`). All seventeen are tests of the oracle
+// below, by the suite's first forty seeds.
+// One thing a scene cannot take from its own lines: what the conversation cost and
+// how many turns it had BEFORE the scene (two numbers the scene adds to); whether the
+// pane rested before is not asked (a store in which no turn ends says it never did).
+//
 // More walks than the suite's: ROWS24_SEEDS=5000 tools/test.sh node test/rows24-walk.test.mjs
 // (fresh seeds from ROWS24_FROM on, 100000 where none is given).
-// The whole file is bounded to 15 s: each test stops drawing seeds after BUDGET.
+// The whole file is bounded to about 16 s: each walk's test stops drawing seeds after
+// BUDGET, and the oracle's tests walk forty seeds each.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -99,7 +126,7 @@ test('the walk: 300 recordings with one field of one line of a wrong kind: nothi
   assert.equal({}.polluted, undefined);
 });
 
-test("the walk: 300 recordings read whole, then five scenes of the walk's own lines in an order of the seed's, each held to what a person expects of it", t => {
+test("the walk: 300 recordings read whole, then thirteen scenes of the walk's own lines in an order of the seed's, each held to what a person expects of it", t => {
   walked(t, 'scenes', range(1, 300), 80);
 });
 
@@ -209,6 +236,153 @@ for (const [what, old, put, flag, least] of [
     assert.equal(other.length, 0, `seen by another flag than ${flag}:\n${told(other)}`);
     assert.equal(flagged(own, 'scenes', seeds).bad.length, 0, 'the store as it is passes the same walks');
   });
+
+// 25B2: the lens' six plants and c25's own, each seen by the scenes of the suite's
+// first forty seeds, by the scene that is about it, and the store as it is passes the
+// same walks. `least`: how many of the forty must see it (the cost's two are not seen
+// where the recording cost nothing and the turn's scene is the first that costs).
+for (const [what, old, put, flag, least] of [
+  [
+    'a call that failed read as one that ended well (the lens: an answer that is an error leaves the call "done")',
+    "  row.state = isError ? 'error' : 'done';\n",
+    "  row.state = 'done';\n",
+    'scene-failed',
+    40,
+  ],
+  [
+    'a call he refused read as one that failed (the lens: the words of a refusal are not read)',
+    "    if (REFUSED.test(content)) row.state = 'denied';\n",
+    "    if (false) row.state = 'denied';\n",
+    'scene-denied',
+    40,
+  ],
+  [
+    'what a call printed dropped (the lens: an answer keeps no words)',
+    "    content: content ?? '',\n",
+    "    content: '',\n",
+    'scene-printed',
+    40,
+  ],
+  [
+    'a call that asks him never marked (the lens: a request names no call)',
+    "  if (tool) {\n    tool.state = 'asking';\n    touch(tool);\n    inLine(state, tool, at);\n  }\n  state.run.state = 'requires_action';\n}\n\n// An ask is over",
+    "  if (false) {\n    tool.state = 'asking';\n    touch(tool);\n    inLine(state, tool, at);\n  }\n  state.run.state = 'requires_action';\n}\n\n// An ask is over",
+    'scene-asks',
+    40,
+  ],
+  [
+    "finished words that keep the stream's letters, never the message's own (the lens)",
+    '      row.text = wholeText(row.text, block.text);\n      shownCut',
+    '      row.text = row.text.slice(0, 5);\n      shownCut',
+    'scene-words',
+    40,
+  ],
+  [
+    'a thought that goes on being thought after its message came (the lens)',
+    '    row.final = true;\n    row.streaming = false;\n',
+    "    row.final = true;\n    row.streaming = row.kind === 'thinking';\n",
+    'scene-thought',
+    40,
+  ],
+  [
+    'a checklist one to-do short (planted: a list is taken without its first to-do)',
+    "    state.todos = todos\n      .filter(t => t && typeof t === 'object')\n",
+    "    state.todos = todos\n      .slice(1)\n      .filter(t => t && typeof t === 'object')\n",
+    'scene-refused',
+    40,
+  ],
+  [
+    "his message twice (planted: its echo is a row of its own, by the line's number)",
+    '  const id = `user:${m.uuid ?? `${state.seq}`}`;\n  const had = state.byId.get(id);\n',
+    '  const id = `user:${state.seq}`;\n  const had = state.byId.get(id);\n',
+    'scene-said',
+    40,
+  ],
+  [
+    'a note shown twice (planted: every note is added again under another name)',
+    '  const id = `note:${state.seq}:${state.items.length}`;\n  return add(state, {\n',
+    "  const id = `note:${state.seq}:${state.items.length}`;\n  add(state, { id: `${id}:again`, kind: 'notice', level, text: String(text), subtype: subtype ?? null, at, ...(extra ?? {}) });\n  return add(state, {\n",
+    'scene-error',
+    40,
+  ],
+  [
+    "a cost that counts every turn's total again (planted: the total is added, not taken)",
+    '    u.cost = sum > d.total_cost_usd + 1e-6 ? sum : Math.max(u.cost, d.total_cost_usd);\n',
+    '    u.cost = sum > d.total_cost_usd + 1e-6 ? sum : u.cost + d.total_cost_usd;\n',
+    'scene-turn',
+    34,
+  ],
+  [
+    "a turn that never ends (planted: a turn's result no longer ends the run)",
+    '  settle(state, null, at);\n  if (!local) unanswered(state);\n  end(state);\n',
+    '  settle(state, null, at);\n  if (!local) unanswered(state);\n',
+    'scene-turn',
+    34,
+  ],
+  [
+    'a call he allowed that goes on saying "needs you" (planted: an answered card leaves its call as it was)',
+    "    tool.state = why === 'allow' ? 'running' : 'pending';\n",
+    '    tool.state = tool.state;\n',
+    'scene-asks',
+    40,
+  ],
+  [
+    'an answer being written that shows only its last piece (planted: a piece replaces what came)',
+    "      row.text += delta.text ?? '';\n",
+    "      row.text = delta.text ?? '';\n",
+    'scene-words',
+    40,
+  ],
+  [
+    "a call with no answer that keeps its spinner after the turn ended (planted: the turn's end leaves it)",
+    "    if (call.state !== 'pending' && call.state !== 'running') continue;\n    call.state = 'interrupted';\n",
+    "    if (call.state !== 'pending' && call.state !== 'running') continue;\n    continue;\n",
+    'scene-turn',
+    40,
+  ],
+  [
+    "a turn's row that says the whole conversation's cost as the turn's (planted)",
+    '    cost: u.turnCost,\n',
+    '    cost: u.cost,\n',
+    'scene-turn',
+    34,
+  ],
+  [
+    'a thought that came whole, with no stream, and has no row (planted: a message read back makes no row of a thought)',
+    '      row = blockRow(state, id, block, parent, at, false);\n',
+    "      if (block.type === 'thinking') continue;\n      row = blockRow(state, id, block, parent, at, false);\n",
+    'scene-thought',
+    40,
+  ],
+])
+  test(`25B2: the oracle sees ${what}`, async () => {
+    const planted = walker(await storeWith(old, put));
+    const seeds = range(1, 40);
+    const seen = flagged(planted, 'scenes', seeds).bad;
+    assert.ok(seen.length >= least, `${seen.length} of ${seeds.length} seeds see it`);
+    const other = seen.filter(b => !b.flags.some(f => f.flag === flag));
+    assert.equal(other.length, 0, `seen by another flag than ${flag}:\n${told(other)}`);
+    assert.equal(flagged(own, 'scenes', seeds).bad.length, 0, 'the store as it is passes the same walks');
+  });
+
+// The seventeenth is seen by the snapshot's own walk, with no scene: after a snapshot
+// that begins inside a message, the call's own message is not found by the call's name.
+test("25B2: the oracle sees a call that says only its name after a snapshot (planted: a message's block is not looked up by its call's id)", async () => {
+  const planted = walker(
+    await storeWith(
+      '    if (!row && block.id) row = state.tools.get(block.id);\n    if (!row) {\n      row = blockRow(state, id, block, parent, at, false);\n',
+      '    if (!row) {\n      row = blockRow(state, id, block, parent, at, false);\n'
+    )
+  );
+  const seeds = [3, 8, 16, 24, 25];
+  const snaps = snapshots(3, 26);
+  const seen = flagged(planted, 'snap', seeds, snaps).bad;
+  assert.deepEqual(
+    seen.map(b => [b.seed, b.flags.some(f => f.flag === 'same')]),
+    seeds.map(seed => [seed, true])
+  );
+  assert.equal(flagged(own, 'snap', seeds, snaps).bad.length, 0, 'the store as it is passes the same walks');
+});
 
 if (MORE)
   test(`the walk: ${MORE} fresh walks of each kind from ${FROM}`, { timeout: 600000 }, t => {

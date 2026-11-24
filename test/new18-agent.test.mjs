@@ -217,15 +217,18 @@ test("the core away at the key: the pane says so and begins nothing; the core ba
   );
 });
 
-test('the app takes the split and says no afterwards: the pane says that the app refused it, and begins nothing', async () => {
-  const w = begin({ fail: { split: 'rejects' } });
+// (25A7: it said "the app refused the split" under a `run` whose answer was a promise
+// that failed. The app answers a mod's `run` nothing: what it refused is a pane that
+// did not come.)
+test('the app takes the split and makes no pane: a second later the pane says that the app made none, and begins nothing', async () => {
+  const w = begin({ fail: { split: 'deaf' } });
   terminalFirst(w);
   await w.run(1000);
   inTerminal(w);
   const from = world.log.length;
   const x = w.key();
-  await goesBy(w, 3000, from, 'refused afterwards');
-  assert.match(line(x), /could not be opened yet: the app refused the split\. Trying again\.$/);
+  await goesBy(w, 3000, from, 'no pane made');
+  assert.match(line(x), /could not be opened yet: the app made no pane for it\. Trying again\.$/);
   assert.deepEqual(
     world.ran.filter(([name]) => name.startsWith('pane.')).map(([name, args]) => [name, args.pane]),
     [['pane.split', x.id]]

@@ -13,7 +13,11 @@
 //   with nothing;
 // - the machine's document of that layout (`doc.get` of "herdr-app" through `hc
 //   connect`): every block with its id and the props it was made with. It is behind the
-//   layout by `docLag` ms, and a read of it answers `readMs` later;
+//   layout by `docLag` ms, and a read of it answers `readMs` later; a read asked in
+//   `slow`'s time answers that much later still, with the document as herdr-core had it
+//   when it read (`readMs` after the ask): a read asked after it may answer before it,
+//   with a newer document (a read is a process, `hc connect`, and nothing says in what
+//   order two of them come back);
 // - the app's list of panes (`panes()`): a pane is in it `lat` ms after its copy was
 //   made (plus up to `jit`; with `refresh`, only when the list next changes), and has
 //   the keyboard there from then on;
@@ -87,7 +91,16 @@ const copied = value => JSON.parse(JSON.stringify(value));
 //   pre: panes with a slot of their own that are there (a number, or their props);
 //   first: a pane without props too; left: the tabs of `new` panes that are there (the
 //     app brought them back: their copies are made at the start, as every copy is);
-//   fail: { split | swap | close: 'throw' | 'deaf' };
+//   fail: { split | swap | close: 'deaf' }: the app does not carry that command out, and
+//     says nothing: a mod's `run` answers nothing whatever becomes of the command (seen
+//     live, pass 24: the ledger's "Live looks after term24"), so what the app refused is
+//     known by its lists alone. ('throw', a refusal said at once by `run` itself, was
+//     this stand-in's own: no app was seen to do it. The word is still taken, for the
+//     seeds that drew it, and is 'deaf'.)
+//   slow: [from, to, ms, how]: a read of the document asked in those ms answers `ms`
+//     later than `readMs`: late on its way back, with the document as it was `readMs`
+//     after the ask; with 'out', late on its way to herdr-core, with the document as it
+//     is when the answer comes. Or a list of such times;
 //   slack: how much longer than two seconds a pane may be blank (150 ms: the frames in
 //     which it looks at its tab, and waits for a pane beside it to begin);
 //   unread: [from, to, how]: in those ms the document cannot be read ('throw': herdr-core
@@ -96,13 +109,17 @@ const copied = value => JSON.parse(JSON.stringify(value));
 //     'switches' (he goes to the other tab), 'reloads' (the mod's files are saved: every
 //     copy is made anew, and the module holds nothing), 'restarts' (the app ends and
 //     starts: the same, and its panes come back with the ids they had; with `dark`, it
-//     lists none of the mod's panes for that many ms), or a function of the world
+//     lists none of the mod's panes for that many ms; a read of the document that the
+//     module before asked and that has not answered yet never answers: here one module
+//     stands for the one before and the one after (`bornAnew`), and an answer to the
+//     old one would be taken by the new; the app's own word at a reload is "a reload
+//     stranded script tasks that will never settle"), or a function of the world
 //     (`world.closes(id)`: he closes that pane);
 //   held: the test's clock (stubs/pane.mjs `holdClock`).
 // → { P: every pane of the mod, open: the ones still there, asks: what the mod asked the
 //     app, problems, reads: how often the document was read, got: the panes asked for
 //     that are there, stayed: the keys' own panes that are, room: how wide each pane
-//     that is there is, … }
+//     that is there is, crossed: how many reads answered after a read asked later, … }
 // The world a function of `does` is given: { P, asks, alive(), closes(id), goes(id), reads(), sc
 //   (the scenario, which it may change from then on: `fail`, `unread`), … }.
 export async function play(sc) {
@@ -139,6 +156,9 @@ export async function play(sc) {
   const closing = new Set(); // the panes the app was asked to close
   let document = null;
   let reads = 0;
+  let module = 0; // which module asks: one more at every reload and start of the app
+  let answered = 0; // the latest read that answered, by the order they were asked in
+  let crossed = 0; // reads that answered after one asked later
   let count = 0;
   let listedLast = 0;
   let at = 'pT'; // the pane he is in
@@ -237,9 +257,15 @@ export async function play(sc) {
     if (method !== 'doc.get' || params.name !== 'herdr-app' || params.on)
       throw new Error(`no such call in this app: ${args[3]}`);
     reads += 1;
+    const mine = reads;
+    const asker = module;
     const t = held.now - T0;
     const how =
       sc.unread && t >= sc.unread[0] && t < sc.unread[1] ? sc.unread[2] : null;
+    const slow = (Array.isArray(sc.slow?.[0]) ? sc.slow : [sc.slow ?? []]).find(
+      s => t >= s[0] && t < s[1]
+    );
+    const late = slow?.[2] ?? 0;
     const said = reply => ({
       code: 0,
       stdout: `${JSON.stringify(reply)}\n`,
@@ -247,9 +273,21 @@ export async function play(sc) {
     });
     return new Promise(resolve => {
       if (how === 'deaf') return;
+      // (What herdr-core read, where the answer is slow on its way back.)
+      let read = null;
+      if (late && slow[3] !== 'out')
+        due.push({
+          at: held.now + readMs,
+          f: () => {
+            read = copied(document);
+          },
+        });
       due.push({
-        at: held.now + readMs,
-        f: () =>
+        at: held.now + readMs + late,
+        f: () => {
+          if (asker !== module) return;
+          if (mine < answered) crossed += 1;
+          answered = Math.max(answered, mine);
           resolve(
             said(
               how === 'throw'
@@ -261,12 +299,16 @@ export async function play(sc) {
                   }
                 : {
                     result: {
-                      value: how === 'empty' ? { spaces: [] } : copied(document),
+                      value:
+                        how === 'empty'
+                          ? { spaces: [] }
+                          : (read ?? copied(document)),
                       version: 1,
                     },
                   }
             )
-          ),
+          );
+        },
       });
     });
   };
@@ -391,8 +433,8 @@ export async function play(sc) {
         p => p.id === args.pane && (p.by === 'him' || again(p))
       );
       if (!gone) itsOwn(name, args.pane);
-      if (how === 'throw') throw new Error(`${name}: refused`);
-      if (how === 'deaf' || !tabOf(args.pane)) return;
+      // (Refused as the app refuses: not carried out, and nothing said.)
+      if (how === 'throw' || how === 'deaf' || !tabOf(args.pane)) return;
       if (name === 'pane.split') {
         const p = make(args.props, tabOf(args.pane), 'split', args.pane);
         at = p.id;
@@ -548,6 +590,7 @@ export async function play(sc) {
         }
         forgetAll();
         bornAnew();
+        module += 1;
         if (what === 'restarts') keeps.restart();
         if (what === 'restarts' && sc.dark) {
           const rows = globalThis.__panes.filter(x => x.mod);
@@ -642,6 +685,7 @@ export async function play(sc) {
     asks,
     problems,
     reads,
+    crossed,
     layout,
     // How wide each pane that is there is, as a part of its tab.
     room: Object.fromEntries(room),

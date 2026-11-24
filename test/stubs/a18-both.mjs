@@ -193,13 +193,11 @@ export function scene(sc = {}) {
         target: args.target ? nameOf(args.target) : undefined,
       });
     const how = sc.fail?.[name.slice(5)];
-    if (how === 'throw') throw new Error(`${name}: refused`);
-    // (The app takes the command and says no afterwards.)
-    if (how === 'rejects') {
-      world.ran.push([name, args]);
-      return Promise.reject(new Error(`${name}: refused`));
-    }
-    if (how === 'deaf') {
+    // Refused as the app refuses: not carried out, and nothing said (a mod's `run`
+    // answers nothing whatever becomes of the command: seen live, pass 24). 'throw' (a
+    // refusal said at once) and 'rejects' (said afterwards) were this stand-in's own:
+    // no app was seen to do either. The words are still taken, and are 'deaf'.
+    if (how === 'throw' || how === 'rejects' || how === 'deaf') {
       world.ran.push([name, args]);
       return null;
     }

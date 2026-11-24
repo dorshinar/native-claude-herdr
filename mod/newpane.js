@@ -88,8 +88,8 @@ export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 //     'left'     the app did not close it: asked again when it is tried again.
 //   A job whose pane the document has no more is gone.
 // READS: machine → how its document is read: { asked, n, pending, heard: the latest
-//   read that answered, unread: the latest one asked did not, again: when it was last
-//   tried again for its panes (`renew`) }.
+//   read whose document was taken, heardAt: when that one answered, unread: the latest
+//   one asked did not, again: when it was last tried again for its panes (`renew`) }.
 const WANTS = [];
 const JOBS = new Map();
 const READS = new Map();
@@ -146,7 +146,7 @@ function recall(now) {
 
 const reads = machine => {
   if (!READS.has(machine)) {
-    const none = { asked: 0, n: 0, pending: false, heard: 0, unread: false, again: 0 };
+    const none = { asked: 0, n: 0, pending: false, heard: 0, heardAt: 0, unread: false, again: 0 };
     READS.set(machine, none);
   }
   return READS.get(machine);
@@ -158,8 +158,16 @@ const isNew = props => Boolean(props.new && !props.slot && !props.fixture);
 
 // A machine's document is asked for: not within 60 ms of the last ask, nor within half
 // a second of it where that one has not answered. (herdr-core answers through a
-// process: tens of ms.) An answer older than one already heard says nothing. What is
-// done by a document goes by when it was asked for: it is no older than that.
+// process: tens of ms.) What is done by a document goes by when it was asked for: it
+// is no older than that, and may be as old as that however late it answers. So a
+// document asked for before the last one taken was heard says nothing: it may be the
+// older of the two, in whichever order they were asked for and came back (each read
+// is a process of its own, and nothing says when herdr-core reads within its time).
+// (Only an answer that came after a LATER read's was left out, by the order of the
+// asks. With herdr-core slow for a second and a half, a read late on its way out and
+// the next one late on its way back answered in the order asked with the documents
+// the other way round: the older one had no pane in the key's place yet, and a
+// second pane was asked for.)
 function read(machine, now) {
   const r = reads(machine);
   if (r.asked && now - r.asked < (r.pending ? HEARD_MS : READ_MS)) return;
@@ -170,10 +178,11 @@ function read(machine, now) {
   core(promise => promise, 'doc.get', { name: DOC, on: machine }).then(
     doc => {
       if (r.n === mine) r.pending = false;
-      if (mine < r.heard) return;
+      if (now < r.heardAt) return;
       r.heard = mine;
+      r.heardAt = Date.now();
       r.unread = false;
-      taken(machine, doc?.value, Date.now(), now);
+      taken(machine, doc?.value, r.heardAt, now);
     },
     () => {
       if (r.n !== mine) return;
@@ -287,7 +296,14 @@ function wantFor(job, props, row) {
 // the pane: with a document that far behind, one key gave two conversations, one of
 // them empty. A key pressed in that second waits it out.)
 // The document has no pane in its place a second after the ask, or the app refused:
-// the split failed, and the pane waits to be tried again (its copy says so). Where it
+// the split failed, and the pane waits to be tried again (its copy says so). A second
+// after, by when the DOCUMENT was asked for, as everything a document says: one asked
+// for before that second was over may have been read before the pane came, however
+// late it answers. (It went by when the document answered. With herdr-core's answers
+// over a second late the pane said "the app made no pane for it" beside the pane the
+// app had made; and where it was tried again meanwhile, a second key a second after
+// the first, a second pane was asked for in the first key's place: three
+// conversations for two keys.) The same for a pane that was to be closed. Where it
 // was tried again since that second was over, and no document could be read between
 // (herdr-core was away), this document is that try's: the pane is asked for by it.
 // (That try was spent on learning that the ask had failed, and the pane waited for the
@@ -312,7 +328,7 @@ function carryOn(job, block, all, now, asked, row) {
     if (job.want) keepPlaced(job.want, now);
     job.want = null;
     if (placed(job) && job.closed) {
-      if (now - job.closed >= CLOSE_MS) job.state = 'left';
+      if (asked - job.closed >= CLOSE_MS) job.state = 'left';
       return;
     }
     if (at < place) ask('pane.swap', { pane, target: named(machine, all[place].id) });
@@ -322,7 +338,7 @@ function carryOn(job, block, all, now, asked, row) {
     return;
   }
   if (placed(job)) job.state = 'found';
-  if (job.state === 'asked' && (job.refused || now - job.asked >= LAND_MS)) {
+  if (job.state === 'asked' && (job.refused || asked - job.asked >= LAND_MS)) {
     const tried = reads(machine).again - job.asked >= LAND_MS;
     const failed = job.refused ? 'refused' : 'unmade';
     Object.assign(job, { state: tried ? 'found' : 'failed', failed });

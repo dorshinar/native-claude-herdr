@@ -233,10 +233,10 @@ const nothingBegun = pane =>
     [false, false, null, null, false, null]
   );
 
-for (const [how, why] of [
-  ['throw', 'the app refused the split'],
-  ['deaf', 'the app made no pane for it'],
-])
+// (25A7: a split "refused" by a `run` that threw had a line of its own, "the app refused
+// the split". The app answers a mod's `run` nothing: what it refuses is not done, and
+// the document says so a second later.)
+for (const [how, why] of [['deaf', 'the app made no pane for it']])
   test(`the split ${how === 'throw' ? 'is refused' : 'makes no pane, with no word from the app'}: the pane is not closed and begins nothing; two seconds after it was made it says that the new conversation could not be opened yet, and why; the app is asked again five times in the first minute, each time for another slot in the same folder; then the pane says what he can do, and nothing is read any more`, async () => {
     const seen = [];
     const out = await run({
@@ -384,7 +384,7 @@ test('the app closes neither the first key’s pane nor makes a pane for the sec
     fail: { close: 'deaf' },
     until: 13000,
     does: [
-      { at: 1700, what: w => (w.sc.fail = { close: 'deaf', split: 'throw' }) },
+      { at: 1700, what: w => (w.sc.fail = { close: 'deaf', split: 'deaf' }) },
       { at: 4500, what: look },
       { at: 5000, what: w => w.closes('p3') },
       // (By the next document: the try eight seconds after the first key.)
@@ -394,8 +394,8 @@ test('the app closes neither the first key’s pane nor makes a pane for the sec
   assert.deepEqual(out.problems, []);
   assert.deepEqual(lines, [
     [
-      ['p1', `${YET}: the app refused the split.`],
-      ['p3', `${YET}: the app refused the split.`],
+      ['p1', `${YET}: the app made no pane for it.`],
+      ['p3', `${YET}: the app made no pane for it.`],
     ],
     [['p1', LEFT]],
   ]);

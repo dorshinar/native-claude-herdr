@@ -12,6 +12,17 @@
 // The oracle's teeth are those seeds: this module's parts are not planted from
 // outside (its state is the module's own).
 //
+// Since pass 25 (25A7) a scenario can have a time in which the document's reads answer
+// late, with the document as herdr-core had it when it read: answers then cross, and
+// an old document comes after a newer one (`scenario(seed, true)`; the stand-in app
+// answered every read after one fixed time before, and "an older document acted on
+// after a newer one" lived everywhere). The fresh seeds are drawn so, and the seeds
+// of `late`. With that rule taken out of mod/newpane.js (`read`: a document asked for
+// before the last one taken was heard says nothing) 47 of 484 fresh scenarios have a
+// fault, the first seven of `late` among them (/tmp/mc-a25/plant.py R1: the module's
+// state is its own, so the plant is not made from here; test/a25-reads.test.mjs holds
+// the rule by hand).
+//
 // More: A24_SEEDS=2000 tools/test.sh node test/a24-newwalk.test.mjs (from A24_FROM on).
 import './stubs/register-tree.mjs';
 
@@ -56,6 +67,9 @@ const NAMED = {
   // the pane in its place while the document could not be read, and the try that
   // learned of it asked for nothing: test/a24b-tries.test.mjs).
   spent: [52110591],
+  // 25A7, with late reads: several conversations in one key's place, or a pane named to
+  // the app that had gone, where an old document is taken after a newer one.
+  late: [25700068, 25700079, 25700152, 25700352, 25700357, 25700019, 25700024],
   // Not held against the mod (the engine's `known`), and nothing else is wrong in them.
   // (10719554, a fresh seed's: a key's pane the stand-in app put behind the pane of
   // the key before, which the app had not named yet.)
@@ -68,16 +82,25 @@ const FROM =
   1000000 + (Math.floor(performance.timeOrigin) % 100000000);
 const LIMIT = 170000;
 
-async function walked(t, seeds, budget = 100000, must = seeds.length) {
+// `late`: the scenarios are drawn with a time of late reads (`scenario(seed, true)`).
+async function walked(
+  t,
+  seeds,
+  budget = 100000,
+  must = seeds.length,
+  late = false
+) {
   const until = performance.now() + budget;
   const bad = [];
   let ran = 0;
   let checked = 0;
+  let crossed = 0;
   for (const seed of seeds) {
     if (ran >= must && performance.now() > until) break;
-    const got = await runOne(scenario(seed), held);
+    const got = await runOne(scenario(seed, late), held);
     ran += 1;
     checked += got.checked;
+    if (got.out?.crossed) crossed += 1;
     if (got.faults.length) bad.push({ seed, faults: got.faults });
   }
   if (ran < seeds.length)
@@ -85,7 +108,7 @@ async function walked(t, seeds, budget = 100000, must = seeds.length) {
   const told = [];
   for (const { seed, faults } of bad.slice(0, 2)) {
     const less = await shrunk(
-      scenario(seed),
+      scenario(seed, late),
       classOf(faults[0]),
       held,
       performance.now() + 8000
@@ -99,7 +122,7 @@ async function walked(t, seeds, budget = 100000, must = seeds.length) {
     0,
     `${bad.length} of ${ran} scenarios have a fault (seeds ${bad.map(b => b.seed).join(' ')}):\n${told.join('\n')}`
   );
-  return { ran, checked };
+  return { ran, checked, crossed };
 }
 
 test(
@@ -132,6 +155,15 @@ test(
 );
 
 test(
+  'a split key’s pane: herdr-core’s answers late for a while, the seeds in which an old document came after a newer one (25A7)',
+  { timeout: LIMIT },
+  async t => {
+    const { crossed } = await walked(t, NAMED.late, 100000, undefined, true);
+    assert.ok(crossed >= 5, `answers crossed in ${crossed} of the scenarios`);
+  }
+);
+
+test(
   'a split key’s pane: the seeds whose flag is not held against the mod have no other fault',
   { timeout: LIMIT },
   async t => {
@@ -143,12 +175,14 @@ test(
   `a split key’s pane: fresh seeds for some seconds, from ${FROM}`,
   { timeout: LIMIT },
   async t => {
-    const { ran } = await walked(t, range(FROM, 300), 5000, 5);
-    t.diagnostic(`${ran} fresh scenarios from ${FROM}`);
+    const { ran, crossed } = await walked(t, range(FROM, 300), 5000, 5, true);
+    t.diagnostic(
+      `${ran} fresh scenarios from ${FROM}, answers crossed in ${crossed}`
+    );
   }
 );
 
 if (MORE)
   test(`${MORE} fresh scenarios from ${FROM}`, { timeout: 900000 }, async t => {
-    await walked(t, range(FROM, MORE), 800000, 0);
+    await walked(t, range(FROM, MORE), 800000, 0, true);
   });

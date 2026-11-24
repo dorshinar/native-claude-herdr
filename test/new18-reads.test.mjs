@@ -158,13 +158,16 @@ test('18A4: the document is two and a half seconds behind all along: the pane be
 // to its last (in its first two seconds every 60 ms where the core answers, every half
 // second where it does not; at each later try once, and every 60 ms for the second in
 // which a pane asked for is awaited).
-// (Counted for one copy: 39, 9, 39, 39, 124, 39, 39.)
+// (Counted for one copy: 39, 9, 39, 129, 39, 39. The fourth was 124: the second in
+// which a pane asked for is awaited ends by a document that was ASKED for after it,
+// 25A7, which is one read more for each of the six asks.)
+// (25A7: "the split refused" was a door of its own, 39 reads: `run` threw, which no
+// app does. A split the app refuses is one that makes no pane, and nothing says so.)
 const STAYS = {
   'the document unread (herdr-core says no)': [{ unread: [0, 1e9, 'throw'] }, 40],
   'the document unread (no answer)': [{ unread: [0, 1e9, 'deaf'] }, 10],
   'the document with nothing in it': [{ unread: [0, 1e9, 'empty'] }, 40],
-  'the split refused': [{ fail: { split: 'throw' } }, 40],
-  'the split making no pane': [{ fail: { split: 'deaf' } }, 125],
+  'the split making no pane': [{ fail: { split: 'deaf' } }, 131],
   'the close doing nothing': [{ fail: { close: 'deaf' } }, 40],
   // (A pane was asked for, and is awaited for as long as no document says more.)
   'the core away once the split is asked': [{ unread: [1535, 1e9, 'throw'] }, 40],

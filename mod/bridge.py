@@ -3289,25 +3289,53 @@ def with_denial(args):
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk")
 
 
+# The program's own word for a mode that the pane knows by another name (2.1.331).
+MODE_WORDS = {"manual": "default"}
+# The options of a start that take a value, as the daemon writes them (see Daemon.argv,
+# Cut.flags, with_denial): what stands behind one is its value, whatever it looks like
+# (a conversation named "--", a folder named as an option).
+VALUED = ("--input-format", "--output-format", "--permission-prompt-tool", "--prompt-suggestions", "--resume", "--resume-session-at",
+          "--model", "--effort", "--name", "--add-dir", "--settings")
+
+
 def mode_given(words):
-    """The permission mode that the words of a start name: what stands behind the last
-    `--permission-mode` that names one (also written as one word,
-    `--permission-mode=plan`: of two, Claude Code takes the last), or None. The pane
-    reads a start's line by the same rule (store.js `modeGiven`), word for word: a
-    last one of his own that is no mode was said in the `reset` line, the pane took
-    none from it, and the box said "ask" until the start's line, where the pane
-    read the last one that is a mode."""
-    given = None
-    for n, word in enumerate(words):
-        if word == "--permission-mode":
-            mode = words[n + 1] if n + 1 < len(words) else None
-        elif word.startswith("--permission-mode="):
-            mode = word[len("--permission-mode="):]
-        else:
-            continue
-        if mode in MODES:
+    """The permission mode Claude Code takes from the words of a start, or None: by the
+    program's own rules (2.1.331, read from its text: ledger 26Q2), not by what the
+    words look like. `--dangerously-skip-permissions` is "bypass permissions" and
+    wins over any `--permission-mode` (the program tries the flag first): beside
+    `--permission-mode plan` the daemon and the pane said plan, and the program ran
+    in bypass. Else what stands behind the last `--permission-mode` (also written
+    as one word, `--permission-mode=plan`), `manual` being the program's word for
+    "default". A value that is no mode, or none at all: the program does not start,
+    and no mode is named (the pane showed the last one that WAS a mode for a start
+    that never came). What stands behind `--` is the prompt.
+    The pane reads a start's own line by the same rules (store.js `modeGiven`): the
+    two are held to ONE table of argument lists (test/d26-modes.json), each in a test
+    file of its own."""
+    given, skips = None, False
+    n = 0
+    while n < len(words):
+        word = words[n]
+        n += 1
+        if word == "--":
+            break
+        if word == "--dangerously-skip-permissions":
+            skips = True
+        elif word in VALUED:
+            n += 1
+        elif word == "--permission-mode" or word.startswith("--permission-mode="):
+            if word != "--permission-mode":
+                mode = word[len("--permission-mode="):]
+            elif n < len(words):
+                mode = words[n]
+                n += 1
+            else:
+                return None
+            mode = MODE_WORDS.get(mode, mode)
+            if mode not in MODES:
+                return None
             given = mode
-    return given
+    return "bypassPermissions" if skips else given
 
 
 def pane_daemon(args):
@@ -6073,7 +6101,8 @@ class Daemon:
     def mode_next(self):
         """The permission mode the next start is given, as its own line will name it
         (see argv, and the conversation's own arguments, which stand behind: start),
-        or None: said in the `reset` line. Between that line and the start's the
+        or None: said in the `reset` line, and in a daemon's first (`bridge`: see
+        run). Between that line and the start's the
         history is read back and the person's shell may be asked, a second or more,
         and the pane, which starts its picture over at `reset`, said "ask" under the
         box of a conversation that goes on in "accept edits" (/clear, /restart, a
@@ -9529,7 +9558,13 @@ class Daemon:
                         os.unlink(os.path.join(self.dir, name))
                 except OSError:
                     pass
-        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd, **self.copy_said())
+        # (`mode`: the one the start that follows is given, where it is given one, as a
+        # `reset` says it: see mode_next. The pane starts its picture over at this line
+        # and has a word of its own for the mode only where it saw the conversation
+        # asleep first: a daemon that ended under a connected pane and was woken showed
+        # "ask" while the history was read back.)
+        mode = self.mode_next()
+        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd, **self.copy_said(), **({"mode": mode} if mode else {}))
         # The slot's state is this daemon's from here on: what the one before left in the
         # file (stopped, handed over) is not read as how things stand while this one starts.
         self.save()

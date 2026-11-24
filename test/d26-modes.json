@@ -1,0 +1,283 @@
+{
+  "about": "26Q2: the words of a start and the permission mode Claude Code takes from them, or null (it names none, or does not start). ONE table for the two functions that read such words: the daemon's (bridge.py mode_given: test_d26_modes.py) and the pane's (store.js modeGiven: d26-modes.test.mjs). `by`: 'read' = the protocol lens read it in 2.1.331's own text (ledger 26Q2, /tmp/mc-p26-q/modes.py: its nine); 'rule' = by the same rules and commander's (an option with a value takes the next word, whatever it looks like; what stands behind -- is the prompt), not run against the program.",
+  "rows": [
+    {
+      "words": [
+        "--permission-mode",
+        "plan",
+        "--permission-mode",
+        "acceptEdits"
+      ],
+      "mode": "acceptEdits",
+      "by": "read",
+      "why": "of two modes the last"
+    },
+    {
+      "words": ["--permission-mode", "plan", "--permission-mode=acceptEdits"],
+      "mode": "acceptEdits",
+      "by": "read",
+      "why": "in either spelling"
+    },
+    {
+      "words": [
+        "--permission-mode",
+        "acceptEdits",
+        "--permission-mode",
+        "manual"
+      ],
+      "mode": "default",
+      "by": "read",
+      "why": "manual is the program's word for default"
+    },
+    {
+      "words": ["--permission-mode", "manual"],
+      "mode": "default",
+      "by": "read",
+      "why": "manual is the program's word for default"
+    },
+    {
+      "words": ["--permission-mode", "plan", "--permission-mode", "nonsense"],
+      "mode": null,
+      "by": "read",
+      "why": "a value that is no mode: the program does not start"
+    },
+    {
+      "words": ["--permission-mode", "plan", "--dangerously-skip-permissions"],
+      "mode": "bypassPermissions",
+      "by": "read",
+      "why": "the flag is tried first"
+    },
+    {
+      "words": ["--dangerously-skip-permissions"],
+      "mode": "bypassPermissions",
+      "by": "read",
+      "why": "the flag alone"
+    },
+    {
+      "words": ["--permission-mode", "plan", "--", "--permission-mode", "auto"],
+      "mode": "plan",
+      "by": "read",
+      "why": "behind -- is the prompt"
+    },
+    {
+      "words": ["-p", "--permission-mode"],
+      "mode": null,
+      "by": "read",
+      "why": "no value: the program does not start"
+    },
+    { "words": [], "mode": null, "by": "rule", "why": "given none" },
+    {
+      "words": ["--verbose", "-p"],
+      "mode": null,
+      "by": "rule",
+      "why": "given none"
+    },
+    {
+      "words": ["--permission-mode", "plan"],
+      "mode": "plan",
+      "by": "rule",
+      "why": "one mode"
+    },
+    {
+      "words": ["--permission-mode=dontAsk"],
+      "mode": "dontAsk",
+      "by": "rule",
+      "why": "one mode, as one word"
+    },
+    {
+      "words": ["--permission-mode", "bypassPermissions"],
+      "mode": "bypassPermissions",
+      "by": "rule",
+      "why": "the mode by its own name"
+    },
+    {
+      "words": ["--dangerously-skip-permissions", "--permission-mode", "plan"],
+      "mode": "bypassPermissions",
+      "by": "rule",
+      "why": "the flag wins wherever it stands"
+    },
+    {
+      "words": [
+        "--permission-mode",
+        "default",
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "acceptEdits"
+      ],
+      "mode": "bypassPermissions",
+      "by": "rule",
+      "why": "the flag wins between two modes too"
+    },
+    {
+      "words": [
+        "--allow-dangerously-skip-permissions",
+        "--permission-mode",
+        "plan"
+      ],
+      "mode": "plan",
+      "by": "rule",
+      "why": "the daemon's own flag is another word"
+    },
+    {
+      "words": ["--permission-mode=manual"],
+      "mode": "default",
+      "by": "rule",
+      "why": "manual as one word"
+    },
+    {
+      "words": ["--permission-mode", "manual", "--permission-mode", "plan"],
+      "mode": "plan",
+      "by": "rule",
+      "why": "of two the last, the first being manual"
+    },
+    {
+      "words": ["--permission-mode="],
+      "mode": null,
+      "by": "rule",
+      "why": "an empty value is no mode"
+    },
+    {
+      "words": ["--permission-mode", "--permission-mode=plan"],
+      "mode": null,
+      "by": "rule",
+      "why": "the value is the next word, and that is no mode"
+    },
+    {
+      "words": [
+        "--permission-mode",
+        "acceptEdits",
+        "--permission-mode",
+        "sometimes"
+      ],
+      "mode": null,
+      "by": "rule",
+      "why": "d25b's row, turned: the program does not start"
+    },
+    {
+      "words": [
+        "--permission-mode",
+        "sometimes",
+        "--permission-mode",
+        "acceptEdits"
+      ],
+      "mode": null,
+      "by": "rule",
+      "why": "no mode first: the program does not start either"
+    },
+    {
+      "words": ["--permission-mode=plan", "--permission-mode=Plan"],
+      "mode": null,
+      "by": "rule",
+      "why": "a mode's name in another case is no mode"
+    },
+    {
+      "words": ["--permission-mode", "plan", "--permission-mode"],
+      "mode": null,
+      "by": "rule",
+      "why": "the last one has no value"
+    },
+    {
+      "words": ["--permission-modes", "plan"],
+      "mode": null,
+      "by": "rule",
+      "why": "another word"
+    },
+    {
+      "words": [
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "nonsense"
+      ],
+      "mode": null,
+      "by": "rule",
+      "why": "no mode beside the flag: the program does not start"
+    },
+    {
+      "words": ["--", "--dangerously-skip-permissions"],
+      "mode": null,
+      "by": "rule",
+      "why": "behind -- is the prompt"
+    },
+    {
+      "words": ["--", "--permission-mode", "plan"],
+      "mode": null,
+      "by": "rule",
+      "why": "behind -- is the prompt"
+    },
+    {
+      "words": ["--name", "--", "--permission-mode", "plan"],
+      "mode": "plan",
+      "by": "rule",
+      "why": "a conversation named -- is a name"
+    },
+    {
+      "words": [
+        "--name",
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "auto"
+      ],
+      "mode": "auto",
+      "by": "rule",
+      "why": "a conversation named as the flag is a name"
+    },
+    {
+      "words": ["--add-dir", "--permission-mode", "--permission-mode", "plan"],
+      "mode": "plan",
+      "by": "rule",
+      "why": "a folder named as the option is a folder"
+    },
+    {
+      "words": ["--model", "--permission-mode", "plan"],
+      "mode": null,
+      "by": "rule",
+      "why": "the model's value; plan is the prompt"
+    },
+    {
+      "words": [
+        "--settings",
+        "{\"permissions\": {\"defaultMode\": \"plan\"}}",
+        "--permission-mode",
+        "dontAsk"
+      ],
+      "mode": "dontAsk",
+      "by": "rule",
+      "why": "settings are no word of the start"
+    },
+    {
+      "words": [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--replay-user-messages",
+        "--include-hook-events",
+        "--forward-subagent-text",
+        "--permission-prompt-tool",
+        "stdio",
+        "--enable-auth-status",
+        "--allow-dangerously-skip-permissions",
+        "--prompt-suggestions",
+        "true",
+        "--resume",
+        "0f0e7a5c-1111-4222-8333-444455556666",
+        "--model",
+        "opus",
+        "--permission-mode",
+        "acceptEdits",
+        "--add-dir",
+        "/w/extra",
+        "--settings",
+        "{}",
+        "--permission-mode",
+        "plan"
+      ],
+      "mode": "plan",
+      "by": "rule",
+      "why": "a start as the daemon writes it: the options' mode, then his own argument behind it"
+    }
+  ]
+}

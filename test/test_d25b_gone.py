@@ -350,23 +350,29 @@ class TheModeAStartsWordsName(unittest.TestCase):
         self.assertEqual(sorted(bridge.MODES), sorted(pane))
         self.assertEqual(len(pane), 6)
 
-    def test_a_last_one_that_is_no_mode_is_not_the_one(self):
-        for words, mode in ((["--permission-mode", "acceptEdits", "--permission-mode", "sometimes"], "acceptEdits"),
-                            (["--permission-mode=plan", "--permission-mode=Plan"], "plan"),
-                            (["--permission-mode", "sometimes"], None),
-                            (["--permission-mode", "plan", "--permission-mode"], "plan"),
-                            (["--permission-mode", "plan", "--permission-mode="], "plan"),
-                            (["--permission-mode", "--permission-mode=plan"], "plan"),
-                            (["--permission-mode", "--verbose", "--permission-mode", "auto"], "auto"),
-                            (["--permission-mode=dontAsk", "--permission-mode", "--debug"], "dontAsk")):
-            self.assertEqual(bridge.mode_given(words), mode, words)
+    def test_one_that_is_no_mode_names_none(self):
+        # The pin that turned with 26Q2: "the last one that IS a mode" was the pane's rule
+        # of pass 25, and the program's is another: with a value that is no mode (or with
+        # none) it does not start, and no mode is named. (The whole table, by the
+        # program's rules, for the daemon and the pane: test/d26-modes.json.)
+        for words in (["--permission-mode", "acceptEdits", "--permission-mode", "sometimes"],
+                      ["--permission-mode=plan", "--permission-mode=Plan"],
+                      ["--permission-mode", "sometimes"],
+                      ["--permission-mode", "plan", "--permission-mode"],
+                      ["--permission-mode", "plan", "--permission-mode="],
+                      ["--permission-mode", "--permission-mode=plan"],
+                      ["--permission-mode", "--verbose", "--permission-mode", "auto"],
+                      ["--permission-mode=dontAsk", "--permission-mode", "--debug"]):
+            self.assertIsNone(bridge.mode_given(words), words)
 
     def test_the_reset_line_and_the_starts_own_name_the_same_one(self):
-        # d25's one case where the two lines differed: his own arguments end in one that is no mode.
+        # d25's one case where the two lines differed: his own arguments end in one that
+        # is no mode. (26Q2: both name none then: the program does not start.)
         import test_d25_mode as m
 
-        for n, (mode, args, want) in enumerate(((None, ["--permission-mode", "sometimes"], None), ("acceptEdits", ["--permission-mode", "sometimes"], "acceptEdits"),
-                                                ("plan", ["--permission-mode=auto", "--permission-mode=never"], "auto"))):
+        for n, (mode, args, want) in enumerate(((None, ["--permission-mode", "sometimes"], None), ("acceptEdits", ["--permission-mode", "sometimes"], None),
+                                                ("plan", ["--permission-mode=auto", "--permission-mode=never"], None),
+                                                ("plan", ["--permission-mode=auto", "--permission-mode=manual"], "default"))):
             d = tb.a_daemon("d25bg4%d" % n, **dict(({"mode": mode} if mode else {}), args=args))
             d.session_id = "sess-d25bg4%d" % n
             d.spawn(None)

@@ -6162,3 +6162,51 @@ list with 2,000 skills, how long the KIT takes to lay out one plain text of 500 
   daemon; or in the pane: make only the lines that show).
 - [ ] **24P3 (low; ran)**: WebSearch says less than it costs: paged to its last page,
   5,000 links: 14,404 calls, said 6,120 (`transcript.js:1989`, `window: Infinity`).
+
+## 24H: bugs-pane (at 39badf1; everything in /tmp/p24-pane/: `walks.mjs`, `walks2.mjs`, `scroll-walk.mjs`, `p24-strict.mjs`, `src/test/p24-*.mjs`, `slash-table.tsv`, `out*-*.txt`)
+
+No high, no medium; three lows. THE WALKS: the box's walk with fresh seeds: 121,797
+walks (race and twin, wide, 30 and 60 acts; seeds from 27000000): 16 flags: 11 one
+narrow fault of the pane (24H1), 5 the oracle's (a person agrees: the same long text
+pasted over itself is not folded; `recall` asks only the last time the box held a
+text). A widened, stricter walk (a digit or Enter on a card, a Stop giving a message
+back with pastes under way: 31,523 walks): no flag of the new lines. A pager walk on
+`scroll.js` (3,000 walks, 102,405 judged acts): clean. "/" line × Enter, the button,
+Ctrl+Enter over 32 kinds of box (96 cells): consistent with 23T1's rule. Three
+planted faults caught. Sound: no approval in a card's first moment, no answer to
+another card; a part that throws leaves typing and Enter working; a card that cannot
+be drawn takes neither a digit nor Enter. The oracle read: three guards that forgive
+nothing today (tightened in the lens' copy), one dead (`folded` at lines 971-976 can
+never be true now). Not got to: the "@" list, the Quote chip and a reload from the
+kept draft as acts; find and prompt search; `kept.js`, `newpane.js`, `sheets.js`,
+`steps.js`, `rowviews.js`; the rest of `keyboard.js`.
+
+- [ ] **24H1 (low; ran: shortest 27419774 `pasteLines sameKey selWord pasteShort
+  undo`)**: `composer.js:1302-1305`, `boxmarks.js:287-294` (`rewritten`): a paste keyed
+  over a selection, its read under way; he types a character over the same character,
+  then undoes: the paste lands IN FRONT of what he selected instead of replacing it,
+  the selected words go out with the message, no line says so. Any change that leaves
+  the text as it was is read as a key written before the cursor; `was` is not given
+  back. Reach: needs the wide bag's `sameKey` plus an undo (0 in 27,197 walks of the
+  44 kinds). Fix tried (`src-fix`: `spans` remembers `was` and restores it; a second
+  same-text change right after the first is its undo): 240 box tests green, 8 of 10
+  flagged seeds clean. Not closed: the undo of an EARLIER same-character key
+  (27215460, 27215894), which rests on the stub's guess.
+  LIVE FACT (the main session, the test app, right after the report): "abc def", "b"
+  selected, "b" typed: the text is the same; ONE undo then takes off the "f" ("abc
+  de"), a second the "e": A KEY THAT WRITES WHAT STOOD THERE IS NO UNDO STEP in the
+  app: the next undo takes the edit before it. So the stub must keep no history for
+  such a key, and the lens' "second same-text change is its undo" is not what the app
+  does.
+- [ ] **24H2 (low; ran in the stub, unverified in the app)**: `composer.js:1234-1239`
+  `cameSelected` (the main session's, pass 23's last): it asks only that the text
+  outside the selection is unchanged: every long text that arrives selected counts as
+  an undo, also a selection that covers MORE than what came in: never folded (5,000
+  lines stood in the box). The pane's own landings are not affected. Reach: a foreign
+  arrival the field leaves selected (a drop, an IME). Fix: also require that what is
+  selected is not longer than what the change put in.
+- [ ] **24H3 (low; ran; declared by design in pass 16, one new argument)**:
+  `composer.js:1514` `withAbove`: "!make test" typed, a Stop gives a queued message
+  back: the box is "fix the bug⏎!make test", the shell mark gone, NO LINE said, and
+  Enter sends his command to Claude as words (the same under a drawn "/cl" list). The
+  reverse case says a line. Fix: say a line while it holds (`errorWhile`).

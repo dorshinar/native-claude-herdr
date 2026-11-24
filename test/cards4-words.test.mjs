@@ -100,7 +100,14 @@ test('one of something is said as one: an earlier step, a line more', async () =
 test('the lists over the box say what each key does: runs, completes, closes', async () => {
   farSide();
   const { v, cx } = await realPane();
+  // (/add-dir <folder> is highlighted, and Enter only writes its name: the line said
+  // "↵ runs" of it, 26H8. Under a row that runs it says so: test/list26-foot.)
   v.composer.setText('/', cx);
+  assert.ok(
+    said(v, cx).includes('↵ or tab completes · esc closes'),
+    said(v, cx).join(' | ')
+  );
+  v.composer.setText('/cle', cx);
   assert.ok(
     said(v, cx).includes('↵ runs · tab completes · esc closes'),
     said(v, cx).join(' | ')

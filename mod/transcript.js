@@ -34,7 +34,7 @@ import {
 import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
 import { FAULT_LISTED, STOPPED_FOR_MESSAGE, drawSays, faultNoted, isBusy, looseChanges, notSent, plainWord, waiting } from './store.js';
-import { AND_MORE, describe, diffOf, errorText, lineNumbers, todoText } from './tools.js';
+import { AND_MORE, callKind, describe, diffOf, errorText, lineNumbers, plainCall, todoText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -1334,8 +1334,16 @@ export function toolRow(v, row, depth = 0) {
   // only while the row has something left to draw its steps with: fifteen agents of
   // fifteen steps each were 32,000 calls. Closed that way, one click opens it.
   const paid = !(depth > 0 && d.body === 'agent' && spent(v));
+  // A plain tool call of the conversation is one line until it is unfolded: what it
+  // printed, changed or read shows at a click on that line, or with everything open
+  // (Ctrl+O). (Each opened by itself where it had something to show: hundreds of calls
+  // in a turn, most of them of no interest, and the words between them were screens
+  // apart.) What failed keeps its one line of why under it. An agent's steps show as
+  // they did, in its row and in "Background work": what the agent does is what its row
+  // is opened for. Nor in the look "/tools open" chooses, the one before.
+  const shows = d.open && (v.toolsOpen === true || depth > 0 || !plainCall(row));
   const autoOpen =
-    paid && (v.allOpen || (row.state !== 'asking' && (d.open || (d.body === 'agent' && busy))));
+    paid && (v.allOpen || (row.state !== 'asking' && (shows || (d.body === 'agent' && busy))));
   const open = isOpen(v, id, autoOpen);
   const failed = row.state === 'error';
   const began = row.startedAt ?? row.at;
@@ -2808,12 +2816,15 @@ export function rowsOf(v, rows, depth = 0) {
 }
 
 
-// Steps that read and look things up, as against the ones that change or run something.
+// -- runs of tool calls -------------------------------------------------------------------------
+
+// Steps that read and look things up, as against the ones that change or run something:
+// what the look before folds (`OPEN`).
 const QUIET = new Set([
   'Read', 'Glob', 'Grep', 'LS', 'ToolSearch', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet',
   'TodoWrite', 'Skill', 'WebFetch', 'WebSearch', 'ListAgents', 'BashOutput', 'TaskOutput',
 ]);
-const FOLD_FROM = 3; // a run of this many quiet steps in a finished turn is folded
+const FOLD_FROM = 3; // a run folds from so many
 
 function quiet(row) {
   if (row.kind === 'thinking') return !row.streaming;
@@ -2822,48 +2833,178 @@ function quiet(row) {
   );
 }
 
-// Runs of quiet steps in the turns before the last message of the person: [{ start, end, id }].
+// An answer of which no word came: it shows nothing, and two calls with only that
+// between them are one run. (Asked by `shows`: a row that cannot be read shows why,
+// and is no such answer.)
+const blank = row => row.kind === 'text' && !row.streaming && !shows(row);
+
+// A run of tool calls is drawn as one line, so that Claude's words and the person's
+// stand close together and the calls between them are a click away (hundreds of calls
+// in a turn, most of them of no interest, took the screen). Two looks, which "/tools"
+// chooses between:
+// - FOLDED, the default: every plain call (tools.js `plainCall`) and every thought
+//   between two of Claude's words is of one run, in the turn under way too, and whatever
+//   state it is in: a row is of a run or not for as long as it is there. So a run begins
+//   at the same row however it grows, and what the person did with its line (kept under
+//   its first call's id) holds at every call that comes. The run folds once FOLD_FROM
+//   of its rows are done with, a call among them: calls that ended well and thoughts
+//   that were thought, each a line nobody waits for. (Three calls, at first: a turn of
+//   thought, read, thought, read, which the look before drew as one line once it was
+//   over, was four.) Folded, what must be seen stays under the line, each as the row
+//   it is (`hides`).
+// - OPEN, the look before: the quiet steps of the turns before the person's last
+//   message, FOLD_FROM rows of them, and every call opens by itself (`toolRow`).
+//   member  whether a row is of a run; one that is not ends the run. `within`: the row
+//           before it is of the run (an answer of no word begins none: so an answer's
+//           words are read only where it follows a call or a thought)
+//   counts  whether it is one of the FOLD_FROM a run needs to fold
+//   needs   and whether it is such a row as a run must have one of
+//   live    runs are found in the turn under way too
+//   first   the row a run is named by, of its rows from `start` to `end`
+//   says    the run's line: { count, what }
+const FOLDED = {
+  live: true,
+  member: (row, within) => row.kind === 'thinking' || plainCall(row) || (within && blank(row)),
+  counts: row =>
+    row.kind === 'tool'
+      ? row.state === 'done'
+      : row.kind === 'thinking' && !row.streaming && shows(row),
+  needs: row => row.kind === 'tool' && row.state === 'done',
+  first(rows, start, end) {
+    for (let i = start; i <= end; i += 1) if (rows[i].kind === 'tool') return rows[i];
+    return rows[start];
+  },
+  says: callsSay,
+};
+const OPEN = {
+  live: false,
+  member: quiet,
+  counts: () => true,
+  needs: () => true,
+  first: (rows, start) => rows[start],
+  says: stepsSay,
+};
+
+// Whether a row of a folded run stays behind the run's line: a call that ended well, a
+// thought that was thought. What runs now, what failed, was refused or was cut short,
+// and what waits for the person each keep their own row under the line: a failure is
+// never behind a count that reads fine. (A call that went to the background has ended
+// as a call: "Background work" has what it does now.)
+const hides = row => (row.kind === 'tool' ? row.state === 'done' : !row.streaming);
+
+// A call or a thought the person unfolded themselves: it stays out of a folded run too
+// (a call they were reading when its run folded over it went from under their eyes).
+const byHand = (v, row) =>
+  v.open.size > 0 &&
+  (row.kind === 'tool'
+    ? v.open.get(ids.tool(v.key, row)) === true
+    : row.kind === 'thinking' && v.open.get(ids.thinking(v.key, row)) === true);
+
+// Some kinds by number, in the order each first came: "Bash ×8, Read ×4, Edit".
+// `counts`: how many there are of each, by its name (a Map, in that order); `called`:
+// what a name is called there (asked once for each name, not for each row: a run is read
+// again at every line of the log that changes it, and may be thousands of calls).
+function byKind(counts, called = name => name) {
+  const shown = new Map();
+  for (const [name, n] of counts) {
+    const kind = called(name);
+    shown.set(kind, (shown.get(kind) ?? 0) + n);
+  }
+  return [...shown].map(([kind, n]) => (n > 1 ? `${kind} ×${n}` : kind)).join(', ');
+}
+const oneMore = (counts, name) => counts.set(name, (counts.get(name) ?? 0) + 1);
+
+// "14 tool calls, 1 failed:" and "Bash ×8, Read ×4, Edit ×2": the calls of a run that
+// have ended, and their kinds. One that still runs is not counted: it has its row under
+// the line. (Claude Code's terminal folds such a run the same way, "Read 3 files,
+// searched for 2 patterns": a count for each kind, joined by commas; it tells kinds of
+// work apart, and this the tools by their names, as the rows under the line have them.)
+const ENDED = new Map([
+  ['done', ''],
+  ['error', 'failed'],
+  ['denied', 'denied'],
+  ['interrupted', 'interrupted'],
+]);
+function callsSay(rows, start, end) {
+  const names = new Map();
+  const ends = new Map();
+  let calls = 0;
+  for (let i = start; i <= end; i += 1) {
+    const row = rows[i];
+    const how = row.kind === 'tool' ? ENDED.get(row.state) : undefined;
+    if (how === undefined) continue;
+    calls += 1;
+    oneMore(names, row.name);
+    if (how) oneMore(ends, how);
+  }
+  const notes = ['failed', 'denied', 'interrupted']
+    .filter(how => ends.has(how))
+    .map(how => `, ${ends.get(how)} ${how}`)
+    .join('');
+  return { count: `${plural(calls, 'tool call')}${notes}:`, what: byKind(names, callKind) };
+}
+
+function stepsSay(rows, start, end) {
+  const names = new Map();
+  for (let i = start; i <= end; i += 1)
+    oneMore(names, rows[i].kind === 'thinking' ? 'thought' : rows[i].name);
+  return { count: `${end - start + 1} steps`, what: byKind(names) };
+}
+
+// The runs of the conversation, in order: [{ start, end, id, count, what }], by the look
+// that folds every call, or (`open`) by the one before.
 // Asked for at every frame, and reading every row each time is the one cost that grows
 // with the whole conversation: the answer is kept under the last row until something
 // changed. `at` says what did: the session's state (`changes`). Its `rev` counts every
 // line of the log, so a frame that follows no change reads no row; its `touched` names
-// the rows the last lines changed, so a frame that follows one reads those and the new
-// rows, not all of them (`broughtUp`: 24,000 rows were read at every piece of an answer),
-// and a late answer to an earlier call is still seen at once. A bare count for `at` says
-// only that something changed, and every row is read; without one, the last row and the
-// number of rows tell.
+// the rows the last lines changed, so a frame that follows one reads the run those are
+// in and the new rows, not all of them (`broughtUp`: 24,000 rows were read at every
+// piece of an answer), and a late answer to an earlier call is still seen at once. A
+// bare count for `at` says only that something changed, and every row is read; without
+// one, the last row and the number of rows tell.
 const runsOf = new WeakMap(); // the last row → what was found among the rows up to it
 const lately = new WeakMap(); // the first row → what was found last in its conversation
-export function foldRuns(rows, at = null) {
-  return folded(rows, at).runs;
+export function foldRuns(rows, at = null, open = false) {
+  return folded(rows, at, open ? OPEN : FOLDED).runs;
 }
 
-// The runs with where each ends and starts, by row: { runs, endsAt, startsAt }. (The two
-// maps were made at every frame.)
-const NO_RUNS = { runs: [], endsAt: new Map(), startsAt: new Map() };
-function folded(rows, at) {
+const NO_RUNS = { runs: [] };
+function folded(rows, at, look) {
   const tail = rows[rows.length - 1];
   if (!tail) return NO_RUNS;
   const state = at !== null && typeof at === 'object' ? at : null;
   const rev = state ? state.rev : at;
   const had = runsOf.get(tail);
-  if (had && had.count === rows.length && had.rev === tail.rev && had.at === rev) return had;
+  if (
+    had &&
+    had.look === look &&
+    had.count === rows.length &&
+    had.rev === tail.rev &&
+    had.at === rev
+  )
+    return had;
   const log = state?.touched ?? null;
-  const found = broughtUp(rows, state, log, lately.get(rows[0])) ?? {
-    last: lastUser(rows, 0, -1),
-    runs: null,
-  };
-  const runs = found.runs ?? runsIn(rows, 0, found.last);
-  const same = found.runs !== null && found.runs === found.from?.runs;
+  const before = lately.get(rows[0]);
+  const low = before?.look === look ? changedFrom(rows, state, log, before) : null;
+  // `last`: up to which row the runs were looked for. All of them; in the look before,
+  // the person's last message.
+  let last;
+  let runs;
+  if (low === null) {
+    last = look.live ? rows.length : lastUser(rows, 0, -1);
+    runs = runsIn(rows, 0, last, look);
+  } else {
+    last = look.live ? rows.length : lastUser(rows, before.count, before.last);
+    runs = broughtUp(rows, before, low, last, look);
+  }
   const entry = {
+    look,
     count: rows.length,
     rev: tail.rev,
     at: rev,
     tail,
-    last: found.last,
+    last,
     runs,
-    endsAt: same ? found.from.endsAt : new Map(runs.map(run => [run.end, run])),
-    startsAt: same ? found.from.startsAt : new Map(runs.map(run => [run.start, run])),
     log,
     n: log?.n ?? 0,
     loose: looseChanges(),
@@ -2879,42 +3020,69 @@ export const changes = v => {
   return typeof state?.rev === 'number' ? state : null;
 };
 
-// What was found the last time (`had`), brought up to now by reading the rows the log
-// changed since and the ones it added: { last, runs, from }. Null when that cannot be
+// The first row that is not as it was when the runs were last found (`had`): the lowest
+// of the rows the log changed since, and the first it added. Null when that cannot be
 // told: rows were taken out, more rows changed than the state names, something changed
 // rows that the state did not hear of (`touched.at` behind `rev`, `looseChanges`).
-function broughtUp(rows, state, log, had) {
-  if (!had || !log || had.log !== log) return null;
+function changedFrom(rows, state, log, had) {
+  if (!log || had.log !== log) return null;
   if (log.at !== state.rev || had.at === state.rev || had.loose !== looseChanges()) return null;
   if (had.count > rows.length || rows[had.count - 1] !== had.tail) return null;
   if (log.n - had.n > log.rows.length) return null;
+  let low = had.count;
   for (let n = had.n; n < log.n; n += 1) {
-    // A step of an agent is no row of the list. One at or after the last message read
-    // then was in no run, and is read below if a later message put it before the last.
+    // A step of an agent is no row of the list (the agent's own row is told when its
+    // first step comes, and is one).
     const row = log.rows[n % log.rows.length];
     if (row.parent) continue;
     const i = rows.lastIndexOf(row);
-    if (i < 0 || i >= had.last) continue;
-    // An earlier row changed (a late answer to a call): the runs stand as long as it is
-    // in one exactly when it is quiet.
-    if (quiet(row) !== inRun(had.runs, i)) return null;
+    if (i >= 0 && i < low) low = i;
   }
-  const last = lastUser(rows, had.count, had.last);
-  if (last === had.last) return { last, runs: had.runs, from: had };
-  return { last, runs: [...had.runs, ...runsIn(rows, Math.max(had.last, 0), last)], from: had };
+  return low;
 }
 
-// Whether the row at `i` is in one of the runs (they are in order).
-function inRun(runs, i) {
+// The runs that were found the last time (`had`), brought up to now: the rows are read
+// again from the first that changed (`low`). A row before that is as it was, and so is
+// every run that ends before it. Where that row was of a run, or may be of one now, the
+// run is read from its first row: the rows before it that may be of a run with it. Not
+// where it is of none (an answer being written under a run of a thousand calls: the
+// calls were read again at every piece of it). `last`: up to which row runs are looked
+// for now. Where what is found again is what was there, the list is the one that was:
+// nothing kept by a run is lost.
+function broughtUp(rows, had, low, last, look) {
+  // (In the look before, the rows from the person's last message on are not read until
+  // a later message stands after them.)
+  if (!look.live && last === had.last && low >= last) return had.runs;
+  let from = Math.min(low, Math.max(had.last, 0));
+  const old = had.runs;
+  let keep = old.length;
+  while (keep > 0 && old[keep - 1].end >= from) keep -= 1;
+  if (keep < old.length && old[keep].start < from) from = old[keep].start;
+  else if (from < rows.length && look.member(rows[from], true)) {
+    // (Back over whatever may be of a run: where it begins is found by reading on from
+    // a row that is of none.)
+    while (from > 0 && look.member(rows[from - 1], true)) from -= 1;
+    while (keep > 0 && old[keep - 1].end >= from) keep -= 1;
+  }
+  const fresh = runsIn(rows, from, last, look);
+  const same = (a, b) =>
+    a.start === b.start && a.end === b.end && a.id === b.id && a.count === b.count && a.what === b.what;
+  if (old.length - keep === fresh.length && fresh.every((run, n) => same(run, old[keep + n])))
+    return old;
+  return [...old.slice(0, keep), ...fresh];
+}
+
+// The run the row at `i` is of, or null (the runs are in order).
+function runOver(runs, i) {
   let low = 0;
   let high = runs.length - 1;
   while (low <= high) {
     const mid = (low + high) >> 1;
     if (runs[mid].end < i) low = mid + 1;
     else if (runs[mid].start > i) high = mid - 1;
-    else return true;
+    else return runs[mid];
   }
-  return false;
+  return null;
 }
 
 // Where the last message of the person is among the rows from `from` on, else `none`.
@@ -2923,16 +3091,30 @@ function lastUser(rows, from, none) {
   return none;
 }
 
-// The runs among the rows from `from` up to the message at `last`.
-function runsIn(rows, from, last) {
+// The runs among the rows from `from` up to but not `to`, by a look.
+function runsIn(rows, from, to, look) {
   const runs = [];
   let start = -1;
-  for (let i = from; i <= last; i += 1) {
-    if (i < last && quiet(rows[i])) {
-      if (start < 0) start = i;
+  let counted = 0;
+  let needed = false;
+  for (let i = from; i <= to; i += 1) {
+    if (i < to && look.member(rows[i], start >= 0)) {
+      if (start < 0) {
+        start = i;
+        counted = 0;
+        needed = false;
+      }
+      if (look.counts(rows[i])) counted += 1;
+      if (!needed && look.needs(rows[i])) needed = true;
     } else {
-      if (start >= 0 && i - start >= FOLD_FROM) {
-        runs.push({ start, end: i - 1, id: `fold:${rows[start].id}` });
+      if (start >= 0 && counted >= FOLD_FROM && needed) {
+        const end = i - 1;
+        runs.push({
+          start,
+          end,
+          id: `fold:${look.first(rows, start, end).id}`,
+          ...look.says(rows, start, end),
+        });
       }
       start = -1;
     }
@@ -2940,14 +3122,9 @@ function runsIn(rows, from, last) {
   return runs;
 }
 
-function foldLine(v, rows, run, open) {
+// The line of a run: a click on it unfolds the run, or folds it.
+function foldLine(v, run, open) {
   const t = v.t;
-  const counts = new Map();
-  for (let i = run.start; i <= run.end; i += 1) {
-    const name = rows[i].kind === 'thinking' ? 'thought' : rows[i].name;
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  const what = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(', ');
   return h_flex()
     .id(`${v.key}-${run.id}`)
     .w_full()
@@ -2962,8 +3139,8 @@ function foldLine(v, rows, run, open) {
     .hover(st => st.bg(t.hover).text_color(t.muted))
     .on_click((_e, cx) => fold(v, run.id, !open, cx))
     .child(icon(open ? 'chevron-down' : 'chevron-right', 11))
-    .child(div().flex_none().child(`${run.end - run.start + 1} steps`))
-    .child(div().flex_1().min_w(0).truncate().child(what));
+    .child(div().flex_none().child(run.count))
+    .child(div().flex_1().min_w(0).truncate().child(run.what));
 }
 
 // What the rows a frame of the pane draws itself may cost, all together, in calls of the
@@ -2980,7 +3157,8 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 // rows whatever they cost, each up to what a row may: where no row had a view yet, at a
 // start or after the mod was loaded again, six heavy rows were a frame of 37,000 calls,
 // which the kit cut short, and the one after it, with fewer rows, as well.)
-// Runs of quiet steps in finished turns are folded into one line.
+// A run of tool calls is folded into one line (`FOLDED`), with what must be seen of it
+// under the line.
 // No row before `floor` is drawn: a run that begins before it is not folded, its steps
 // from `floor` on are drawn one by one. Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it, anew: how many rows it drew that have
@@ -2990,7 +3168,18 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 export function recentRows(v, rows, { limit, budget, floor = 0, views = null, calls = Infinity }) {
   const began = Date.now();
   const built = [];
-  const { endsAt, startsAt } = folded(rows, changes(v));
+  const look = v.toolsOpen === true ? OPEN : FOLDED;
+  const { runs } = folded(rows, changes(v), look);
+  // The run a row is of, where it is drawn as one: not one that begins before `floor`.
+  const runAt = i => {
+    const of = runOver(runs, i);
+    return of && of.start >= floor ? of : null;
+  };
+  // Whether a run is unfolded: by the person or a find, and, where every call folds, with
+  // everything open (Ctrl+O), unless the person folded this one since.
+  const unfolded = of => Boolean(isOpen(v, of.id, look.live && v.allOpen === true));
+  // Whether a row of the run `of` stays behind the run's line.
+  const behind = (of, row) => !unfolded(of) && hides(row) && !byHand(v, row);
   let from = rows.length;
   let cut = false;
   let left = calls;
@@ -3006,17 +3195,28 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   // anew that the next frame comes back for.)
   let lost = 0;
   let theirs = calls;
+  // A run's line, which the pane draws itself at every frame: paid from the frame's sum.
+  const line = (of, open) => {
+    built.push({ row: { kind: 'tool' }, name: of.id, el: foldLine(v, of, open) });
+    left -= CAPS.fold;
+  };
+  let run = null; // the run the row at hand is of
+  let shut = false; // and whether it is folded
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
+    if (!run || i < run.start) {
+      run = runAt(i);
+      shut = Boolean(run) && !unfolded(run);
+    }
+    // A row behind its run's line takes nothing of the frame; the line stands where the
+    // run begins, over what is drawn of it.
+    if (shut && hides(rows[i]) && !byHand(v, rows[i])) {
+      from = i;
+      if (i === run.start) line(run, false);
+      continue;
+    }
     if (anew > 0 && (Date.now() - began > budget || left <= 0)) {
       cut = true;
       break;
-    }
-    const folded = endsAt.get(i);
-    if (folded && folded.start >= floor && !v.open.get(folded.id)) {
-      built.push({ row: { kind: 'tool' }, name: folded.id, el: foldLine(v, rows, folded, false) });
-      i = folded.start;
-      from = i;
-      continue;
     }
     let el = views?.mount(rows[i]) ?? null;
     if (!el) {
@@ -3024,10 +3224,15 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
       // the frame ends, and the next one has no such row before this one.)
       const plain = anew === 0 && Boolean(views?.plain(rows[i]));
       if (plain && lost === 0) {
-        for (let j = i, room = limit - built.length; j >= floor && room > 0; j -= 1, room -= 1) {
-          const run = endsAt.get(j);
-          if (run && run.start >= floor && !v.open.get(run.id)) j = run.start;
-          else if (views.plain(rows[j])) lost += 1;
+        for (let j = i, room = limit - built.length; j >= floor && room > 0; j -= 1) {
+          const of = runAt(j);
+          if (of && behind(of, rows[j])) {
+            // (Its run's line takes a row's room, once.)
+            if (j === of.start) room -= 1;
+            continue;
+          }
+          room -= 1;
+          if (views.plain(rows[j])) lost += 1;
         }
       }
       const paid = rowBudget(Math.max(plain ? Math.floor(theirs / lost) : left, LEAST), chars);
@@ -3051,10 +3256,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     }
     from = i;
     if (el) built.push({ row: rows[i], el });
-    const opened = startsAt.get(i);
-    if (opened && v.open.get(opened.id)) {
-      built.push({ row: { kind: 'tool' }, name: opened.id, el: foldLine(v, rows, opened, true) });
-    }
+    if (run && i === run.start) line(run, !shut);
   }
   built.reverse();
   let prev = null;

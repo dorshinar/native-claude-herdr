@@ -148,6 +148,9 @@ const DOES = [
   ['/status', ['control get_status wait=15'], [], 'status', null, null],
   ['/plugin', [], ['plugins --cwd /w'], 'plugin', null, null],
   ['/todos', [], [], 'todos', null, null],
+  ['/tools open', [], [], null, null, null],
+  ['/tools', [], [], null, null, null],
+  ['/tools sideways', [], [], null, 'Usage: /tools open, or /tools folded', null],
   ['/config', ['control get_settings wait=25'], [], 'config', null, null],
   ['/config x=1', ['user /config x=1'], [], null, null, null],
   [

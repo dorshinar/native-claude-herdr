@@ -469,6 +469,21 @@ export const COMMANDS = [
     run: sheet('todos'),
   },
   {
+    name: 'tools',
+    description: 'Tool calls folded to a line each, a run of them to one; "open": each shows what it did',
+    hint: '[open | folded]',
+    // The look of the conversation's calls, for this pane (main.js `showTools`). With no
+    // word: the other one.
+    run(v, args, cx) {
+      const said = args.trim().toLowerCase();
+      if (said && said !== 'open' && said !== 'folded') {
+        v.error = 'Usage: /tools open, or /tools folded';
+        return;
+      }
+      v.showTools(said ? said === 'open' : !v.toolsOpen, cx);
+    },
+  },
+  {
     name: 'config',
     aliases: ['settings'],
     description: 'The settings in force; key=value sets one',

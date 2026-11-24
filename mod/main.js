@@ -240,6 +240,7 @@ export default class MyClaude extends View {
     this.perf = { apply: 0, render: 0, worst: 0, frames: 0 }; // ms the last change and the last frame took; the slowest frame; frames
     this.open = new Opens(); // what is unfolded or folded by hand, and how far a block is paged, by its id
     this.allOpen = false; // every call and thought unfolded (Ctrl+O)
+    this.toolsOpen = false; // the look before: a call shows what it did by itself ("/tools open")
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map(); // what a row worked out to draw itself, until the folder or the home changes
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)
@@ -1602,6 +1603,24 @@ export default class MyClaude extends View {
   toggleDetails(cx) {
     this.allOpen = !this.allOpen;
     this.userScrolled();
+    cx.notify();
+  }
+
+  // "/tools open", "/tools folded": whether a tool call shows what it did without a
+  // click, as it did before, or is one line, and a run of them one line (transcript.js
+  // `FOLDED`). The pane's own choice, until it is closed: it is kept nowhere.
+  showTools(open, cx) {
+    this.toolsOpen = open;
+    this.userScrolled();
+    this.error = null;
+    notify({
+      title: open ? 'Tool calls show what they did' : 'Tool calls are folded',
+      body: open
+        ? 'To fold them again: /tools folded'
+        : 'A click on a line unfolds it, Ctrl+O all of them. As before: /tools open',
+      level: 'success',
+      timeout: 8000,
+    });
     cx.notify();
   }
 

@@ -24,7 +24,7 @@ import { stateOf } from './stubs/views.mjs';
 
 const clock = holdClock();
 const { Opens, Rows } = await import('../mod/rowviews.js');
-const { recentRows } = await import('../mod/transcript.js');
+const { foldRuns, recentRows } = await import('../mod/transcript.js');
 const { createState } = await import('../mod/store.js');
 
 const KEY = 'mc-t';
@@ -196,18 +196,20 @@ test('views: what is unfolded in a row draws it again: a click in the row, and a
   const p = pane(conversation());
   p.settle();
   const head = `${KEY}-tool-tool:b1`;
-  assert.ok(texts(p.root).includes('three'), 'the output shows');
-  // A click on the call's line folds it: the click is the view's own call.
+  // (fold24: a command is one line until its head is clicked: the click unfolds it, and
+  // what comes from outside folds it. It was the other way round.)
+  assert.equal(texts(p.root).includes('three'), false, 'the output is behind its line');
+  // A click on the call's line unfolds it: the click is the view's own call.
   click(p.root, head, p.cx);
   p.settle();
   assert.deepEqual(p.draws(), [1, 1, 2, 1]);
-  assert.equal(texts(p.root).includes('three'), false);
+  assert.ok(texts(p.root).includes('three'));
   // A find, a scripted command: `open` changes with no word to the views.
-  p.v.open.set(head, true);
+  p.v.open.set(head, false);
   p.cx.notify();
   p.settle();
   assert.deepEqual(p.draws(), [1, 1, 3, 1]);
-  assert.ok(texts(p.root).includes('three'));
+  assert.equal(texts(p.root).includes('three'), false);
   // Something unfolded that no row drawn reads: nothing is drawn again.
   p.v.open.set('some-other-row', true);
   p.cx.notify();
@@ -580,6 +582,12 @@ test("views: every recorded conversation is the same drawing by the pane and by 
     assert.equal(held, v.rows.views.size, name);
     assert.deepEqual(shape(second), before, name);
     assert.deepEqual(texts(second), texts(first), name);
+    // (fold24: Ctrl+O unfolds a run of calls too, and the pane this is held against
+    // draws every row itself, with one frame's sum for all of them: a run with a plan's
+    // four calls is cut short there. The runs stay folded here, by hand, in both: what
+    // Ctrl+O does to a run is in test/fold24-runs.test.mjs.)
+    const runs = foldRuns(v.session.state.items, v.session.state);
+    for (const run of runs) v.open.set(run.id, false);
     // Everything unfolded (Ctrl+O), in the views: a few of them at each frame.
     v.toggleDetails(cx);
     for (let n = 0; n < 40; n += 1) {
@@ -591,6 +599,7 @@ test("views: every recorded conversation is the same drawing by the pane and by 
     views += held;
     // The same, drawn by a pane that has no views at all.
     const plain = await realPane({ fixture: name });
+    for (const run of runs) plain.v.open.set(run.id, false);
     plain.v.allOpen = true;
     plain.v.rows.begin = () => {};
     plain.v.rows.mount = () => null;

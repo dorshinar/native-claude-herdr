@@ -313,6 +313,11 @@ for (const strict of FRESH)
     const user = { id: 'u0', kind: 'user', rev: 1, uuid: 'u0', text: 'go' };
     const reads = Array.from({ length: 39 }, (_, i) => read(i));
     const d = drive([user, ...reads], { strict });
+    // (fold24: thirty-nine calls in a row are one line. Unfolded by that line, each has
+    // its row and its view again: what this is about. The line is one more child of the
+    // window: one of forty-one holds the forty rows.)
+    d.v.pos.rows(41);
+    d.clickOn(`${d.v.key}-fold:${reads[0].id}`);
     d.run(2000);
     assert.equal(d.views().length, 40);
     const rows = d.v.rows;

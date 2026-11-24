@@ -95,6 +95,9 @@ test("the first frame of a pane of rows that each draw a block: what it draws it
   const d = drive(rows);
   // (drive draws a first frame of the forty rows a window has: a pane told to draw
   // eighty starts over.)
+  // (fold24: eighty commands in a row are one line, and a command no longer shows its
+  // output by itself: the frame of eighty blocks is one of the look before.)
+  d.v.toolsOpen = true;
   d.v.rows.drop();
   d.v.pos.rows(80);
   frames.clear();

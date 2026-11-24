@@ -370,6 +370,9 @@ for (const how of ['hunks', 'one'])
     const d = drive(conversation(3));
     d.draw();
     const [made, read] = [tally(), reads()];
+    // (fold24: an edit is one line until it is unfolded: here it is before it comes, so
+    // that its first drawing is the one with the diff, as it was.)
+    d.v.open.set(ids.tool(d.v.key, row), true);
     d.news([row]);
     d.run(300);
     assert.equal(tally() - made, CAPS.diff, 'the lines made for the first drawing');
@@ -423,6 +426,8 @@ test('24P2 (b): a Write of 50,000 lines and an Edit of 50,000 by its own two tex
     const d = drive(conversation(3));
     d.draw();
     const made = tally();
+    // (fold24: unfolded before it comes, as above.)
+    d.v.open.set(ids.tool(d.v.key, row), true);
     d.news([row]);
     d.run(300);
     assert.equal(tally() - made, CAPS.diff, `${what}: the lines made for the first drawing`);

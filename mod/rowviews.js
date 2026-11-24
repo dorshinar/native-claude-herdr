@@ -176,7 +176,7 @@ export class Rows {
 
   around() {
     const v = this.pane;
-    return `${this.look}|${v.font}|${v.prose}|${v.cwd}|${v.home}|${v.allOpen ? 1 : 0}`;
+    return `${this.look}|${v.font}|${v.prose}|${v.cwd}|${v.home}|${v.allOpen ? 1 : 0}${v.toolsOpen === true ? '|open' : ''}`;
   }
 
   // A row the pane draws itself at every frame: one whose view could not be told. (A

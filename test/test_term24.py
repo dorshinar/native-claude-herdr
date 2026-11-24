@@ -7,6 +7,7 @@ programs where this machine has them (skipped where it has not).
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -219,11 +220,18 @@ class Bounded(unittest.TestCase):
             if path != noise and not (path == locked and os.geteuid() == 0):
                 self.assertEqual(said["commands"], [], path)
                 self.assertTrue(said["reason"], path)
-        # (No program named at all, and a word it does not know.)
+        # (No program named at all, and a word it does not know. With none named the
+        # helper looks where `claude` usually is: on a machine that has one in a place
+        # that is not under the home folder, that one is read, and rightly.)
+        elsewhere = any(os.path.exists(place) for place in ("/opt/homebrew/bin/claude", "/usr/local/bin/claude"))
         for args in [["scan", "--bin"], ["what"], []]:
             done = subprocess.run([sys.executable, "-I", HELPER] + args + (["--state", self.tmp] if args[:1] == ["scan"] else []), capture_output=True, text=True, timeout=60, env=dict(os.environ, PATH="/nonexistent", HOME=self.tmp))
             self.assertEqual(done.returncode, 0, args)
-            self.assertEqual(json.loads(done.stdout)["commands"], [], args)
+            said = json.loads(done.stdout)
+            if args[:1] == ["scan"] and elsewhere:
+                self.assertTrue(said.get("binary"), args)  # (that one, whatever it holds)
+            else:
+                self.assertEqual(said["commands"], [], args)
 
     def test_run_as_the_pane_runs_it(self):
         path = self.written(TEXT)
@@ -381,11 +389,24 @@ class TheRealPrograms(unittest.TestCase):
         self.assertLess(said["ms"], builtins_py.SECONDS * 1000 + 2000)
         self.assertLess(used, 100 * 1024)
 
-    def test_2_1_331(self):
-        self.check("2.1.331")
+    # The programs this machine has, the newest first. (The two tests named 2.1.331 and
+    # 2.1.330: where an update had tidied both away each was skipped, and nothing said
+    # that the reading had never met the program the pane runs.)
+    def present(self):
+        names = [n for n in os.listdir(VERSIONS) if re.fullmatch(r"\d+\.\d+\.\d+", n) and os.path.isfile(os.path.join(VERSIONS, n))] if os.path.isdir(VERSIONS) else []
+        return sorted(names, key=lambda n: tuple(int(part) for part in n.split(".")), reverse=True)
 
-    def test_2_1_330(self):
-        self.check("2.1.330")
+    def test_the_newest_program_here(self):
+        present = self.present()
+        if not present:
+            self.skipTest("no program of Claude Code under %s" % VERSIONS)
+        self.check(present[0])
+
+    def test_the_one_before_it(self):
+        present = self.present()
+        if len(present) < 2:
+            self.skipTest("fewer than two programs of Claude Code under %s" % VERSIONS)
+        self.check(present[1])
 
 
 if __name__ == "__main__":

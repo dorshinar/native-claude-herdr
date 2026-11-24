@@ -27,9 +27,6 @@ async function toTerminal({ opts, status, daemon = 'live' }) {
     v.session.state.session.id = 'S';
     await v.runLocal('terminal', '', cx);
     await cx.settle();
-    // (The pane closes with its /terminal: a hand-over is its slot's, and every pane
-    // here is the slot "t". builtins.js HandOver.)
-    v.session.close();
     return {
       far,
       v,
@@ -80,14 +77,14 @@ test('a daemon that lives: the mode chosen in it goes along', async () => {
 
 test("the slot is asked with the pane's own options, as a start is", async () => {
   const opts = { model: 'haiku', mode: 'bypassPermissions' };
-  const { far } = await toTerminal({
+  const { far, v } = await toTerminal({
     opts,
     status: { alive: false, log: true, meta: {}, start: opts },
   });
   const asks = statusAsked(far);
   // (…and for the cut, which only this asking reads: 8P1.)
   assert.deepEqual(asks.at(-1).args, [
-    't',
+    v.slot,
     '--opts',
     b64(JSON.stringify(opts)),
     '--cut',
@@ -96,7 +93,7 @@ test("the slot is asked with the pane's own options, as a start is", async () =>
   const plain = await toTerminal({
     status: { alive: false, log: true, meta: {}, start: {} },
   });
-  assert.deepEqual(statusAsked(plain.far).at(-1).args, ['t', '--cut']);
+  assert.deepEqual(statusAsked(plain.far).at(-1).args, [plain.v.slot, '--cut']);
 });
 
 test("an answer without that word (no helper of this build gives one) leaves the pane's own", async () => {

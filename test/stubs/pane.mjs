@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
+import { named, net, own } from './ends.mjs';
 import { attend, handle } from './focus.mjs';
 import { appKeeps } from './keeps.mjs';
 import { entities, theme } from './tree.mjs';
@@ -11,6 +12,8 @@ import { heldIn, nest } from './views.mjs';
 
 // A text field that holds its text, and the keyboard of the stand-in kit (focus.mjs).
 export { elsewhere, field, keyboardAt, order } from './focus.mjs';
+// The slot the test that runs calls "t" (ends.mjs): for what names it outside the pane.
+export { named } from './ends.mjs';
 
 // What the mod keeps from one start of the app to the next (mod/kept.js: a draft, a
 // choice), kept for real from here on, in an app of its own (keeps.mjs): by default
@@ -18,11 +21,12 @@ export { elsewhere, field, keyboardAt, order } from './focus.mjs';
 // this moment; `storage.end()` goes back to keeping nothing.
 // The keys are the tests' own way of naming a thing, as the app's old storage had them:
 // "draft:<slot>", "pastes:<slot>", "sending:<slot>" are a conversation's (`kept.of`),
-// any other is a choice (`keep`).
+// any other is a choice (`keep`). The slot "t" is the one the test that runs calls so
+// (ends.mjs `named`): its own pane's, another slot in every test.
 const OF_A_CONVERSATION = /^(draft|pastes|sending):(.*)$/s;
 function at(key) {
   const [, kind, slot] = OF_A_CONVERSATION.exec(key) ?? [];
-  if (kind) return kept.of(slot)[kind];
+  if (kind) return kept.of(named(slot))[kind];
   return {
     get: () => keep.getItem(key),
     set: value => keep.setItem(key, value),
@@ -186,13 +190,23 @@ export function context() {
 // { v, cx }: a pane as the app would have it after its first frame. `fixture`: a recorded
 // log's name, read into the session's state (the session itself stays a live one);
 // `until`: only its lines up to that number, to stand at a moment of the conversation.
-export async function realPane({ fixture, until = Infinity, cwd = '/w', machine = null } = {}) {
+// `slot`: the conversation's slot, for a test that wants two open panes on one ("t":
+// the test's own). With no word of it the pane has a slot no other open pane has, and
+// the pane is closed when the test ends (ends.mjs).
+export async function realPane({
+  fixture,
+  until = Infinity,
+  cwd = '/w',
+  machine = null,
+  slot = null,
+} = {}) {
+  await net();
   const { default: MyClaude } = await import('../../mod/main.js');
   const { applyLines } = await import('../../mod/store.js');
   const cx = context();
   const v = new MyClaude();
   v.init({}, cx);
-  v.start({ slot: 't', cwd, machine }, cx);
+  v.start({ slot: slot === null ? own(machine) : named(slot), cwd, machine }, cx);
   cx.started = true;
   v.session.link = 'live';
   if (fixture)

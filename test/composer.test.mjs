@@ -63,7 +63,7 @@ test('a message that was not sent comes back to the box, with its files', async 
 async function twoPanes() {
   const far = farSide();
   const a = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
-  const b = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const b = await realPane({ fixture: 'interrupt.jsonl', until: 174, slot: 't' });
   const both = (k, d) => {
     logged(a.v, k, d);
     logged(b.v, k, d);

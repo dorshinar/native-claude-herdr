@@ -222,6 +222,8 @@ function drawn(row, set = null) {
   d.draw();
   d.run(500);
   const calls = callsOf(d, row);
+  // (Drawn and read: closed, so the test's next pane has its slot and the same ids.)
+  d.v.session.close();
   return { d, calls, real: calls.length, said: d.v.rows.views.get(row).cost };
 }
 
@@ -729,11 +731,10 @@ test('23P1 (e): every row of the recordings is drawn as it was: the same calls, 
         set?.(d.v);
         d.draw();
         d.run(500);
-        if (!d.v.rows.views.get(row)) continue;
-        const now = {
-          calls: digest(callsOf(d, row)),
-          said: d.v.rows.views.get(row).cost,
-        };
+        const view = d.v.rows.views.get(row);
+        const now = view ? { calls: digest(callsOf(d, row)), said: view.cost } : null;
+        d.v.session.close();
+        if (!now) continue;
         const was = lifted(() => {
           const { calls, said } = drawn(row, set);
           return { calls: digest(calls), said, real: calls.length };

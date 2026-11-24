@@ -530,9 +530,7 @@ test('11B2: the next pane knows a message by the kept file, and the log it opens
 test('11R3: two panes of one conversation, each with a message on its way: the file holds both, and one answer takes out its own alone', async t => {
   const h = world(t);
   const one = await realPane();
-  const two = await realPane();
-  t.after(() => one.v.session.close());
-  t.after(() => two.v.session.close());
+  const two = await realPane({ slot: 't' });
   const a = await h.enter(one, 'from A');
   const b = await h.enter(two, 'from B');
   assert.deepEqual(

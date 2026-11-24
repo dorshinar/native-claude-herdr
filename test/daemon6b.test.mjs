@@ -6,6 +6,7 @@ import './stubs/register-tree.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { allClosed } from './stubs/ends.mjs';
 import { farSide } from './stubs/far.mjs';
 import { holdClock } from './stubs/pane.mjs';
 
@@ -49,6 +50,7 @@ const restarts = far => far.asked.filter(a => a.op === 'restart');
 // A pane whose conversation went on in a terminal: its daemon is gone, the log said where.
 function inTerminal(side = {}) {
   const far = farSide({ daemon: 'dead', bridge: { ensure: START, status: IN_TERMINAL }, ...side });
+  allClosed(); // (a case of a table: the pane of the case before is over)
   const s = new Session({ slot: 't', machine: null, cwd: '/w' });
   apply(s.state, { k: 'b', t: 1, d: { type: 'handed_off', to: 'terminal', session_id: 'S' } });
   assert.equal(s.handedOff, true);

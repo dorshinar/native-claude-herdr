@@ -72,7 +72,7 @@ test('while a "no" with words is out, the words are kept beside the draft; once 
   assert.deepEqual(pane.beside(), [{ text: WORDS, was: WORDS, card: true }]);
   await kept.app.settled();
   assert.deepEqual(
-    JSON.parse(kept.app.file('sending-t')),
+    JSON.parse(kept.app.file(`sending-${v.slot}`)),
     [{ text: WORDS, was: WORDS, card: true }],
     'in its file'
   );

@@ -117,6 +117,7 @@ test('13H1: a pasted log with a file, given back by a Stop above a draft, or lef
   const keeps = storage();
   t.after(() => keeps.end());
   keeps.set('sending:t', JSON.stringify([{ text: LOG, files: [{ path: '/w/a.txt', there: '/far/a.txt' }] }]));
+  v.session.close();
   const next = await realPane();
   t.after(() => next.v.session.close());
   noCommand(next.v.composer, 'left by a pane');

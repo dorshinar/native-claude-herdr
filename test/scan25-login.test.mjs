@@ -239,13 +239,8 @@ const untouched = (m, what) => {
 };
 // (Typed with the "/" list drawn, Enter takes the picked row's whole name: "/tp" is
 // "/teleport" then. `closed`: the line as it stands, the list closed with Esc.)
-// (Each pane here is the slot "t", and a hand-over is its slot's: the pane before
-// closes first. builtins.js HandOver.)
-let before = null;
 async function enter(t, line, account, known = REAL, closed = false) {
-  before?.v.session.close();
   const m = await terminalPane(t, { known });
-  before = m;
   m.v.session.state.session.account = account;
   m.type(line);
   if (closed) m.c.escape(m.cx);

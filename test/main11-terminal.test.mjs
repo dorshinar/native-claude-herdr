@@ -35,9 +35,6 @@ async function toTerminal(start, terminal = undefined) {
     v.session.state.session.id = 'S';
     await v.runLocal('terminal', '', cx);
     await cx.settle();
-    // (The pane closes with its /terminal: a hand-over is its slot's, and every pane
-    // here is the slot "t". builtins.js HandOver.)
-    v.session.close();
     return {
       v,
       opened: globalThis.__ran.filter(call => call[0] === 'terminal.open'),

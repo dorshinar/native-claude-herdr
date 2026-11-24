@@ -7,14 +7,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, realPane, settled } from './stubs/pane.mjs';
+import { holdClock, named, realPane, settled } from './stubs/pane.mjs';
 
 const { apply } = await import('../mod/store.js');
 
 holdClock();
 
 // The pane's word under the shared key, or null when it has none there.
-const word = () => globalThis.__shared?.['my-claude.status']?.t?.status ?? null;
+const word = () =>
+  globalThis.__shared?.['my-claude.status']?.[named('t')]?.status ?? null;
 
 async function pane() {
   globalThis.__shared = {};

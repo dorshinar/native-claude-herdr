@@ -65,7 +65,7 @@ test('a closed pane is not kept by the messages it sent: its session, and every 
 async function twoPanes() {
   farSide();
   const a = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
-  const b = await realPane({ fixture: 'interrupt.jsonl', until: 174 });
+  const b = await realPane({ fixture: 'interrupt.jsonl', until: 174, slot: 't' });
   const both = (k, d) => {
     logged(a.v, k, d);
     logged(b.v, k, d);

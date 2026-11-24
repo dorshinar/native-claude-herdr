@@ -178,6 +178,7 @@ test('a restored draft has its cursor at its end: a key typed on the pane goes o
     // And what a pane before this one left unsent, above the draft: the same.
     kept.set('draft:t', 'and more');
     kept.set('sending:t', JSON.stringify([{ text: 'on its way', files: [] }]));
+    v.session.close();
     const again = await realPane();
     assert.equal(again.v.composer.text(), 'on its way\nand more');
     assert.equal(again.v.composer.input.selected_range().start, 19);

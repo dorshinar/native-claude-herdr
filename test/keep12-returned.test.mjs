@@ -72,7 +72,7 @@ test('Claude Code ends with a message waiting and the pane is not drawn: the wor
     'and the kept draft, before the clock comes by'
   );
   await kept.app.settled();
-  assert.equal(kept.app.file('draft-t'), WORDS, 'which is its file');
+  assert.equal(kept.app.file(`draft-${v.slot}`), WORDS, 'which is its file');
   assert.deepEqual(v.session.state.returned, [], 'taken once');
   // A frame later takes nothing a second time.
   v.render(cx);

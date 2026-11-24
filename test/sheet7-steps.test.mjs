@@ -277,7 +277,7 @@ test("the line over an agent's first step asks for the page before the oldest st
   // (It is told which conversation's files to read: `Session.far`.)
   assert.deepEqual(w.far.asked.find(a => a.verb === 'steps').args.slice(-2), [
     '--slot',
-    't',
+    w.v.slot,
   ]);
   w.v.session.close();
 });

@@ -4,6 +4,9 @@
 // command of the app is noted in __ran when a test made that list, and what it rings or
 // toasts in __notified (['sound', name] | ['notify', toast]). Shared state is kept by its
 // key, as the app keeps it (__shared holds all of it).
+// (The mod is loaded in this process: ends.mjs notes its sessions from here on.)
+globalThis.__modLoaded = true;
+
 export const appHome = () => globalThis.__appHome ?? '/app',
   // (True while a test says the app only checks the mod: __checking.)
   checking = () => globalThis.__checking ?? false,

@@ -8,6 +8,7 @@ import './stubs/register.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { allClosed } from './stubs/ends.mjs';
 import { farSide } from './stubs/far.mjs';
 import { settled } from './stubs/pane.mjs';
 
@@ -18,6 +19,7 @@ const { Session } = await import('../mod/transport.js');
 // once; any later pause (the wait for the other answer) never ends by itself.
 function asking(sure) {
   farSide();
+  allClosed(); // (one asking at a time: the one before is over)
   const s = new Session({ slot: 't', cwd: '/w' });
   const out = [];
   let pauses = 0;
@@ -97,6 +99,7 @@ function ensuring() {
       asked.push(reply => resolve({ code: 0, stdout: JSON.stringify(reply), stderr: '' }))
     );
   };
+  allClosed(); // (as `asking`)
   const s = new Session({ slot: 't', cwd: '/w' });
   s.link = 'live';
   let pauses = 0;

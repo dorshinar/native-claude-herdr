@@ -4,6 +4,7 @@ import './stubs/register.mjs';
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { allClosed } from './stubs/ends.mjs';
 import { unsent } from './stubs/pane.mjs';
 
 const { Session } = await import('../mod/transport.js');
@@ -36,7 +37,11 @@ function farSide({ status, send, bridge = {} }) {
   globalThis.__hc = async () => ({ code: 0, stdout: '{}', stderr: '' });
   return calls;
 }
-const session = over => new Session({ slot: 't', machine: null, cwd: '/w', ...over });
+// (One at a time: the session a test made before this one is over.)
+const session = over => {
+  allClosed();
+  return new Session({ slot: 't', machine: null, cwd: '/w', ...over });
+};
 const DEAD = { ok: false, error: 'bridge is not running', dead: true };
 // Whether the conversation sleeps, by what its slot says now (as the loop asks at a connect).
 const asleep = async s => s.sleeps(await s.status());

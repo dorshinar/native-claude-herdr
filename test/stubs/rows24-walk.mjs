@@ -13,7 +13,7 @@
 //   mixed    another recording's task lines between a recording's own lines
 //   hostile  one field of one real line set to a value of the wrong kind (`HOW`)
 //   scenes   a recording read whole, then short scenes of the walk's own lines in an
-//            order of the seed's (`SCENES`: thirteen), each with what a person expects
+//            order of the seed's (`SCENES`: fourteen), each with what a person expects
 //            of it, some of it asked in the middle of the scene
 // Not here: a line delivered twice (the lens' `twice`: a second row in about 7% of its
 // walks, and nothing sends a line twice: transport.js applies a chunk only at its own
@@ -62,6 +62,11 @@ const realStore = await import('../../mod/store.js');
 const tools = await import('../../mod/tools.js');
 const rp = await import('../../mod/rowparts.js');
 const tasks = await import('../../mod/tasks.js');
+// (The row as it is drawn, and the card's lines of why it asks: what a scene reads.)
+const transcript = await import('../../mod/transcript.js');
+const askwords = await import('../../mod/askwords.js');
+const { fakePane } = await import('./pane.mjs');
+const { theme } = await import('./tree.mjs');
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -478,12 +483,14 @@ export function walker(store = realStore) {
   // message and a turn (pass 25's bugs-rows lens: five faults lived that read both
   // sides of `same` wrongly the same way; then ten more of c25's own, test/
   // rows24-walk.test.mjs):
-  //   failed    a call answered with an error says "failed"
+  //   failed    a call answered with an error says "failed", and WHAT went wrong: the
+  //             error's own words are on its row
   //   denied    a refusal, by its words alone or by the wire's own word, says "denied",
   //             and what he said with his "no" stands on the row
   //   printed   what a call printed is in its row
   //   asks      a call Claude Code asks him about says "needs you" while its card
-  //             stands, and no longer once he answered
+  //             stands, and no longer once he answered; the card says why Claude
+  //             Code asks, where the request says it
   //   thought   a thought's message ends the thinking; one row says it; one that
   //             comes whole, with no stream, has its row too
   //   words     an answer being written reads as the pieces so far; finished, as the
@@ -492,6 +499,8 @@ export function walker(store = realStore) {
   //   turn      a turn that ends: one row of its end, what it cost on it, the
   //             conversation's cost that much more, no call of it still running, and
   //             a pane that rested before rests again
+  //   broke     a turn that FAILS: its row says that it failed and what went wrong,
+  //             never the line of a turn that ended well
   // Each: { name, make(rnd, id) → { how, lines, before(state), expects(state) } };
   // `expects` answers null, or what is wrong. A line of `lines` may be a `check`, a
   // `late` line or `[k, d]` (above).
@@ -580,20 +589,53 @@ export function walker(store = realStore) {
   // another writer than Claude Code (`[k, d]`: 'u' is the pane's own).
   const check = asks => ({ check: asks });
   const late = makes => ({ late: makes });
-  // The word a call's row says of how it stands (transcript.js: `ENDED` and the row's
-  // own word), by its state.
-  const SAYS = {
-    done: 'ended well',
-    error: 'failed',
-    denied: 'denied',
-    asking: 'needs you',
-    interrupted: 'interrupted',
+  // What a call's row shows of how it stands, read from the row as it is DRAWN (the
+  // real transcript.js `toolRow`, on the kit's stand-in), never from the store's own
+  // `row.state`: the word beside its title ("needs you", "denied", "interrupted"),
+  // else its sign: the red x of a call that failed, the spinner or the clock of one
+  // that goes on, the tool's own of one that ended well. (It was a table from
+  // `row.state`: the store's word for the fact the scene knows. A fault that keeps
+  // the state and loses what the row says of it lived every walk: pass 25's tests
+  // lens, a failed call that says "failed" and nothing of what went wrong.)
+  const strings = (value, out) => {
+    if (typeof value === 'string') out.push(value);
+    else if (Array.isArray(value)) for (const x of value) strings(x, out);
+    return out;
+  };
+  // Every text the kit is handed for the row, in the order it is drawn.
+  const drawn = row => {
+    const was = globalThis.__kit;
+    globalThis.__kit = { calls: [] };
+    try {
+      transcript.toolRow(fakePane({ t: theme }), row);
+      return globalThis.__kit.calls.flatMap(([, args]) => strings(args, []));
+    } catch (e) {
+      return [`THREW ${String(e?.message).slice(0, 120)}`];
+    } finally {
+      globalThis.__kit = was;
+    }
   };
   const says = (s, id) => {
     const row = s.tools.get(id);
-    return row ? (SAYS[row.state] ?? `still ${row.state}`) : 'nothing: it has no row';
+    if (!row) return 'nothing: it has no row';
+    const words = drawn(row);
+    if (words[0]?.startsWith('THREW')) return `nothing: its row cannot be drawn (${words[0]})`;
+    for (const word of ['needs you', 'denied', 'interrupted'])
+      if (words.includes(word)) return word;
+    // (The first sign of the row is the one of how it stands; its colour follows it.)
+    const sign = words.findIndex(w => w.endsWith('.svg'));
+    const [icon, colour] = [words[sign] ?? '', words[sign + 1]];
+    if (icon.endsWith('/x.svg')) return colour === 'bad' ? 'failed' : 'an x that is not red';
+    if (/\/(spinner|clock)\.svg$/.test(icon)) return 'still going';
+    return 'ended well';
   };
-  const STILL = new Set(['streaming', 'pending', 'running', 'asking']);
+  // All a call's row says: what is drawn of it folded, and its parts' words
+  // (rowparts.js `rowTexts`, which the transcript unfolded and find read).
+  const reads = row => {
+    const parts = [];
+    rowSays(row, 0, parts, []);
+    return `${drawn(row).join('\n')}\n${parts.join('\n')}`;
+  };
   const SCENES = [
     {
       name: 'refused',
@@ -788,10 +830,14 @@ export function walker(store = realStore) {
     {
       name: 'failed',
       make(rnd, id) {
-        const said = pick(rnd, [
-          `Exit code 1\nno such thing ${id}`,
-          `File does not exist. Note: your current working directory is /w. ${id}`,
-          `<tool_use_error>${id} went wrong</tool_use_error>`,
+        // (`tells`: the error's own words, which stand nowhere else on the row.)
+        const [said, tells] = pick(rnd, [
+          [`Exit code 1\nno such thing ${id}`, ['Exit code 1', `no such thing ${id}`]],
+          [
+            `File does not exist. Note: your current working directory is /w. ${id}`,
+            ['File does not exist'],
+          ],
+          [`<tool_use_error>${id} went wrong</tool_use_error>`, [`${id} went wrong`]],
         ]);
         return {
           how: 'an answer that is an error, with and without a record of it',
@@ -809,6 +855,11 @@ export function walker(store = realStore) {
               const word = says(s, call);
               if (word !== 'failed')
                 return `a call answered with an error says "${word}" on its row, not "failed"`;
+              // WHAT went wrong, not the word alone.
+              const row = reads(s.tools.get(call));
+              const lost = tells.find(tell => !row.includes(tell));
+              if (lost !== undefined)
+                return `a call that failed says nothing of what went wrong: "${lost}" of its error is not on its row: ${row.replace(/\s+/g, ' ').slice(-200)}`;
             }
             return null;
           },
@@ -844,10 +895,11 @@ export function walker(store = realStore) {
                 return `a call that was refused (${JSON.stringify(told[i][0].slice(0, 50))}) says "${word}" on its row, not "denied"`;
             }
             // What he said with his "no" stands on the row.
-            const kept = s.tools.get(`${id}1`)?.feedback;
-            return kept === words
+            const row = s.tools.get(`${id}1`);
+            const kept = row ? drawn(row) : [];
+            return kept.includes(`You said: ${words}`)
               ? null
-              : `the words he gave with his "no" are not on the row: ${JSON.stringify(kept)}`;
+              : `the words he gave with his "no" are not on the row: ${JSON.stringify(kept.slice(-3))}`;
           },
         };
       },
@@ -889,24 +941,43 @@ export function walker(store = realStore) {
         const how = pick(rnd, ['allowed', 'refused']);
         const request = `req-${id}`;
         const input = { command: `touch /tmp/${id}`, description: 'make it' };
+        // Why Claude Code asks, in the request (the types the recordings hold:
+        // fixtures/limits.jsonl, and `other`, this project's own log; by the scene's
+        // name, not the seed's next number: the scenes after it draw what they drew).
+        const reason = `the reason of ${id} in so many words`;
+        const TYPES = ['rule', 'mode', 'classifier', 'subcommandResults', 'other'];
+        const type = TYPES[[...id].reduce((n, ch) => n + ch.charCodeAt(0), 0) % TYPES.length];
         const answer =
           how === 'allowed'
             ? { behavior: 'allow', updatedInput: input }
             : { behavior: 'deny', message: "The user doesn't want to proceed with this tool use. The tool use was rejected." };
         return {
-          how: `a call that asks him, ${how}`,
+          how: `a call that asks him and says why (${type}), ${how}`,
           lines: [
             called(id, 'Bash', input),
             {
               type: 'control_request',
               request_id: request,
-              request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input, tool_use_id: id },
+              request: {
+                subtype: 'can_use_tool',
+                tool_name: 'Bash',
+                display_name: 'Bash',
+                input,
+                tool_use_id: id,
+                decision_reason: reason,
+                decision_reason_type: type,
+              },
             },
             check(s => {
               const word = says(s, id);
               if (word !== 'needs you')
                 return `a call Claude Code asks him about says "${word}" on its row, not "needs you"`;
-              if (!s.asks.some(a => a.id === request)) return 'the question of a call has no card';
+              const card = s.asks.find(a => a.id === request);
+              if (!card) return 'the question of a call has no card';
+              // The card says why, as it draws it (askwords.js `whyLines`).
+              const why = askwords.whyLines(card.request, false);
+              if (!why.some(line => line.includes(reason)))
+                return `the card of a request that says why it asks (${type}: "${reason}") does not say it: ${JSON.stringify(why)}`;
               return store.isBusy(s) ? null : 'the conversation is at rest while a call waits for his answer';
             }),
             // (His answer, as the pane's line in the log and Claude Code's copy of it.)
@@ -1105,12 +1176,66 @@ export function walker(store = realStore) {
             if (Math.abs((row.cost ?? 0) - cost) > 1e-9) return `a turn that cost ${cost} says ${row.cost}`;
             if (Math.abs(s.usage.cost - (before.cost + cost)) > 1e-9)
               return `the conversation cost ${before.cost}, the turn ${cost}: the cost says ${s.usage.cost}`;
-            if (STILL.has(s.tools.get(`${id}open`)?.state))
+            if (['still going', 'needs you'].includes(says(s, `${id}open`)))
               return `a call that got no answer goes on (${says(s, `${id}open`)}) after its turn ended`;
             // (It works on only for a card that stands or a message of his that waits
             // behind the turn: the recording's own.)
             if (store.isBusy(s) && !s.asks.length && !s.queue.length)
               return `the turn ended and the pane still says it works (${s.run.state})`;
+            return null;
+          },
+        };
+      },
+    },
+    // -- 25T2: a turn that FAILS. Every turn of the scenes ended well (`ended`), so a
+    // store in which a turn fails only by the permission check read every failed turn
+    // as a good one and no walk saw it. As the recordings end such a turn:
+    // fixtures/auth.jsonl, limits.jsonl and logged-out-turn.jsonl call it a "success"
+    // with `is_error`, the words in `result`; an error during the run has its words in
+    // `errors` (interrupt.jsonl holds that shape for a Stop: here nobody stopped, which
+    // no recording holds).
+    {
+      name: 'broke',
+      make(rnd, id) {
+        const mid = `msg_${id}`;
+        const cost = 0.004;
+        const words = `the turn of ${id} broke: no credentials`;
+        const [how, end] = pick(rnd, [
+          ['an error of the API, called a success', { subtype: 'success', result: words, terminal_reason: 'api_error' }],
+          ['an error during the run', { subtype: 'error_during_execution', errors: [words] }],
+        ]);
+        let before = 0;
+        const turns = s => s.items.filter(r => r.kind === 'turn').length;
+        return {
+          how: `a turn that fails: ${how}`,
+          before(s) {
+            before = turns(s);
+          },
+          lines: [
+            opened(mid),
+            begun(0, 'text'),
+            piece(0, 'text', `the words of ${id}`),
+            whole(mid, { type: 'text', text: `the words of ${id}` }),
+            stopped(0),
+            ...closed(),
+            late(s => ({ ...ended(id, s.usage.cost + cost, cost), is_error: true, ...end })),
+          ],
+          expects(s) {
+            if (turns(s) !== before + 1) return `a turn that failed has ${turns(s) - before} rows of its end`;
+            const row = s.items.findLast(r => r.kind === 'turn');
+            // As it is drawn: rowparts.js `turnShows` chooses the drawing (a failure's
+            // box, or the small line of a turn's time and cost), `rowTexts` its words.
+            const shown = rp.turnShows(row);
+            if (shown !== 'failure')
+              return `a turn that failed (${how}) reads as ${shown === 'footer' ? 'one that ended well: the line of its time and cost' : 'nothing at all'}`;
+            const said = rp
+              .rowTexts(row, { key: 'k', cwd: CWD, home: '/home/x' })
+              .texts.map(t => t.text)
+              .join('\n');
+            if (!said.includes(words))
+              return `a turn that failed does not say what went wrong ("${words}"): ${JSON.stringify(said.slice(0, 160))}`;
+            if (store.isBusy(s) && !s.asks.length && !s.queue.length)
+              return `the turn failed and the pane still says it works (${s.run.state})`;
             return null;
           },
         };

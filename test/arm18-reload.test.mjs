@@ -58,10 +58,12 @@ async function failedOnce(t, text = 'deploy it once') {
   assert.equal(v.composer.text(), text);
   assert.equal(unsent(v.session).uuid, first);
   // The mod is loaded again: this copy ends, the next one starts from what was kept.
+  // (Every copy before it ends: also the one a reload before this one made.)
+  let last = v;
   const reload = async () => {
-    v.session.close();
+    last.session.close();
     const next = await realPane();
-    t.after(() => next.v.session.close());
+    last = next.v;
     return { v: next.v, cx: next.cx, c: next.v.composer };
   };
   return { st, far, v, cx, first, reload, mend: () => (fails = false) };
@@ -174,9 +176,7 @@ test('two panes of the conversation after the reload: both have the words once, 
   const { st, far, first, v, mend } = await failedOnce(t);
   v.session.close();
   const one = await realPane();
-  const two = await realPane();
-  t.after(() => one.v.session.close());
-  t.after(() => two.v.session.close());
+  const two = await realPane({ slot: 't' });
   for (const { v } of [one, two]) {
     assert.equal(v.composer.text(), 'deploy it once');
     assert.equal(unsent(v.session)?.uuid, first);

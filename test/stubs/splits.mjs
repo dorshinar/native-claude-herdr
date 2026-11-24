@@ -119,7 +119,9 @@ const copied = value => JSON.parse(JSON.stringify(value));
 // → { P: every pane of the mod, open: the ones still there, asks: what the mod asked the
 //     app, problems, reads: how often the document was read, got: the panes asked for
 //     that are there, stayed: the keys' own panes that are, room: how wide each pane
-//     that is there is, crossed: how many reads answered after a read asked later, … }
+//     that is there is, crossed: how many reads answered after a read asked later,
+//     readLog: every read of the document, in the order asked: { asked, heard: when it
+//     answered (null: never), ok: with a document }, in ms of the scenario, … }
 // The world a function of `does` is given: { P, asks, alive(), closes(id), goes(id), reads(), sc
 //   (the scenario, which it may change from then on: `fail`, `unread`), … }.
 export async function play(sc) {
@@ -159,6 +161,7 @@ export async function play(sc) {
   let module = 0; // which module asks: one more at every reload and start of the app
   let answered = 0; // the latest read that answered, by the order they were asked in
   let crossed = 0; // reads that answered after one asked later
+  const readLog = []; // every read: { asked, heard, ok }
   let count = 0;
   let listedLast = 0;
   let at = 'pT'; // the pane he is in
@@ -266,6 +269,8 @@ export async function play(sc) {
       s => t >= s[0] && t < s[1]
     );
     const late = slow?.[2] ?? 0;
+    const noted = { asked: t, heard: null, ok: how !== 'throw' };
+    readLog.push(noted);
     const said = reply => ({
       code: 0,
       stdout: `${JSON.stringify(reply)}\n`,
@@ -286,6 +291,7 @@ export async function play(sc) {
         at: held.now + readMs + late,
         f: () => {
           if (asker !== module) return;
+          noted.heard = held.now - T0;
           if (mine < answered) crossed += 1;
           answered = Math.max(answered, mine);
           resolve(
@@ -686,6 +692,7 @@ export async function play(sc) {
     problems,
     reads,
     crossed,
+    readLog,
     layout,
     // How wide each pane that is there is, as a part of its tab.
     room: Object.fromEntries(room),

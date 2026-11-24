@@ -320,6 +320,11 @@ def marks(fd, size, until):
         found += sorted(set(here))[: most - len(found)]
         if version is None:
             said_so = VERSION.search(block)
+            # (Not one that ends where the block ends while the file goes on: its digits
+            # may go on too, and "2.1.3" of a 2.1.331 is another version at every asking.
+            # The overlap holds its line: it is read whole with the next block.)
+            if said_so and said_so.end() == len(block) and at + BLOCK < size:
+                said_so = None
             version = said_so.group(1).decode("ascii", "replace") if said_so else None
         at += BLOCK
         tail = block[-keep:]
@@ -404,12 +409,19 @@ def read(path, until=None):
                         if had["availability"] is None or one["availability"] is None:
                             had["availability"] = one["availability"] if had["availability"] is None else had["availability"]
                         else:
-                            had["availability"] = (had["availability"] + [w for w in one["availability"] if w not in had["availability"]])[:LOGINS]
+                            # (One word more than a command says is kept, and no further: see below.)
+                            had["availability"] = (had["availability"] + [w for w in one["availability"] if w not in had["availability"]])[: LOGINS + 1]
                 break
         if cut and not reason:
             # (Not "no command table": that is said of a wrapper script, read to its end.)
             reason = "the reading took too long: the rest was not read"
         commands = [by_name[name] for name in sorted(by_name)][:MOST]
+        for each in commands:
+            # Two lists of one command that are more words together than a command says:
+            # nothing is said, as of one list that long (see offered). Cut to the first
+            # LOGINS, a login that only a later word names was refused by the pane.
+            if each["availability"] is not None and len(each["availability"]) > LOGINS:
+                each["availability"] = None
         out = {"commands": commands, "marks": walked, "left_out": left, "version": version}
         if reason or not commands:
             out["reason"] = reason or ("no command found in %s" % path if where else "no command table in %s (%d bytes)" % (path, size))

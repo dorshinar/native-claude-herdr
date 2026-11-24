@@ -25,7 +25,15 @@ daemon on the slot. THE ORACLE (`judged`), what a person and the slot's file wou
   - every line of the log is whole JSON, `bridge_exit` is there once and is the last;
   - no `pid`, `sock` or `.tmp` is left in the slot; no thread of a line outlives `run`;
     `ensure` answers JSON; the daemon's process ends by itself, with 0;
-  - the next daemon on the slot says nothing of a job nobody has, and ends as well.
+  - the next daemon on the slot says nothing of a job nobody has, and ends as well;
+  - a line that was answered yes has its rows, or one "was not run": EXACTLY (fewer such
+    rows than lines was "known": a daemon that says nothing of a line it did not run
+    passed, 25T22); a message that was taken has one row of its own;
+  - a hand-over to a terminal that was answered `handed_off` has its row, and the slot's
+    file says "terminal" (and neither where none was); one that is the walk's first end
+    is answered so;
+  - the slot's file and the log are, once the daemon's process is gone, as they stood
+    where `run` returned: nothing is written behind the last word, by whichever thread.
 Known and not held against the daemon (the lens: "seen again, not reported"): a job in a
 session of its own (`setsid`) and one with its output closed outlive the daemon unnamed;
 so does whatever held a dead Claude Code's output.
@@ -39,8 +47,10 @@ rest. `PLANTED`: the walks that saw the lens' planted fault (23T20 put back: a l
 whose shell is over is taken for gone) and are green without it: all walked here on
 the daemon as it is, and `SEEN` of them on a copy with the fault, where the oracle must
 say so. Then fresh seeds, by the clock, as many as fit in the file's time (MC_WALK24_S
-seconds from its start, 50 where none is given; sixteen walks at a time, MC_WALK24_JOBS:
-a walk waits far more than it works), each walked twice: as the lens walked, and "wide",
+seconds from the first test of the class, 50 where none is given: from the file's import
+it was over before the class began in a whole run, which imports every file first and
+so walked the eight seeds that are walked whatever the time; sixteen walks at a time,
+MC_WALK24_JOBS: a walk waits far more than it works), each walked twice: as the lens walked, and "wide",
 with /restart, /clear and a holder that speaks among the acts.
 In every walk the daemon waits a second for a Claude Code's last words, where it waits
 three in life (LAST_WORDS_S; MC_WALK24_WORDS=3 walks as in life): a walk whose Claude
@@ -53,7 +63,12 @@ seconds, thirty in life (MC_WALK24_MOST, read by the walk). `JOBS_LEFT`, by hand
 that leaves a job, a moment, /exit. `SEEN_TOO`: both walked on copies of the daemon with
 a fault of pass 24's tests lens planted (the end signals nothing and says of all that
 they stayed; a Claude Code given up on is still listened to), where the oracle must
-say so: the first of the two passed it whole. `ENDED`, by hand: a Claude Code that dies
+say so: the first of the two passed it whole. `HELD`, by hand, and four more faults (pass
+25's tests lens planted them, the oracle saw one of the four on the real kind alone): a
+line that the end overtakes, a message, a hand-over, a thread that saves and writes once
+`run` has returned (the stub does that in every walk, with a hand-over behind the last
+word: 25T26); green on the daemon as it is, each red in the oracle's own words on its
+copy. `ENDED`, by hand: a Claude Code that dies
 with code 1 (and one that dies so holding its output: its end is asked a second later),
 a line that sleeps and is killed by the end (and one whose shell the walk kills
 itself): their rows say 1 and -15; and on a copy whose collector takes the daemon's
@@ -144,26 +159,44 @@ FED = {
 }
 LOOK_BOUND = {"MC_WALK24_MOST": "2"}
 # A line that leaves a job behind, a moment, /exit (the lens' three, by hand).
+# (Each goes on when its job has said its number, `until`: behind a rest of 0.6 s the job
+# was not started yet on a machine at load 40, and the walk was about nothing.)
 JOBS_LEFT = {
-    "bg": [{"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "wait", "delay": 0.6}, {"act": "stop", "delay": 0.05, "wait": False}],
-    "two": [{"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "wait", "delay": 0.6},
-            {"act": "stop", "delay": 0.05, "wait": False}],
-    "jobdeaf": [{"act": "bash", "shape": "jobdeaf", "delay": 0.02}, {"act": "wait", "delay": 0.6}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "bg": [{"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "until", "what": "job", "delay": 0}, {"act": "wait", "delay": 0.3},
+           {"act": "stop", "delay": 0.05, "wait": False}],
+    "two": [{"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "bash", "shape": "bg", "delay": 0.02}, {"act": "until", "what": "job", "count": 2, "delay": 0},
+            {"act": "wait", "delay": 0.3}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "jobdeaf": [{"act": "bash", "shape": "jobdeaf", "delay": 0.02}, {"act": "until", "what": "job", "delay": 0}, {"act": "wait", "delay": 0.3},
+                {"act": "stop", "delay": 0.05, "wait": False}],
 }
 # How a thing ended, by hand (25D2): a Claude Code that dies with code 1; a line that
 # sleeps, a moment, /exit (the end's signal ends it). What each one's rows say.
+# Each goes on at what happened (`until`: Claude Code's end is said; the line's shell has
+# said its number; the line is over), with a bound of thirty seconds, where it rested
+# for half a second: at load 40 the stand-in had not died yet, or the shell not begun,
+# when the end came, and the row said another code than the walk is about.
 ENDED = {
-    "die1": [{"act": "user", "text": "die1", "delay": 0.05}, {"act": "wait", "delay": 0.6}, {"act": "stop", "delay": 0.05, "wait": False}],
-    "long": [{"act": "bash", "shape": "long", "delay": 0.02}, {"act": "wait", "delay": 0.5}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "die1": [{"act": "user", "text": "die1", "delay": 0.05}, {"act": "until", "what": "exited", "delay": 0}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "long": [{"act": "bash", "shape": "long", "delay": 0.02}, {"act": "until", "what": "shell", "delay": 0}, {"act": "wait", "delay": 0.2},
+             {"act": "stop", "delay": 0.05, "wait": False}],
     # (The daemon asks how each of these two ended later than it ended: a Claude Code
     # whose output is held, a second or two later, at the daemon's look or its end; a
     # shell that is ended alone, while what it runs holds the line's output, at the
     # line's next look, a twentieth of a second at most.)
-    "hold": [{"act": "user", "text": "hold", "delay": 0.05}, {"act": "wait", "delay": 2.5}, {"act": "stop", "delay": 0.05, "wait": False}],
-    "killed": [{"act": "bash", "shape": "waits", "delay": 0.02}, {"act": "wait", "delay": 0.5}, {"act": "killed", "delay": 0.02},
-               {"act": "wait", "delay": 0.4}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "hold": [{"act": "user", "text": "hold", "delay": 0.05}, {"act": "until", "what": "exited", "delay": 0}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "killed": [{"act": "bash", "shape": "waits", "delay": 0.02}, {"act": "until", "what": "shell", "delay": 0}, {"act": "wait", "delay": 0.2},
+               {"act": "killed", "delay": 0.02}, {"act": "until", "what": "done", "delay": 0}, {"act": "stop", "delay": 0.05, "wait": False}],
 }
 ENDED_AS = {"die1": ("exits", [1]), "long": ("dones", [-15]), "hold": ("exits", [1]), "killed": ("dones", [-15])}
+# What the oracle holds since pass 25's tests lens (25T22), by hand: a line that the
+# daemon's end overtakes (answered yes, not run), a message, a hand-over. (What a thread
+# that outlives the daemon's end does is done in EVERY walk, by the stub, once `run` has
+# returned: a save, a note, a line, a hand-over.)
+HELD = {
+    "notrun": [{"act": "bash", "shape": "instant", "overtaken": True, "delay": 0.02}, {"act": "wait", "delay": 0.2}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "taken": [{"act": "user", "text": "plain", "delay": 0.05}, {"act": "wait", "delay": 0.4}, {"act": "stop", "delay": 0.05, "wait": False}],
+    "handed": [{"act": "user", "text": "plain", "delay": 0.05}, {"act": "wait", "delay": 0.4}, {"act": "handover", "delay": 0.05}],
+}
 TAKEN = dict((name, ENDED[name]) for name in ("hold", "killed"))
 # The real kind (see the head): by hand, each with both shells (the seed says which),
 # and seeds of the lens' walks with senders from below among their acts.
@@ -226,6 +259,23 @@ SEEN_TOO = {
               TAKEN, None, "HOW IT ENDED", 4),
     "guardless": ([("                if cmd.get(\"op\") != \"status\" and self.from_claude(conn):", "                if False:")],
                   REAL_HAND, REAL, "DRIVEN FROM BELOW"),
+    # Pass 25's tests lens, its P2 to P5: a line that was answered yes and does not run
+    # says nothing; a message that was taken has no row; a hand-over is not done; the
+    # save's rule out (a save behind the last word).
+    "silent": ([("        self.note(\"error\", text=\"%s was not run: %s\" % (fenced(command), why))", "        pass")],
+               {"notrun": HELD["notrun"]}, None, "NOT RUN AND NOTHING SAYS SO"),
+    "rowless": ([("            self.log.append(\"u\", {\"type\": \"user\", \"uuid\": uuid, \"text\": Said(cmd.get(\"text\") or \"\"), \"images\": cmd.get(\"images\") or [],\n"
+                  "                                  \"files\": [path for path in files if named_whole(path)], \"local\": cmd.get(\"local\") or None})\n", "            pass\n")],
+                {"taken": HELD["taken"]}, None, "TAKEN AND NO ROW"),
+    "unsaid": ([("            if self.goes_to and not self.handed_off:\n", "            if False:\n")],
+               {"handed": HELD["handed"]}, None, "HANDED OVER"),
+    "saves": ([("                if self.said_last and not last:\n                    return\n", "")],
+              {"taken": HELD["taken"]}, None, "WRITTEN BEHIND THE LAST WORD"),
+    # …and 25T26 put back: a hand-over behind the last word is answered as done.
+    "behind": ([("                if not self.handed_off:\n                    return {\"ok\": False, \"error\": GOING}\n", ""),
+                ("                with self.last_word:\n                    if self.said_last:\n                        return\n                    self.handed_off = self.goes_to\n",
+                 "                with self.last_word:\n                    self.handed_off = self.goes_to\n")],
+               {"taken": HELD["taken"]}, None, "HANDED OVER"),
 }
 
 
@@ -342,6 +392,9 @@ def judged(seed, run, slot, mod, wide, given, began, env=None):
     wall = time.time() - began
     if code != 0:
         bad.append("the daemon's process: exit %r %s" % (code, err[-400:]))
+    elif "Traceback (most recent call last)" in err:
+        # (A thread of the daemon that threw: Python prints it and the process ends with 0.)
+        bad.append("the daemon's process threw in a thread: %s" % err[-600:])
     journal = []
     try:
         journal = journal_of(os.path.join(run, "journal.jsonl"))
@@ -382,7 +435,17 @@ def judged(seed, run, slot, mod, wide, given, began, env=None):
         if a["shape"] == "nostart" and dn == 1 and [x for x in dones if x.get("uuid") == u][0].get("code") != 127:
             known.append("nostart ran (the toggle lost its race)")
     if len(notrun) != silent:
-        (bad if len(notrun) > silent else known).append("lines answered yes with no row: %d, \"was not run\" rows: %d" % (silent, len(notrun)))
+        # (Either way: fewer rows than such lines was "known", and a daemon that says
+        # nothing of a line it took and did not run passed every walk.)
+        bad.append("NOT RUN AND NOTHING SAYS SO: lines answered yes with no row: %d, \"was not run\" rows: %d" % (silent, len(notrun)))
+    # A message that was taken has one row of its own.
+    for j in acts:
+        a, r = j["act"], j["answer"]
+        if isinstance(a, dict) and a["act"] == "user" and isinstance(r, dict) and r.get("ok") is True and not r.get("again") and j["t"] <= returned:
+            u = j.get("u")
+            said_rows = len([x for x in log if x.get("k") == "u" and x["d"].get("type") == "user" and x["d"].get("uuid") == u])
+            if said_rows != 1:
+                bad.append("TAKEN AND NO ROW: the message %s (%s) was taken and has %d rows" % (u, a.get("text"), said_rows))
     # `exit`, once for each Claude Code.
     if kinds.count("exit") != len(launched):
         bad.append("exit said %d times for %d Claude Codes" % (kinds.count("exit"), len(launched)))
@@ -465,6 +528,28 @@ def judged(seed, run, slot, mod, wide, given, began, env=None):
     for role in ("setsid", "quiet", "holder", "feeder"):
         if alive.get(role):
             known.append("%s lives (%d)" % (role, len(alive[role])))
+    # A hand-over to a terminal: where it was answered, its row is in the log and the
+    # slot's file says so (the pane reads either); where none was answered, neither.
+    # And one that is the walk's first end is done: the daemon lived when it came.
+    handed = [n for n in notes if n.get("type") == "handed_off"]
+    overs = [j for j in acts if isinstance(j["act"], dict) and j["act"]["act"] == "handover" and isinstance(j["answer"], dict)]
+    answered = [j for j in overs if j["answer"].get("handed_off")]
+    in_file = meta.get("handed_off") if meta else None
+    if bool(answered) != bool(handed) or bool(handed) != (in_file == "terminal") or len(handed) > 1:
+        bad.append("HANDED OVER: answered so %d times, %d row(s), the file says %r" % (len(answered), len(handed), in_file))
+    ends = [j for j in acts if isinstance(j["act"], dict) and j["act"]["act"] in ("stop", "term", "handover", "stale")]
+    if ends and ends[0] in overs and ends[0] not in answered and not ends[0]["answer"].get("unsent") and not ends[0]["act"].get("behind"):
+        bad.append("HANDED OVER: the walk's first end was a hand-over, and it was answered %r" % (ends[0]["answer"],))
+    # Nothing is written behind the daemon's last word: the slot's file and the log
+    # are, now that its process is gone, as they stood where `run` returned.
+    for name, was in sorted((end.get("stood") or {}).items()) if end else ():
+        try:
+            about = os.stat(os.path.join(folder, name))
+            now = [about.st_ino, about.st_size, about.st_mtime_ns]
+        except OSError:
+            now = None
+        if now != was:
+            bad.append("WRITTEN BEHIND THE LAST WORD: %s stood as %r where run returned, and is %r" % (name, was, now))
     if meta is not None:
         want = {"stopping": True, "shells_ended": True, "shells": len(jobs), "state": "stopped"}
         got = {k: meta.get(k) for k in want}
@@ -534,7 +619,9 @@ def judged(seed, run, slot, mod, wide, given, began, env=None):
             "acts": [j["act"] for j in acts if isinstance(j["act"], dict)],
             "rests": [j["answer"] for j in acts if isinstance(j["act"], dict) and j["act"]["act"] == "wait"],
             # How things ended: each Claude Code as its row says it, and as the walk knows it; each line's row.
-            "exits": exits, "knew": [ended.get(pid) for pid in launched], "dones": [n.get("code") for n in dones],
+            "exits": exits, "knew": [ended.get(pid) for pid in launched], "dones": [n.get("code") for n in dones], "notrun": len(notrun),
+            # (By hand: whether each thing a walk waited for came within its bound.)
+            "came": [j["answer"].get("came") for j in acts if isinstance(j["act"], dict) and j["act"]["act"] == "until" and isinstance(j["answer"], dict)],
             "below": [j["answer"].get("said") for j in acts if isinstance(j["act"], dict) and j["act"]["act"] in ("below", "left")
                       and isinstance(j["answer"], dict)]}
 
@@ -548,6 +635,7 @@ def told(result):
 
 
 WALKED = {}
+FRESH = []  # how many fresh walks each run of test_3 walked
 
 
 def named():
@@ -570,6 +658,7 @@ def named():
                 "fed": [pool.submit(walk, 1, tag=name, given=acts, env=LOOK_BOUND) for name, acts in sorted(FED.items())],
                 "jobs": [pool.submit(walk, 1, tag=name, given=acts) for name, acts in sorted(JOBS_LEFT.items())],
                 "ended": [pool.submit(walk, 1, tag=name, given=acts) for name, acts in sorted(ENDED.items())],
+                "held": [pool.submit(walk, 1, tag=name, given=acts) for name, acts in sorted(HELD.items())],
                 "real": [pool.submit(walk, seed, tag="r" + name, given=acts, env=REAL) for name, acts in sorted(REAL_HAND.items()) for seed in (1, 2)],
                 "reals": [pool.submit(walk, seed, tag="r", wide=n % 2 == 1, env=REAL) for n, seed in enumerate(REAL_SEEDS)],
             }
@@ -592,6 +681,11 @@ def named():
 
 @unittest.skipUnless(LINUX, "the walk knows what a walk left alive by /proc")
 class TheDaemonsWalk(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The clock of the fresh walks starts here, at the class's first test (25T21).
+        cls.began = time.time()
+
     def green(self, results):
         red = [r for r in results if r["bad"]]
         self.assertEqual(len(red), 0, "%d of %d walks:\n%s" % (len(red), len(results), "\n".join(told(r) for r in red[:12])))
@@ -613,6 +707,7 @@ class TheDaemonsWalk(unittest.TestCase):
     def test_2b_the_oracle_takes_nobodys_word(self):
         # 24T21. The walks by hand are green on the daemon as it is…
         self.green(named()["fed"] + named()["jobs"])
+        self.assertEqual([r["came"] for r in named()["jobs"]], [[True]] * len(JOBS_LEFT))
         # (…and are what they are about: the look had said the end, while the holder
         # spoke, when the walk's long rest was over.)
         self.assertEqual([r["rests"][0].get("state") for r in named()["fed"]], ["exited"] * len(FED))
@@ -638,6 +733,8 @@ class TheDaemonsWalk(unittest.TestCase):
         # line the end killed says its signal: on the daemon as it is…
         ended = dict(zip(sorted(ENDED), named()["ended"]))
         self.green(list(ended.values()))
+        # (Each walk went on at what it waited for, none at its bound.)
+        self.assertEqual([r["came"] for r in ended.values()], [[True] * len([a for a in ENDED[name] if a["act"] == "until"]) for name in sorted(ENDED)])
         self.assertEqual(dict((name, ended[name][what]) for name, (what, _codes) in ENDED_AS.items()),
                          dict((name, codes) for name, (_what, codes) in ENDED_AS.items()))
         # (…and the walk knew by itself how the stand-in that died with 1 ended: the
@@ -675,8 +772,20 @@ class TheDaemonsWalk(unittest.TestCase):
         # oracle says so.
         self.seen("guardless")
 
+    def test_2e_what_the_oracle_holds_of_a_line_a_message_a_hand_over_and_the_last_word(self):
+        # 25T22. By hand, green on the daemon as it is, and each about what it says…
+        held = dict(zip(sorted(HELD), named()["held"]))
+        self.green(list(held.values()))
+        self.assertEqual((held["notrun"]["dones"], held["notrun"]["notrun"]), ([], 1))
+        # (…and every walk ends with a hand-over that comes behind the last word.)
+        self.assertEqual([len([a for a in r["acts"] if a.get("behind")]) for r in held.values()], [1] * len(HELD))
+        # …and red, each in the oracle's own words, on a daemon that says nothing of a
+        # line it did not run, writes no row for a message, does not do a hand-over,
+        # saves behind its last word, answers a hand-over behind it as done.
+        self.seen("silent", "rowless", "unsaid", "saves", "behind")
+
     def test_3_fresh_walks(self):
-        deadline = BEGAN + BUDGET
+        deadline = self.began + BUDGET
         seeds, lock, results = ((seed, wide) for seed in itertools.count(FROM) for wide in (False, True)), threading.Lock(), []
 
         def walker():
@@ -693,8 +802,9 @@ class TheDaemonsWalk(unittest.TestCase):
         for thread in threads:
             thread.join(BOUND * 4 if not MORE else None)
         self.assertEqual([thread for thread in threads if thread.is_alive()], [])
-        sys.stderr.write("(test_walk24: %d fresh walks, seeds %d to %d, %d s since the file began) "
-                         % (len(results), FROM, FROM + len(results) // 2, time.time() - BEGAN))
+        sys.stderr.write("(test_walk24: %d fresh walks, seeds %d to %d, %d s since the class began) "
+                         % (len(results), FROM, FROM + len(results) // 2, time.time() - self.began))
+        FRESH.append(len(results))
         self.green(results)
 
     def test_9_nothing_is_left_behind(self):

@@ -393,7 +393,9 @@ def named():
                     os.makedirs(os.path.join(ROOT, fault))
                     with open(os.path.join(ROOT, fault, "bridge.py"), "w", encoding="utf-8") as f:
                         f.write(copy)
-                walked[fault] = copy and [pool.submit(walk, 1, mod=os.path.join(ROOT, fault), tag=fault + name, given=acts, env=env)
+                # (A short tag: the walk's name stands twice in its socket's path, which the
+                # system holds to 107 characters, and the suite's own folder is long.)
+                walked[fault] = copy and [pool.submit(walk, 1, mod=os.path.join(ROOT, fault), tag=fault[:2] + name, given=acts, env=env)
                                           for name, acts in sorted(walks.items())]
             for name, some in walked.items():
                 WALKED[name] = some and [one.result() for one in some]

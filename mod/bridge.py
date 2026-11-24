@@ -4884,6 +4884,7 @@ VOUCH_S = 20.0  # a Claude Code started to be told of a folder's trust is given 
 LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by itself
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
+GIVEN_UP_S = 1.0  # …and the line its reader is in the middle of when that wait is given up, this long (see given_up)
 HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
 SHELL_LINGER_S = 0.3  # what a "!" command left behind may still say once its shell has ended (see apart)
 SHELL_ENDS_S = 1.0  # a "!" command at its limit is given this long to leave before it is made to
@@ -5423,6 +5424,7 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
+        self.taking = set()  # the Claude Codes whose reader is in the middle of a line (see given_up)
         self.lines_heard = 0  # how many lines were taken of what the daemon's Claude Code says (see end_unsaid)
         self.over_seen = None  # (the Claude Code that is over and has not said so, that count), and since when: the main loop's look
         self.over_said = None  # the Claude Code whose end is said (see claude_over)
@@ -7067,7 +7069,16 @@ class Daemon:
 
     def read_stdout(self, proc):
         out = io.BufferedReader(proc.stdout, 1 << 16)
-        for raw in iter(out.readline, b""):
+
+        def said():
+            # (`taking`: from when this reader has a line until it waits for the next,
+            # and said before it asks `heard` of that line: see given_up.)
+            self.taking.discard(proc)
+            raw = out.readline()
+            self.taking.add(proc)
+            return raw
+
+        for raw in iter(said, b""):
             line = raw.strip()
             if not line:
                 continue
@@ -7096,13 +7107,15 @@ class Daemon:
                     self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
                 except Exception as unsaid:
                     self.unsaid(unsaid)
+        self.taking.discard(proc)
         self.claude_over(proc, proc.wait())
 
-    def claude_over(self, proc, code):
+    def claude_over(self, proc, code, given_up=False):
         """A Claude Code is over, with `code`: what it leaves with the daemon, and its
         end said where it is the one the daemon has (see heard). On the thread that
-        read it, where its output ended; or by the main loop, of one whose output
-        does not end (see end_unsaid). Said once, whichever comes first."""
+        read it, where its output ended; or, of one whose output does not end, by
+        whoever gave up on its last words (`given_up`: see there). Said once,
+        whichever comes first."""
         self.flush_deltas()
         # Its workflows ended with it, and say no end: the lists they said last go
         # (see on_task_progress: a list is told against one of the same Claude Code).
@@ -7110,7 +7123,7 @@ class Daemon:
             if had[0][1] is proc:
                 self.lists.pop(task, None)
         with self.over_lock:
-            first = self.heard(proc) and proc is not self.over_said
+            first = (self.heard(proc) or (given_up and proc is self.proc)) and proc is not self.over_said
             if first:
                 self.over_said = proc
         if first:
@@ -7135,9 +7148,9 @@ class Daemon:
         stayed "running" with no `exit` line, a turn nobody runs, for as long as the
         pipe was held. Looked at by the main loop, once a second: a Claude Code the
         daemon has that is over, whose end is not said and whose reader still reads.
-        Where that stood for LAST_WORDS_S with no line read of it, its end is said
-        here as the reader says it (claude_over), and nothing more of it is taken, as
-        of one whose last words an end gave up on (see kill_claude).
+        Where that stood for LAST_WORDS_S with no line read of it, nothing more of it
+        is taken and its end is said here as the reader says it (see given_up), as of
+        one whose last words an end gave up on (see kill_claude).
         Every other end is over long before: the process ends, its output ends within
         moments, the reader says `exit` and the look finds that said. A reader that
         is still taking what was said (a slow disk) is not at a held pipe: each line
@@ -7156,14 +7169,30 @@ class Daemon:
             return
         try:
             if proc is self.proc and reader is self.reader and seen[1] == self.lines_heard:
-                try:
-                    self.claude_over(proc, proc.poll())
-                except Exception as e:
-                    self.unsaid(e)  # (the daemon's loop goes on, whatever becomes of a note)
-                self.unheard = proc
+                self.given_up(proc, reader)
         finally:
             self.starting.release()
         self.over_seen = None
+
+    def given_up(self, proc, reader):
+        """Nothing more is taken of a Claude Code that is over and whose output does not
+        end, and its end is said: by whoever stopped waiting for its last words, the
+        look (end_unsaid) or an end or a start of Claude Code (kill_claude), under the
+        lock every start takes. In that order: whoever holds that output may speak
+        into it for good, and a line taken behind the `exit` was a turn again (the
+        pane read the daemon's end as a turn cut off, and the daemon said `running`
+        of a Claude Code whose end was said, with nobody left to say it again). The
+        line its reader is in the middle of was taken before, and is waited for
+        (GIVEN_UP_S at most: a reader that stands in a line for good holds no end)."""
+        self.unheard = proc
+        for _ in range(int(GIVEN_UP_S * 100)):
+            if proc not in self.taking or not reader.is_alive():
+                break
+            time.sleep(0.01)
+        try:
+            self.claude_over(proc, proc.poll(), given_up=True)
+        except Exception as e:
+            self.unsaid(e)  # (whoever gave up goes on, whatever becomes of a note)
 
     def refused_in(self, text):
         """Keeps the entry Claude Code names where its words say that it does not have
@@ -7714,8 +7743,12 @@ class Daemon:
         log: what is noted next (a reset, a hand-over) then stands after its `exit`.
         They are waited for a while (LAST_WORDS_S). Where they do not end in that time
         (a child of it holds its output open; the log's disk is slow), nothing more of
-        it is taken: whoever called goes on to start another, and reads how the slot
-        stands (see start_over)."""
+        it is taken, and its end is said here (see given_up: unsaid, /exit a moment
+        after Claude Code had died with its output held left no `exit` before the
+        daemon's own end, which the pane reads as a turn cut off from outside, and
+        /restart, /clear and a message that wakes none before their `reset`): whoever
+        called goes on to start another, and reads how the slot stands (see
+        start_over)."""
         proc, reader = self.proc, self.reader
         if proc and proc.poll() is None:
             self.end_process(proc)
@@ -7724,7 +7757,10 @@ class Daemon:
         if reader and reader is not threading.current_thread() and not (proc and proc is self.unheard):
             reader.join(LAST_WORDS_S)
             if reader.is_alive():
-                self.unheard = proc
+                if proc and proc.poll() is not None:
+                    self.given_up(proc, reader)
+                else:
+                    self.unheard = proc  # (it outlived every signal: nothing is over, and no end is said)
 
     def reap(self):
         """Collects the processes that were handed to this daemon (see adopt_orphans) and

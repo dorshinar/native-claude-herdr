@@ -257,7 +257,11 @@ export function drive(
         ([n, a]) =>
           n === 'child' && typeof a[0] === 'string' && a[0].startsWith(start)
       );
-      return call ? Number(/\((\d+)/.exec(call[1][0])[1]) : 0;
+      // (The number is grouped: "12,306". A frame its time cut short says none: the
+      // line is there, and how many it stands for is not known.)
+      if (!call) return 0;
+      const said = /\(([\d,]+)/.exec(call[1][0]);
+      return said ? Number(said[1].replaceAll(',', '')) : Infinity;
     };
     const end = after(`${key}-end`, 'h')[0];
     const names = v.pos.names ?? [];
@@ -270,8 +274,8 @@ export function drive(
       last: sizes.length - 1, // the child that is the conversation's end
       stretched,
       latest: idAt(`${key}-latest`) >= 0,
-      earlier: label('Show earlier'), // rows before the first one drawn
-      later: label('Show later'), // rows after the last one drawn
+      earlier: label('Show earlier'), // lines before the first one drawn, as the pane says
+      later: label('Show later'), // lines after the last one drawn
       end, // the height of the room under the last row
     };
     // A row brought back with part of it above the edge: the child before it is that

@@ -3106,6 +3106,11 @@ function folded(rows, at, look) {
     log,
     n: log?.n ?? 0,
     loose: looseChanges(),
+    // For who keeps a count of the rows before a row (`linesOf`): the how-manieth
+    // reading of this conversation's runs this is, and the first row that may not be
+    // as it was at the reading before it (0: any of them).
+    serial: (before?.serial ?? 0) + 1,
+    fresh: low ?? 0,
   };
   runsOf.set(tail, entry);
   lately.set(rows[0], entry);
@@ -3345,6 +3350,89 @@ function heldFrom(shape, top, most, upTo) {
   return { n, until };
 }
 
+// How many LINES the rows from row `a` up to row `b` are, all of them drawn: a frame's
+// children (`heldFrom`: a row that shows is one; a run is its one line and what stands
+// under it; a row that shows nothing is none). What the pager's two lines count: the
+// rows above the page ("Show earlier (N more)"), the rows under it ("Show later (N
+// newer)"): what a click can bring that the page does not show. So not the line of
+// the run the page begins inside, or ends inside: the page draws that line itself
+// (over its first row; at the run's start), and the page beside it draws it again,
+// by the same name. (Counted, rows that all stand behind a line the page draws were
+// "1 newer", and a click on that brought nothing.) `floor`: the page's (a run that
+// begins before it has no line on the page).
+// (They counted rows, which nobody sees: forty lines stood under "Show
+// earlier (1917 more)", and the number fell by 300 at the click that brought the one
+// line of a folded run and by 40 at the next. A page is forty of a frame's children:
+// by this count the number falls by what a click brings.)
+// It is a walk of every row counted (0.4 ms for 12,000), so what it came to is kept,
+// for each side of the page, until something it counted may be another: the look, what
+// is unfolded (`Opens.turns`, Ctrl+O), a row changed outside the log (`looseChanges`),
+// and the runs. For the rows above the page: the runs read anew once, from a row at or
+// after the page's first on (`folded`: `serial`, `fresh`), are what they were for the
+// rows above it, but for the run the last row above is of (`over`: a call that ends on
+// the page makes a run of the rows above it) and, in the look before, for how far runs
+// are looked for (`last`). So an answer being written under the page counts nothing
+// again, and where the page moved on (a row came under a view that follows), only the
+// rows it left are counted, to what the others came to. (Counted whole at every row
+// that came, a line of the log read every row of the conversation again.) Without a
+// count of what is unfolded (a pane's stand-in in a test) nothing is kept.
+const linesKept = new WeakMap(); // the pane → { above, under }: what each side came to last
+// What the run the row at `i` is of is called, to tell it from another ('': none).
+const runSaid = (runs, i) => {
+  const of = runOver(runs, i);
+  return of ? `${of.start}|${of.id}` : '';
+};
+function linesOf(v, rows, a, b, floor = 0) {
+  const upTo = Math.min(b, rows.length);
+  if (upTo <= a) return 0;
+  const look = v.toolsOpen === true ? OPEN : FOLDED;
+  const entry = folded(rows, changes(v), look);
+  const { runs } = entry;
+  const walked = (from, to) => heldFrom(shapeOf(v, rows, 0), from, Infinity, to).n;
+  // The run the page begins inside (the rows above it are counted), or ends inside: its
+  // line is on the page.
+  const over = runOver(runs, a === 0 ? upTo - 1 : a - 1);
+  const edge = over && over.start >= floor && over.end >= (a === 0 ? upTo : a) ? 1 : 0;
+  const turns = v.open?.turns;
+  const side = a === 0 ? 'above' : upTo === rows.length ? 'under' : null;
+  if (!side || typeof turns !== 'number') return Math.max(0, walked(a, upTo) - edge);
+  const kept = linesKept.get(v) ?? {};
+  const had = kept[side];
+  const now = {
+    first: rows[0],
+    a,
+    b: upTo,
+    look,
+    all: v.allOpen === true,
+    turns,
+    loose: looseChanges(),
+    serial: entry.serial,
+    over: side === 'above' ? runSaid(runs, upTo - 1) : '',
+    last: side === 'above' ? Math.min(entry.last, upTo) : 0,
+    raw: 0, // the lines of all the rows counted, the page's own line among them
+  };
+  // Whether what was kept still holds, for the rows it counted (up to `had.b`).
+  const holds =
+    had !== undefined &&
+    ['first', 'a', 'look', 'all', 'turns', 'loose'].every(part => had[part] === now[part]) &&
+    (side === 'above'
+      ? had.b <= upTo &&
+        had.over === runSaid(runs, had.b - 1) &&
+        had.last === Math.min(entry.last, had.b) &&
+        (had.serial === entry.serial || (had.serial + 1 === entry.serial && entry.fresh >= had.b))
+      : had.b === upTo && had.serial === entry.serial);
+  if (!holds) now.raw = walked(a, upTo);
+  else if (had.b === upTo) now.raw = had.raw;
+  else {
+    // (On from where it ended. A run it ended inside has its line counted already.)
+    const inside = runOver(runs, had.b - 1);
+    now.raw = had.raw + walked(had.b, upTo) - (inside && inside.end >= had.b ? 1 : 0);
+  }
+  kept[side] = now;
+  linesKept.set(v, kept);
+  return Math.max(0, now.raw - edge);
+}
+
 // A click on a run's line unfolds the run, or folds it, and the line stays where it was
 // clicked: what is drawn from the window's first row down to the line is what it was,
 // the run's first rows come under the line, and what a frame has no room for is left out
@@ -3433,7 +3521,8 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 // rows from `until` on that stand behind the line of a run it draws are held: they are
 // no "newer" rows that a click on "Show later" would bring); held: what the rows of the
 // pane's conversation from a row on are as a frame draws them (`heldFrom`), asked by
-// what moves the window (scroll.js `held`) of the rows as they are then }.
+// what moves the window (scroll.js `held`) of the rows as they are then; lines(a, b):
+// how many lines the rows from `a` up to `b` are, for the pager's counts (`linesOf`) }.
 // `views`: the rows' own views (rowviews.js). A row that has one is that view in this
 // frame, and costs it nothing; one the pane draws itself here has its view from the next.
 export function recentRows(
@@ -3559,6 +3648,7 @@ export function recentRows(
     ids: built.map(b => b.row.id ?? null),
     names: built.map(b => b.row.id ?? b.name),
     until: reach,
+    lines: (a, b) => linesOf(v, rows, a, b, floor),
     held(top, most, upTo, under = 0) {
       const live = v.session?.state?.items;
       const now = Array.isArray(live) ? live : rows;

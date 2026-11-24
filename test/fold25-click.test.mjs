@@ -76,7 +76,8 @@ for (const size of [45, 100, 1000])
     assert.equal(yOf(d, LINE), y, 'the line is where he clicked it');
     assert.deepEqual(d.place(), place, 'and the view where it was');
     assert.ok(seen.length <= MAX_ROWS, `${seen.length} children`);
-    // The rows a frame has no room for are the newest, a page away.
+    // The rows a frame has no room for are the newest, a page away (a line each: the
+    // run's own line, which that page draws again, is on this page already).
     assert.equal(d.seen.later, Math.max(0, rows.length - (MAX_ROWS - 1)));
     assert.equal(lineSays(d, LINE), said(size), 'the line says its whole run');
     d.click(LINE);
@@ -221,6 +222,7 @@ test('25B1: Ctrl+O over a long run: its line stands over the oldest call drawn, 
   assert.equal(seen.length, 40);
   assert.equal(seen[0], LINE);
   assert.equal(seen[1], 'tool:c65');
+  // (His message and 64 calls: the run's line is on this page.)
   assert.equal(d.seen.earlier, 65);
   d.scroll(100_000);
   settle(d);
@@ -361,6 +363,7 @@ test('25B1: a run unfolded where the frame has no room under its line (the line 
     'and the run’s first twenty calls under it'
   );
   assert.equal(seen.length, MAX_ROWS);
+  // (Ten calls of the run and two rows.)
   assert.equal(d.seen.later, 12);
   // The rows over it, the last forty and more: the ones that were.
   assert.deepEqual(seen.slice(at - 50, at), before.slice(-51, -1));

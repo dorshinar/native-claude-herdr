@@ -317,7 +317,7 @@ const FAULTS = [
     1000,
     ['kids=1'],
     14,
-    { O3: 2, O2: 8, O7: 6, O9: 1 },
+    { O3: 1, O2: 8, O7: 6, P2: 1, O9: 1 },
   ],
   [
     'failed',
@@ -325,7 +325,7 @@ const FAULTS = [
     1,
     [],
     58,
-    { O1: 58, O7: 40 },
+    { P2: 38, O7: 40, O1: 20 },
   ],
   // (24C4: "stays behind the line" stood twice in `recentRows`, and this plant, laid in
   // the one of the two that had a name, changed a count and no drawing: 0 of 60.)
@@ -335,7 +335,7 @@ const FAULTS = [
     3000,
     ['kids=1', 'wide=1'],
     15,
-    { O4: 15 },
+    { O4: 13, P2: 2 },
   ],
   // (Pass 25's three, 25B3: each was 0 of 1,500 at the suite's seeds.)
   [
@@ -344,7 +344,7 @@ const FAULTS = [
     3000,
     ['kids=1', 'wide=1'],
     19,
-    { O8: 19 },
+    { O8: 17, P2: 8 },
   ],
   ['fromtwo', 'two calls fold to a line', 1, [], 54, { O7: 54 }],
   // (25W7 as it was.)
@@ -364,7 +364,7 @@ const FAULTS = [
     5000,
     ['stream=1'],
     40,
-    { O8: 40 },
+    { O8: 34, P2: 9 },
   ],
   [
     'nofail',
@@ -384,7 +384,7 @@ const FAULTS = [
     4000,
     ['long=1'],
     31,
-    { O7: 31 },
+    { P2: 31, O7: 31 },
   ],
   [
     'stay',

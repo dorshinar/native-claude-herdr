@@ -490,5 +490,147 @@ class TheClocksAskingUnderATurn(unittest.TestCase):
         self.assertEqual((d.stopping, d.replaced), (True, True))
 
 
+class ACollectedShell:
+    """A line's shell that has ended and is not collected yet: `poll` collects it."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.polls = 0
+
+    def poll(self):
+        self.polls += 1
+        return 0
+
+
+class AGroupThatRefusesForAMoment(d21.Jobs):
+    """22D3. (The stand-ins say what a system may say; which system says it of a group
+    whose members have all ended is not known here.)"""
+
+    def refuses(self, group, to, then):
+        """`os.killpg` as it answers for `group`: a signal of `to` is refused (EPERM),
+        and so is the question whether the group is there (signal 0) the first time
+        it is asked after that. From then on the question is answered by `then`: an
+        error to raise, or None for the group's own answer. What was asked of the
+        group is listed."""
+        real = os.killpg
+        asked = []
+        looks = []
+
+        def killpg(of, sig):
+            if of != group:
+                return real(of, sig)
+            asked.append(sig)
+            if sig in to:
+                del looks[:]
+                looks.append(0)
+                raise PermissionError(1, "Operation not permitted")
+            if sig == 0 and looks:
+                looks[0] += 1
+                if looks[0] == 1:
+                    raise PermissionError(1, "Operation not permitted")
+                if then is not None:
+                    raise then(3 if then is ProcessLookupError else 1, "stand-in")
+            return real(of, sig)
+
+        return mock.patch.object(bridge.os, "killpg", killpg), asked
+
+    def test_a_group_that_refuses_the_word_and_is_gone_a_moment_later_has_ended(self):
+        d = self.resting("d22d3a")
+        line, _job, group = self.leaves(d)
+        patch, asked = self.refuses(group, (signal.SIGTERM,), ProcessLookupError)
+        began = time.time()
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 30.0):
+            d.end_shells()
+        self.assertLess(time.time() - began, 10.0)
+        self.assertEqual(self.said(d), ["What `!%s` left running %s" % (line, d21.ENDED)])
+        self.assertEqual([note.get("stayed") for note in tb.notes(d, "error") if "left" in note], [None])
+        self.assertEqual([sig for sig in asked if sig], [signal.SIGTERM])
+
+    def test_one_that_still_refuses_a_moment_later_is_another_users_and_costs_that_moment(self):
+        d = self.resting("d22d3b")
+        line, _job, group = self.leaves(d)
+        patch, asked = self.refuses(group, (signal.SIGTERM, signal.SIGKILL), PermissionError)
+        began = time.time()
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 30.0), mock.patch.object(bridge, "SHELL_DEAF_S", 0.5):
+            d.end_shells()
+        took = time.time() - began
+        self.assertEqual(self.said(d), ["What `!%s` left running %s" % (line, d21.STAYED)])
+        self.assertEqual([sig for sig in asked if sig], [signal.SIGTERM])
+        # The one look more, and not the wait for a job that is to end.
+        self.assertGreaterEqual(took, 0.5)
+        self.assertLess(took, 10.0, "waited for a job it may not end")
+
+    def test_the_moment_is_one_for_all_that_refuse(self):
+        d = self.resting("d22d3c")
+        groups = [self.leaves(d, uuid="b%d" % n)[2] for n in range(3)]
+        real = os.killpg
+
+        def killpg(of, sig):
+            if of in groups:
+                raise PermissionError(1, "Operation not permitted")
+            return real(of, sig)
+
+        began = time.time()
+        with mock.patch.object(bridge.os, "killpg", killpg), mock.patch.object(bridge, "SHELL_ENDS_S", 30.0), \
+                mock.patch.object(bridge, "SHELL_DEAF_S", 1.0):
+            d.end_shells()
+        took = time.time() - began
+        self.assertEqual([(note["left"], note.get("stayed")) for note in tb.notes(d, "error") if "left" in note], [(3, True)])
+        self.assertGreaterEqual(took, 1.0)
+        self.assertLess(took, 2.5, "a moment for each")
+
+    def test_a_group_that_refuses_the_end_and_is_gone_a_moment_later_has_ended(self):
+        # It did not heed the word; the second signal met it as it went.
+        d = self.resting("d22d3d")
+        line, _job, group = self.leaves(d, "trap '' TERM; ")
+        patch, asked = self.refuses(group, (signal.SIGKILL,), ProcessLookupError)
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 0.3):
+            d.end_shells()
+        self.assertEqual([sig for sig in asked if sig], [signal.SIGTERM, signal.SIGKILL])
+        self.assertEqual(self.said(d), ["What `!%s` left running %s" % (line, d21.ENDED)])
+
+    def test_a_group_that_may_be_signalled_a_moment_later_is_waited_for_and_made_to_end(self):
+        d = self.resting("d22d3e")
+        line, job, group = self.leaves(d, "trap '' TERM; ")
+        patch, asked = self.refuses(group, (signal.SIGTERM,), None)
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 0.3):
+            d.end_shells()
+        self.assertEqual([sig for sig in asked if sig], [signal.SIGTERM, signal.SIGKILL])
+        self.assertEqual(self.said(d), ["What `!%s` left running %s" % (line, d21.ENDED)])
+        self.assertTrue(tb.until(lambda: not bridge.alive(job) or not bridge.group_there(group), 3))
+
+    def test_a_line_whose_shell_has_ended_and_is_not_collected_yet_is_no_line_of_another_users(self):
+        d = self.resting("d22d3f")
+        shell = ACollectedShell(4194304 + 4242)  # (no process has that number)
+        d.shell_procs.add(shell)
+        self.addCleanup(d.shell_procs.discard, shell)
+        asked, not_waited_for = [], []
+
+        def killpg(of, sig):
+            self.assertEqual(of, shell.pid)
+            asked.append(sig)
+            # Until it is collected its group is there and refuses; then there is none.
+            raise ProcessLookupError(3, "No such process") if shell.polls else PermissionError(1, "Operation not permitted")
+
+        d.lines_say = lambda deaf=(): not_waited_for.append(list(deaf))
+        began = time.time()
+        with mock.patch.object(bridge.os, "killpg", killpg), mock.patch.object(bridge, "SHELL_ENDS_S", 30.0):
+            d.end_shells()
+        self.assertLess(time.time() - began, 10.0)
+        self.assertEqual(([sig for sig in asked if sig], not_waited_for), ([signal.SIGTERM], [[]]))
+
+    def test_whether_a_group_refuses(self):
+        mine = subprocess.Popen([sys.executable, "-I", "-S", "-c", "import time; time.sleep(20)"], start_new_session=True)
+        self.pids.append(mine.pid)
+        self.addCleanup(mine.wait, 10)
+        self.assertIs(bridge.group_refuses(mine.pid), False)
+        patch, _asked = d21.WhatTheEndCouldNotEnd.deaf(self, {mine.pid})
+        with patch:
+            self.assertIs(bridge.group_refuses(mine.pid), True)
+        os.killpg(mine.pid, signal.SIGKILL)
+        self.assertEqual(mine.wait(10), -signal.SIGKILL)
+        self.assertIs(bridge.group_refuses(mine.pid), False)
+
+
 if __name__ == "__main__":
     unittest.main()

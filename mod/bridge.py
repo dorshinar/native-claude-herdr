@@ -4887,6 +4887,7 @@ LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for
 HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
 SHELL_LINGER_S = 0.3  # what a "!" command left behind may still say once its shell has ended (see apart)
 SHELL_ENDS_S = 1.0  # a "!" command at its limit is given this long to leave before it is made to
+SHELL_DEAF_S = 0.02  # a "!" command's group that refused a signal is looked at once more, this much later, before it is taken for another user's (see Daemon.end_shells)
 SHELL_SAYS_S = SHELL_LINGER_S + 1.0  # the "!" commands a daemon's end ended are given this long, all of them together, to write how they ended (see Daemon.lines_say)
 
 # What is answered to a command that would start Claude Code while its daemon is ending.
@@ -4945,7 +4946,7 @@ def signal_group(pid, sig):
     """A signal for a process started in a group of its own, and all it started there.
     Whether it was delivered: not to a group that is gone, and not to one this process
     may not signal (all that is left in it runs as another user: `!sudo -n server &`).
-    Which of the two, `group_there` says."""
+    Which of the two, `group_there` says, and `group_refuses` a moment later."""
     try:
         os.killpg(pid, sig)
     except OSError:
@@ -4963,6 +4964,22 @@ def group_there(group):
     except OSError:
         pass
     return True
+
+
+def group_refuses(group):
+    """Whether a process group is there and this process may not signal it. Asked a
+    moment after a signal was refused (see Daemon.end_shells), not read from that one
+    refusal: the same answer may be given, for a moment, of a group whose members have
+    all ended and are not collected yet (so it is said of macOS; not checked, nobody
+    here runs one, and here such a group takes the signal). Collected, that group is
+    gone; another user's still refuses."""
+    try:
+        os.killpg(group, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        pass
+    return False
 
 
 def left_runs(left):
@@ -7998,22 +8015,32 @@ class Daemon:
         "ended" of such a job, which ran on. A second row names what could not be
         ended. (A daemon that is killed before the rows are written has not said
         `shells_ended` either: the next start says what it held, see jobs_orphaned.)
+        A group is taken for such a one only where it still refuses a moment after it
+        refused the signal (SHELL_DEAF_S, once for all that refused, and a line's
+        shell that has ended is collected first: see group_refuses). Gone by then, it
+        has ended; one that may be signalled by then is waited for and made to end
+        as the others are.
         Last, the lines whose shells were ended write their own rows' ends: lines_say."""
         running = list(self.shell_procs)
         deaf = set()  # the groups that are there and took no signal
 
-        def told(group, sig):
-            if not signal_group(group, sig) and group_there(group):
-                deaf.add(group)
+        def told(groups, sig):
+            """The signal for each of `groups`: those that refused it and are there."""
+            return [group for group in groups if not signal_group(group, sig) and group_there(group)]
 
-        for proc in running:
-            told(proc.pid, signal.SIGTERM)
+        def refused(groups):
+            if groups:
+                time.sleep(SHELL_DEAF_S)
+                for proc in running:
+                    proc.poll()
+                deaf.update(group for group in groups if group_refuses(group))
+
+        unheard = told([proc.pid for proc in running], signal.SIGTERM)
         self.tend_left()
         with self.left_lock:
             left = self.left_running()
             by = dict(self.left_by)
-        for group, _reader in left:
-            told(group, signal.SIGTERM)
+        refused(unheard + told([group for group, _reader in left], signal.SIGTERM))
         deadline = time.time() + SHELL_ENDS_S
         while True:
             # (A line that runs, by its shell; what one left, as it is counted.)
@@ -8022,8 +8049,7 @@ class Daemon:
             if not still or time.time() >= deadline:
                 break
             time.sleep(0.02)
-        for group in still:
-            told(group, signal.SIGKILL)
+        refused(told(still, signal.SIGKILL))
         ended = [by.get(group) for group, _reader in left if group not in deaf]
         stayed = [by.get(group) for group, _reader in left if group in deaf]
         try:

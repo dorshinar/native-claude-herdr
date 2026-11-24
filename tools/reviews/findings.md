@@ -5194,3 +5194,104 @@ Corrected: 2.1.330 DOES write `is_meta` on the wire (pass 21 said nobody does).
   and remote agents (MCP-task ends unverified). The builder of a notification has 59
   callers: 15 with an id and no status, all notes and no end but one (a hand-back
   pointer of nested agents repeats an end's sentence: a second row; low, not run).
+
+## Left by draw23 (branch `agent/draw23`, from main at 2487a1d: 8827ac5 (23P1), 7d3b10a (23P2), 2572ad3 (23P3), 69801b6 (23P4), and one line of a test's stand-in; new tests `test/draw23-lines.test.mjs` (20), `draw23-axis` (2), `draw23-diagrams` (4), `draw23-notes` (3); `mod/rowparts.js`, `mod/transcript.js`, `mod/highlight.js`, `mod/mermaid.js`, `mod/mermaid-layout.js`; no app, no live session: by tests; scratch and the measuring scripts in /tmp/mc-draw23/)
+
+- **23P1, done.** The root was the charge: a line of code was 45 to 60 calls whatever
+  it held. Now (`CAPS.piece`, `linePieces`, `overLines`, `colourChars`; transcript.js
+  `Budget.top`, `Budget.colours`, `pageRuns`, `paysPieces`):
+  - a line's charge pays 35 calls of its pieces (ten pieces, half coloured: the line
+    the old numbers were counted for, so a usual line costs what it cost); what the
+    lines of a block's page cost over that is paid from the row's budget, all or
+    nothing, at most 3,000 calls a block (the card's 750 pieces); a block that is not
+    paid draws its lines PLAIN: one piece a line, the whole text, behind the same
+    number and sign. Fenced blocks, files read, diffs; and text figures, which had the
+    same fault by their runs (`{warn:…}` 10,000 times on a line);
+  - the colourer itself is the second half, which the lens' fix did not reach: it
+    reads a text letter by letter, 1 to 2.5 ms for 1,000 characters (a line of 500 KB:
+    400 to 580 ms, measured, with nothing drawn yet). One drawing gives it 16,000
+    characters, all blocks together; a block past that is plain, unread. The rows one
+    frame of the pane draws itself share the 16,000 (a row held back so is the next
+    frame's first, as one the frame's calls cut short). Languages not read letter by
+    letter (a diff, markdown, an unknown one) are not counted.
+  - THE BOUND, stated in the test: a row's first drawing ≤ `CAPS.row + 500` = 6,500
+    calls; any drawing of it (unfolded by hand, paged, a find standing in it, Ctrl+O)
+    ≤ `CAPS.row + CAPS.rowAsked + 500` = 12,500; a row says what it cost but for its
+    own line and a frame (said + 250 ≥ counted, in every drawing). Measured, the
+    costliest of 8 kinds × 5 sizes × every state: 3,877; of 196 sizes between (1 to
+    100 lines × 50 to 4,000 characters, four kinds): 4,762; a pane's costliest frame
+    with such rows: 2,516, none ended from outside (six such rows at once: 14 frames).
+  - before → after, first drawing / costliest later drawing, in calls (the row's own
+    view, `/tmp/mc-draw23/matrix.mjs`): Write .json 8 KB 11,492 → 127; 30 KB 42,733 →
+    127; 500 KB 710,284 → 127; 40 × 2,000 76,758 / 109,410 → 934 / 1,282; 5,000 × 200
+    8,367 / 37,858 → 939 / 3,868. Edit .min.js both sides 8 KB 20,809 → 165; 30 KB
+    77,537 → 165; 500 KB 1,289,629 → 165; 40 × 2,000 71,579 / 204,027 → 943 / 2,451;
+    5,000 × 200 8,108 / 36,602 → 948 / 3,877. Read .jsonl (folded 71 both) unfolded:
+    8 KB 11,486 → 121; 30 KB 42,727 → 121; 500 KB 710,278 → 121; 40 × 2,000 109,107 →
+    979; 5,000 × 200 40,377 → 3,237. Fence js 8 KB 10,408 → 86; 30 KB 38,772 → 86;
+    500 KB 644,818 → 86; 40 × 2,000 101,381 → 593; 5,000 × 200 10,844 / 37,751 → 622 /
+    1,951. MultiEdit and a patch of three hunks: node ran out of 3 GB before; 266 to
+    3,877 now. Unchanged, as they were sound: Bash output with colour (78 to 3,150),
+    a fence with no language (86 to 1,951), a card of Write / Edit / Bash on the same
+    contents (a frame of the pane 1,342 to 2,645: `cardPieces` and `cardRows` do cover
+    the card; confirmed, not changed).
+  - (e) every row of the recordings (379 rows × 4 ways = 1,516 drawings: by itself,
+    unfolded, every block paged once and three times): the same calls and the same
+    cost said as at 2487a1d (digests compared, `/tmp/mc-draw23/before.json` against
+    `after.json`: 0 differ); pinned in the test against the same drawing with the new
+    rules lifted. Real code is far under the charge: 3.9 pieces a line at the median
+    over this repository's 2,500 pages of 28 lines, 13 at the most; a `.jsonl` page is
+    60 to 110 a line, and is plain now.
+  - Red before: 15 of 20. Single breaks, each red: `linePieces` 1e9 (8), `piece` 1
+    (9), `colourChars` 1,500 (3), `overLines` 300 (1).
+  - Pin turned: `test/pane9-rows.test.mjs` hands the drawing a budget of its own
+    making; it has `top` and `colours` now (two lines, both "yes").
+  - Against the lens: its fix was a cap per block on the pieces after colouring. A cap
+    per block bounds no row (fifty blocks of one long line each), so the pieces are
+    charged to the row's budget; and it leaves the colourer reading 500 KB, which is
+    itself ten frames. Both kept: the cap per block as `overLines`.
+  - LEFT, found here: (1) blocks paged BY HAND keep the lines each shows folded
+    "whatever is left" (`sure`), so thirty blocks of one answer each paged once are
+    28,091 calls for usual code (over 56,000 before: now their colours go past
+    16,000 characters). Thirty clicks, and `tooSlow`'s "Fold it" is the way back;
+    paying those lines from the two sums only turned five pins
+    (`rows5b-budget` "three blocks paged by hand", four of `rows7-diagrams`), so it
+    is left as designed, and the same holds for a find that stands in many blocks of
+    one row. (2) A block that is read and then found too dense was still read: a line
+    of 8 KB costs the colourer 13 to 20 ms once per row (kept), and at every piece
+    while a fence with such a line is being written. (3) To-do lists, findings and
+    questions draw every item, with no cap by count: not walked. (4) A row whose
+    view was lost (`plain`) shares the frame's 16,000 characters at every frame and
+    may stay plain.
+  - Live: a Write of a `.json` with one line of 30 KB and an Edit of a `.min.js`: the
+    row draws, the line wraps inside its one piece, the number and sign stand; how
+    long the kit takes to lay out ONE text of 500 KB (not knowable here: the stub
+    counts calls); a fence of forty lines of 2,000 characters, paged.
+- **23P2, done.** `axisRange`, `axisLabel` read an axis line in one pass; the list is
+  the first "[" to the last "]". Held against the patterns: 3,500,000 random lines in
+  scratch (1,237,578 with a label, 100,013 with a range, 65,464 with a list), 0
+  differ; 60,000 in the test. The worst line of 1,000 characters: 10 to 18 ms before,
+  0.1 to 0.5 ms now; 2,700 such lines 9,047 ms → 343 ms. Red before: 1 of 2.
+  NOTE for the main session: the generator of `/tmp/p23-ends/seq-fix.mjs`
+  (`seed * 1103515245` in a double) loses its low bits: it drew 15 of its 28 pieces
+  and never "+", "->", "-->>", "--x", "-)", "<<-->>", a tab. Done again with a sound
+  one (mulberry32): 2,000,000 lines, 116,091 messages, 0 read differently; the
+  sequence pattern's change stands. My first 500,000 lines here had the same fault
+  (`seed % 4` was 0 every time: 0 lists drawn) before I saw it.
+- **23P3, done.** mermaid-layout.js `sound`: one walk of the layout when it is made
+  (kept in `known`, never walked again: pinned), each thing once (a layout that holds
+  itself ends). mermaid.js `laid` answers null for an unsound one: the source shows,
+  under "mermaid (shown as source)"; rowparts.js `diagramWords` the same, so a find
+  reads the source and not the picture's words. With the lens' generator, 2,000 a
+  kind × 14 kinds × by itself and asked for: drawings that gave the kit a number that
+  is none: pie 809, xy 71, quadrant 1,786 before; 0 in all 14 kinds now. The walk: 4
+  to 100 µs a layout, 1.1 ms the slowest. Red before: 3 of 4. (`bar [5, 1.79e308]`
+  alone lays out to nothing already; over `y-axis 0 --> 1` it held an infinity.)
+- **23P4, done.** `noticeLines` cuts the first forty lines out by `indexOf` and counts
+  the rest where they end; the words of the cut as they were (`b22-rows` holds).
+  Against the plain rule for 0 to 83 lines × four endings: equal. Red before: 1 of 3.
+- For the root documents: FEATURES: "a block of very long or very dense lines (a
+  minified file, a long JSON line) shows plain, whole, with its numbers and signs".
+  LOG: the colourer is 1 to 2.5 ms per 1,000 characters; real code is 4 pieces a line,
+  a `.jsonl` 60 to 110; a random generator for a differential check must step in
+  whole numbers.

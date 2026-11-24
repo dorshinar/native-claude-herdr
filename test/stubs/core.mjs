@@ -628,6 +628,8 @@ export const appHome = () => '/tmp/mc-test-app',
       labels: { ...t.labels },
       created_ms: t.created_ms,
       cwd: t.cwd,
+      // (What it runs, where a test says it: herdr.d.ts `terminals()` has `argv`.)
+      ...(t.argv ? { argv: [...t.argv] } : {}),
       // What it last reported of itself: the last state line it was told.
       status:
         (t.heard ?? [])

@@ -5194,3 +5194,132 @@ Corrected: 2.1.330 DOES write `is_meta` on the wire (pass 21 said nobody does).
   and remote agents (MCP-task ends unverified). The builder of a notification has 59
   callers: 15 with an id and no status, all notes and no end but one (a hand-back
   pointer of nested agents repeats an end's sentence: a second row; low, not run).
+
+## Left by card23
+
+Branch `agent/card23` from 2487a1d, seven commits (a7d1266 23R1, 0553b38 23R2, f14071e
+23R1 on a permission card, be8b052 a rename, cf2ef69 23R3, 35c8441 23R5, 5e34ab4 23R4).
+Tests: `test/card23-form`, `-cards`, `-throws`, `-todos`, `-lines`, `-read` (48 tests).
+"Before" was run on a copy of `mod/` at 2487a1d under `/tmp/mc-card23/before/`.
+
+- [x] **23R1**: a card holds so much of a server's form whatever its size (askwords.js
+  `FORM`: 40 fields, 200 choices to click over all its fields together, 200 / 600 / 80
+  characters of a title, a description, a choice), worked out ONCE for a request
+  (`formOf`, a WeakMap by the request: one pass over the names; `property_order` read
+  no further than 10,000 names; `isForm` asks that, not `Object.keys` again). Measured
+  with the lens' probe: 1,000 fields 43 to 103 ms a frame before, 10,000 fields 666 to
+  741 ms and 380 ms in `changed`; now 1 to 3 ms a frame at any size, and no more kit
+  calls than a form of forty (pinned by count and by a 150 ms bound).
+  Against the lens ("draw at most 40, with a line"): a form with more fields is LISTED,
+  not filled in: its first forty fields by name, no field to type in, no Send, no input
+  made in `prepareForms`. Fields he could type into and never send would be a lie, and
+  an answer would be silent on needed fields he never saw. The card says "N more fields
+  are not shown: this form can only be declined here. Decline it, or answer it in a
+  terminal."; `submitForm` (the one door of a form's yes) refuses with that line; words
+  from the box get "Not sent: the form above can only be declined here (Esc cancels
+  it)."; Decline and Esc answer as before.
+  Also, in the same reading: a choice list longer than the card's budget shows the
+  first ones and "N more choices are not shown." (a default further down the list takes
+  the last place shown); what a form STARTS with is taken only where it shows as picked
+  (a default that is none of the choices, or no yes / no, went with the answer and
+  showed nowhere: no longer); an item the log put where the middle of a long list was
+  (`… [N items cut] …`) was a choice to click, and its words the answer: it counts as
+  "more"; the characters that do not show are looked for in what the card draws, not in
+  the whole request (a million names in `property_order` were one frame of 169 ms).
+  The same class on a permission card (the fuzz's "slow"; f14071e): a line for every
+  field of the call the box does not hold had no limit: a Bash call whose `input` was a
+  text of 100,000 characters was 300,764 kit calls a frame under an EMPTY box, a call
+  with 10,000 fields 30,786. Forty lines now, the ones that warn first, then "N more
+  fields of this call are not shown. Allowing covers them too."; an input that is no
+  record is drawn as it is written ("Allow Bash?", the JSON in the box).
+  Red before: `card23-form` 5 of 5 (by the names it imports; the behaviour by the probe
+  above), `card23-cards` 3 of 3.
+- [x] **23R2**: (a) `render` draws each part that is no row inside `part(name, draw,
+  says)`: the heading, the working line, the note of how the conversation stands, a
+  message on its way, the greeting, the checklist, the waiting messages, the Quote
+  button, the find bar, what covers the conversation (the sheets: "Background work"
+  too), the card, the box. A part that throws leaves a line ("This card could not be
+  drawn: it has a shape my-claude does not know. Esc declines it."), and the frame goes
+  on. The box that cannot be drawn is its field alone with the line ("…Typing and Enter
+  still work."): the field's own events carry both. The JS error is kept in `v.faults`
+  (part → { fault, times }).
+  A card that could not be drawn (`Asks.drew` / `blind`) takes no yes: every door of a
+  yes or a pick asks (`answer` for any choice but "deny", `submitForm`,
+  `submitQuestions`, `pickOption`, `digits`, `key`, words from the box for a question
+  or a card that takes no words). Esc declines it; the words of a "no" still go.
+  (b) the nine places: a form is read as far as it can be (`properties` that is no
+  record is no form; `required` / `property_order` that are no lists name nothing); a
+  question card counts questions and options by `questionsOf` / `optionsOf` (the
+  records, the same for every reader, so the n-th is the same one for all); `fit` asks
+  "no card yet" first; the background list and the model list hold records, where they
+  are stored and where they are read. Against the lens: a question card with NO
+  question that can be read answered "every one of none" with a yes; it now says
+  "…cannot be shown: skip it (esc)" and no door answers it.
+  Red before: 17 of 20 (three rows of mutants did not throw before either: fields that
+  are no records, choice lists that are off, a call whose input is no record).
+- [x] **23R3**: the checklist takes the records of a TodoWrite's list; the same line
+  for a TaskList's answer beside it (the fuzz's store.js:1012). Red before: 2 of 2.
+- [x] **23R4**: "my-claude could not read an event (Claude Code's
+  system/hook_response line): it has a shape my-claude does not know. The lines after
+  it are read." Whose line, its type and the word under it where each is a plain word
+  (`plainWord`: anything else may be content and is not said); the kind of fault in
+  words (`faultSays`: a TypeError, a RangeError, any other). The JS message: on the row
+  (`fault`, which nothing draws) and counted in `state.unknown`, so the status sheet's
+  "Not understood" lists it with no change to sheets.js. `rowOrError`: "This row could
+  not be drawn (text): …", the error in `v.faults` (the first forty); `agentBody` the
+  same way. The offline line: a TypeError / RangeError / ReferenceError in the loop
+  reads "my-claude could not go on reading the log: …. It tries again."; the link's own
+  failures keep their words; the JS message is in the phase the status sheet shows.
+  Pin turned: `test/views.test.mjs` ("This row could not be drawn: no words" → the new
+  line). Red before: 4 of 4.
+- [x] **23R5**: a reader's answer that is no object, or names no place (`o`, and
+  `from` for a later read: whole numbers from 0), is a read that failed: the loop's own
+  pause. Against the lens, which stopped there: the answer that passes that guard and
+  still goes round is an EMPTY log (`o` 0), and it is reachable: the first read of a
+  log that is not a new daemon's is asked to wait for nothing, so the loop asked again
+  at once, a process on Claude's machine each time. `Session.breathe`: reads that bring
+  nothing and come back in under 500 ms are counted in a row; three are free, each one
+  after them waits out the 500 ms. In `run` (an empty log) and in `stream` ("not your
+  turn", no news). Not a pause on every such read: six tests of the loop answer
+  "nothing" at once on a held clock, standing for a reader that waited, and expect the
+  next read at once. Red before: 13 of 14 (5,001 reads where the test ends the loop
+  itself).
+
+Outside my files, each the smallest change: `mod/transcript.js` (`rowOrError` and
+`agentBody`'s line, one import: 23R4 names it), `main.js` `init` (the field `faults`:
+pane6-fields), `store.js` where the models and the background list are stored, the
+TaskList line, `transport.js` `tail` (the header is an object) and the constructor
+(`quick`).
+
+Left, found and not done:
+- A boundary INSIDE the box (its controls apart from its field) is composer.js': the
+  strip is built inline in `render`. Until then a box that throws is the field alone.
+- `agent.keys.frame`, `keyboardCame`, `takeReturned`, `asks.arrive` and what
+  `recentRows` does outside `rowOrError` run in no boundary: they draw nothing.
+- The store makes a card of a `control_request` with no `request_id`: it draws now,
+  and nothing can answer it by an id. What the daemon does with such an answer: not run.
+- A form whose `properties` cannot be read falls to the plain card of a server's
+  request, whose Accept sends `content: {}` (as a form with no fields always did).
+- A list of more than 200 choices cannot be answered past the 200th here: a field to
+  type the choice into, checked against the list, would mend it.
+- `v.faults` is shown nowhere: a line of the status sheet (sheets.js).
+- A reader that answers `rewound` every time takes the loop round with no pause (each
+  round brings the log's start, so `breathe` does not count it).
+- The fuzz's other store-caught places (a block whose type is a number, a block that
+  is null, `images` that is no list, a hook's stderr that is no text) still end in the
+  store's `try`: one row each, which now names the kind of line.
+
+To look at live: a form of more than forty fields (the list, the amber line, Decline
+alone); the fault lines in place (the card's, the heading's at 34 px, the one over a
+sheet); the box that stands in (whether typing and Enter work outside the box's key
+contexts, and whether a card or a box built half-way and dropped leaves anything
+behind in the kit); "N more choices are not shown." under a long list.
+
+For the root documents: PLAN.md's table (askwords.js `FORM` / `formOf`; main.js `part`,
+`faults`; store.js `faultSays`, `plainWord`; transport.js `breathe`). LOG.md: a line of
+the log is bounded at 1 MB by cutting its LISTS and strings, not its records, so a
+form of 10,000 fields arrives whole; the reader says "nothing" only after its wait,
+except the first read of a log that is not a new daemon's. FEATURES.md: a form too
+large for a card is declined or answered in a terminal.
+
+Suites at the end (5e34ab4): node 4501 of 4501 (`H17_SEEDS=40`), python 1419 OK, lint 0.

@@ -60,7 +60,9 @@ test('6R2 a "no" with words whose answer did not get through: the card is back, 
   assert.equal(pane.open(), true, 'the card is back');
   assert.match(v.error, /^Answer not sent: the socket closed/);
   assert.equal(c.text(), WORDS, 'with the words');
-  // Answered again, they go as before.
+  // Answered again, they go as before (the card that came back is past its first
+  // moment again: 26H3).
+  cx.elapse(1000);
   c.submit(cx, { person: true });
   await pane.answer({ ok: true });
   assert.equal(pane.answers().length, 2);

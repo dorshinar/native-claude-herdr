@@ -2947,6 +2947,19 @@ export class Composer {
         cx.notify();
         return null;
       }
+      // Nor a card in its first moment (asks.js `fresh`: FRESH_MS from when it came
+      // up, drawn yet or not): every other door of a "yes" refuses that, and this
+      // one answered. (He sent his next message as a question card arrived: it
+      // became the answer.) The words stay, and the line says so while that card
+      // waits and the box is as it was: Enter again answers it with them.
+      if (this.v.asks.fresh(first)) {
+        this.v.errorWhile(
+          'Not sent: what Claude asks above had only just come up when you pressed Enter. Your words are still in the box.',
+          () => this.session.state.asks[0]?.id === first.id && this.text() === typed
+        );
+        cx.notify();
+        return null;
+      }
       await this.v.asks.answerWithText(said, cx);
       return null;
     }

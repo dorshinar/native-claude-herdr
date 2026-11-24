@@ -114,6 +114,8 @@ async function atCard() {
 
 test('words sent while a card waits are its answer: no, and why', async () => {
   const { far, v, cx } = await atCard();
+  v.render(cx);
+  cx.elapse(1000); // (the card was drawn, and its first moment is over: 26H3)
   types(v, cx, 'not clean: run the tests first');
   await enter(v, cx);
   const answers = far.asked.filter(a => a.op === 'respond');

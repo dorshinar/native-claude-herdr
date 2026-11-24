@@ -711,6 +711,7 @@ test("16R2: the second question answered first, by words: they come back under t
     1,
     'the answer failed: the card is back'
   );
+  cx.elapse(1000); // (…and past its first moment again: 26H3)
   // The pick taken off again: the next words are the first question's.
   v.asks.pickOption(ask, 0, 0, cx);
   keys(c, FIRST);
@@ -785,6 +786,7 @@ test("16R2: new words under a card whose every question has an answer replace th
     1,
     'the answer failed: the card is back with both'
   );
+  cx.elapse(1000); // (…and past its first moment again: 26H3)
   fail = false;
   keys(c, 'the new one');
   await enter(c, cx);

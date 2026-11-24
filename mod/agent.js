@@ -343,6 +343,7 @@ export class Agent {
     this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation, or that a copy of another conversation holds (see own, disowns)
     this.awaited = null; // such a name that was in no layout at one look: looked for once more (see locate)
     this.yielded = new WeakSet(); // the copies this one made let go of its own pane, once each (see reclaim)
+    this.crowd = null; // while it shares its pane with another copy: what the other copies of its conversation held when it came to (see crowded)
     this.closed = false;
     this.gone = null; // once closing: resolves true when it is the pane that closes, not the app
     // Whether the pane was opened with a slot of its own: else it is known by its tab.
@@ -438,6 +439,9 @@ export class Agent {
     // holds the pane it knows for its own: that copy lets go now, not at this one's
     // look (see reclaim).
     else if (!this.at) this.reclaim();
+    // And one that shares its pane with another copy, where the others hold other
+    // panes than when it last looked: it looks again (see crowded).
+    else if (this.crowded()) this.letGo();
     // Until its log was read to its end, a pane does not know how its conversation
     // stands: what a piece of a long log ends on is the past (states.js `readToEnd`).
     if (!readToEnd(v.session)) return;
@@ -783,6 +787,7 @@ export class Agent {
   // and of what stands for it, and looks for its own at the next look.
   letGo() {
     this.at = null;
+    this.crowd = null;
     this.address = null;
     this.seen = false;
     this.told = null;
@@ -823,6 +828,34 @@ export class Agent {
     if (this.yielded.has(other)) return;
     this.yielded.add(other);
     other.letGo();
+  }
+
+  // The panes the other copies of this conversation hold now, in one line.
+  kinHold() {
+    return [...copies]
+      .filter(copy => copy !== this && !copy.closed && this.kin(copy))
+      .map(copy => copy.paneId ?? '')
+      .sort()
+      .join(' ');
+  }
+
+  // True where this copy is to look for its pane again: it came to share a pane (it
+  // knows no name for its own, and every pane it can be was held when it looked:
+  // findIn, two windows on one pane), another copy still holds that pane, and the
+  // copies of its conversation hold other panes now than they did then. It never
+  // looked again once its stand-in was shown, and "held" is a moment's word: with
+  // three panes of one conversation in a tab, a copy looked while a second one, which
+  // had just learned its name by a press, was on its way from the pane it had taken
+  // to its own. The first took a pane a third copy held, the second moved, and the
+  // pane it left was nobody's for good: two copies told one stand-in, and the third
+  // pane's said "idle" through every turn. (No pane is asked after here: the look
+  // that follows reads the document, and takes a pane no copy holds where there is
+  // one now. Where there is none it shares again, and is not asked again until the
+  // others hold other panes: two windows on one pane ask nothing more than before.)
+  crowded() {
+    if (this.crowd === null || !this.at || this.own) return false;
+    const other = this.holder(this.paneId);
+    return Boolean(other) && this.kin(other) && this.kinHold() !== this.crowd;
   }
 
   // True where the pane of another copy that runs knows that name for its own: that
@@ -935,6 +968,8 @@ export class Agent {
     for (const [machine, doc, [found]] of read) {
       if (found && isPaneId(found.pane)) {
         this.at = { machine, ...found };
+        // (Looked for again when the others hold other panes than now: `crowded`.)
+        this.crowd = this.kinHold();
         return { at: this.at, doc };
       }
     }

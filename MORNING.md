@@ -21,8 +21,10 @@ ways to get it are under this list.
   for a few low items the ledger marks as left, each with its reason. Nothing of it is
   open. Pass 22 began right after it and is running: its first six lenses are back
   with one high (the chart below, old code no pass had walked), three medium and
-  lows, all fixed in the repo but three low items of the helper that are being fixed;
-  four more lenses are out. The ledger has every finding: `tools/reviews/findings.md`,
+  lows; the second wave found two more highs of the same kind in the same old code
+  (the chart again, and the sequence diagram). All fixed in the repo but three low
+  items of the helper that are being fixed; the tests of the helper are still to be
+  reviewed. Pass 22 is NOT clean, so pass 23 follows. The ledger has every finding: `tools/reviews/findings.md`,
   from the line `# Pass 21` on.
 - **What the installed build still does.** The first three can meet you any day. All
   of it is mended in the repo.
@@ -34,7 +36,9 @@ ways to get it are under this list.
     word and is sent or run so. Let the paste land before you press Enter.
   - **Found by pass 22, the one that can stop a pane: a chart in Claude's answer with a
     number out of all range.** A gantt task of 99,000,000 days, a duration or an axis
-    bound of hundreds of digits (`gantt` or `xychart-beta`, three lines of mermaid):
+    bound of hundreds of digits, an axis that crosses 2^53 (`gantt` or `xychart-beta`,
+    three lines of mermaid); or a sequence diagram's message line with some hundreds
+    of blanks in a row and no colon:
     the row's drawing never ends, the pane stands still, and it does so again each time
     that conversation is opened. Nobody has met it; a reviewer made it on purpose. If a
     pane of yours freezes right after Claude writes a chart: that conversation's pane

@@ -498,24 +498,26 @@ test('Enter on a lone "!" sends nothing; one that comes back above a draft is be
 test('a screen of the terminal that Claude Code lists as another name of a command is sent, not refused', async t => {
   // (With words behind the name: for the name alone the "/" list is open, and Enter
   // takes its pick, the command by its first name.)
+  // (26H11: "/theme", where this said "/doctor": 2.1.331 runs /doctor headless, and
+  // the table of before the program is read has it no more.)
   const { far, v, cx, c } = await pane(t);
-  v.session.state.commands = [{ name: 'checks', aliases: ['doctor'] }];
-  types(c, cx, '/doctor now');
+  v.session.state.commands = [{ name: 'looks', aliases: ['theme'] }];
+  types(c, cx, '/theme now');
   await c.submit(cx, { person: true });
   await cx.settle();
-  assert.deepEqual(users(far), ['/doctor now']);
+  assert.deepEqual(users(far), ['/theme now']);
   assert.equal(c.error, null);
   // (Not listed: it is the terminal's, and his Enter is for a terminal. 24C2: the
-  // pane said "/doctor opens a screen in the terminal…" and cleared the box. This
+  // pane said "/theme opens a screen in the terminal…" and cleared the box. This
   // test's app folder has no helper to ask how the conversation is started, so the
   // hand-over is refused in /terminal's words, and the line is his again.)
   v.session.state.commands = [];
-  types(c, cx, '/doctor now');
+  types(c, cx, '/theme now');
   await c.submit(cx, { person: true });
   await cx.settle();
-  assert.deepEqual(users(far), ['/doctor now'], 'nothing more went');
+  assert.deepEqual(users(far), ['/theme now'], 'nothing more went');
   assert.match(String(v.error ?? c.error), /^Not opened in a terminal: /);
-  assert.equal(c.text(), '/doctor now');
+  assert.equal(c.text(), '/theme now');
 });
 
 test('a quote is refused behind a command\'s name as before: the pane\'s, one Claude Code listed; not behind a name nobody knows', async t => {

@@ -843,6 +843,9 @@ class Builtins {
     let row = this.kept.byName.get(name) ?? null;
     if (!row && !(this.known && this.commands.length) && TERMINAL_ONLY.has(name) && this.free(name))
       row = { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 };
+    // (The table holds only what is a terminal's in every version seen: a name one
+    // version runs headless, "/doctor", goes to Claude Code as typed, and its answer
+    // says where it runs: `hint`.)
     // (What the command needs of a login is asked of this row: commands.js `needsLogin`.
     // The table's row says nothing of it.)
     return row;

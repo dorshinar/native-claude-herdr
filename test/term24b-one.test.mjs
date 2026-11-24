@@ -186,15 +186,17 @@ test('three askings without an answer: the table of before decides', async t => 
 });
 
 test("once it is read, the program's own list is the one that decides: a name of the old table it does not have goes to Claude Code", async t => {
-  assert.ok(TERMINAL_ONLY.has('vim'));
+  // (26H11 took "vim" out of the table, 2.1.331 has no such command: "stickers" is
+  // one the table still has and this stand-in's program does not.)
+  assert.ok(TERMINAL_ONLY.has('stickers'));
   const m = await terminalPane(t);
-  await enter(m, '/vim');
-  assert.deepEqual(m.asked(), ['user /vim']);
+  await enter(m, '/stickers');
+  assert.deepEqual(m.asked(), ['user /stickers']);
   assert.deepEqual(m.app, []);
   assert.equal(m.line(), null);
   // …and before it is read, the old table has it.
   const early = await terminalPane(t, { known: null });
-  await enter(early, '/vim');
+  await enter(early, '/stickers');
   assert.equal(early.ran('terminal.open').length, 1);
 });
 

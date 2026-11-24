@@ -940,16 +940,19 @@ export function saidHere(text) {
 // tables answered the same Enter, by whichever had spoken: before the list was read
 // the pane said "/theme opens a screen in the terminal. /terminal continues this
 // conversation there." and cleared the box; after it, the terminal opened.)
+// ONLY THE NAMES THAT ARE A TERMINAL'S IN EVERY VERSION SEEN (2.1.327 and 2.1.331):
+// Enter on one ends Claude Code here, which a guess does not pay for. A name the
+// versions differ on goes to Claude Code as typed, and what it answers says where the
+// command runs (builtins.js `hint`): "doctor" and its "checkup" (2.1.331 runs it
+// headless, as a skill) and "vim" (2.1.331 has no such command) are not here.
 export const TERMINAL_ONLY = new Set([
   'android',
   'app',
   'artifacts',
   'bug',
-  'checkup',
   'cloud-plugins',
   'daemon',
   'desktop',
-  'doctor',
   'feedback',
   'ide',
   'install-github-app',
@@ -978,7 +981,6 @@ export const TERMINAL_ONLY = new Set([
   'tui',
   'ultraplan',
   'upgrade',
-  'vim',
   'voice',
   'web-setup',
   'workflows',

@@ -5469,3 +5469,37 @@ Suites at the end (5e34ab4): node 4501 of 4501 (`H17_SEEDS=40`), python 1419 OK,
   re-rendered".
 - Not seen: card23's listed form (no server with a form of more than 40 fields at
   hand), the fault lines' new words, a 500 KB line.
+
+## 23D: bugs-daemon (at 41070c0; probes in /tmp/p23-daemon/; the second wave)
+
+Not clean: no high, no medium, three lows. Walked: `apart` (a `yes` with no end,
+one line of 50 MB, a job deaf to TERM and HUP, a shell that closes its outputs and
+runs on: each ends at its limit, 2 MB kept), every wait with a deadline, `Log` and
+`write_json` under a kill between each pair of steps (readable; a kill inside a save
+leaves one `meta.json.<pid>.<thread>.tmp`, never swept in a live slot), 200 `except`
+(64 broad and silent; none found that an input raises), `tail.py` in 30 states (every
+answer of the three shapes, within its wait), 23R5 from the daemon's side (sound: no
+answer of a real `tail.py` is newly taken for a failed read), d22's `lines_say`,
+`group_refuses`, `group_there` (sound but for 23D1).
+
+- [ ] **23D1 (low; ran: 2 of 8 with no forcing, every time with the order forced)**:
+  `bridge.py` `shell()` / `end_shells` / `lines_say`: nothing asks `stopping` between a
+  "!" line's second `woken()` and its shell's start, and `end_shells` lists the running
+  shells once. A stop within a millisecond of the line's answer: the thread starts its
+  shell after the list was taken; `lines_say` waits its whole 1.3 s; the file says
+  `shells: 1, shells_ended: true`; the command runs on after the daemon is gone and the
+  next start says nothing of it. Older than d22. Fix: in `shell()`, under `left_lock`,
+  refuse with "was not run" if `stopping`, else start and add the shell under that
+  lock; `end_shells` takes its list under the same lock.
+- [ ] **23D2 (low; ran against a stand-in; no such holder found in 2.1.330)**:
+  `bridge.py` `read_stdout`: Claude Code's end is learned only at its stdout's end.
+  Claude Code dies in a turn while something else holds that pipe (a wrapper under
+  `MY_CLAUDE_BIN` could): the state stays `running` with no `exit` line. Fix: the main
+  loop's 1 Hz look: where `proc.poll()` is not None, the reader still lives after
+  `LAST_WORDS_S` and the state is not `exited`, do what `read_stdout` does at its end.
+- [ ] **23D3 (low; ran)**: `tail.py:294, 327, 334`: a line is taken for a stream piece
+  or a thinking count by those bytes ANYWHERE in it. A tool call's input or a
+  structured result that holds the object `{"type":"stream_event"}` or
+  `{"subtype":"thinking_tokens"}`: the line is left out of a snapshot and of `--past`
+  and is there in a live read: the call's row shows live and is gone when the pane
+  opens again. Fix: ask it of the line's head (`line[:96]`), as `init` is asked.

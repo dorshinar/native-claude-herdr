@@ -61,15 +61,8 @@ function scene() {
       env,
       timeout: 15000,
     });
-  // True while a process of that stand-in's group lives.
-  const lives = pid => {
-    try {
-      process.kill(-pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  // True while a process of that stand-in's group runs.
+  const lives = pid => running(pid);
   const over = () => {
     for (const pid of started)
       try {
@@ -80,6 +73,45 @@ function scene() {
     rmSync(home, { recursive: true, force: true });
   };
   return { home, env, folder, until, start, feed, lives, over };
+}
+
+// True while a process of that group RUNS. One that has ended and waits to be collected
+// (state Z) is no process of it any more: it holds no file, takes no signal, and the
+// stand-in's script promises nothing about who collects it. Its parent is whoever collects
+// orphans above the test: init at once; a pane's daemon (a subreaper: the suite run from a
+// conversation in a pane) at its next look, up to two seconds later. `kill(-pid, 0)` says
+// "there" for those two seconds, and twenty-four stand-ins then take 48 s.
+// Linux says a process's group and state in /proc; elsewhere `ps` does.
+function running(group) {
+  try {
+    process.kill(-group, 0);
+  } catch {
+    return false;
+  }
+  let rows;
+  try {
+    rows = readdirSync('/proc')
+      .filter(name => /^\d+$/.test(name))
+      .map(name => {
+        try {
+          const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+          // "pid (name) state parent group …": the name may hold blanks and brackets.
+          const [state, , pgrp] = stat
+            .slice(stat.lastIndexOf(')') + 2)
+            .split(' ');
+          return { group: Number(pgrp), state };
+        } catch {
+          return null; // gone between the two looks
+        }
+      });
+    if (!rows.some(Boolean)) throw new Error('no /proc here');
+  } catch {
+    rows = execFileSync('ps', ['-A', '-o', 'pgid=,stat='], { encoding: 'utf8' })
+      .split('\n')
+      .map(line => line.trim().split(/\s+/))
+      .map(([pgid, state]) => ({ group: Number(pgid), state: state ?? '' }));
+  }
+  return rows.some(r => r && r.group === group && !r.state.startsWith('Z'));
 }
 
 // The signals a process catches, as a set of numbers. Linux says it in /proc; elsewhere
@@ -98,6 +130,71 @@ function caught(pid) {
   const bits = BigInt(`0x${mask}`);
   return n => Boolean((bits >> BigInt(n - 1)) & 1n);
 }
+
+test('25A5: a process that has ended and is not collected yet is no process of the group; one that runs is, and so is one that was stopped', async () => {
+  // A parent that collects nothing, and its child in a group of its own: the child ends
+  // at once (a zombie for as long as the parent lives), or sleeps.
+  const parent = how =>
+    spawn(
+      'python3',
+      [
+        '-c',
+        [
+          'import os, sys, time',
+          'pid = os.fork()',
+          'if pid == 0:',
+          '    os.setpgid(0, 0)',
+          `    ${how}`,
+          '    os._exit(0)',
+          'print(pid, flush=True)',
+          'time.sleep(20)',
+        ].join('\n'),
+      ],
+      { stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+  const pidOf = async child => {
+    let out = '';
+    child.stdout.on('data', chunk => (out += chunk));
+    const end = Date.now() + 10000;
+    while (!out.includes('\n') && Date.now() < end)
+      await new Promise(r => setTimeout(r, 5));
+    assert.match(out, /^\d+\n$/);
+    return Number(out);
+  };
+  const stateOf = pid => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      return stat.slice(stat.lastIndexOf(')') + 2)[0];
+    } catch {
+      return null;
+    }
+  };
+  const ended = parent('pass');
+  const sleeps = parent('time.sleep(20)');
+  try {
+    const gone = await pidOf(ended);
+    const there = await pidOf(sleeps);
+    const end = Date.now() + 10000;
+    while (existsSync('/proc/self/stat') && stateOf(gone) !== 'Z' && Date.now() < end)
+      await new Promise(r => setTimeout(r, 5));
+    // (The system still knows the group: what the test asked before.)
+    assert.doesNotThrow(() => process.kill(-gone, 0));
+    assert.equal(running(gone), false, 'an ended process counted as running');
+    assert.equal(running(there), true, 'a sleeping process not counted');
+    process.kill(there, 'SIGSTOP');
+    assert.equal(running(there), true, 'a stopped process not counted');
+    process.kill(there, 'SIGKILL');
+    // Ended by KILL, its parent collects nothing: a zombie again.
+    const until = Date.now() + 10000;
+    while (running(there) && Date.now() < until)
+      await new Promise(r => setTimeout(r, 5));
+    assert.equal(running(there), false);
+    assert.equal(running(2 ** 22 + 12345), false, 'a group that is not there');
+  } finally {
+    ended.kill('SIGKILL');
+    sleeps.kill('SIGKILL');
+  }
+});
 
 test('5T2: the script catches neither HUP nor TERM: they end it as they end any program, wherever it stands', async () => {
   const s = scene();

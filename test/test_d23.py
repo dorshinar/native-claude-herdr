@@ -370,14 +370,15 @@ class ALineWhoseJobOutlivesItsShell(d21.Jobs):
 # A daemon in a process of its own, as a real one is: Linux hands it what its lines'
 # shells leave behind (adopt_orphans: only a daemon whose `run` is on its process's
 # first thread asks for that). Arguments: the mod folder, the folder, the slot, the
-# stand-in's file. It runs a line whose shell has two children, stops, and says how
-# long its end took with the moment before it makes anybody end made long.
+# stand-in's file, the moment before the end makes anybody end, the line (it is given
+# the file its job's number goes into). It runs the line, stops, and says how long its
+# end took.
 A_DAEMON_THAT_ADOPTS = r"""
 import json, os, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
 import bridge
-cwd, slot, standin = sys.argv[2:5]
-bridge.SHELL_ENDS_S = 12.0
+cwd, slot, standin, moment, body = sys.argv[2:7]
+bridge.SHELL_ENDS_S = float(moment)
 bridge.trust_folder(cwd)
 d = bridge.Daemon(slot, {"cwd": cwd})
 d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "SHELL": "/bin/sh", "CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}, "test"
@@ -401,8 +402,7 @@ def drive():
     try:
         pidfile = os.path.join(cwd, "pid-job")
         assert until(lambda: os.path.exists(os.path.join(d.dir, "sock")) and d.up.is_set(), 20), "no start"
-        line = "sleep 25 & sleep 25 & echo $! > %s; wait" % pidfile
-        assert d.handle({"op": "bash", "command": line, "uuid": "r1", "timeout": 60}) == {"ok": True}
+        assert d.handle({"op": "bash", "command": body % pidfile, "uuid": "r1", "timeout": 60}) == {"ok": True}
         assert until(lambda: os.path.exists(pidfile) and os.path.getsize(pidfile) > 1 and d.shell_procs, 10), "no line"
         said["adopts"] = d.adopts
         said["began"] = time.time()
@@ -424,14 +424,16 @@ class ADaemonThatIsHandedWhatALineLeaves(d21.Jobs):
     word must not count for as long as nobody collects them. Linux hands them to the
     daemon, and to nobody else: with a daemon in a process of its own."""
 
-    def test_a_line_that_ended_at_the_word_is_not_waited_for(self):
+    def ended(self, slot, moment, body):
+        """What the daemon's process said (whether it is handed what lines leave, how
+        long its end took), and that the line's row ended at the word, its job is
+        gone, and the slot's file says so."""
         cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
-        slot = "d23t20p"
         standin = os.path.join(cwd, "standin.py")
         with open(standin, "w") as f:
             f.write(STAND_IN)
-        done = subprocess.run([sys.executable, "-c", A_DAEMON_THAT_ADOPTS, tb.MOD, cwd, slot, standin], capture_output=True, text=True,
-                              timeout=90, cwd=cwd, stdin=subprocess.DEVNULL)
+        done = subprocess.run([sys.executable, "-c", A_DAEMON_THAT_ADOPTS, tb.MOD, cwd, slot, standin, str(moment), body], capture_output=True,
+                              text=True, timeout=90, cwd=cwd, stdin=subprocess.DEVNULL)
         try:
             with open(os.path.join(cwd, "pid-job")) as f:
                 self.pids.append(int(f.read()))
@@ -440,7 +442,6 @@ class ADaemonThatIsHandedWhatALineLeaves(d21.Jobs):
         self.assertEqual((done.returncode, done.stderr[-2000:]), (0, ""))
         said = json.loads(done.stdout.strip().split("\n")[-1])
         self.assertEqual(said["adopts"], sys.platform.startswith("linux"))
-        self.assertLess(said["took"], 6.0, "the end waited its whole moment (12 s here) for a line whose processes had all ended")
         folder = bridge.slot_dir(slot)
         kept = bridge.read_json(os.path.join(folder, "meta.json"), {})
         self.assertEqual((kept["shells"], kept["jobs"], kept["stopping"], kept["shells_ended"]), (0, [], True, True))
@@ -449,7 +450,16 @@ class ADaemonThatIsHandedWhatALineLeaves(d21.Jobs):
         self.assertEqual([(line["d"]["type"], line["d"].get("code")) for line in lines
                           if line["k"] == "b" and (line["d"].get("type") in ("bash_done", "bridge_exit") or "left" in line["d"])],
                          [("bash_done", -signal.SIGTERM), ("bridge_exit", None)])
-        self.assertTrue(tb.until(lambda: not there(self.pids[-1]), 3))
+        self.assertTrue(tb.until(lambda: not there(self.pids[-1]), 3), "the line's job ran on past the daemon's end")
+        return said
+
+    def test_a_line_that_ended_at_the_word_is_not_waited_for(self):
+        said = self.ended("d23t20p", 12.0, "sleep 25 & sleep 25 & echo $! > %s; wait")
+        self.assertLess(said["took"], 6.0, "the end waited its whole moment (12 s here) for a line whose processes had all ended")
+
+    def test_a_job_that_does_not_heed_the_word_is_made_to_end_there_too(self):
+        said = self.ended("d23t20q", 0.5, "(trap '' TERM; exec sleep 25) & echo $! > %s; wait")
+        self.assertGreaterEqual(said["took"], 0.5)
 
 
 # A stand-in Claude Code that is a process of its own (the tests' usual one is none: its

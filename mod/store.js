@@ -913,11 +913,15 @@ function assistant(state, message, parent, at, wrapper) {
 // What a tool call means for the pane beyond its row: the checklist.
 function afterToolUse(state, row) {
   if (row.name === 'TodoWrite' && Array.isArray(row.input?.todos)) {
-    state.todos = row.input.todos.map(t => ({
-      content: t.content,
-      status: t.status,
-      activeForm: t.activeForm,
-    }));
+    // (The list's records: a model's call is what it wrote, and an item that is none
+    // threw here, the whole message with it. The checklist shows the rest.)
+    state.todos = row.input.todos
+      .filter(t => t && typeof t === 'object')
+      .map(t => ({
+        content: t.content,
+        status: t.status,
+        activeForm: t.activeForm,
+      }));
   }
 }
 
@@ -1023,11 +1027,14 @@ function taskListFrom(state, row) {
         activeForm: row.input?.activeForm,
       });
   } else if (row.name === 'TaskList' && Array.isArray(s.tasks)) {
-    state.todos = s.tasks.map(t => ({
-      id: t.id,
-      content: t.subject,
-      status: t.status,
-    }));
+    // (Its records, as for `TodoWrite`.)
+    state.todos = s.tasks
+      .filter(t => t && typeof t === 'object')
+      .map(t => ({
+        id: t.id,
+        content: t.subject,
+        status: t.status,
+      }));
   }
 }
 

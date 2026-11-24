@@ -97,6 +97,10 @@ const ENTER_WAITS = 1500;
 const STILL_READ = 'Not sent: the paste is still being read. Press Enter again once it is in the box.';
 const WAS_READ = 'Not sent: the paste was still being read. Look at the box, then press Enter again.';
 const NOT_READ = 'Not sent: the paste could not be read. Press Enter again to go on without it.';
+// What he typed as a shell line or a command stands under words that came back above it
+// (`withAbove`, `underNote`): the other way round from a paste's token made of his "!".
+const TYPED_UNDER =
+  'What came back stands above what you typed: Enter here says all of it to Claude as words, and does not take your line for a command or a shell command.';
 // (Where the paste put a file to a "/" line or a shell line: with a file such a line is
 // words for Claude, `reads`, and "press Enter again" was the advice to send them.)
 const WITH_FILE =
@@ -261,6 +265,7 @@ export class Composer {
     this.keptSeq = 0; // the number of the last message kept beside the draft while on its way
     this.beside = null; // what is kept beside the draft that is no message of the session's ledger, by a name (`keepUnsent`; made with the first): a card's words, a message whose files are still being copied, what waits aside
     this.tokened = []; // words the person typed that `withAbove` made a paste's token of, until a line said so (`tokenNote`): { begins, token, name }
+    this.under = null; // his first line, a shell line or a command until `withAbove` put words above it, until a line said so (`underNote`)
     this.aside = null; // messages a pane before this one left on their way, read too late for the start: they wait for an empty box (`late`)
     this.sent = []; // what was sent from here, newest first: the prompts to walk back through
     this.words = new Set(); // …and those of them that went to Claude as a message though they begin as a shell line or a command does (`recalled`)
@@ -827,18 +832,22 @@ export class Composer {
     const [came, again] = lines ? ['ran', 'running it again'] : ['arrived', 'sending it again'];
     // (Where the pane made a token of what he typed, that is what is said: `tokenNote`.)
     const note = this.tokenNote();
-    const asWords = note
-      ? ` ${note.text}`
-      : lines && modeOf(this.text()) !== 'bash'
-        ? ' Enter here says it to Claude as words, not as a shell command.'
-        : '';
+    // (…and where what stood in the box is under them now: `underNote`.)
+    const under = this.underNote();
+    const asWords = `${
+      note
+        ? ` ${note.text}`
+        : lines && modeOf(this.text()) !== 'bash'
+          ? ' Enter here says it to Claude as words, not as a shell command.'
+          : ''
+    }${under ? ` ${under.text}` : ''}`;
     const said = {
       text: unsure.every(m => m.card)
         ? 'Back in the box: the pane closed while these words were your answer to a question of Claude Code. They may or may not have arrived: look above before sending them again.'
         : unsure.every(m => m.drafted)
           ? `Still in the box: this was sent, and nothing said that it ${came}. Look above before ${again}.${asWords}`
           : `Back in the box: the pane closed while this was being sent. It may or may not have ${lines ? 'run' : 'arrived'}: look above before ${again}.${asWords}`,
-      stays: () => unsure.some(there) || Boolean(note?.stays()),
+      stays: () => unsure.some(there) || Boolean(note?.stays()) || Boolean(under?.stays()),
     };
     this.v.errorWhile(said.text, said.stays);
     return said;
@@ -1078,11 +1087,36 @@ export class Composer {
     };
   }
 
+  // The other way round: what he typed as a shell line or a command (or the name of
+  // one, its list drawn) stands under words that came back above it (`withAbove`). The
+  // box is words now: the "!" is a character of its second line, the mark is gone, no
+  // list is drawn, and Enter says all of it to Claude ("!make test" typed, a Stop gave
+  // a queued message back: "fix the bug⏎!make test" went to Claude, and nothing had
+  // said so). Said once, for as long as his line stands under other words; null where
+  // there is none.
+  underNote() {
+    const line = this.under;
+    this.under = null;
+    if (line === null) return null;
+    return { text: TYPED_UNDER, stays: this.byText(text => text.includes(`\n${line}`) && !this.runs(text)) };
+  }
+
+  // Both, as main.js `errorOf` takes them ([[text, stays]]): what is said of the box's
+  // words once words came back into it, by whoever says a line then.
+  backNotes() {
+    return [this.tokenNote(), this.underNote()].filter(Boolean).map(note => [note.text, note.stays]);
+  }
+
+  // …said: each for as long as it holds.
+  sayNotes(notes) {
+    if (notes.length === 1) this.v.errorWhile(...notes[0]);
+    else if (notes.length) this.v.errorOf(notes);
+  }
+
   // …and where nobody else says a line (a kept draft that came back above the box's
   // words: nothing was sent, and nothing else is said of it).
   sayTokens() {
-    const note = this.tokenNote();
-    if (note) this.v.errorWhile(note.text, note.stays);
+    this.sayNotes(this.backNotes());
   }
 
   // The words of a message of the conversation that "Go back" brings to the box (main.js
@@ -1507,8 +1541,13 @@ export class Composer {
   // (A "/" alone or a name still being typed is the list's, `modeOf`: Enter takes the
   // list's pick, where a moment before it sent both lines as words.)
   opens(had, rest) {
-    const runs = text => Boolean(this.beginsAs(text)) || modeOf(text) === 'slash';
-    return !runs(had) && runs(rest);
+    return !this.runs(had) && this.runs(rest);
+  }
+
+  // Whether Enter would do another thing with a text than say it to Claude: it begins
+  // as a shell line or a command, or is a name still being typed (the list's).
+  runs(text) {
+    return Boolean(this.beginsAs(text)) || modeOf(text) === 'slash';
   }
 
   // …and the line that says why the empty line is there, for as long as it is.
@@ -1553,7 +1592,7 @@ export class Composer {
       return token;
     });
     // (A kept draft's own marks, where it goes in as it was kept.)
-    return this.marks.above(
+    const e = this.marks.above(
       lines.map((text, i) => ({
         uuid: items[i].uuid,
         text,
@@ -1562,6 +1601,10 @@ export class Composer {
       below,
       came
     );
+    // (His shell line, his command or the name he was typing is no longer the box's
+    // first line: words from here on, and a line says so, `underNote`.)
+    if (e.ins && e.at === 0 && this.runs(had)) this.under = had.split('\n', 1)[0];
+    return e;
   }
 
   // Words that were taken out of the box as they stood (`taken`), on their way back:
@@ -2874,7 +2917,7 @@ export class Composer {
         // (Not of one the log gave back: what is said of that is said where it lands,
         // `takeReturned`. The red line stood or went by which of the two came first.)
         const why = `Not sent: ${e?.message ?? e}`;
-        const note = this.tokenNote();
+        const notes = this.backNotes();
         if (up) {
           // (Over the box, for as long as it speaks true: the box's own red line goes at
           // the next key, and this is said only where he is typing: nothing named the
@@ -2883,8 +2926,9 @@ export class Composer {
         } else {
           this.error = why;
           this.failed = entry ? { uuid: entry.uuid, said: this.error } : null;
-          // (What is said of a token the pane made of his words stays while the token does.)
-          if (note) this.v.errorWhile(note.text, note.stays);
+          // (What is said of a token the pane made of his words stays while the token
+          // does; of his line that the words went above, while it stands under them.)
+          this.sayNotes(notes);
         }
       }
     }
@@ -2924,6 +2968,10 @@ export class Composer {
   // in a form's fields): a message's words, as any that come back.
   giveBack({ text, pastes }, cx) {
     this.above([{ text, pastes }], cx);
+    // (Above his shell line or his command: said here, where whoever gave them back
+    // says no line of its own after this one. asks.js `wordsBack`.)
+    const under = this.underNote();
+    if (under) this.v.errorWhile(under.text, under.stays);
   }
 
   // Commands come back (a Stop gave them back; a send got no answer): the one place
@@ -3063,8 +3111,7 @@ export class Composer {
           "Back in the box: the pane's helper was started again before Claude Code took this.",
           () => anew.some(r => this.shown(r)),
         ]);
-      const tokens = this.tokenNote();
-      if (tokens) notes.push([tokens.text, tokens.stays]);
+      notes.push(...this.backNotes());
       if (notes.length) this.v.errorOf(notes);
       cx.notify();
     };

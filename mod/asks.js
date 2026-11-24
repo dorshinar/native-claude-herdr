@@ -603,10 +603,23 @@ function claudeSays(v, said) {
     );
 }
 
+// Lines under a card's box, one for each field of the call its box does not hold
+// (`unseen`): so many of them. A card is drawn again at every frame, each line is an
+// element, and a call may have any number of fields: 10,000 of them were 30,000 calls
+// of the kit a frame, more than a frame takes. Past these the card says how many it
+// does not show (in the warning colour: a yes covers them), the ones that warn first.
+const UNSEEN = 40;
+
 function permissionBody(v, ask) {
   const t = v.t;
   const req = ask.request ?? {};
-  const input = req.input ?? {};
+  // What a call hands its tool is a record of fields. One that is none (a text, a list:
+  // nothing Claude Code sends today) is drawn as it is written, whatever the tool. Read
+  // as a record, a text of 100,000 characters was 100,000 fields under an empty box
+  // (300,000 calls of the kit a frame), and the card asked to allow what it did not show.
+  const odd = req.input !== undefined && req.input !== null && (typeof req.input !== 'object' || Array.isArray(req.input));
+  const input = odd ? {} : (req.input ?? {});
+  const whole = odd ? req.input : input;
   const name = req.tool_name ?? 'tool';
   // Paths as the rows have them: "~/…" under the home the daemon reports.
   const home = v.session.state.session.home ?? null;
@@ -624,7 +637,9 @@ function permissionBody(v, ask) {
     name === 'Workflow'
       ? kept(v, `${boxId}|flow|${v.cwd}|${home}`, () => workflowAsk(req, v.cwd, home))
       : null;
-  if (flow) {
+  if (odd) {
+    body = codeBox(v, () => asJson(whole, 2), 'json', boxId);
+  } else if (flow) {
     title = flow.title;
     body =
       flow.code || flow.more.length
@@ -681,13 +696,25 @@ function permissionBody(v, ask) {
       : added.length
         ? 'Outside the folders Claude works in'
         : 'Outside the working folder';
-  const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(input), cutItems(input)));
-  const fields = kept(v, `${boxId}|unseen`, () => [
-    ...skillSays(req, why),
-    ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
-    ...unseen(name, input),
-    ...[deepSays(input)].filter(Boolean).map(text => ({ text, warn: false })),
-  ]);
+  const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(whole), cutItems(whole)));
+  const fields = kept(v, `${boxId}|unseen`, () => {
+    const all = [
+      ...skillSays(req, why),
+      ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
+      ...unseen(name, input),
+      ...[deepSays(whole)].filter(Boolean).map(text => ({ text, warn: false })),
+    ];
+    if (all.length <= UNSEEN) return all;
+    const first = [...all.filter(line => line.warn), ...all.filter(line => !line.warn)].slice(0, UNSEEN);
+    const more = all.length - UNSEEN;
+    return [
+      ...first,
+      {
+        text: `${grouped(more)} more ${more === 1 ? 'field of this call is' : 'fields of this call are'} not shown. Allowing covers ${more === 1 ? 'it' : 'them'} too.`,
+        warn: true,
+      },
+    ];
+  });
   return {
     title: headed(seen(title)),
     wrap: true,

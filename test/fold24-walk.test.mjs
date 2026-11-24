@@ -7,7 +7,10 @@
 // First the cases by hand, then the walk (test/stubs/fold24-walk.mjs: the acts of the
 // log and of the person at random, judged by what a person expects of the screen): the
 // lens' seeds, the rows through the store one line at a time, the two looks beside what
-// he unfolded by hand, and faults planted in the code to see that the walk finds them.
+// he unfolded by hand, long turns with the pager, logs in Claude Code's own stream
+// shapes, and faults planted in the code to see that the walk finds them.
+// (fold25, 25B3: the oracle knows Ctrl+O, "a line only from three rows that are done
+// with", and all the line says: pass 25's three plants lived through every kind.)
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
@@ -230,11 +233,12 @@ test("the lens' seed 1000: what he unfolded by a run's line is still in sight wh
 // -- the walk -------------------------------------------------------------------------------------
 
 // Fifty walks to a test: a test has thirty seconds, and other suites run beside this.
+// (`each`: fewer of the kinds whose walks are longer.)
 const EACH = 50;
-function clean(what, from, to, how) {
-  for (let at = from; at <= to; at += EACH)
-    test(`the folding's walk, seeds ${at} to ${at + EACH - 1}: ${what}`, () => {
-      const result = walks(at, EACH, how);
+function clean(what, from, to, how, each = EACH) {
+  for (let at = from; at <= to; at += each)
+    test(`the folding's walk, seeds ${at} to ${at + each - 1}: ${what}`, () => {
+      const result = walks(at, each, how);
       assert.equal(result.failures.length, 0, told(result));
     });
 }
@@ -257,6 +261,27 @@ clean(
   3000,
   3199,
   { kids: true, wide: true }
+);
+clean(
+  'long turns: bursts of calls, the pager’s two lines, clicks on the lines of runs longer than a frame',
+  4000,
+  4099,
+  { long: true },
+  25
+);
+clean(
+  'a log in Claude Code’s stream shapes, line by line through the store, his acts between the lines',
+  5000,
+  5074,
+  { stream: true },
+  25
+);
+clean(
+  'the same logs with no act of his, then read anew: every line at once, and as history',
+  6000,
+  6074,
+  { stream: true, quiet: true },
+  25
 );
 
 // A fault planted in mod/transcript.js (the stand-in's PLANTS), in a process of its own
@@ -283,15 +308,16 @@ function planted(plant, from, how) {
 
 const FAULTS = [
   // [the plant, what it is, the first seed, the walk, flagged of 60, by which sentence]
-  // (O2: two lines over one stretch of calls, or a line that counts half of it; O3:
-  // what he had unfolded is gone.)
+  // (O2: two lines over one stretch of calls, or a line that says other than the calls
+  // that ended; O3: what he had unfolded is gone; O7: a line where three rows are not
+  // done with, or none where they are; O9: a row done with under a folded line.)
   [
     'steps',
     '24C3 as it was: a call that gets steps of its own leaves its run',
     1000,
     ['kids=1'],
-    15,
-    { O2: 15, O3: 3 },
+    18,
+    { O2: 10, O3: 3, O7: 8, O9: 2 },
   ],
   [
     'failed',
@@ -299,7 +325,7 @@ const FAULTS = [
     1,
     [],
     58,
-    { O1: 58 },
+    { O1: 58, O7: 39 },
   ],
   // (24C4: "stays behind the line" stood twice in `recentRows`, and this plant, laid in
   // the one of the two that had a name, changed a count and no drawing: 0 of 60.)
@@ -310,6 +336,67 @@ const FAULTS = [
     ['kids=1', 'wide=1'],
     14,
     { O4: 14 },
+  ],
+  // (Pass 25's three, 25B3: each was 0 of 1,500 at the suite's seeds.)
+  [
+    'ctrlo',
+    'Ctrl+O unfolds no run',
+    3000,
+    ['kids=1', 'wide=1'],
+    23,
+    { O8: 23 },
+  ],
+  ['fromtwo', 'two calls fold to a line', 1, [], 60, { O7: 60 }],
+  [
+    'nofail',
+    'the line of a run with a failed call does not say so',
+    1,
+    [],
+    37,
+    { O2: 37 },
+  ],
+  // (The same two by the logs in Claude Code's stream shapes, judged by the lines' notes.)
+  [
+    'ctrlo',
+    'Ctrl+O unfolds no run, in a streamed log',
+    5000,
+    ['stream=1'],
+    40,
+    { O8: 40 },
+  ],
+  [
+    'nofail',
+    'the line does not say a failed call, in a streamed log read with no act of his',
+    6000,
+    ['stream=1', 'quiet=1'],
+    45,
+    { O2: 45 },
+  ],
+  // (25B1 as it was, in its two halves.)
+  [
+    'pushed',
+    'a run’s line is drawn only by the page that reaches the run’s first row',
+    4000,
+    ['long=1'],
+    30,
+    { O7: 30 },
+  ],
+  [
+    'stay',
+    'a click on a run’s line leaves the window the conversation’s last rows: the line he clicked goes, or the rows over it',
+    4000,
+    ['long=1'],
+    36,
+    { O6: 36 },
+  ],
+  // (24C3b as it was: one walk of the sixty, seed 3000, the one that was excused.)
+  [
+    'open',
+    'in the look before a run is named by its own first row',
+    3000,
+    ['kids=1', 'wide=1'],
+    1,
+    { O3: 1 },
   ],
 ];
 

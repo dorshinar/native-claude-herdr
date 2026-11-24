@@ -3526,6 +3526,20 @@ export class Composer {
             .text_color(t.foreground)
             .child(`/${item.name}`)
         )
+        // (The other name the row is there for, where its own would not put it as
+        // high: input.js `matches`. Without it the row was there, and was run, by a
+        // name nobody saw. Claude Code's list names it for a plugin's command: one
+        // plain line.)
+        .when(Boolean(item.via), el =>
+          el.child(
+            div()
+              .flex_none()
+              .font_family(v.font)
+              .text_size(SIZE.code - 0.5)
+              .text_color(t.dim)
+              .child(`(${plainLine(item.via, 40)})`)
+          )
+        )
         .when(Boolean(item.hint), el =>
           el.child(
             div()

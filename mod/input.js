@@ -305,24 +305,40 @@ export function rank(name, query) {
   return n.includes(q) ? 3 : null;
 }
 
-// The commands `query` names, best first, then by name. Aliases count.
+// Where a command stands in the list by how its own name is named (`rank`), and by how
+// another name of it is (an alias): lower first. A name typed whole, its own, then
+// another; then the rows he can read his word in, at the start of the name they are
+// listed under, then at the start of a word of it; only then the rows that another name
+// alone puts there; last, the word somewhere inside.
+const OWN = [0, 2, 3, 6];
+const OTHER = [1, 4, 5, 7];
+
+// The commands `query` names, best first (above), then the pane's before the others,
+// then by name. `via`: the other name a row is there for, where its own name would
+// not put it as high: the row shows it ("/clear (reset)": composer.js `list`). `rank`:
+// how well the name it is there for is named.
+// (The two kinds of name stood as equals and the row showed its own alone: "/res"
+// listed /clear, there for "reset", before /restart and /resume, and Enter ran it;
+// "/q" ran /exit, there for "quit"; "/rese" ran /clear beside /deep-research.)
 export function matches(commands, query) {
   return commands
     .map(command => {
-      let best = rank(command.name, query);
+      const own = rank(command.name, query);
+      let [best, place, via] = [own, own === null ? Infinity : OWN[own], undefined];
       for (const alias of command.aliases ?? []) {
         const r = rank(alias, query);
-        if (r !== null && (best === null || r < best)) best = r;
+        if (r !== null && OTHER[r] < place) [best, place, via] = [r, OTHER[r], alias];
       }
-      return { ...command, rank: best };
+      return { ...command, rank: best, via, place };
     })
     .filter(command => command.rank !== null)
     .sort(
       (a, b) =>
-        a.rank - b.rank ||
+        a.place - b.place ||
         (a.order ?? 5) - (b.order ?? 5) ||
         a.name.localeCompare(b.name)
-    );
+    )
+    .map(({ place: _place, ...command }) => command);
 }
 
 // The row Enter runs: the first, unless it only matches somewhere inside its name.

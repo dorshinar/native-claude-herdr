@@ -1516,8 +1516,9 @@ Working:
 ## 2026-11-23, evening: any write of keys.json, a schedule's thirty days, where Enter's line break went, agents that stood still (pass 19, 17A3)
 
 Pass 19 closed at about 20:45 UTC, not clean, every item fixed (the ledger: from "# Pass
-19" to "Pass 19 closed"). None of it is on Dor's Mac, which has not answered since about
-15:00 UTC. Seen live means the test app on 0.1.17; the Mac's own states are by tests.
+19" to "Pass 19 closed"). None of it is on Dor's Mac, which had not answered since about
+15:00 UTC when this was written (it answers again since about 09:00 UTC on 2026-11-24).
+Seen live means the test app on 0.1.17; the Mac's own states are by tests.
 
 The app:
 
@@ -1605,7 +1606,7 @@ Working:
 Pass 20 closed at about 22:00 UTC, not clean: no high, four mediums (20S1, 20H2, 20D1,
 20B1), lows. Everything was fixed the same evening or declined with its reason; 20A3 is
 open (the ledger: from "# Pass 20" to "Pass 20 closed"). None of it is on Dor's Mac,
-which has not answered since about 15:00 UTC. Seen live means the test app on 0.1.17.
+which had not answered since about 15:00 UTC when this was written. Seen live means the test app on 0.1.17.
 
 The app:
 
@@ -1756,8 +1757,8 @@ Pass 21 closed at about midnight UTC. It ran every lens over pass 20's fixes and
 not clean: no high, seven mediums (21H1, 21B1 = 21S1, 21B2, 21A1 = 21R4, 21A2 = 21R1,
 21W1, 21Q1), lows. Everything was fixed the same night (the main session, a21, d21) or
 left with its reason; nothing of it is open (the ledger: from "# Pass 21" to "Pass 21
-closed"). None of it is on Dor's Mac, which has not answered since about 15:00 UTC on
-2026-11-23. Seen live means the test app on 0.1.17.
+closed"). None of it is on Dor's Mac, which had not answered since about 15:00 UTC on
+2026-11-23 when this was written. Seen live means the test app on 0.1.17.
 
 The app:
 
@@ -1921,11 +1922,12 @@ four fixers: d23 (b10c054 at 03:00 to 550d181 at 03:49; merged at 04:01, 3f8bea8
 ba9dd20 at 05:57; merged at 06:05, 6e9dd86), and by the main session (dc728e0 at
 06:11, dd09641 at 06:19). Pass 24 began at about 06:30 (the hour is the main
 session's; the ledger's heading for it came with 39badf1 at 06:25, and its lenses
-looked at that commit) and is running as this is written: its first wave's eight
+looked at that commit): its first wave's eight
 reports came into the ledger between 06:36 (605bfb7) and 06:50 (92811a1), after the
-commit this section was written at (b243a7f), and are not in it. None of this is on
-Dor's Mac, which has not answered since
-about 15:00 on 2026-11-23. Seen live means the test app on 0.1.17.
+commit this section was written at (b243a7f); the next section has them. None of this
+is on Dor's Mac, which did not answer from
+about 15:00 on 2026-11-23 to about 09:00 on 2026-11-24. Seen live means the test app
+on 0.1.17.
 
 The app and its kit:
 
@@ -2287,3 +2289,436 @@ Working:
 - In zsh, `"$n[A-Z]"` in a pattern is an array subscript, not `$n` and a class: a
   `grep -cE "…$n[A-Z]"` in a loop counted the same lines for every pass. `${n}[A-Z]`
   (docs24, checking PLAN's grep for open items).
+
+## 2026-11-24, morning: what is handed over is collected at once, the reader says how much it sent, a run of calls is one line, a command read from Claude Code's own program and typed into a terminal (pass 24's first wave, FB9 to FB11)
+
+Hours are UTC, read from the commits. Pass 24's first wave, eight lenses, reported
+between 06:36 and 06:50: not clean, no high, seven findings at the weight of a medium
+(24S1, 24S2, 24Q1, 24P1, 24R1, and the agent lens' 24A2 and 24A40, which rest on an app
+timing nobody has seen), lows. Fixed by seven fixers, all by tests, each lens' walk
+kept as a test: rows24 (merged at 07:47, 2f0b524), r24 (07:50, a903163), d24 (08:03,
+2e1685d), cards24 (08:04, 8c1c33a), box24 (08:21, 779c192), a24 (09:30, 91c1e27), d24b
+(09:43, 47d8237). Two builders beside them, for what Dor asked that morning: fold24
+(FB11, tool calls folded; 09:23, c96cd97) and term24 (FB9, Claude Code's own commands
+and a terminal for them; 09:40, 2da9338), which the main session looked at live and
+mended (aeffb4a at 10:14). From about 07:20 the main session and its fixers ran below
+the daemon of one of Dor's own panes (he had restarted the session there: the
+fourteenth install, slot `p725e8204baf4`), and that showed 24D3 and FB10. The pass's
+second wave (thermo, the tests lens twice, words) runs as this is written. None of
+this is on Dor's Mac, which answers again since about 09:00 by the main session's
+word; the fifteenth install is not made. Seen live means the test app on 0.1.17.
+
+The app and its kit:
+
+- **A mod's `run(name, args)` answers nothing** (null); only `herdr-app do` answers
+  `{pane, terminal}` for `terminal.open` (seen live, aeffb4a; term24 had been told
+  that `terminal.open` answers `{pane, terminal}` and built on it; the `.d.ts` says
+  `null`, and for a mod it is right). So the pane looks for the terminal it asked for in the app's list: the one
+  that picks the conversation up (`commands.js` `resumedIn`: its arguments name
+  `--resume ID`), or, where there is no conversation yet, the live one that was not
+  listed before the ask and runs the asked argv (`builtins.js` `askedFor`), for up to
+  5 s (`LISTED_MS`).
+- **An item of `panes()` names its pane `pane`**, not `id` (seen live). The terminal's
+  pane is found by `panes().find(p => p.terminal === address)`.
+- **`pane.zoom {pane}` on a terminal's pane makes the terminal fill the tab.** When
+  the terminal's program ends, its pane closes, the zoom ends by itself, and the
+  native pane is back whole and has the keyboard (seen live). `terminal.show` does
+  not put a terminal in a mod pane's place. `terminal.open` with `place: "right"`
+  focuses the new pane.
+- **A terminal started through `env` has no `status` until the prompt is up** (seen
+  live). Started as `env K=V … claude`, it lists as `agent: "env"` with no `status`;
+  once Claude Code's prompt is up it is `agent: claude-code`, `status: idle`. A
+  question of Claude Code's own before the prompt gives no status for as long as it
+  stands: trust in a folder, and an added folder is asked about at EVERY start ("Your
+  answer holds for this session"). So twenty seconds for the prompt was short (the
+  first two looks ended in "Not typed in the terminal: Claude Code's prompt did not
+  come up there within 20 seconds…", with both panes shown again and the line on the
+  clipboard); `PROMPT_MS` is two minutes, and the terminal stays over the tab
+  meanwhile. Seen: the question answered at 30 s, the line typed right after.
+- **There is no app command that types into a terminal. `hc send <t> <text>` pastes
+  AND presses Enter; `hc keys <t> <key>…` presses named keys and no Enter** (seen
+  live: `hc keys t156 / s h i p space h i g h` left "/ship high" at the prompt). What
+  `hc keys` takes: a small letter, a digit, `space`, `shift+a` for a capital, and
+  `' , - . / ; = [ \ ]` and the backtick; also `ctrl+u`, `down`, `enter`. Any of
+  `! " # $ % & ( ) * + : < > ? @ ^ _ { | } ~`, or a letter of another script, fails
+  the WHOLE call with "unknown key", nothing typed. So the pane types a line in one
+  call, a key a character, and a line with any such character is not typed at all
+  (`builtins.js` `keysFor`): "/ship:steward", "/ship +bot", "/ship #12", a quoted
+  argument. A way to paste without Enter would end that.
+- **A key that writes what stood there is no undo step** (seen live, right after the
+  pane lens' report): "abc def", "b" selected, "b" typed: the text is the same; ONE
+  undo then takes off the "f" ("abc de"), a second the "e". The next undo takes the
+  edit before it. The walk's stand-in field keeps no history for such a key now
+  (`test/stubs/box23-walk.mjs`, `noted`; `test/box24-stub`), and the lens' fix ("a
+  second same-text change is its undo") was not what the app does. Not seen: the
+  cursor after the undo of one character; whether the field says "change" for a
+  letter typed over the same letter (the stand-in says it for every key).
+- Seen live (the ledger, "Merged in pass 24's first wave"; main at 8c1c33a and after):
+  26 tasks made with TaskCreate, five done, the sixth started: the checklist's head
+  reads "5/26 step 6"; opened, it shows steps 1 to 20 and "… 6 more to-dos are not
+  shown"; `errors` `[]`.
+- **What an item costs in kit calls** (node, the tests' stand-in kit; rows24, fold24):
+  a finding 48, a to-do 21 in a row and 17 over the box, a picture 26, a search
+  result 28, a file's chip about 12; a folded run's line 31 with its box (`CAPS.fold`
+  32). A frame of fifty folded calls is 448 calls of the pane's own, 995 unfolded.
+- A stand-in pane that answers anything answers a boolean field too: `fakePane` drew
+  the look before by accident until it had `toolsOpen: false` (the code asks
+  `=== true` as well).
+- Not known, each with its look written in the ledger ("Left by a24", "Left by r24"):
+  whether the app's `exec` hands `stdout` byte for byte (assumed); whether the core
+  answers `hc get` for a terminal the app's `terminals()` does not list yet, and how
+  long the app takes to list one; whether a `doc.set` that takes the `size` off a
+  native pane's block gives it room and keeps its copy; whether the app carries a
+  mod's commands out in the order asked, and how long `pane.focus` takes; whether a
+  split key's new block stands behind the pane it was pressed in; whether `setShared`
+  of a small value at a key costs a redraw and outlives a restart.
+
+Claude Code (2.1.330 and 2.1.331; read in the binary's text unless it says seen):
+
+- **Some "/" commands start only in the terminal UI, or where the host says it is VS
+  Code or the desktop app** (FB9). `/ship` is in 2.1.330 and 2.1.331 (`aliases:
+  ["ship"]`). A headless session does not list it at its start and answers it with
+  "Nothing started. Claude Code's built-in /ship doesn't start in this kind of
+  session. Run claude in a terminal, and type it there." (run: a throwaway `claude -p
+  "/ship terms"`). The answer comes in Claude's name with `local_command_source`,
+  which the store reads as a `command_output` notice. The gate: the terminal UI, or
+  an entrypoint of `claude-vscode` or the desktop app. Naming the pane so was NOT
+  taken: it would misreport the client; it waits for Dor's word.
+- **Where a command stands in the program's text** (`mod/builtins.py`). A command's
+  literal has `type:"local…"` (both kinds) or `type:"prompt"`. A BUNDLED SKILL's has
+  no `type`: `/ship` is `{name:$o,aliases:["ship"],isHidden:…,userFacingName:…,
+  menuDescription:"…",description:"…",argumentHint:"…",…}`, a descriptor given to a
+  function that makes the `type:"prompt"` command from it. So the scan goes by six
+  marks (`type:"local`, `type:"prompt"`, `userFacingName`, `menuDescription:`,
+  `argumentHint:`, `aliases:[`); a literal with no `type` is a command only where it
+  has a `name`, a description in words and one of the last four; a tool's literal
+  (`registryToolId`, `inputSchema`, `mcpInfo`, `isMcp`) is none. Found: 115 commands
+  in 2.1.331 (380 MB, 620 marks, 27 literals left out) and 115 in 2.1.330 (363 MB,
+  615 marks, 26 left out). Of the 27, ten are no commands (functions that make one
+  from a plugin's, a server's or a skill file's name), and seventeen are commands
+  whose name is a constant defined elsewhere and that have no alias (most are skills
+  a headless Claude Code names itself). `/loop`'s literal has `name:LPe,
+  aliases:["proactive"]`: the scan says "proactive". Descriptions written as code
+  are empty (`/passes`, `/sandbox`, `/ultraplan`, `/ultrareview`, `/terminal-setup`,
+  `/exit`, `/fast`, `/restart` in 2.1.331). What a login or a flag decides at run
+  time is not in the text.
+- **Bypass mode does not skip the Bash check "Contains brace with quote character
+  (expansion obfuscation)"** (FB10; read from the session's own log: two cards, both
+  for a fixer's `cat > file <<'EOF'` with JS in it). The request carries a
+  `decision_reason`; the pane's card does not say it yet (open).
+- **An unknown "/" line goes to the model with a note** that the command did not run
+  and that it should ask before running the closest one (edit distance 2 among the
+  model-invocable commands: a suggestion only; no prefix match seen). So the sentence
+  seen live for "/cl" in pass 23 was Claude's own.
+- The `StdoutMessage` union of 2.1.330 resolves to 78 leaves (the protocol lens'
+  Table A). Eleven kinds the store does not know, counted for /status "Not
+  understood" with no row: `system/worker_shutting_down`, `inherited_asks_settled`,
+  `late_allow_not_run`, `mirror_error`, `shell_cwd`, `cloud_session_delta`,
+  `task_list_statuses`, `turn_handoff_available`, `file_attachments_missing`,
+  `transcript_mirror`, `autocompact_state`. Eight control requests it can originate
+  beyond the four known (`request_user_dialog`, `host_auth_token_refresh`,
+  `oauth_token_refresh`, `register_device_hooks`, `upload_device_hook_template`,
+  `remote_control_work_secret`, `remote_tool_call`, `remote_tools_probe`): the store
+  makes a card of any, answered allow or deny, a guess at the answer's shape; whether
+  a local `-p` sends any is unverified.
+- The elicitation schema has a multi-select in two forms: `{type:"array",
+  items:{enum:[…]}}` and `items:{anyOf:[{const,title}]}` (24Q1). Its date and
+  date-time are zod's patterns; the text holds two copies of zod that differ on a time
+  without seconds and an offset without a colon (the pane passes what both take).
+  Claude Code's own form has a model read "today" or "tomorrow at 3pm"; the pane's
+  does not.
+- **A Claude Code started under a Claude Code session's environment saves no
+  transcript** (seen live, 24Q4): a terminal opened from the test app, whose
+  herdr-core was started from inside a session, shows "Transcript saving is off —
+  inherited CLAUDE_CODE_CHILD_SESSION marker · restart with
+  CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1". The daemon drops such names for its own
+  Claude Code (`bridge.py` `DROP_ENV`); `commands.js` `terminalArgv` does not. Open.
+- Live, Claude Code sends a local command's error "as it is", with no tag
+  (`local_command_output`); the `<local-command-stderr>` tag stands in the session's
+  file and on the `local_command` line. TodoWrite is not offered to a conversation
+  that has the Task tools (seen live). A malformed call is answered with
+  InputValidationError, but its row is drawn from the call (24B1). Unverified:
+  whether 2.1.330 collapses `../` in a path before it asks; whether a local command's
+  stderr can carry a server's words; whether an agent's `api_error` is forwarded.
+
+The pane:
+
+- **A row is of a run by its kind and its name alone, never by its state** (fold24;
+  `transcript.js` `FOLDED`, `OPEN`, `folded`, `runsIn`, `hides`, `byHand`,
+  `broughtUp`; `tools.js` `plainCall`, `callKind`). A run is consecutive plain calls
+  and thoughts with none of Claude's words, the person's, a note, an agent's row or a
+  turn's end between them; it folds once three of its rows are done with, a call
+  that ended well among them (with three CALLS needed, a turn of thought, read,
+  thought, read was four lines where the look before drew one). Because membership
+  does not move with a call's state, the first call of a run is the same from the
+  run's first line on, and the run keeps its name (`fold:<the id of its first call's
+  row>`, kept in `v.open` like every fold) however it grows and in whatever order
+  calls made at once are answered. What stays in sight under the line is asked
+  apart (`hides`: a call that runs, failed, was denied or interrupted, one that asks,
+  a thought being thought; `byHand`: what he unfolded himself). The line is the
+  pane's own drawing at every frame, paid from the frame's sum (`CAPS.fold`); a row
+  behind a line costs nothing and has no view. A frame that follows no change reads
+  no row; a call that comes or ends reads its run again, whole: 0.65 ms at a run of
+  5,000 calls. `/tools open` is the look before, exactly (`OPEN`; `main.js`
+  `toolsOpen`, `showTools`), kept for the pane's life and nowhere else.
+- **A list in a row is paged and paid like every other block** (24P1, 24P3;
+  `transcript.js` `pagedList`, `rowparts.js` `LISTS`, `CAPS`). Folded / a page / an
+  item's cost: findings 25 / 50 / 48; a call's to-dos 40 / 100 / 21; pictures 20 / 50
+  / 26; a search's results 10 / 50 / 28. The checklist over the box is a window
+  around the current to-do (`tools.js` `todosShown`: five before it, the ones that
+  come next; `CAPS.checklist` 20), declared at most 500 calls whatever the list
+  (measured 404 at 21 to 5,000 to-dos; it was over 12,000 at 648 and over 37,000 at
+  2,119, in the pane's own frame at every frame).
+- **One diff for a call's head, its body and a find, counted once and made by the
+  page** (24P2; `tools.js` `diffOf`: `count`, `stats`, `lines(from, to)`, `text()`). A
+  patch is counted by its lines' first characters with nothing made for a line (cold
+  code counts 50,000 lines' first characters in 7 to 8 ms in node); the first
+  drawing of 50,000 lines makes 28. It is kept by the answer's record, or the
+  input's: the store replaces a call's `input` and `result` records and never writes
+  into one. `diffLines` stays for a card, which still makes every line.
+- **Every field of a call that is a word is read as text where it is read** (24B1;
+  `tools.js` `asText`, some seventy places; a count through `numberOr`). No wrapper
+  around the input and no list of "fields that may hold a record": either hides the
+  field the next tool adds. The check is every field of every recorded call × 11
+  hostile values through the store, in a conversation of that call alone (16,632
+  runs in 4 to 7 s; a walk of the whole recording for each took 220 s).
+- The checklist is taken at a TodoWrite's ANSWER that is no error, from the call's
+  own list (24B2; `store.js` `taskListFrom`, `todoOf`): refused, cut short or read
+  back with no answer, the list before stays. What stands in
+  `<local-command-stderr>` is a note of its own kind (`command_error`), not among
+  `MARKED`, so it is plain with no new condition.
+- **A read is taken only where its body weighs what the reader says it sent** (24R1,
+  24R1b; `transport.js` `cameWhole`, called by `tail()`). The measure is the header's
+  `n`; a reader without it is held to `o - from` for a live read, and for a log's
+  start and a piece of the past only to a whole last line (those are shorter than
+  `o - from` by the reader's design, by any count: "byte length is not `o - from`"
+  alone would have refused them for ever). Two differences are no cut: the last line
+  break alone missing, and U+FFFD for a letter that is no text (three bytes for one
+  to three). Three reads of one place in a row, each short by the same count and of
+  whole lines, and the fourth is taken as it came. A read that is not whole is
+  `unshaped`: the note quotes the reader's HEADER and nothing of the body. And the
+  pause: `failures` was set to 0 as soon as the slot had answered `status`, so a
+  reader whose every answer was none was asked again each second; it is over now
+  only when a read was taken: 1, 2, 4, 8, 15 s.
+- **An answer of the helper's is believed only in its shape** (24R2, 24R3; `sendTo`,
+  `bridgeJson`). A send takes a record that says `ok`, true or false; `status` one
+  that says `alive`; `ensure` one that says `started`, how to `start`, or an `error`.
+  `{}`, `[]`, `5`, `"x"`, `{"ok":"maybe"}` each wrote "had" (the box empty, the
+  message in no log); `null` from `status` read as "a daemon was just started".
+  Nothing in `send.py` or `bridge.py` answers so as written.
+- **A pane asleep where the look hears "no daemon" asks the reader once whether the
+  log started over** (24R5; `Session.startedOver`). Only `rewound` counts, not "more
+  bytes"; only where the woken loop starts nothing (`sleeps(status)`); the look does
+  not wait for the reader (waited for, three tests never ended, and a reader that
+  hangs would hold the look ten seconds); one such read at a time. The other way,
+  not taken: `status` could say the log's number (`"g"`).
+- `faultNoted` answers whether it kept the fault (24R4), and "/status lists the
+  fault." stands only then. Left: `states.js` `awaySays` says it either way.
+- **What he approves is on the card, whole** (24S1; `askwords.js` `pathAsked`,
+  `choicesOf`; `asks.js` `Asks.answer`, the one door of every key, click and
+  command). A file tool's path is whole in the heading up to 4,096 characters as
+  drawn; past that the card has "Deny" alone. Not "a warning line where it is cut":
+  a card that says a path is cut and still takes a yes approves what is not on it.
+  The table of every field of every card's input and where it is whole is in the
+  ledger ("Left by cards24") and is `test/cards24-s1`'s last test.
+- **A server's card is headed by the pane, and the server's words stand under a line
+  that says whose they are** (24S2; `askwords.js` `serverAsks`): the heading from
+  `mcp_server_name`, quoted; the server's `title`, `display_name`, description,
+  message and fields in one ruled block, the message as plain lines. A form's
+  content is made with `Object.fromEntries` (24S4: `content = {}` dropped a field
+  named `__proto__`). A field of several choices is `readForm`'s type `several`
+  (24Q1; `listedOf`, `pickedOf`, `Asks.pickChoice`).
+- Every word of someone else's in a notification, a shared status or a list's row
+  goes through `format.js` `plainLine(text, max)`: codes out, hidden characters
+  written out, blanks folded, cut by characters (24S3). `format.js` `cut` slices by
+  units and can split a pair: no helper for a title (a24's `cutWhole`).
+- **A key that wrote what stood there is the paste's type-ahead only where it wrote
+  ALL of what the paste was keyed over** (24H1; `boxmarks.js` `rewritten`, one
+  condition): then the paste goes in before it, as in a plain field; the same
+  character over a PART of the selection changed nothing he selected, and the paste
+  takes its place. `spans` does not remember `was`.
+- **`cameSelected`'s second condition** (24H2; `composer.js` `cameSelected`,
+  `cutFrom`): a long text that arrives selected is his undo only where what is
+  selected is no longer than what came in, but for what an undo takes: one
+  character, a key; and more than one where the box holds the very text his last cut
+  left (`cutFrom`: the text before his last change that made the box more than one
+  character shorter; one reference, no copy). The lens' wording alone folded his own
+  lines where the key the undo takes is their first or last letter.
+- A message that came back above a line of his that would run says so for as long
+  as it holds (24H3; `composer.js` `TYPED_UNDER`, `withAbove`, `underNote`). The
+  box's walk has three bags of acts now (`plan(seed, n, 2)`: a digit or Enter on a
+  card, a message given back); added to the wide bag, every seed pass 24 names would
+  have been another walk.
+- **The agent's rules now** (a24). A stand-in's folder is told to the character or
+  not at all: not with a line break or a NUL, not over 1,000 characters (a cut
+  folder named ANOTHER folder: the old cut could `cd` into a parent); the fold
+  before the quoting had eaten double blanks (`standin.js` `folderLine`). What a pane
+  told Herdr belongs to one terminal (`agent.js` `toldTo`), and the stand-ins of one
+  pane share its fifo's name, so the oldest is told anew once it is alone
+  (`shared`). One `pane.focus` for one coming, asked again after 300, 600, 900 ms
+  and then once a second; the looks 40 and 160 ms after the command take the
+  keyboard into the box only when the app names the pane and nothing was pressed in
+  it since (`agentkeys.js` `arrived`, `keyboard.pressedAt`). The address `hc run`
+  answered is kept until the app's list has it (`agentabsent.js` `startedFor`: not
+  "fifteen seconds after success", a rule on a time); with none listed the core is
+  asked (`agent.js` `unlisted`); of a pane no copy holds, all stand-ins but the
+  oldest end at a sweep (`oneTooMany`). A native pane in a place sized in px trades
+  places with a stand-in's block, one swap for a document as read (`roomless`,
+  `trades`), or loses its `size` where no stand-in is left (`cramped`). A key's word
+  is kept for a minute in the app's shared state (`newpane.js`, `my-claude.wants`: a
+  third key there, beside `my-claude.tabs` and `my-claude.kept`; written at a key and
+  when the pane asked for has come, never by a clock), and a pane goes by the word
+  of the key pressed in the nearest pane before it in its tab's document.
+- **Claude Code's own commands in the pane** (term24, then aeffb4a; `builtins.js`).
+  The scan is asked by the pane's clock (`main.js` `everySecond` → `terminalLook`),
+  never by the list or a key: once for each version `init` says, an asking with no
+  answer again a minute later, three times; the helper's source goes in one argument
+  as `send.py`'s does, so there is no line in `transport.js`. `rows`: the program's
+  commands that neither the pane nor the live list has by any name of theirs, a
+  name that is none (`^[a-z][a-z0-9_:-]{0,48}$`) is no row, 300 at most, description
+  and hint through `plainLine`. The door (`composer.js` `terminalFor`, `inTerminal`):
+  only the person's Enter, send button or Ctrl+Enter, on a whole name with nothing
+  attached; not where the Enter waited for a paste, not under a card, not while
+  Claude works. The hand-over is /terminal's own code (`commands.js`
+  `openInTerminal`: one function for both, so its order and its refusals are the
+  same). Then `typeThere`: the terminal found (above), its pane zoomed at once, and
+  `typeInto`: once the terminal's `status` is `idle`, ONE `hc keys` call; nothing
+  that submits. Where the line cannot be typed: the zoom is taken back (only where
+  `panes()` says that pane is zoomed), the line is said over the box and put on the
+  clipboard (`v.copy`). Coming back (`back`): while the log says "terminal", a
+  terminal that has the conversation is noted; when none has it for two looks in a
+  row and the pane is looked at, `session.wakeHere()` runs once (the "Continue here"
+  button's own); a pane at rest asks to be drawn every 3 s to learn whether it is
+  looked at; no terminal is closed. What was said in the terminal reaches the pane
+  by the daemon's start, which reads the conversation's file past what the log has
+  (`bridge.py` `replay_history`): by the code, not seen. The hint: his "/" line that
+  went to Claude Code is noted, and a `command_output` notice within a minute that
+  holds "doesn't start in this kind of session" makes the pane's line.
+
+The daemon and its helpers:
+
+- **What was handed to the daemon is collected the moment it ends** (24D3;
+  `bridge.py` `Daemon.collects`, `Daemon.collect`, `COLLECTS`). The daemon is the
+  subreaper of everything Claude Code starts (`adopt_orphans`) and collected an
+  adopted process only once it had "been over for two looks in a row" of the 1 Hz
+  look: a dead orphan stood as a zombie for one to two seconds, and to `kill -0`,
+  `tail --pid` or a pid file's check it was ALIVE meanwhile (in a terminal's Claude
+  Code it goes to init and is collected at once). Now python takes SIGCHLD and
+  writes a byte for each signal into a pipe (`signal.set_wakeup_fd`, set on the main
+  thread); a thread sleeps in the read of that pipe and calls `collect`, which asks
+  the system which child has ended without taking it (`waitid`, `WNOWAIT`), takes
+  it where it is not the daemon's own, and goes on (4,096 a call at most). No pace
+  anywhere. The repo's own witness, `agents7-standin`: 82.2 s below the old daemon,
+  1.9 s below the new one; 77.5 s below the installed one the session ran under.
+  macOS hands nothing over, as before.
+- **The registry of the daemon's own children** (`bridge.Own`, `OWN`,
+  `own_starts`). Not a line at each start: it stands in for `subprocess.Popen` from
+  the moment adoption begins, so a start cannot be forgotten and `subprocess.run` is
+  covered (Claude Code, each "!" line's shell, the login shell asked for its
+  environment, git, `claude plugin …`, `ps`). The one start that is not through
+  `subprocess` says itself: `typed_env`'s shell on a terminal of its own (`pty.fork`:
+  `OWN.begin`, `began(pid=…)`, `let_go`); a test reads the source for another. The
+  moment between a start and its keeping (`flying`): while a start is under way
+  nothing is collected, and the start wakes the collector when it is kept. The
+  two-looks rule stays as what is left over: once more `collect` at each look, and
+  what has been over for two looks is collected whoever it is, now by its
+  `Popen.poll()`, which keeps what it ended with (the look took the wait itself, and
+  whoever asked later was told 0). Found on the way: `children_of_this_process`
+  answered "no list" when a thread ended while it listed them.
+- **The one place a Claude Code's last words are given up on** (24D1;
+  `Daemon.given_up(proc, reader)`, `taking`, `GIVEN_UP_S`). Three steps: nothing
+  more of it is taken (`unheard = proc`); the line its reader is in the middle of is
+  waited for (one second); then its end is said (`claude_over(…, given_up=True)`,
+  once). Not the lens' order (the end first): between the two the reader takes what
+  the pipe's holder says, behind `exit`. THE ORDER THE PANE NEEDS (`store.js`, `case
+  'bridge_exit'`: `cut` where the run still reads `running` or `requires_action`):
+  the Claude Code's `exit` line before `bridge_exit` (before `reset` and the next
+  `spawn` where another is started), and between them no line that begins a turn.
+  The log of before stood as `cut`, the log now as `asleep`.
+- **The look's wait has an end no line moves** (24D2; `end_unsaid`, `over_seen`,
+  `LAST_WORDS_MOST_S`: ten times `LAST_WORDS_S`, 30 s, made once so that a test that
+  shortens the one does not shorten the other). A third process saying a line into
+  the dead Claude Code's output more often than every `LAST_WORDS_S` started the
+  wait again each time. No holder is known in a real Claude Code.
+- **The reader's header says how many bytes follow it** (24R1b; `tail.py`, `"n"`), in
+  every answer that names a place and in "not your turn" (`"n":0`):
+  `{"from":0,"o":N,"n":N,"alive":false,"g":0,"snapshot":true}`. Why: a log's start
+  and a `--past` piece are shorter than `o - from` by design, and the header did not
+  say by how much, so a cut on a line's end could not be told. As text a body may
+  weigh two bytes more for each letter that is no text; `n` is the bytes sent. The
+  installed reader is older until the next install; the pane takes one without `n`
+  as before.
+- **The rules "Always allow" writes are sent whole** (24Q3, 24Q3b; `Daemon.suggested`
+  beside `asked`, `rules_whole`, `copy_of`). The pane answers from the LOG's copy of
+  the request, where a rule over 60,000 characters is cut. Not `uncut` by place, as
+  for `updatedInput`: the pane sends a CHOICE of the suggestions, and a rule's middle
+  would have gone into the rule that stood at its place. A rule is made whole only
+  where it is the log's copy of one that was asked, to the letter; one that holds a
+  cut and is nobody's copy is not sent. The daemon says in the request's line that
+  it keeps them (`suggestions_kept: true`, its own word inside `request`; one that
+  came from Claude Code is taken out), and only then does the pane offer a cut rule
+  (`askwords.js` `suggested(suggestions, kept)`, `saidSuggestions`, `cutRulesSay`).
+- **`builtins.py`: the scan and what it keeps.** Each mark's literal is walked back
+  to a "{" (the nearest first, 64 at most, only one that stands where a literal can
+  begin) and forward over strings, templates with nested `${…}`, regular
+  expressions, comments and nested brackets to its "}"; a "{" counts only where that
+  walk comes to the mark as the name of one of the literal's own fields. NOT `mmap`:
+  every page a `find` over a mapping touches counts in the process' memory (380
+  MB); read in blocks of 8 MB with `os.pread` it is 44 MB. Bounds: 4,000 marks,
+  48,000 bytes a literal, 8 s in all, 400 commands; never throws (`{"commands": [],
+  "reason": …}`, always exit 0). Kept: `builtins.json` in the state folder
+  (`$XDG_STATE_HOME` or `~/.local/state`, then `my-claude`), by the program's real
+  path, size and mtime, the four newest programs, written as a new file beside its
+  place (O_EXCL, O_NOFOLLOW, 0600) and moved there; a reading with a reason or no
+  commands is not kept; what is kept is believed only in its own shape and under the
+  helper's own number (`SCAN`). Which program: `--bin` (the pane gives
+  `opts.env.MY_CLAUDE_BIN`), else `claude` as the shell finds it, else the four
+  places `bridge.py` `find_claude` knows; and where `--version` (what `init` said)
+  names another version than the link's target and a file of that name stands
+  beside it, that file: an update moves the link, a running conversation stays on
+  its program. Numbers: 1.7 to 2.1 s and 44 to 45 MB for a program of 363 to 380 MB;
+  kept: 0.06 s. Not tried: a Mach-O on the Mac, a `claude` installed by npm.
+
+Working:
+
+- **A session that runs below a pane's daemon is another machine.** From about 07:20
+  every fixer met the same five reds whatever it changed: four of
+  `test_daemon6b.WhoIsCallingFromAnotherPane` (each counts the pane daemons among a
+  caller's parents: the real one above the suite was one more; mended in the test,
+  24T30, and run below a stand-in pane's daemon wherever the suite runs), and
+  `agents7-standin` 5T2 (24 shell stand-ins, each waited for: 24D3). The second is
+  red until the daemon above the session has 24D3.
+- **No command that asks the person** (FB10): a file is written with the Write tool,
+  code is run from a file; never a heredoc with code on a command line. In both
+  common briefs.
+- **Another repo's formatter hook rewrote a whole file of this repo** (953bbcb at
+  08:08): an Edit of `mod/main.js` by the main session's Edit tool, in a session that
+  starts in the wiz repo, was reformatted whole (oxfmt); the file was rebuilt from
+  its two parents. This repo's JS is changed by scripts there.
+- The node runtime's folder under pnpm's global store was replaced in the middle of
+  a suite run (07:57: 494 files "spawn … ENOENT"): not the repo's; the run was
+  repeated.
+- **A lens' walk becomes a test, and its seeds stay the same walks**: the fixers kept
+  each generator draw for draw (`rows24-walk`, `r24-walk`, `cards24-walk`,
+  `test_walk24.py`, `a24-walk`, `a24-newwalk`, the box's third bag), with the lens'
+  flagged seeds by name, its planted faults as tests of the oracle, a shrinker, and
+  fresh seeds by the clock within a bound of seconds (`ROWS24_SEEDS`, `A24_SEEDS`,
+  `A24_FROM`, `MC_WALK24_SEEDS`, `_FROM`, `_S`, `_JOBS`, `_WORDS`, `BOX23_SEEDS`,
+  `BOX23_TRACE=1`). A fresh seed in a whole run is how 24A44 was found.
+- **A walk's flags are read before they are believed.** Of the box lens' eleven
+  "24H1" seeds ten were the stand-in's (it kept an undo step the app does not make);
+  of the daemon lens' 101 red walks one was the walk's own thread, which sent `stop`
+  to a daemon whose `run` had returned; 171 of the link lens' 310 flagged seeds were
+  flags of its earlier oracle; the lens' copy of the box's walk read places from two
+  texts, and 66 of its flags were that reading.
+- **Why a walk never bit**: the link's resend under a new name needs the send's
+  answer lost AND the log not read meanwhile, then Enter again; no walk of 12 drawn
+  acts did that, a written walk does (`same-daemon-took-it-twice`).
+- A child's high-water mark of memory (`ru_maxrss`) begins at what its parent held:
+  measured from the whole suite's process the scan "used" 311 MB; the test measures
+  it by a small process of its own.
+- A test's frame clock that is too tight fails under load: the form's was 173 ms at
+  load 15 and ended a whole run red; 500 ms now (5cae0be). The python suite's limit
+  is fifteen minutes, as its comment now says (c3ea373).
+- Not established: why the protocol lens' harness of the daemon's reader hung twice
+  before its first line.

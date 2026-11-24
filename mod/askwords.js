@@ -405,6 +405,45 @@ export const elicitUnshown = req => formOf(req).more;
 export const UNSHOWN_SAYS =
   'This form has more fields or choices than are shown: it can only be declined here. Decline it; to fill it in, go on in a terminal with /terminal and have Claude ask again.';
 
+// A text field's `format`, checked as Claude Code's own form checks it: with zod's
+// patterns, as the text of 2.1.330 holds them (its form: `T.email(…)`, `T.date(…)`,
+// `T.datetime({offset:!0,…})`). What passes here passes there, and at the server that
+// wrote the schema: "99" went as a date, "a@b" as an address, and the server's own
+// check refused the answer (the tool call failed, with nothing to do about it here).
+//   - a date: a day the calendar has (no 30th of February, the 29th in a leap year);
+//   - a date and a time: such a day, "T", a time with its seconds (and any fraction of
+//     one), then "Z" or an offset of hours and minutes. (The text holds two copies of
+//     zod: one takes a time without seconds and an offset without its colon, the other
+//     neither: what both take passes here.)
+// (Claude Code's own form also takes "today" or "tomorrow at 3pm" and has a model
+// write the date: not here, and the line says what a date looks like.)
+const DAY =
+  '(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))';
+const DATE = new RegExp(`^${DAY}$`);
+const DATE_TIME = new RegExp(
+  `^${DAY}T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)$`
+);
+const EMAIL = /^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;
+// The four formats the schema has, each with what the line says a field of it takes
+// (and what the empty field shows: `formatSays`).
+const FORMATS = {
+  email: { test: EMAIL, takes: 'an e-mail address' },
+  uri: { test: /^[a-z][a-z0-9+.-]*:/i, takes: 'a link' },
+  date: { test: DATE, takes: 'a date, like 2024-03-15' },
+  'date-time': { test: DATE_TIME, takes: 'a date and a time, like 2024-03-15T14:30:00Z' },
+};
+// What an empty field to type in shows of what it takes: the pane's words for one of
+// those formats, or for a number. (Not the server's word for a format the schema does
+// not have: it stood in the field as if the pane said it.)
+export const formatSays = field =>
+  Object.hasOwn(FORMATS, field.format)
+    ? FORMATS[field.format].takes
+    : field.type === 'integer'
+      ? 'a whole number'
+      : field.type === 'number'
+        ? 'a number'
+        : '';
+
 // What the form holds as the answer's content, or what is wrong with it:
 // { content } | { error, key }. `values`: Map of key → string | boolean | option value.
 // (A field may be named as a member of every object is: the content is made of its
@@ -434,10 +473,8 @@ export function elicitAnswer(fields, values) {
         return { error: `${f.title} needs at least ${f.minLength} characters`, key: f.key };
       if (f.maxLength !== null && v.length > f.maxLength)
         return { error: `${f.title} takes at most ${f.maxLength} characters`, key: f.key };
-      if (f.format === 'email' && !/^[^@\s]+@[^@\s]+$/.test(v))
-        return { error: `${f.title} takes an e-mail address`, key: f.key };
-      if (f.format === 'uri' && !/^[a-z][a-z0-9+.-]*:/i.test(v))
-        return { error: `${f.title} takes a link`, key: f.key };
+      if (Object.hasOwn(FORMATS, f.format) && !FORMATS[f.format].test.test(v))
+        return { error: `${f.title} takes ${FORMATS[f.format].takes}`, key: f.key };
       content.set(f.key, v);
     } else content.set(f.key, v);
   }

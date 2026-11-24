@@ -21,6 +21,7 @@ import {
   elicitUnshown,
   escSays,
   escVerb,
+  formatSays,
   guarded,
   headed,
   isForm,
@@ -1705,7 +1706,7 @@ export class Asks {
     if (!input && make) {
       st.form = ask; // (whose fields these are, for when the card is gone: `fieldsHome`)
       input = InputState.new({
-        placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
+        placeholder: formatSays(field),
         value: begins(field),
       });
       // Enter in a field sends the form, but not in the form's first moment, and not as

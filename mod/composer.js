@@ -22,6 +22,7 @@ import {
   keyedOn,
   keysOn,
   namesCommand,
+  openInTerminal,
   reads,
   runsHere,
   runsTyped,
@@ -29,6 +30,7 @@ import {
   terminalOnly,
 } from './commands.js';
 import { BoxMarks, applied, edit, moved, ownLines } from './boxmarks.js';
+import { builtinsOf } from './builtins.js';
 import { promptsWith } from './find.js';
 import { kept, sendingOf } from './kept.js';
 import { types } from './keyboard.js';
@@ -105,6 +107,15 @@ const TYPED_UNDER =
 // words for Claude, `reads`, and "press Enter again" was the advice to send them.)
 const WITH_FILE =
   'Not sent: the paste attached a file, and with a file this line goes to Claude as words. Take the file off to run it.';
+// Enter on a command that only the terminal's Claude Code has (`inTerminal`), where the
+// conversation does not go there: the Enter waited for a paste; Claude asks something;
+// Claude works. (The hand-over's own refusals are /terminal's: commands.js.)
+const TERMINAL_RACED =
+  'Not opened in a terminal: a paste was still being read when you pressed Enter. Look at the box, then press Enter again.';
+const terminalAsked = name =>
+  `Not opened in a terminal: /${name} runs in a terminal, and Claude Code would end here with what it asks unanswered. Answer that first, then press Enter again.`;
+const terminalBusy = name =>
+  `Not opened in a terminal: /${name} runs in a terminal, and Claude Code would end here in the middle of its work. Stop Claude or wait, then press Enter again.`;
 // Whether a paste only added to a "/" line or a shell line (`pressedOn`): nothing of the
 // text it found is gone, and what it brought stands behind the first character he typed
 // after the "/" or "!". (By the two texts: a paste over "help" that brought "help me"
@@ -1732,6 +1743,10 @@ export class Composer {
   // Not one of Claude Code's whose name holds a blank: a picked row is sent as "/name",
   // and "/mode bypass" is the pane's own command with an argument, carried out with no
   // question (a plugin or a project names its commands).
+  // Behind both, those that Claude Code's program defines and neither has: the commands
+  // of its terminal UI, read from the program itself (builtins.js `rows`). Their rows
+  // say "terminal" where a skill's says "skill": Enter opens one (`inTerminal`). There
+  // once the far side has answered; until then the list is the other two.
   commands() {
     const live = (this.session.state.commands ?? []).map(c => ({
       name: c.name,
@@ -1743,7 +1758,54 @@ export class Composer {
     return [
       ...COMMANDS.map(c => ({ ...c, source: 'pane', order: 1 })),
       ...live.filter(c => /^\S+$/.test(c.name ?? '') && !commandNamed(c.name)),
+      ...builtinsOf(this.v).rows(this.session.state),
     ];
+  }
+
+  // The command of the terminal's Claude Code that Enter's reading of the box names
+  // (`read`: commands.js `reads`), or null: a "/" line for Claude Code whose name
+  // neither the pane nor the running Claude Code has, and the program does (builtins.js
+  // `named`); nothing attached (with a file the line is words for Claude).
+  terminalFor(read) {
+    if (read.kind !== 'claude' || read.known || this.files.length) return null;
+    return builtinsOf(this.v).named(read.name, this.session.state);
+  }
+
+  // Enter on such a command ("/ship high"): the pane does what /terminal does, and the
+  // real Claude Code comes up with HIS LINE TYPED INTO ITS PROMPT, NOT SUBMITTED: he
+  // presses Enter there himself (builtins.js `typeInto` says why). For every such
+  // command alike: the pane knows none of them.
+  // Only on his own Enter on his own whole line: not where the Enter waited for a
+  // paste (`raced`: what the paste brought is in the line he has not seen), not under
+  // a card and not while Claude works (the hand-over ends Claude Code here: his word
+  // for that is /terminal, and a command's name is not). The line stays in the box, and
+  // the pane's line says why. A line that cannot be typed as one line, a conversation
+  // that is in a terminal already and the rest: /terminal's own refusals, in its words.
+  async inTerminal(read, typed, cx, raced) {
+    const s = this.session.state;
+    const why = raced
+      ? TERMINAL_RACED
+      : s.asks.length
+        ? terminalAsked(read.name)
+        : isBusy(s)
+          ? terminalBusy(read.name)
+          : null;
+    if (why) {
+      this.setText(typed, cx);
+      this.v.errorWhile(why, () => this.text() === typed);
+      cx.notify();
+      return null;
+    }
+    this.clear(cx);
+    this.v.error = null;
+    if (!(await openInTerminal(this.v, cx, read.text)) && this.empty()) {
+      // (Refused: his line is his again, under the pane's line that says why.)
+      const said = this.v.error;
+      this.setText(typed, cx);
+      this.v.error = said;
+    }
+    cx.notify();
+    return null;
   }
 
   // The dim words drawn after the text (input.js `ghostFor`): what the command typed
@@ -1981,6 +2043,8 @@ export class Composer {
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text) || keyword(text)) return null;
+    // (Nor a command of the terminal's Claude Code: Enter on it opens a terminal.)
+    if (this.terminalFor(reads(text.trimStart()))) return null;
     if (NAMES_FILE.test(text)) return null;
     return namesSkill(text, skillNames(this.session.state)) ? null : text;
   }
@@ -2791,6 +2855,8 @@ export class Composer {
       // (A paste folded after the name is the command's words, written out.)
       return this.v.runLocal(read.name, read.args, cx, { person });
     }
+    // A command of the terminal's Claude Code, by his own key: it runs there.
+    if (person && this.terminalFor(read)) return this.inTerminal(read, typed, cx, stood !== undefined);
     // A command that only draws a screen in the terminal has nothing to answer with
     // here: say so, and how to get to it.
     if (read.screen) {
@@ -2802,6 +2868,8 @@ export class Composer {
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.
     if (this.v.askTrust(cx, { person })) return void this.setText(typed, cx);
+    // (His "/" line for Claude Code: what it answers is looked at, builtins.js `hint`.)
+    if (person && read.kind === 'claude') builtinsOf(this.v).sent(read.name, read.text, this.session.state);
     // Words for Claude, or a command of Claude Code's that the person typed. (With a
     // blank first where a paste, written out, begins with "/": `reads`. The words keep
     // the blank wherever they go from here: back into the box, the walk with ↑.)

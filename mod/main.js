@@ -42,6 +42,7 @@ import { ownPanes } from './agentabsent.js';
 import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { escSays } from './askwords.js';
+import { terminalLook } from './builtins.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
 import {
@@ -513,6 +514,7 @@ export default class MyClaude extends View {
     this.publish(this.standing());
     this.watchLoop(cx);
     if (!this.p.fixture) this.lookAgain(looking, cx);
+    terminalLook(this, looking, cx);
     if (this.sheet) sheetTick(this, cx);
     this.countSeconds(cx);
     this.stood();

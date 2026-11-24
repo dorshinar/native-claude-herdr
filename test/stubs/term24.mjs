@@ -1,0 +1,196 @@
+// A pane for the tests of the terminal's commands (test/term24-*.test.mjs): a real pane
+// on the Mac stand-in (mac.mjs), its conversation "S" with a daemon that can be told to
+// end, an app that opens terminals and answers as Herdr 0.1.17 does, and a far side that
+// answers the reading of the program's commands (mod/builtins.py) when the test says.
+// The clock is held (pane.mjs `holdClock`): `m.seconds(n)` is the pane's clock.
+import './register-tree.mjs';
+
+import { onMac } from './mac.mjs';
+import { holdClock, looked, settled } from './pane.mjs';
+
+await import('../../mod/main.js');
+const { builtinsOf, scanned } = await import('../../mod/builtins.js');
+holdClock();
+
+export const GONE = {
+  ok: true,
+  gone: true,
+  session_id: 'S',
+  handed_off: 'terminal',
+};
+// What builtins.py answers of a program, in short.
+export const PROGRAM = {
+  version: '2.1.331',
+  commands: [
+    {
+      name: 'ship',
+      aliases: [],
+      kind: '',
+      description:
+        'Open a pull request if there is none, review it here, then watch it',
+      hint: '[low|medium|high|xhigh|max] [<pr#>|<pr url>|stop|terms] [+bot ...]',
+    },
+    {
+      name: 'doctor',
+      aliases: ['checkup'],
+      kind: '',
+      description: 'Health-check your setup',
+      hint: '',
+    },
+    {
+      name: 'theme',
+      aliases: [],
+      kind: 'local-jsx',
+      description: 'Change the theme',
+      hint: '',
+    },
+    // (Names the pane has itself, by a name or another name of its own.)
+    {
+      name: 'config',
+      aliases: ['settings'],
+      kind: 'local-jsx',
+      description: 'Open settings',
+      hint: '[key=value]',
+    },
+    {
+      name: 'hooks',
+      aliases: [],
+      kind: 'local-jsx',
+      description: 'View hook configurations',
+      hint: '',
+    },
+    {
+      name: 'bug',
+      aliases: ['share', 'quit'],
+      kind: 'local-jsx',
+      description: 'Report a bug',
+      hint: '[report]',
+    },
+  ],
+};
+
+// The pane. `far`: what its far side answers (far.mjs); `pane`: what `realPane` takes;
+// `id`: its conversation (null: none yet); `known`: the program's commands as if they
+// had been read (null: not read). `app`: what the app answers to `terminal.open`
+// (undefined: nothing, as an app before 0.1.17).
+export async function terminalPane(
+  t,
+  {
+    far = {},
+    pane = {},
+    id = 'S',
+    known = PROGRAM,
+    app = { pane: 'p9', terminal: 't9' },
+    start = { cwd: '/w' },
+  } = {}
+) {
+  const m = await onMac(t, {
+    far: {
+      daemon: 'live',
+      ...far,
+      ops: {
+        stop: GONE,
+        user: { ok: true },
+        restart: { ok: true },
+        ...far.ops,
+      },
+      bridge: {
+        status: { alive: true, log: true, meta: { session_id: id }, start },
+        ...far.bridge,
+      },
+    },
+    pane,
+  });
+  const { v } = m;
+  if (id) v.session.state.session.id = id;
+  globalThis.__ran = m.app = [];
+  globalThis.__terminals = m.terminals = [];
+  globalThis.__panes = m.panes = [];
+  // The app opens the terminal: it is in its lists from then on, its Claude Code not
+  // yet at its prompt, and its pane is zoomed or not as `pane.zoom` says.
+  globalThis.__runs = (name, args) => {
+    if (name === 'terminal.open') {
+      m.terminals.push({
+        address: 't9',
+        state: 'live',
+        argv: args.argv,
+        status: 'working',
+      });
+      m.panes.push({ id: 'p9', terminal: 't9', zoomed: false });
+      return app;
+    }
+    if (name === 'pane.zoom')
+      for (const p of m.panes) if (p.id === args.pane) p.zoomed = !p.zoomed;
+    return undefined;
+  };
+  t.after(() => {
+    globalThis.__ran =
+      globalThis.__terminals =
+      globalThis.__panes =
+      globalThis.__runs =
+        undefined;
+  });
+  if (known) {
+    const of = builtinsOf(v);
+    v.session.state.session.version = known.version;
+    of.commands = scanned(known);
+    of.askedFor = known.version;
+    of.known = true;
+  }
+  return Object.assign(m, {
+    of: builtinsOf(v),
+    // What the pane ran as commands of the app, by name.
+    ran: name => m.app.filter(call => call[0] === name).map(call => call[1]),
+    // What herdr-core was asked.
+    hc: () => m.side.hc,
+    // The far side's commands, in short: "status", "stop", "user /x".
+    asked: () =>
+      m.side.asked.map(a =>
+        a.to === 'bridge' ? a.verb : a.op === 'user' ? `user ${a.text}` : a.op
+      ),
+    // The terminal's Claude Code is at its prompt.
+    idle() {
+      for (const term of m.terminals) term.status = 'idle';
+    },
+    // The terminal's Claude Code has ended: the app lists the terminal no more.
+    ended() {
+      m.terminals.length = 0;
+      m.panes.length = 0;
+    },
+    line: () => v.error ?? m.c.error ?? null,
+    looked: () => looked(v),
+    // All that was started has gone as far as it can without the clock. (Not
+    // `cx.settle()`: the typing waits for the terminal's prompt by the pane's clock.)
+    async over() {
+      for (let turn = 0; turn < 4; turn += 1) await settled();
+    },
+  });
+}
+
+// The far side answers the reading of the program's commands: `answer(n)` for the nth
+// asking (a record: what builtins.py prints; a string: printed as it is; an Error: the
+// call fails; a promise: answered when the test lets it). Notes each asking in
+// `m.scans`: { args, on } (the arguments behind "scan").
+export function scans(m, answer) {
+  const rest = globalThis.__exec;
+  m.scans = [];
+  globalThis.__exec = (cmd, args, options) => {
+    if (cmd !== 'python3' || args[3] !== 'scan')
+      return rest(cmd, args, options);
+    m.scans.push({
+      args: args.slice(4),
+      on: options?.on ?? null,
+      flags: args.slice(0, 2),
+    });
+    const said = typeof answer === 'function' ? answer(m.scans.length) : answer;
+    const shaped = value =>
+      value instanceof Error
+        ? Promise.reject(value)
+        : typeof value === 'string'
+          ? { code: 0, stdout: value, stderr: '' }
+          : value && typeof value.code === 'number'
+            ? value
+            : { code: 0, stdout: JSON.stringify(value), stderr: '' };
+    return Promise.resolve(said).then(shaped);
+  };
+}

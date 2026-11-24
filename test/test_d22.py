@@ -1,0 +1,361 @@
+"""Pass 22, the daemon's items.
+
+22D1: a daemon that ended under a "!" line that RAN said its last word as soon as the
+line's shell was dead: the line's own thread had not written its row's end (`bash_done`)
+yet, and what it wrote behind the last word is dropped: /exit during `!make`, and the
+row read "The pane's helper stopped before this command ended". And that thread was
+ended with the process inside its closing save: an empty `meta.json.<pid>.<thread>.tmp`
+stayed in the slot. The daemon's end waits for the threads of the lines whose shell it
+ended (one bound for all of them, SHELL_SAYS_S), and says `shells_ended` and its last
+word behind that.
+
+22D3: a group that refuses a signal (EPERM) was read as another user's at once. One
+whose members have all ended and are not collected yet may answer the same way for a
+moment (said of macOS, not checked: nobody here can run one): its job had ended, and the
+row said "could not be ended … it runs as another user". Such a group is looked at once
+more, a moment later, before it is counted so.
+Run: timeout 200 python3 -m unittest discover -s test -p 'test_d22.py' -v
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+import test_bridge as tb
+import test_d21 as d21
+
+bridge = tb.bridge
+
+
+class ALineThatRunsWhenTheDaemonEnds(d21.Jobs):
+    """22D1, with a daemon whose `run` is on a thread of the test."""
+
+    def serves(self, slot):
+        """A daemon at rest whose own loop runs: the daemon, the thread of its `run`,
+        and what stood at the moment `run` returned (as its process would end there):
+        whether the threads in `lines` still lived, and the slot's file."""
+        d = tb.a_daemon(slot)
+        d.env["SHELL"] = "/bin/sh"
+        d.lines, d.at_return = [], []
+
+        def run():
+            d.run()
+            d.at_return.append(([line.is_alive() for line in d.lines], self.kept(d)))
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 20)
+        self.addCleanup(d.ending.set)
+        self.addCleanup(setattr, d, "stopping", True)
+        self.assertTrue(tb.until(lambda: d.started, 5))
+        tb.answer_to(d, d.started[-1], "initialize", {})
+        d.state, d.at_rest = "idle", True
+        return d, thread
+
+    def held_at_its_row(self, d):
+        """The line's thread stands where its shell has ended and the end of its row is
+        not written yet, until the test lets it go: (it stands there, go on)."""
+        there, go = threading.Event(), threading.Event()
+        self.addCleanup(go.set)
+        real = d.note
+
+        def note(kind, **data):
+            if kind == "bash_done":
+                there.set()
+                go.wait(40)
+            return real(kind, **data)
+
+        d.note = note
+        return there, go
+
+    def ends_under_a_line(self, slot, end):
+        """A `!sleep` runs, the daemon is ended by `end`, and the line's thread is held
+        before its row for as long as the daemon gives it (the bound made long: a
+        loaded machine's second is no end of the wait), or until the daemon has said
+        its last word without it. What the log's kinds are then, and what stood where
+        `run` returned."""
+        d, thread = self.serves(slot)
+        _line, shell = self.runs(d)
+        d.lines += list(d.shells)
+        self.assertEqual(len(d.lines), 1)
+        self.assertTrue(tb.until(lambda: self.kept(d).get("shells") == 1, 3))
+        there, go = self.held_at_its_row(d)
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 40.0):
+            end(d)
+            self.assertTrue(there.wait(20), "the line's shell was not ended")
+            # (The daemon that waits for the line is still at it after this second;
+            # the one that does not has long said its last word.)
+            thread.join(1.0)
+            before = thread.is_alive()
+            go.set()
+            thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(tb.until(lambda: not d.lines[0].is_alive(), 10))
+        self.assertTrue(tb.until(lambda: not bridge.alive(shell), 3))
+        return d, before, [kind for kind in tb.kinds(d) if kind in ("bash_done", "reaped", "bridge_exit")]
+
+    def said_and_kept(self, d, waited, kinds, reaped=False):
+        self.assertTrue(waited, "the daemon said its last word under a line whose row was not written")
+        self.assertEqual(kinds, (["reaped"] if reaped else []) + ["bash_done", "bridge_exit"])
+        (alive, kept), = d.at_return
+        self.assertEqual(alive, [False], "the line's thread outlives the daemon's `run`: its process ends it inside its save")
+        self.assertEqual((kept["shells"], kept["jobs"], kept["stopping"], kept["shells_ended"]), (0, [], True, True))
+        self.assertEqual([name for name in os.listdir(d.dir) if name.endswith(".tmp")], [])
+        # The row's end is the line's own: ended by a signal, with nothing printed.
+        done, = tb.notes(d, "bash_done")
+        self.assertEqual((done["uuid"], done["code"]), ("r1", -signal.SIGTERM))
+
+    def test_a_stop(self):
+        d, waited, kinds = self.ends_under_a_line("d22d1a", lambda d: self.assertEqual(d.handle({"op": "stop"}), {"ok": True}))
+        self.said_and_kept(d, waited, kinds)
+
+    def test_a_signal(self):
+        # (What the handler of SIGTERM, SIGINT and SIGHUP does, and no more: see run.
+        # The signal itself, to a daemon in a process of its own: the class below.)
+        d, waited, kinds = self.ends_under_a_line("d22d1b", lambda d: setattr(d, "stopping", True))
+        self.said_and_kept(d, waited, kinds)
+
+    def test_a_daemon_that_nobody_read_for_a_day(self):
+        def forgotten(d):
+            d.last_read = time.time() - bridge.FORGOTTEN_S - 60
+
+        d, waited, kinds = self.ends_under_a_line("d22d1c", forgotten)
+        self.said_and_kept(d, waited, kinds, reaped=True)
+
+    def test_the_file_says_ended_only_behind_the_lines_rows(self):
+        # What the next start and `ensure` read of a daemon that is ended in this
+        # moment: its end began, a line still counts, and its jobs' end is not said.
+        d, thread = self.serves("d22d1d")
+        line, _shell = self.runs(d)
+        d.lines += list(d.shells)
+        there, go = self.held_at_its_row(d)
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 40.0):
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            self.assertTrue(there.wait(20))
+            thread.join(1.0)
+            kept, said = self.kept(d), d.meta()
+            go.set()
+            thread.join(20)
+        self.assertEqual((kept["stopping"], kept["shells"], kept["jobs"], kept["shells_ended"]), (True, 1, [line], False))
+        self.assertEqual((said["shells"], said["shells_ended"]), (1, False))
+        self.assertEqual(bridge.jobs_orphaned(kept), [line])
+        self.assertIs(d.meta()["shells_ended"], True)
+
+    def test_a_line_that_never_writes_its_row_is_waited_for_once_and_no_longer(self):
+        d, thread = self.serves("d22d1e")
+        line, _shell = self.runs(d)
+        d.lines += list(d.shells)
+        there, go = self.held_at_its_row(d)
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 0.4):
+            began = time.time()
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            thread.join(20)
+            took = time.time() - began
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(there.is_set())
+        self.assertGreaterEqual(took, 0.4)
+        (alive, kept), = d.at_return
+        # Its end is said all the same, with the line it still counted.
+        self.assertEqual((alive, kept["shells"], kept["jobs"], kept["shells_ended"]), ([True], 1, [line], True))
+        self.assertEqual([kind for kind in tb.kinds(d) if kind in ("bash_done", "bridge_exit")], ["bridge_exit"])
+        go.set()
+        self.assertTrue(tb.until(lambda: not d.lines[0].is_alive(), 10))
+        self.assertEqual(tb.notes(d, "bash_done"), [])
+
+    def test_one_bound_for_all_the_lines(self):
+        # Three lines whose threads never come to their rows: the wait of one, not of three.
+        d, thread = self.serves("d22d1f")
+        there, go = self.held_at_its_row(d)
+        for n in range(3):
+            self.assertEqual(d.handle({"op": "bash", "command": "exec sleep 25", "uuid": "m%d" % n, "timeout": 60}), {"ok": True})
+        self.assertTrue(tb.until(lambda: len(d.shell_procs) == 3, 10))
+        self.pids += [proc.pid for proc in d.shell_procs]
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 3.0):
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            self.assertTrue(there.wait(20))
+            began = time.time()
+            thread.join(30)
+            took = time.time() - began
+        self.assertFalse(thread.is_alive())
+        self.assertLess(took, 6.0, "each line was given the whole wait")
+        go.set()
+        self.assertTrue(tb.until(lambda: not d.shells, 10))
+
+    def test_a_line_whose_shell_took_no_signal_is_not_waited_for(self):
+        # 21D2's line of another user's: its shell runs on, and so does its thread.
+        d, thread = self.serves("d22d1g")
+        _line, shell = self.runs(d)
+        patch, asked = d21.WhatTheEndCouldNotEnd.deaf(self, {shell})
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 40.0), mock.patch.object(bridge, "SHELL_SAYS_S", 40.0):
+            began = time.time()
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            thread.join(30)
+            took = time.time() - began
+        self.assertFalse(thread.is_alive())
+        self.assertLess(took, 15.0, "waited for a line it could not end")
+        self.assertEqual([sig for _group, sig in asked if sig], [signal.SIGTERM])
+        (_alive, kept), = d.at_return
+        self.assertEqual((kept["shells"], kept["shells_ended"]), (1, True))
+        os.kill(shell, signal.SIGTERM)
+        self.assertTrue(tb.until(lambda: not d.shells, 10))
+
+    def test_one_line_ended_and_one_that_could_not_be(self):
+        # The line that was ended has its row; the one that was not is not waited for.
+        d, thread = self.serves("d22d1h")
+        _line, shell = self.runs(d)
+        self.assertEqual(d.handle({"op": "bash", "command": "exec sleep 25", "uuid": "r2", "timeout": 60}), {"ok": True})
+        self.assertTrue(tb.until(lambda: len(d.shell_procs) == 2, 10))
+        other, = [proc.pid for proc in d.shell_procs if proc.pid != shell]
+        self.pids.append(other)
+        patch, _asked = d21.WhatTheEndCouldNotEnd.deaf(self, {shell})
+        with patch, mock.patch.object(bridge, "SHELL_ENDS_S", 40.0), mock.patch.object(bridge, "SHELL_SAYS_S", 40.0):
+            began = time.time()
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            thread.join(30)
+            took = time.time() - began
+        self.assertFalse(thread.is_alive())
+        self.assertLess(took, 15.0)
+        self.assertEqual([note["uuid"] for note in tb.notes(d, "bash_done")], ["r2"])
+        self.assertEqual([kind for kind in tb.kinds(d) if kind in ("bash_done", "bridge_exit")], ["bash_done", "bridge_exit"])
+        (_alive, kept), = d.at_return
+        self.assertEqual((kept["shells"], kept["shells_ended"]), (1, True))
+        os.kill(shell, signal.SIGTERM)
+        self.assertTrue(tb.until(lambda: not d.shells, 10))
+
+    def test_the_thread_that_ends_the_daemon_does_not_wait_for_itself(self):
+        # (A daemon's `run` on a thread that is counted as a line's: only a test has one.)
+        d = self.resting("d22d1i")
+        d.shells.add(threading.current_thread())
+        self.addCleanup(d.shells.discard, threading.current_thread())
+        began = time.time()
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 20.0):
+            d.lines_say()
+        self.assertLess(time.time() - began, 10.0)
+
+    def test_a_line_that_was_answered_and_has_not_begun_is_not_waited_for(self):
+        # Counted from its answer on (see handle), its thread is started a moment later.
+        d = self.resting("d22d1j")
+        d.shells.add(threading.Thread(target=lambda: None))
+        began = time.time()
+        with mock.patch.object(bridge, "SHELL_SAYS_S", 20.0):
+            d.lines_say()
+        self.assertLess(time.time() - began, 10.0)
+
+
+# A daemon in a process of its own, as `ensure` has one started: its `run` on the main
+# thread, so the signals are its own and its threads end with the process. Its Claude
+# Code is a stand-in that answers every request and leaves when its input closes. A
+# `!sleep` runs, the daemon is ended (a `stop`, or SIGTERM to itself), and the line's
+# thread is held before its row's end as in the class above: until the log has the
+# daemon's last word, or a second has passed.
+# Arguments: the mod folder, "stop" or "term", the folder, the slot.
+A_STAND_IN = ("import json,sys\n"
+              "for line in sys.stdin:\n"
+              "    m = json.loads(line)\n"
+              "    if m.get('type') == 'control_request':\n"
+              "        print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': m['request_id'], 'response': {}}}), flush=True)\n")
+A_DAEMON_UNDER_A_LINE = """
+import json, os, signal, subprocess, sys, threading, time
+sys.path.insert(0, sys.argv[1])
+import bridge
+how, cwd, slot = sys.argv[2:5]
+bridge.SHELL_SAYS_S = 40.0
+bridge.trust_folder(cwd)
+d = bridge.Daemon(slot, {"cwd": cwd})
+d.env, d.env_from = {"PATH": os.environ.get("PATH", ""), "SHELL": "/bin/sh", "CLAUDE_CONFIG_DIR": os.environ["CLAUDE_CONFIG_DIR"]}, "test"
+d.note_branch = lambda: None
+d.vouch = lambda folder, env: None
+d.say = lambda text: None
+d.launch = lambda argv, env: subprocess.Popen([sys.executable, "-I", "-S", "-c", %r], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+there, go = threading.Event(), threading.Event()
+real = d.note
+
+
+def note(kind, **data):
+    if kind == "bash_done":
+        there.set()
+        go.wait(40)
+    return real(kind, **data)
+
+
+def until(test, seconds):
+    deadline = time.time() + seconds
+    while not test() and time.time() < deadline:
+        time.sleep(0.01)
+    return test()
+
+
+def said_last():
+    with open(d.log.path, "rb") as f:
+        return b'"bridge_exit"' in f.read()
+
+
+def drive():
+    try:
+        pidfile = os.path.join(cwd, "pid-runs")
+        assert until(lambda: os.path.exists(os.path.join(d.dir, "sock")) and d.up.is_set(), 20), "no start"
+        d.note = note
+        assert d.handle({"op": "bash", "command": "echo $$ > %%s; exec sleep 25" %% pidfile, "uuid": "r1", "timeout": 60}) == {"ok": True}
+        assert until(lambda: os.path.exists(pidfile) and os.path.getsize(pidfile) > 1 and d.shell_procs, 10), "no line"
+        if how == "term":
+            os.kill(os.getpid(), signal.SIGTERM)
+        else:
+            assert d.handle({"op": "stop"}) == {"ok": True}
+        assert there.wait(20), "the line's shell was not ended"
+        until(said_last, 1.0)
+    except BaseException as e:
+        sys.stderr.write("drive: %%r\\n" %% (e,))
+        d.stopping = True
+    finally:
+        go.set()
+
+
+threading.Thread(target=drive, daemon=True).start()
+d.run()
+""" % A_STAND_IN
+
+
+class ADaemonsProcessThatEndsUnderALine(d21.Jobs):
+    """22D1, with a daemon in a process of its own: what its end leaves in the slot."""
+
+    def ended(self, how):
+        cwd = tempfile.mkdtemp(prefix="mc-test-cwd-")
+        slot = "d22d1p" + how
+        done = subprocess.run([sys.executable, "-c", A_DAEMON_UNDER_A_LINE, tb.MOD, how, cwd, slot], capture_output=True, text=True,
+                              timeout=90, cwd=cwd, stdin=subprocess.DEVNULL)
+        try:
+            with open(os.path.join(cwd, "pid-runs")) as f:
+                self.pids.append(int(f.read()))
+        except (OSError, ValueError):
+            pass
+        self.assertEqual((done.returncode, done.stderr[-2000:]), (0, ""))
+        folder = bridge.slot_dir(slot)
+        with open(os.path.join(folder, "events.jsonl"), encoding="utf-8") as f:
+            lines = [json.loads(line) for line in f if line.strip()]
+        kinds = [line["d"].get("type") for line in lines if line["k"] == "b" and line["d"].get("type") in ("bash_done", "bridge_exit")]
+        kept = bridge.read_json(os.path.join(folder, "meta.json"), {})
+        return kinds, kept, [name for name in os.listdir(folder) if name.endswith(".tmp")]
+
+    def holds(self, how):
+        kinds, kept, half_written = self.ended(how)
+        self.assertEqual(kinds, ["bash_done", "bridge_exit"])
+        self.assertEqual(half_written, [])
+        self.assertEqual((kept["shells"], kept["jobs"], kept["stopping"], kept["shells_ended"]), (0, [], True, True))
+        self.assertTrue(tb.until(lambda: not bridge.alive(self.pids[-1]), 3), "the line's process runs on")
+
+    def test_a_stop(self):
+        self.holds("stop")
+
+    def test_sigterm(self):
+        self.holds("term")
+
+
+if __name__ == "__main__":
+    unittest.main()

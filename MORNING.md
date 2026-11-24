@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-24 about 02:30 UTC, in the middle of review pass 23 (the first
+Last written 2026-11-24 about 01:45 UTC, in the middle of review pass 23 (the first
 screen; the rest is as of midnight, commit 9f3c47d).
 
 **Do you need to do anything? No.** Your panes work as they did, and you can go on

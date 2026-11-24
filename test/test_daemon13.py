@@ -266,18 +266,21 @@ class AShellThatLeavesChildren(unittest.TestCase):
 
     def test_a_shell_that_left_something_running_ends_the_row_when_the_shell_ends(self):
         d, _claude = tb.running("d13d4a")
-        mark, pidfile = os.path.join(d.cwd, "went-on"), os.path.join(d.cwd, "pid")
-        # (`server &`: something that keeps the output open and says more later.)
-        started = time.time()
-        self.line(d, "(sleep 1.2; echo late; echo late >&2; touch %s) & echo $! > %s; echo started" % (mark, pidfile), "b1", timeout=15)
+        mark, pidfile, gate = os.path.join(d.cwd, "went-on"), os.path.join(d.cwd, "pid"), os.path.join(d.cwd, "gate")
+        # (`server &`: something that keeps the output open and says more later. It
+        # waits for the test's own word, the file `gate`, where it slept 1.2 s and the
+        # row was to end within 1.1: by the clock, which a machine at load 40 broke.
+        # Now by what happened: the row ends while what the shell left still waits. A
+        # row that waited for it never ended: the line's fifteen seconds, said below.)
+        self.line(d, "(while [ ! -e %s ]; do sleep 0.05; done; echo late; echo late >&2; touch %s) & echo $! > %s; echo started" % (gate, mark, pidfile), "b1", timeout=15)
         note = self.done(d, "b1")
-        took = time.time() - started
-        self.pid_in(pidfile)
-        self.assertEqual((note["stdout"], note["stderr"], note["code"]), ("started\n", "", 0))
-        self.assertLess(took, 1.1, "the row waited for what the shell left behind")
+        left = self.pid_in(pidfile)
+        self.assertEqual((note["stdout"], note["stderr"], note["code"]), ("started\n", "", 0), "the row waited for what the shell left behind")
+        self.assertFalse(self.gone(left), "what the shell left behind was over when the row ended")
+        self.assertFalse(os.path.exists(mark))
         self.assertTrue(tb.until(lambda: not d.shells, 2))
         # What it left goes on, and what it says later ends it not: read on, and dropped.
-        self.assertFalse(os.path.exists(mark))
+        open(gate, "w").close()
         self.assertTrue(tb.until(lambda: os.path.exists(mark), 8), "what the shell left was ended by its own words")
 
     def test_at_its_limit_the_children_are_ended_with_the_shell(self):

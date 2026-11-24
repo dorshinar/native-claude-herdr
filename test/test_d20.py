@@ -223,14 +223,35 @@ class WhatTheDaemonsEndSaysEndedHasEnded(unittest.TestCase):
     def test_a_job_that_ignores_the_word_is_made_to_end(self):
         d = self.resting("d20d2a")
         line, job, group = self.leaves(d, "trap '' TERM; ")
-        began = time.time()
-        d.end_shells()
-        took = time.time() - began
+        # Each signal for the job's group as it is sent, and each look the daemon takes
+        # between the two (it looks, and rests a fiftieth of a second: `still`).
+        sent, looks = [], []
+        signalled, slept, me = bridge.signal_group, time.sleep, threading.current_thread()
+
+        def signal_group(pid, sig):
+            if pid == group:
+                sent.append((sig, time.time()))
+            return signalled(pid, sig)
+
+        def sleep(seconds):
+            if threading.current_thread() is me and len(sent) == 1:
+                looks.append(seconds)
+            return slept(seconds)
+
+        with mock.patch.object(bridge, "signal_group", signal_group), mock.patch.object(bridge.time, "sleep", sleep):
+            d.end_shells()
         self.assertEqual(self.said(d), ["What `!%s` left running ended with Claude Code." % line])
         self.assertTrue(tb.until(lambda: not bridge.group_there(group), 3), "the job runs on under a row that says it ended")
-        # It had its moment to leave by itself, and no longer.
-        self.assertGreaterEqual(took, bridge.SHELL_ENDS_S * 0.9)
-        self.assertLess(took, bridge.SHELL_ENDS_S + 1.5)
+        # It had its moment to leave by itself, and no longer: the word, then the end,
+        # the moment between them (a bound from below: no load makes that shorter)…
+        self.assertEqual([sig for sig, _at in sent], [signal.SIGTERM, signal.SIGKILL])
+        self.assertGreaterEqual(sent[1][1] - sent[0][1], bridge.SHELL_ENDS_S * 0.9)
+        # …and no longer, by what the daemon asked for, not by the clock (the whole end
+        # within SHELL_ENDS_S + 1.5 s was red at load 40, where each rest takes longer
+        # than it asks): the rests between the two signals come to one moment, the one
+        # look for a group that refused among them, and not to two.
+        self.assertLessEqual(sum(looks), bridge.SHELL_ENDS_S + bridge.SHELL_DEAF_S + 0.02, looks[-5:])
+        self.assertGreater(len(looks), 3)
 
     def test_a_job_that_is_stopped_is_made_to_end(self):
         d = self.resting("d20d2b")

@@ -122,8 +122,8 @@ needs an answer now.
   seven findings at the weight of a medium, lows in every part. All of it is fixed
   and merged, by seven fixers; the walks are tests now. Its second wave runs, by
   the main session's word: the code's structure, the tests lens in two halves,
-  words. Three low items and one question are open ("Today in one screen" says
-  which). The loop goes on until a pass finds nothing. The ledger has every
+  words. Three items and one question are open, two of the items low and the third
+  not weighed yet ("Today in one screen" says which). The loop goes on until a pass finds nothing. The ledger has every
   finding: `tools/reviews/findings.md`, from `# Pass 24` on.
 - **Is the session still at work?** On the cloudtop:
 
@@ -371,11 +371,13 @@ app: the checklist of 26 tasks opened shows twenty and "… 6 more to-dos are no
 shown"; the terminal for `/statusline`, there and back. Not seen: a card that can only
 be denied, a form's several choices, the folded tool calls. The second wave runs, by
 the main session's word: thermo (the code's structure), the tests lens in two halves,
-words. Open, all low: a terminal opened from the pane can inherit a mark that switches
-its transcript off, so what you say there is not saved (only where Herdr's core was
-itself started from inside a Claude Code session); back from a terminal the mode chip
-says "ask" for about a second; one fresh random seed of the split key's test walk
-fails. And one question: whether a card that comes in bypass mode should say why
+words. Open, two of them low: a terminal opened from the pane can inherit a mark that
+switches its transcript off, so what you say there is not saved (only where Herdr's
+core was itself started from inside a Claude Code session); back from a terminal the
+mode chip says "ask" for about a second. The third is not weighed yet: one fresh
+random seed of the split key's test walk fails (after one split key and ten reloads
+of the mod, the pane asks the app to close a pane that is not one of its own). And
+one question: whether a card that comes in bypass mode should say why
 Claude Code asks. None of pass 24 is in your panes. Pass 25 follows, and so on until
 a pass is clean.
 

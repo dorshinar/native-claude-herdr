@@ -32,6 +32,7 @@ import {
   shell,
   standIn,
   standIns,
+  takeOut,
 } from './stubs/agents.mjs';
 import * as core from './stubs/core.mjs';
 
@@ -122,7 +123,14 @@ test(
       'no write while the conversation is away'
     );
     // The terminal's Claude Code ends: the app unlists it and takes its block out.
-    world.terms.get('t77').state = 'exited';
+    // (As the app does it, seen live: an ended terminal is in no list, its pane is
+    // closed, the native pane has the keyboard. It was `state = 'exited'` with the
+    // block left in the tab: a state the app's lists never hold, pass 24's lesson.)
+    takeOut(
+      p,
+      world.children(p.tab).find(b => b.content.terminal === 't77')
+    );
+    world.terms.delete('t77');
     world.focus = { pane: p.pane, terminal: null };
     p.view.report = () => ({
       status: 'idle',

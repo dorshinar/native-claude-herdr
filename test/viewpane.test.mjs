@@ -144,13 +144,14 @@ test('pane: a late answer to a finished call draws its row again; "everything op
   d.v.changed();
   d.draw();
   assert.equal(draws(d, call), 2);
-  assert.ok(words(d.seen, { own: false }).includes('late output'));
+  // (fold24: the row is one line: what the command printed shows with everything open.)
+  assert.equal(words(d.seen, { own: false }).includes('late output'), false);
   const all = d.v.rows.count.draws;
   // Ctrl+O: the thought unfolds. Rows that read nothing of it are drawn again too (the
   // one word for what every row reads says so): once.
   d.v.toggleDetails(d.cx);
   d.draw();
-  assert.ok(words(d.seen, { own: false }).length > 0);
+  assert.ok(words(d.seen, { own: false }).includes('late output'));
   assert.equal(draws(d, thought), 2);
   assert.equal(draws(d, call), 3);
   assert.equal(d.v.rows.count.draws, all + rows.length);
@@ -169,23 +170,29 @@ test('pane: a fold clicked in a row draws that row again, and the pane looks whe
   const head = `${d.v.key}-tool-tool:b1`;
   const all = d.v.rows.count.draws;
   const frames = d.v.perf.frames;
-  assert.ok(words(d.seen, { own: false }).includes('two'));
+  // (fold24: a command is one line until its head is clicked. The fold that is clicked
+  // here unfolds it; it folded it.)
+  assert.equal(words(d.seen, { own: false }).includes('two'), false);
   // The click is the view's own call: its `notify` draws the row; the pane is told too.
   d.clickOn(head);
   assert.ok(d.v.perf.frames > frames, 'the pane drew');
   assert.equal(draws(d, call), 2);
   assert.equal(d.v.rows.count.draws, all + 1);
-  assert.equal(words(d.seen, { own: false }).includes('two'), false);
-  assert.equal(d.v.open.get(head), false);
+  assert.ok(words(d.seen, { own: false }).includes('two'));
+  assert.equal(d.v.open.get(head), true);
   // What a fold starts in the scroll (the view stays where it is until the layout is
   // done) ends as it does for a row the pane draws.
   d.run(500);
   assert.equal(d.v.pos.pinned, false);
   assert.ok(d.atEnd());
-  // Unfolded from outside the row (a scripted command, a find): the view read that.
+  // Folded by its line again, and unfolded from outside the row (a scripted command, a
+  // find): the view read that.
+  d.clickOn(head);
+  d.run(500);
+  assert.equal(words(d.seen, { own: false }).includes('two'), false);
   await d.command(`open:${head}`);
   d.run(100);
-  assert.equal(draws(d, call), 3);
+  assert.equal(draws(d, call), 4);
   assert.ok(words(d.seen, { own: false }).includes('two'));
 });
 

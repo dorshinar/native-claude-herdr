@@ -647,11 +647,15 @@ test('rows: the folded runs are worked out again only when the rows changed', ()
   assert.deepEqual(foldRuns([]), []);
 });
 
+// (fold24: in the look before the calls folded, "/tools open", where a call that runs
+// is of no run. Folded, it stays of its run and stands under the run's line:
+// test/fold24-runs.test.mjs.)
 test('rows: a row before the last one that changes alone is seen at once', () => {
   const state = load('rows.jsonl');
   const rows = state.items;
-  const before = foldRuns(rows, state.rev);
-  assert.equal(foldRuns(rows, state.rev), before);
+  const runs = () => foldRuns(rows, state.rev, true);
+  const before = runs();
+  assert.equal(runs(), before);
   // A late answer to an earlier call: the reducer touches that row and counts the change;
   // the last row is as it was.
   const run = before[0];
@@ -660,19 +664,20 @@ test('rows: a row before the last one that changes alone is seen at once', () =>
   row.state = 'running';
   row.rev += 1;
   state.rev += 1;
-  const after = foldRuns(rows, state.rev);
+  const after = runs();
   assert.notEqual(after, before);
   assert.equal(
     after.some(r => r.start <= run.start + 1 && run.start + 1 <= r.end),
     false
   );
   // And nothing is read again while nothing changes.
-  assert.equal(foldRuns(rows, state.rev), after);
+  assert.equal(runs(), after);
   row.state = was;
   state.rev += 1;
-  assert.deepEqual(foldRuns(rows, state.rev), before);
+  assert.deepEqual(runs(), before);
   // The pane draws by the same count: the run is drawn row by row at once.
   const v = pane(state);
+  v.toolsOpen = true;
   v.session = { state };
   const lines = () => recentRows(v, rows, { limit: 400, budget: 1e9 }).ids.filter(id => id === null).length;
   const folded = lines();
@@ -925,7 +930,9 @@ test('pages: a block that never folds its first lines away is drawn as it was, w
 
 test('pages: a plain "open" of a block (a scripted command) is its first page', () => {
   const [, row, block, cap] = longBlocks()[0];
-  const v = pane(null, new Map([[ids.all(block), true]]));
+  // (fold24: the call itself is unfolded too: a command no longer shows its output by
+  // itself.)
+  const v = pane(null, new Map([[ids.all(block), true], [ids.tool('k', row), true]]));
   const d = drawing(v, row);
   assert.equal(d.said.filter(s => /^out \d+ here$/.test(s)).length, cap + 100);
   assert.deepEqual([pagesOpen(true), pagesOpen(false), pagesOpen(undefined), pagesOpen(3)], [1, 0, 0, 3]);

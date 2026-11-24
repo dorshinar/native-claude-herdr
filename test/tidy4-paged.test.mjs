@@ -32,6 +32,11 @@ function withLongOutput() {
 test("paged: a block of the conversation paged by its own lines is the person's hand on it: the view stays there", () => {
   const d = drive(withLongOutput());
   const all = `${d.v.key}-tool-tool:big-out:all`;
+  // (fold24: a command is one line until it is unfolded: here it was, before the hand
+  // comes to its output.)
+  d.v.open.set(`${d.v.key}-tool-tool:big`, true);
+  d.v.changed();
+  d.run(3000);
   let stays = 0;
   const said = d.v.userScrolled.bind(d.v);
   d.v.userScrolled = () => {

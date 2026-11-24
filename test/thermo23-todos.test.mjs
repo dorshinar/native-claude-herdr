@@ -18,6 +18,7 @@ holdClock();
 await import('../mod/main.js');
 const { apply } = await import('../mod/store.js');
 const { currentTodo, describe, todoText } = await import('../mod/tools.js');
+const { foldRuns } = await import('../mod/transcript.js');
 
 const RECORDED = fs
   .readFileSync(new URL('../fixtures/todos.jsonl', import.meta.url), 'utf8')
@@ -42,6 +43,9 @@ async function said(t, todos) {
     apply(v.session.state, env);
   }
   v.changed(cx);
+  // (fold24: the call that wrote the list is of a run of calls, behind the run's line:
+  // the run is unfolded here, as a click on its line does, and the call has its row.)
+  for (const run of foldRuns(v.session.state.items, v.session.state)) v.open.set(run.id, true);
   const all = texts(cx.frame(v));
   const count = `${todos.filter(x => x.status === 'completed').length}/${todos.length}`;
   const row = all.indexOf(count);

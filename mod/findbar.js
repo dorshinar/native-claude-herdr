@@ -2,7 +2,7 @@ import { h_flex, Input, InputState } from 'gpui-base';
 // The find bar (Ctrl+F; Cmd+F on macOS): looks through the whole conversation, not only
 // the rows drawn now. find.js says where the text is; this goes there and marks the row.
 //
-// Going to a row: what hides the text is unfolded (a run of quiet steps, a tool call, a
+// Going to a row: what hides the text is unfolded (a run of calls, a tool call, a
 // thought, "show more"), then the row is brought to the top of the view. The kit can only
 // bring a direct child of the scroll area into sight, and the transcript draws a window
 // of rows, so there are two ways:
@@ -261,7 +261,7 @@ function goTo(v, cx, stop) {
   const rows = v.session.state.items;
   let reshaped = fold(v, f);
   const ids = [...stop.open];
-  const run = foldRuns(rows, changes(v)).find(
+  const run = foldRuns(rows, changes(v), v.toolsOpen === true).find(
     r => r.start <= stop.index && stop.index <= r.end
   );
   if (run) ids.push(run.id);
@@ -326,7 +326,7 @@ export function bringRow(v, cx, row) {
   if (index < 0) return false;
   if (v.find) closeFind(v, cx);
   for (const id of opens) v.open.set(id, true);
-  const run = foldRuns(rows, changes(v)).find(r => r.start <= index && index <= r.end);
+  const run = foldRuns(rows, changes(v), v.toolsOpen === true).find(r => r.start <= index && index <= r.end);
   if (run) v.open.set(run.id, true);
   // (What was unfolded: the rows' own views are told now, not a frame late. The scroll
   // is told by `goTo` below, which sets all that `userScrolled` would.)

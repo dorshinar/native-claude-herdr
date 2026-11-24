@@ -268,6 +268,7 @@ export function fakePane(over = {}, rest = undefined) {
     open: new Map(),
     tall: new Map(),
     allOpen: false,
+    toolsOpen: false, // the calls fold (transcript.js `FOLDED`)
     copied: null,
     imagePath: () => null,
     userScrolled() {},

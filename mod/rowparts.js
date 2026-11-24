@@ -84,6 +84,7 @@ export const CAPS = {
   link: 28,
   frame: 60,
   head: 65,
+  fold: 32, // the line of a folded run of calls, which the pane draws itself at every frame
   // The parts of an answer (words, a fenced block, words…) drawn before "show more", and
   // what each "show more" adds: every part has a line of its own whatever the budget (the
   // words; the line that shows a block), and an answer of 165 blocks was more than a

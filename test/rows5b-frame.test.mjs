@@ -136,8 +136,13 @@ const grep = i => ({
 test('rows of little cost behind a heavy one are counted too: each has its own line, whatever it shows', () => {
   // The newest row takes two thirds of what a frame's own rows may; the 39 before it
   // show a line each, which no row's count names (it counts what a row may leave out).
+  // (fold24: thirty-nine calls in a row are one line now. In the look before, "/tools
+  // open", each has its own line, which is what this counts: the rows come to a pane
+  // that has that look.)
+  const d = drive([]);
+  d.v.toolsOpen = true;
   frames.clear();
-  const d = drive([...Array.from({ length: 39 }, (_, i) => grep(i)), answer('big', 4)]);
+  d.news([...Array.from({ length: 39 }, (_, i) => grep(i)), answer('big', 4)]);
   d.run(500);
   // (Uncounted, all forty came in the first frame: 8,446 calls.)
   assert.ok(frames.calls[0] < FRAME - 1000, `${frames.calls[0]} calls for the first frame`);

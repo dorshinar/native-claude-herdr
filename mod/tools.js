@@ -1,6 +1,6 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { asJson, duration, endTrimmed, notShown, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+import { asJson, duration, endTrimmed, notShown, oneLine, plainLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 import { endWord, taskRuns, taskSince, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
@@ -93,6 +93,16 @@ export function mcpName(name) {
     : null;
 }
 
+// What such a tool is called, by its two parts (`mcpName`): its name with blanks, as its
+// row's head has it beside the plug and the server's name ("notion search"), and the two
+// as one, as the card that asks for it and the line of a run of calls have it ("notion
+// search (notion)"). The one place that says so: said by the tool's name alone, a
+// server's "Read" stood in a run's line as the built-in of that name, and was counted
+// with it. `cut`: what each of the two parts goes through (the server is said however
+// long the tool's name is).
+export const mcpTool = mcp => mcp.tool.replace(/[_-]+/g, ' ');
+export const mcpSaid = (mcp, cut = part => part) => `${cut(mcpTool(mcp))} (${cut(mcp.server)})`;
+
 // The calls that are no plain tool call: an agent with its steps, a workflow's run, and
 // what Claude asks of the person in a call's clothes (a question, a plan to approve). The
 // conversation shows these as it always did. Every other call is of a run of calls, which
@@ -107,9 +117,20 @@ const APART = new Set(['Task', 'Agent', 'Workflow', 'AskUserQuestion', 'ExitPlan
 export const runCall = row => row.kind === 'tool' && !APART.has(row.name);
 export const plainCall = row => runCall(row) && !row.children?.length;
 
-// What a kind of call is called in the line of such a run: the tool's name, an MCP
-// server's tool as its row calls it.
-export const callKind = name => mcpName(name)?.tool.replace(/[_-]+/g, ' ') ?? String(name ?? '');
+// What a kind of call is called in the line of such a run: the tool's name; an MCP
+// server's tool with its server, as the card that asks for it says it (`mcpSaid`: the
+// row has the plug and the server's name beside the tool's, the line has neither).
+// Whoever wrote the name (a server names its tools, and a call of a tool that is not
+// there has the name Claude wrote), it is one plain line of a bounded length there
+// (format.js `plainLine`: a line break, an escape, a mark that turns the text around
+// stood in the line as written, and 300 names of 10,000 characters were a line of 3 MB
+// handed to the kit at every frame).
+const KIND_MOST = 64; // characters of a kind's name
+const kindPart = part => plainLine(part, KIND_MOST / 2);
+export function callKind(name) {
+  const mcp = mcpName(name);
+  return mcp ? mcpSaid(mcp, kindPart) : plainLine(name, KIND_MOST);
+}
 
 // What stands in a long list where the log cut its middle out (bridge.py `lists_cut`: a
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
@@ -1615,7 +1636,7 @@ function describeCall(row, cwd, home) {
         return {
           ...base,
           icon: 'plug',
-          title: mcp.tool.replace(/[_-]+/g, ' '),
+          title: mcpTool(mcp),
           detail: first ? oneLine(`${first[0]}: ${first[1]}`, 140) : '',
           meta: mcp.server,
           body: resultImages(row.result).length ? 'images' : 'json',

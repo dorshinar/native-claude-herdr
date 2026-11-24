@@ -2910,14 +2910,21 @@ const byHand = (v, row) =>
 // numbers of a run's line are grouped, as every count on screen: "Bash ×5,000".)
 // `counts`: how many there are of each, by its name (a Map, in that order); `called`:
 // what a name is called there (asked once for each name, not for each row: a run is read
-// again at every line of the log that changes it, and may be thousands of calls).
+// again at every line of the log that changes it, and may be thousands of calls). A kind
+// is a call's whole name: two names are two kinds whatever each is called (summed by what
+// they are called, a server's tool was counted with the built-in it is named after).
+// The first KINDS of them are said, then how many more there are: the line has one
+// length at most, whatever the names and however many.
+const KINDS = 12;
 function byKind(counts, called = name => name) {
-  const shown = new Map();
+  const said = [];
   for (const [name, n] of counts) {
+    if (said.length === KINDS) break;
     const kind = called(name);
-    shown.set(kind, (shown.get(kind) ?? 0) + n);
+    said.push(n > 1 ? `${kind} ×${grouped(n)}` : kind);
   }
-  return [...shown].map(([kind, n]) => (n > 1 ? `${kind} ×${grouped(n)}` : kind)).join(', ');
+  if (counts.size > KINDS) said.push(`… ${grouped(counts.size - KINDS)} more`);
+  return said.join(', ');
 }
 const oneMore = (counts, name) => counts.set(name, (counts.get(name) ?? 0) + 1);
 

@@ -6014,3 +6014,38 @@ joins, the agent list beyond `standin.js:176`, `chromeFacts`' links, a 1 MB stri
   `{"b":"x"}`. Fix: `Object.create(null)` or `Object.fromEntries`. (And F4: a text
   field's default goes into the kit's input raw while the card says such characters
   "are written out"; it goes back only to the server that wrote it.)
+
+## 24B: bugs-rows (at 39badf1; the walk in /tmp/p24-rows/: `walk.mjs`, `gen.py`, `second.mjs`, `notes.mjs`, `out/`)
+
+No high, no medium, two lows. THE WALK over the store with the real recordings (the
+oracle: `rowTexts`, the rows' order, the header's counts): pieces cut at random lines
+with a frame between (2,800 sequences: 0), the real `tail.py` snapshot at a random
+line and size, `--past` pieces while the log grows, then the live rest (3,300: 0), a
+line delivered twice (2,900: a second row in about 7%, and NO sender found:
+`transport.js:2066-2073` applies a chunk only at its own offset: not a finding), cut
+and a new start (2,900: 0), another recording's task lines interleaved (2,900: 0),
+one field hostile (4,500 by seed and 22,605 exhaustive over 2,055 fields × 11
+values: no uncaught throw, no prototype polluted, the rest always read: 24B1).
+Three planted faults each seen. Second half sound: `MARKED`'s writers traced,
+`noticeLines`' counts, 1,125 mixes of todos, `faultNoted`'s cap. Unverified (one
+grep of 2.1.330's text settles each): whether a local command's stderr can carry a
+server's words (`store.js:1358` would draw them as markup); whether an agent's
+`api_error` is forwarded (`store.js:1846` does not look at `parent_tool_use_id`:
+23B1 would return by that door). Not got to: the plain block's numbers, signs, find
+and copy by a probe of its own; the pager across a page; a retry walk; 23Q1 by
+generated orders; time-dependent words.
+
+- [ ] **24B1 (low; ran `describe` / `rowTexts` and the store, not the kit)**:
+  `tools.js:15` (`todoText`), `:908-912`, `store.js:970-973`, `main.js:2682`: a
+  call's input or structured result that holds a RECORD where a string stands (a
+  model's malformed call: Claude Code answers InputValidationError, but the row is
+  drawn from the call): the row says "[object Object]" (48 fields); with a `toString`
+  key of its own `describe` throws (11 fields: the row's boundary catches; find reads
+  nothing in that row); the checklist's heading hands a record to the kit (inside
+  `part`; what the kit does: unverified). Fix: these fields through `tools.js`'s own
+  `asText`; `store.js:973` keeps `content` / `activeForm` only as strings.
+- [ ] **24B2 (low; ran the store: `tmp/todo2.mjs`)**: `store.js:969-973`: the
+  checklist is taken at the CALL: a TodoWrite that Claude Code refused (an error
+  result) still replaces `state.todos`: the checklist over the box shows the refused
+  list until the next TodoWrite. Fix: take the list at a result that is no error, as
+  `taskListFrom` does (`store.js:1061`).

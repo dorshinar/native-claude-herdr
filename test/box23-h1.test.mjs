@@ -66,9 +66,9 @@ test('23H1: the words right before the cursor deleted and undone: the paste land
 });
 
 test('23H1: the marks remember a bare cursor inside or at the end of what an edit took, and the same text has it again', () => {
-  for (const [took, collapsed] of [
-    [{ at: 1, del: 3, ins: 'z' }, 1], // "b c" typed over: the cursor stood inside it
-    [{ at: 0, del: 3, ins: '' }, 0], // "ab " deleted: the cursor stood right behind it
+  for (const [took, collapsed, left] of [
+    [{ at: 1, del: 3, ins: 'z' }, 1, 'azd'], // "b c" typed over: the cursor stood inside it
+    [{ at: 0, del: 3, ins: '' }, 0, 'cd'], // "ab " deleted: the cursor stood right behind it
   ]) {
     const marks = new BoxMarks('ab cd');
     const mark = marks.lands({ start: 3, end: 3 });
@@ -81,7 +81,8 @@ test('23H1: the marks remember a bare cursor inside or at the end of what an edi
     );
     marks.read('ab cd', true, 5);
     assert.deepEqual([mark.start, mark.end], [3, 3]);
-    assert.equal(marks.spans, null);
+    // (…and the text before the way back is remembered in its turn: 23C2.)
+    assert.equal(marks.spans.text, left);
   }
   // (Words taken from the cursor on leave it where it is, and the text before them is
   // remembered all the same. Turned by 23C2: nothing was, and a character deleted right
@@ -92,7 +93,7 @@ test('23H1: the marks remember a bare cursor inside or at the end of what an edi
   marks.across({ at: 3, del: 2, ins: '' }, { own: true });
   assert.deepEqual([mark.start, marks.spans?.text], [3, 'ab cd']);
   marks.read('ab cd', true, 3);
-  assert.deepEqual([mark.start, marks.spans], [3, null]);
+  assert.deepEqual([mark.start, marks.spans.text], [3, 'ab ']);
 });
 
 test('23H1: the shortest walks that had a flag (landing, sent-not-shown, answer-not-shown) are clean', async () => {

@@ -14,7 +14,7 @@ import { test } from 'node:test';
 // remembered is never reached by the short way. One answer: the same text, the same
 // places, however he came back to it.
 // Red before: 5 of 6 (green: the row with a second paste at the text's end, which had
-// this answer already).
+// this answer already); the last two: below.
 import { FAR, clean, over, typedOver, undone } from './stubs/box23-walk.mjs';
 import { onMac } from './stubs/mac.mjs';
 
@@ -60,5 +60,32 @@ test('23C2: a paste keyed between two of the same letter, the second deleted (De
 test('23C2: the walk that had the flag (landing; seed 36000605, which no walk before had drawn) is clean', async () => {
   await clean(
     'bang(0.66,0.39) bang(0.04,0.82) selAny(0.50,0.45) pasteBang(0.60,0.62) delete(0.75,0.35) undo(0.08,0.02)'
+  );
+});
+
+// The text before an edit that leads BACK to a remembered text is remembered too. (The
+// lens' build remembered only where the text after the edit was a new one: 2 of 8,000
+// fresh walks, seeds 40006445 and 40007035. Red with that build: 2 of 2.)
+test('23C2: two pastes keyed into the empty box, the first lands ("x"), Backspace, undo: the second lands behind the letter that came back, as it would have behind the first paste', async t => {
+  const m = await onMac(t, FAR);
+  await m.paste('x');
+  await m.paste('dist');
+  await m.lands('');
+  assert.equal(m.c.text(), 'x');
+  typedOver(m, { start: 0, end: 1 }, '');
+  // (The empty box is a text the marks remember, from before the first paste landed:
+  // "x" was not remembered on the way there, and it was "distx".)
+  undone(m, 'x');
+  await m.lands('');
+  await over(m);
+  assert.equal(m.c.text(), 'xdist');
+});
+
+test('23C2: the walks that had the flag (landing; seeds 40006445, 40007035) are clean', async () => {
+  await clean(
+    'selWord(0.25,0.73) caretStart(0.63,0.16) pasteFile(0.04,0.54) letter(0.35,0.59) pasteShort(0.05,0.72) backspace(0.28,0.06) undo(0.53,0.65)'
+  );
+  await clean(
+    'pasteShort(0.93,0.56) card(0.60,0.10) pasteShort(0.33,0.78) backspace(0.75,0.93) undo(0.70,0.55)'
   );
 });

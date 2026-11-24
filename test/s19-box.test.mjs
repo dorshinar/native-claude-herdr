@@ -212,7 +212,9 @@ test('19S1: the same text has the same landing places (boxmarks.js `spans`)', as
   to(marks, T);
   assert.deepEqual(mark, { start: 3, end: 7 });
   assert.deepEqual(other, { start: 13, end: 13 });
-  assert.equal(marks.spans, null);
+  // (The text before the way back is remembered as any is, for the way forward again.
+  // Turned by 23C2: a text that was the box's again let go of all remembered after it.)
+  assert.equal(marks.spans.text, 'one\n\nthree');
   // Every edit across the marks remembers the text before it, also one that reaches
   // into nothing selected. (Turned by 23C2: only an edit that reached into a place
   // was remembered, and whether "the same text has the same places" held depended on
@@ -233,8 +235,7 @@ test('19S1: the same text has the same landing places (boxmarks.js `spans`)', as
   assert.notEqual(marks.spans, null);
   to(marks, `x${T}!`);
   assert.deepEqual(mark, { start: 4, end: 6 });
-  // (That text is the box's again: what is left is of the texts before it.)
-  assert.equal(marks.spans.text, `${T}!`);
+  assert.equal(marks.spans.text, 'xone\nt\nthree!');
   to(marks, 'x!');
   marks.landed(other);
   assert.equal(marks.spans, null);

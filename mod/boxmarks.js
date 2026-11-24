@@ -111,7 +111,7 @@ export class BoxMarks {
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`); composer.js `paste` notes on it the words selected there at the key (`was`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
     this.wrote = null; // the marks whose `was` his last key took, a key that wrote what stood there: [{ mark, was }] (`rewritten`; where that key was Enter, they have it again: `unwritten`)
-    this.spans = null; // the text before each edit while a paste is under way, and where each paste landed then: that text again has those places ({ text, marks: [{ mark, start, end }], older }: the last, with the one before it, SPANS at most: `spanned`)
+    this.spans = null; // the text before each edit while a paste is under way, and where each paste landed then: that text again has those places ({ text, marks: [{ mark, start, end }], older }: the last, with the one before it, SPANS at most; `spanned`: the last time the box held it)
   }
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
@@ -206,9 +206,11 @@ export class BoxMarks {
     // (Before every edit: remembered where an edit reached into a place, and asked
     // where the change looked like an undo, a text between two edits had no places, a
     // cursor right before a deleted letter had none, and whether words typed again key
-    // by key were his came out of which edits had been between.)
+    // by key were his came out of which edits had been between. Also before one that
+    // leads to a remembered text: back at "" by Backspace, the "x" before it was not
+    // remembered, and the undo put the letter back behind a paste keyed behind it.)
     const again = this.spanned(now);
-    if (!again) this.remember();
+    this.remember();
     for (const mark of this.landing) {
       const was = again?.marks.find(m => m.mark === mark);
       // (Words put in right in front of what was selected there are no part of it: the
@@ -220,9 +222,6 @@ export class BoxMarks {
         end: was ? was.end : moved(e, mark.end),
       });
     }
-    // (That text is the box's again: what was remembered after it is of texts that
-    // came after it.)
-    if (again) this.spans = again.older;
     this.text = now;
     return back ?? [];
   }

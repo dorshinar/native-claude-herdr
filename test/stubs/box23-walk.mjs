@@ -466,12 +466,30 @@ async function walk(mac, acts, mode) {
       for (const f of judge(k, mine.get(k), textsOf(k))) flag(f.kind, f.more);
   };
   const chips = () => c.files.map(f => f.id).join(' ');
+  // Enter's own line break stands in the text for a moment (while a read is under way
+  // the box takes it out again, composer.js `unbroken`), and the marks remember that
+  // text as they do the text before any edit: where he makes that very text later (a
+  // Shift+Enter over all of it), it has the places it had for that moment, too.
+  const flashed = () => {
+    if (!pending.length) return;
+    const r = sel();
+    const before = T();
+    const at = c.bang && r.start === 0 ? 1 : r.start;
+    const e = { at, del: Math.max(at, r.end) - at, ins: '\n' };
+    const now = before.slice(0, at) + '\n' + before.slice(at + e.del);
+    const anchors = places();
+    for (const x of anchors) across(x, readings(e, before, now, at + 1));
+    seen.push({ text: now, anchors });
+  };
   const press = door => ({
     door,
     T: T(),
     files: c.files.length,
     chips: chips(),
-    said: line(),
+    // (Both lines that are drawn: the pane's and the box's own. With the pane's alone
+    // where both stand, the box's "is only these words" under another line was "no
+    // line said": seed 43007859 of 60 acts, on the code as box23 left it too.)
+    said: [v.error, c.error].filter(Boolean).join('\n') || null,
     dead: deadTokens(T(), c.pastes).map(t => t.token),
     card: v.session.state.asks[0]?.id ?? null,
     pastes: new Map(c.pastes),
@@ -779,6 +797,7 @@ async function walk(mac, acts, mode) {
       ),
     enter: async () => {
       const k = press('enter');
+      flashed();
       await mac.enter();
       await afterKey(k);
     },
@@ -799,6 +818,7 @@ async function walk(mac, acts, mode) {
     },
     heldEnter: async a => {
       const k = press('held-enter');
+      flashed();
       await mac.enterDown();
       for (let i = 0; i < 1 + Math.floor(a * 3); i += 1) {
         c.input.replace('\n');

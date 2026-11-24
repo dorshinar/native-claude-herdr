@@ -3003,10 +3003,15 @@ export class Composer {
     if (row) {
       const lacks = needsLogin(read.name, this.session.state.session.account, row);
       if (!lacks) return this.inTerminal(read, typed, cx, stood !== undefined);
-      this.clear(cx);
-      this.error = lacks;
+      // (As every refusal of a line for the terminal, `inTerminal`: his line stays,
+      // no "/" list over the sentence, which stands while the box is as it was. The
+      // box was cleared here, and the line was not on ↑ either: "/ultraplan" and a
+      // prompt he had written, gone.)
+      this.setText(typed, cx);
+      this.picks.closed = `slash|${this.text()}`;
+      this.v.errorWhile(lacks, () => this.text() === typed);
       cx.notify();
-      return;
+      return null;
     }
     // A folder nobody trusted yet takes no message: its question comes back instead, and
     // the words stay in the box for after it.

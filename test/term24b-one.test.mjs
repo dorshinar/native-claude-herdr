@@ -105,7 +105,10 @@ for (const [state, known] of STATES) {
       m.line(),
       '/upgrade needs a claude.ai login; this conversation has none.'
     );
-    assert.equal(m.c.text(), '');
+    // (26H4: his line stays, as at every other refusal of a line for the terminal.
+    // The box was emptied here, and the line was not on ↑ either.)
+    assert.equal(m.c.text(), '/upgrade');
+    assert.equal(m.c.menu(), null, 'no "/" list over the sentence');
     untouched(m, state);
   });
 

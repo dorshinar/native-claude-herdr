@@ -233,11 +233,14 @@ test('F31: in the look before, a quiet step in the middle of a folded run that i
   LOG.asked(s, ['Read'], 50, 'c1-3');
   const runs = foldRuns(s.items, s, true);
   assert.deepEqual(runs, whole(s, true));
+  // (fold25, 24C3b: the second half's fold is kept under the name the run had, so
+  // that what he unfolded stays unfolded; its line has a name of its own. It was
+  // 'fold:tool:c1-4', a new name, folded.)
   assert.deepEqual(
-    runs.map(run => [run.start, run.end, run.id]),
+    runs.map(run => [run.start, run.end, run.id, run.name]),
     [
-      [1, 3, 'fold:tool:c1'],
-      [5, 7, 'fold:tool:c1-4'],
+      [1, 3, 'fold:tool:c1', undefined],
+      [5, 7, 'fold:tool:c1', 'fold:tool:c1+tool:c1-4'],
     ]
   );
 });

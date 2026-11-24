@@ -122,7 +122,12 @@ function judge(w) {
   // with the page that reaches the run's first row.)
   let above = low > 0 && !breaks(rows[low - 1]);
   const close = () => {
-    const lines = stretch.map(row => `fold:${row.id}`).filter(id => at.has(id));
+    // (A line is called by a row of its stretch: "fold:ROW", and in the look before,
+    // where a run does not begin its stretch, "fold:ROW+ITS FIRST ROW".)
+    const named = new Set(stretch.map(row => `fold:${row.id}`));
+    const lines = seen.filter(
+      id => id.startsWith('fold:') && named.has(id.split('+')[0])
+    );
     if (above) {
       above = false;
       stretch = [];
@@ -157,23 +162,12 @@ function judge(w) {
     stretch.push(row);
   });
   close();
-  for (const [line, ids] of [...w.mine]) {
-    const gone = [...ids].filter(id => inReach(id) && !at.has(id));
-    if (!gone.length) continue;
-    // KNOWN, left open (the ledger, "Left by fold24b"): in the look before ("/tools
-    // open") a row is of a run by its STATE (a quiet step that ended), as it was before
-    // the calls folded: a call or a thought of a turn before his last message that ends
-    // late joins the run after it, the run is named by another row, and what he
-    // unfolded folds again. Excused only so: that look, and the line he clicked is no
-    // longer there. Counted, so that a test can say how often.
-    if (!folded && !at.has(line)) {
-      w.known.renamed += 1;
-      w.mine.delete(line);
-      continue;
-    }
-    for (const id of gone)
+  // (In either look, whatever the line is called by now: in the look before a run's
+  // line has another name when a row before the run ends late and joins it, 24C3b, and
+  // what he unfolded stays in sight all the same. It was excused there.)
+  for (const [id, line] of w.mine)
+    if (inReach(id) && !at.has(id))
       flags.push(`O3 ${id} was in sight by his click on ${line} and is gone`);
-  }
   for (const id of w.hand)
     if (inReach(id) && !at.has(id))
       flags.push(`O4 ${id} was unfolded by its own line and is not in sight`);
@@ -435,13 +429,17 @@ function carry(w, act, n) {
       break;
     // (His:)
     case 'click': {
+      // What his click on a line brought in sight is his, row by row, until a click on
+      // that run's line brings nothing: he folded it. (By what the run's fold is kept
+      // under: "fold:ROW", the line's name up to a "+".)
       const before = new Set(kids(d));
       d.click(a);
+      const [run] = a.split('+');
       const came = kids(d).filter(
         id => !before.has(id) && !id.startsWith('fold:')
       );
-      if (came.length) w.mine.set(a, new Set(came));
-      else w.mine.delete(a);
+      for (const [id, of] of [...w.mine]) if (of === run) w.mine.delete(id);
+      for (const id of came) w.mine.set(id, run);
       return null;
     }
     case 'head': {
@@ -474,21 +472,15 @@ function carry(w, act, n) {
 // One walk: null where the oracle has nothing to say, else { seed, step, acts, flags,
 // screen }. `kids`: calls get steps of their own; `wide`: the wider acts; `log`: the
 // rows come through the store, line by line (the runs are then brought up from what the
-// log changed, not read anew). `known`: where what is excused by name is counted.
+// log changed, not read anew).
 export function walk(
   seed,
-  {
-    acts: count = 40,
-    kids = false,
-    wide = false,
-    log = false,
-    known = { renamed: 0 },
-  } = {}
+  { acts: count = 40, kids = false, wide = false, log = false } = {}
 ) {
   const rand = rng(seed);
   const pick = list => list[Math.floor(rand() * list.length)];
   const d = drive(log ? [] : [person(0)]);
-  const w = { d, kids, wide, log, mine: new Map(), hand: new Set(), known };
+  const w = { d, kids, wide, log, mine: new Map(), hand: new Set() };
   if (log) {
     LOG.person(d.state, 0);
     d.v.changed();
@@ -507,20 +499,18 @@ export function walk(
 }
 
 // Many walks: { ran, failures: [{ seed, step, acts, flags, screen }], kinds: how many
-// walks each of the oracle's sentences flagged ("O3": 19), known: how often each excuse
-// was needed }.
+// walks each of the oracle's sentences flagged ("O3": 19) }.
 export function walks(from, seeds, how = {}) {
   const failures = [];
-  const known = { renamed: 0 };
   for (let seed = from; seed < from + seeds; seed += 1) {
-    const f = walk(seed, { ...how, known });
+    const f = walk(seed, how);
     if (f) failures.push(f);
   }
   const kinds = {};
   for (const f of failures)
     for (const kind of new Set(f.flags.map(flag => flag.split(' ')[0])))
       kinds[kind] = (kinds[kind] ?? 0) + 1;
-  return { ran: seeds, failures, kinds, known };
+  return { ran: seeds, failures, kinds };
 }
 
 // What a test says of walks that failed: the seeds, and the first of each kind whole.
@@ -565,7 +555,6 @@ if (
       ran: result.ran,
       flagged: result.failures.length,
       kinds: result.kinds,
-      known: result.known,
       seeds: result.failures.map(f => f.seed),
       firsts: said.whole === '1' ? firsts : undefined,
     })

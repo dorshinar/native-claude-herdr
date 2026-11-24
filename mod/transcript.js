@@ -2866,6 +2866,16 @@ const settled = row => row.state === 'done' && !row.children?.length;
 //   needs   and whether it is such a row as a run must have one of
 //   live    runs are found in the turn under way too
 //   first   the row a run is named by, of its rows from `start` to `end`
+//   kin     (instead of `first`, where a row is of a run by its state) whether a row is
+//           or may yet be of a run, by its kind and name alone: a run is named by the
+//           first row of its stretch of such rows, which no row's end changes. (Named
+//           by its own first row, a run had another name when a call or a thought before
+//           it ended late and joined it, and what the person had unfolded by its line
+//           folded again.) Two runs of one stretch (a step that failed between them) are
+//           kept under that one name, so that they are one when a row between them ends,
+//           and two when one of their rows gets steps of its own, with nothing folding by
+//           itself: one click on either line unfolds both. The line of a run that does
+//           not begin its stretch has a `name` of its own.
 //   says    the run's line: { count, what }
 const FOLDED = {
   live: true,
@@ -2887,7 +2897,7 @@ const OPEN = {
   member: quiet,
   counts: () => true,
   needs: () => true,
-  first: (rows, start) => rows[start],
+  kin: row => row.kind === 'thinking' || (row.kind === 'tool' && QUIET.has(row.name)),
   says: stepsSay,
 };
 
@@ -3081,7 +3091,12 @@ function broughtUp(rows, had, low, last, look) {
   }
   const fresh = runsIn(rows, from, last, look);
   const same = (a, b) =>
-    a.start === b.start && a.end === b.end && a.id === b.id && a.count === b.count && a.what === b.what;
+    a.start === b.start &&
+    a.end === b.end &&
+    a.id === b.id &&
+    a.name === b.name &&
+    a.count === b.count &&
+    a.what === b.what;
   if (old.length - keep === fresh.length && fresh.every((run, n) => same(run, old[keep + n])))
     return old;
   return [...old.slice(0, keep), ...fresh];
@@ -3112,7 +3127,15 @@ function runsIn(rows, from, to, look) {
   let start = -1;
   let counted = 0;
   let needed = false;
+  // Where the stretch of `kin` the row at hand is of begins, or -1. (Read back from the
+  // first row once: the rows may be read from the middle of a stretch.)
+  const kin = look.kin ?? null;
+  let stretch = -1;
+  if (kin && from < to && kin(rows[from]))
+    for (stretch = from; stretch > 0 && kin(rows[stretch - 1]); ) stretch -= 1;
   for (let i = from; i <= to; i += 1) {
+    const akin = kin !== null && i < to && kin(rows[i]);
+    if (akin && stretch < 0) stretch = i;
     if (i < to && look.member(rows[i], start >= 0)) {
       if (start < 0) {
         start = i;
@@ -3124,24 +3147,31 @@ function runsIn(rows, from, to, look) {
     } else {
       if (start >= 0 && counted >= FOLD_FROM && needed) {
         const end = i - 1;
+        const id = `fold:${(kin ? rows[stretch] : look.first(rows, start, end)).id}`;
         runs.push({
           start,
           end,
-          id: `fold:${look.first(rows, start, end).id}`,
+          id,
+          ...(kin && stretch < start ? { name: `${id}+${rows[start].id}` } : null),
           ...look.says(rows, start, end),
         });
       }
       start = -1;
     }
+    if (!akin) stretch = -1;
   }
   return runs;
 }
+
+// What a run's line is called, on screen and among the frame's children: the name its
+// fold is kept under, but for a run that does not begin its stretch (`kin`).
+const lineName = run => run.name ?? run.id;
 
 // The line of a run: a click on it unfolds the run, or folds it.
 function foldLine(v, run, open) {
   const t = v.t;
   return h_flex()
-    .id(`${v.key}-${run.id}`)
+    .id(`${v.key}-${lineName(run)}`)
     .w_full()
     .h(24)
     .px(6)
@@ -3214,7 +3244,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   let theirs = calls;
   // A run's line, which the pane draws itself at every frame: paid from the frame's sum.
   const line = (of, open) => {
-    built.push({ row: { kind: 'tool' }, name: of.id, el: foldLine(v, of, open) });
+    built.push({ row: { kind: 'tool' }, name: lineName(of), el: foldLine(v, of, open) });
     left -= CAPS.fold;
   };
   let run = null; // the run the row at hand is of

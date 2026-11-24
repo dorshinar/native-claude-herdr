@@ -443,13 +443,34 @@ export async function bridge(machine, args, timeout = 30000) {
   return result.stdout;
 }
 
+// An answer of the far side's is a record, and of each kind that the pane acts on the
+// answer itself, one that says what that kind is asked for (`ANSWERS`, by the helper's
+// command; a send's: `sendTo`). JSON has other values, and what printed them is not the
+// pane's helper, or not as the pane knows it: `{}`, a list, a number, a text and
+// `{"ok":"maybe"}` to a send each read as "the daemon has it" (the box empty, the
+// message in no log, nothing said), and `null` was a TypeError of the pane's own under
+// the box ("Not sent: Cannot read properties of null (reading 'ok')"). Such an answer
+// is none, in the one wording for that (`unexpected`).
+const record = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const ANSWERS = {
+  // (bridge.py `main`, "status": whether a daemon holds the slot.)
+  status: said => typeof said.alive === 'boolean',
+  // (bridge.py `cmd_ensure`: whether it started one, how the pane is to, or why not.)
+  ensure: said => typeof said.started === 'boolean' || record(said.start) || typeof said.error === 'string',
+};
+// What is quoted of an answer that is none: its beginning, or the word for none at all.
+const quoted = out => (out.trim() ? out.slice(0, 200) : 'nothing');
+
 export async function bridgeJson(machine, args, timeout) {
   const out = await bridge(machine, args, timeout);
+  let said;
   try {
-    return JSON.parse(out);
+    said = JSON.parse(out);
   } catch {
-    throw unshaped(unexpected("the pane's helper", out.slice(0, 200)));
+    throw unshaped(unexpected("the pane's helper", quoted(out)));
   }
+  if (!record(said) || ANSWERS[args[0]]?.(said) === false) throw unshaped(unexpected("the pane's helper", quoted(out)));
+  return said;
 }
 
 // One command to a slot's daemon (send.py there: a fifth of the whole bridge's start-up).
@@ -479,11 +500,18 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
         result.stderr.trim().split('\n').pop() ||
         `the pane's sender stopped (exit ${result.code})`
     );
+  let said;
   try {
-    return JSON.parse(result.stdout);
+    said = JSON.parse(result.stdout);
   } catch {
-    throw new Error(unexpected("the pane's helper", result.stdout.slice(0, 200)));
+    throw new Error(unexpected("the pane's helper", quoted(result.stdout)));
   }
+  // The daemon's answer, or the sender's in its place, says whether the command was
+  // taken (`ok`, true or false: bridge.py `handle`, send.py `say`). One that does not
+  // is no word that it was: the message is not sent, and stays the person's (see
+  // `record`).
+  if (!record(said) || typeof said.ok !== 'boolean') throw new Error(unexpected("the pane's helper", quoted(result.stdout)));
+  return said;
 }
 
 // Why the sender itself ended with an error, as it says it: on its output, in the shape of

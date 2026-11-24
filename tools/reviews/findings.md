@@ -5457,3 +5457,15 @@ Suites at the end (5e34ab4): node 4501 of 4501 (`H17_SEEDS=40`), python 1419 OK,
   LOG: the colourer is 1 to 2.5 ms per 1,000 characters; real code is 4 pieces a line,
   a `.jsonl` 60 to 110; a random generator for a differential check must step in
   whole numbers.
+
+## Live look after card23 and draw23 (the main session, the test app 0.1.17, main at 41070c0: node 4534, lint 0)
+
+- Synced, `errors []`, Tab completes (135 bright). The conversation that slept after
+  /exit woke with a message; `/mode acceptEdits` took.
+- 23P1 seen: a Write of ONE line of 11,893 characters (`/tmp/mc-fx/long23.json`, the
+  numbers 1 to 2500) and the Read of it, unfolded: both rows draw, the line plain and
+  wrapped, the Read's line with its number; the pane goes on, `errors []`. The
+  installed build (the fourteenth) answers this row with "This view could not be
+  re-rendered".
+- Not seen: card23's listed form (no server with a form of more than 40 fields at
+  hand), the fault lines' new words, a 500 KB line.

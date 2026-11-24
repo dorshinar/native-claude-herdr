@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+// tools/test.sh node test/box23-walk.test.mjs
+// The random walk over the whole box (stubs/box23-walk.mjs: the acts, the oracle, and
+// what the oracle does not hold against the box, each with its reason): pass 23's
+// bugs-pane lens wrote it, and it runs here from now on. A CHANGE TO THE BOX RUNS THIS.
+// Every flag is a failure: a walk that fails is shrunk and written out in the message,
+// and `walkOf` reads that line back for a test of its own (test/box23-items.test.mjs).
+//
+// More walks than the suite's: BOX23_SEEDS=5000 tools/test.sh node test/box23-walk.test.mjs
+// (fresh seeds from BOX23_FROM on, 1000000 where none is given; a quarter as many twins).
+//
+// Red before pass 23's three fixes (23H1 a bare cursor's place, 23H2 a landing read from
+// the two texts, 23H3 a held Enter's repeat and the line), on main at 2487a1d:
+//   the named seeds   21 of 49 race walks, 1 of 4 twins
+//   race 1 to 600     5 (178, 181, 511, 521, 586)
+//   twin 1 to 200     3 (156, 178, 181)
+// (the kinds: landing-fold 15, token-without-paste 5, sent-not-shown 5, landing 4, and
+// one each of ran-not-shown, answer-not-shown, command-args-not-shown, silent).
+import { once, plan, show, shrunk } from './stubs/box23-walk.mjs';
+
+// The seeds the lens named in the ledger (23H) and its brief, then the shortest walk of
+// each kind its 24,000 race walks and 1,700 twins found (`/tmp/p23-pane/race-*.txt`,
+// `twin-1.txt`): faults then, or flags of its oracle that this one judges otherwise.
+const NAMED = {
+  race: [
+    402132, 405704, 100633, 300136, 74,
+    // …by the lens' run, in its order:
+    100498, 100042, 104027, 101144, 101833, 101955, 102022, 102336, 105407,
+    200463, 201643, 200239, 200572, 200645, 203335, 202039, 203142, 203224,
+    204004, 300033, 304191, 300183, 301414, 300943, 301495, 301984, 302382,
+    302736, 304448, 304627, 305158, 400045, 400912, 401293, 401323, 403748,
+    403945, 404186, 404605,
+    // …and what the fixer's own 20,000 walks found (the ledger, "Left by box23"):
+    7,
+    99, 154, 195, 353,
+  ],
+  twin: [1227, 81, 1109, 1223],
+};
+const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
+const MORE = Number(process.env.BOX23_SEEDS) || 0;
+const FROM = Number(process.env.BOX23_FROM) || 1000000;
+
+// The suite gives a test 30 s; these have a limit of their own, and stop drawing seeds
+// well before it (the first `must` of them are walked whatever the time).
+const LIMIT = 150000;
+const BUDGET = 90000;
+
+async function walked(t, mode, seeds, must = 0) {
+  const until = performance.now() + BUDGET;
+  const bad = [];
+  let ran = 0;
+  for (const seed of seeds) {
+    if (ran >= must && performance.now() > until) break;
+    const flags = await once(plan(seed), mode);
+    ran += 1;
+    if (flags.length)
+      bad.push({ seed, kinds: [...new Set(flags.map(f => f.kind))] });
+  }
+  if (ran < seeds.length)
+    t.diagnostic(
+      `${ran} of ${seeds.length} ${mode} walks in ${BUDGET / 1000} s`
+    );
+  // The first three that failed, each shrunk to its shortest walk.
+  const told = [];
+  for (const { seed, kinds } of bad.slice(0, 3)) {
+    const less = await shrunk(
+      plan(seed),
+      kinds[0],
+      mode,
+      performance.now() + 8000
+    );
+    told.push(
+      `${mode} seed ${seed}: ${kinds.join(', ')}\n  ${less ? show(less.acts) : '(not again)'}\n  ${JSON.stringify(less?.flag.more)}`
+    );
+  }
+  assert.equal(
+    bad.length,
+    0,
+    `${bad.length} of ${ran} ${mode} walks have a flag (seeds ${bad.map(b => b.seed).join(' ')}):\n${told.join('\n')}`
+  );
+}
+
+test(
+  'the walk: the seeds the lens named, race and twin',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, 'race', NAMED.race, NAMED.race.length);
+    await walked(t, 'twin', NAMED.twin, NAMED.twin.length);
+  }
+);
+
+test(
+  'the walk: 600 race walks (each read answers 0 to 3 acts after its key)',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, 'race', range(1, 600), 100);
+  }
+);
+
+test(
+  'the walk: 200 twin walks (each read answers at once)',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, 'twin', range(1, 200), 50);
+  }
+);
+
+if (MORE)
+  test(
+    `the walk: ${MORE} fresh race walks from ${FROM}, ${Math.ceil(MORE / 4)} twins`,
+    { timeout: 600000 },
+    async t => {
+      await walked(t, 'race', range(FROM, MORE));
+      await walked(t, 'twin', range(FROM, Math.ceil(MORE / 4)));
+    }
+  );

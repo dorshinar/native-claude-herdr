@@ -1893,7 +1893,7 @@ Working:
   that exits when an agent's transcript has not been written for fifteen minutes
   caught them at fifteen minutes. Pass 22's brief says "one step per command".
 
-## 2026-11-24, night: a loop ends by a count of its own, a line costs its pieces, who makes the change says the change, the ground and not the diff (passes 22 and 23)
+## 2026-11-24, night and early morning: a loop ends by a count of its own, a line costs its pieces, who makes the change says the change, an undo arrives selected, the ground and not the diff (passes 22 and 23)
 
 Hours are UTC, read from the commits (`TZ=UTC git log --format='%h %cd' --date=iso-local`). Pass 22
 began at 00:02 (9f3c47d; its brief f195d74 at 23:59 the evening before) and closed at
@@ -1904,16 +1904,27 @@ lows. Fixed the same night by the main session (84320c1 at 00:18, 1669956 at 00:
 8f6b5fa at 00:29, e411047 at 00:34, 099d38d at 00:51, 9abdb48 at 00:55, ba05282 at
 00:59, f63d8eb at 01:50) and one fixer, d22 (44668c1, 11b74bb, 55433ab, 5866a07;
 merged at 01:08, d843490). Pass 23 began at 01:20 (its brief, 7e1ae94; the ledger's
-entry 3d02638 at 01:23), before pass 22's last lens was back, and is running as this
-is written (after the ledger's entry bd7da5d at 03:49). Its first wave found one high (23P1), one high by
+entry 3d02638 at 01:23), before pass 22's last lens was back, and closed at about
+06:20 by the ledger (its entry 39badf1 at 06:25; the last change of the code, dd09641,
+at 06:19). It was not clean. Its first wave found one high (23P1), one high by
 the definition with a narrow reach (23R1), mediums and lows; fixed by the main session
 (2487a1d at 01:41) and three fixers: card23 (a7d1266 at 01:53 to 5e34ab4 at 02:13;
 merged at 02:21, ebf904a), draw23 (8827ac5 at 02:07 to 69801b6 at 02:18; merged at
 02:31, 41070c0), box23 (2dd7f86 at 02:17 to 1e24415 at 03:17; merged at 03:24,
-1ccb696). Its second wave so far: the daemon lens (the ledger's entry 40e11a3 at
-02:50) and the daemon half of the tests lens (88038a8 at 03:09), ten items, with the
-fixer d23 and not merged; the thermo lens (bd7da5d at 03:49), one medium and five
-lows, open. None of this is on Dor's Mac, which has not answered since
+1ccb696). Its second wave: the daemon lens (the ledger's entry 40e11a3 at 02:50), the
+daemon half of the tests lens (88038a8 at 03:09), the thermo lens (bd7da5d at 03:49),
+the words lens (fb4e218 at 04:10) and the JS half of the tests lens (6139b7a at
+04:30), which found the pass's third finding at the weight of a high (23T1). Fixed by
+four fixers: d23 (b10c054 at 03:00 to 550d181 at 03:49; merged at 04:01, 3f8bea8), c23
+(7a72056 at 03:54 to 9fd2614 at 04:09; merged at 04:36, 8f6fa46), w23 (a7f51fc at
+04:45 to 0518c5f at 05:28; merged at 05:36, 73b6fdf), box23b (3b383a9 at 04:43 to
+ba9dd20 at 05:57; merged at 06:05, 6e9dd86), and by the main session (dc728e0 at
+06:11, dd09641 at 06:19). Pass 24 began at about 06:30 (the hour is the main
+session's; the ledger's heading for it came with 39badf1 at 06:25, and its lenses
+looked at that commit) and is running as this is written: its first wave's eight
+reports came into the ledger between 06:36 (605bfb7) and 06:50 (92811a1), after the
+commit this section was written at (b243a7f), and are not in it. None of this is on
+Dor's Mac, which has not answered since
 about 15:00 on 2026-11-23. Seen live means the test app on 0.1.17.
 
 The app and its kit:
@@ -1937,16 +1948,42 @@ The app and its kit:
   SELECTED WHOLE** (seen live, 45b8678 at 03:29; box23 had asked): the selection
   comes back, not a bare cursor, and a letter typed next replaces it all. A second
   undo takes off one typed letter: a letter is an undo step of its own.
-  ctrl+shift+z did not redo. 23H8's premise (one change) holds; whether the tests'
-  stand-in undoes so was handed to the JS half of the tests lens.
-- Not known, each a question for a Mac (the ledger, "Left by box23", item 10, and "Left
-  by draw23"): whether the kit says "change" before "submit" for a held Enter's
-  repeats (23H3's fix rests on it; it is the order the code's comment has as seen);
-  where the kit leaves the cursor after ⌘Z of a single edit; what the kit does with
-  `.w(NaN)`; how long it takes to lay
-  out one text of 500 KB.
+  ctrl+shift+z did not redo. 23H8's premise (one change) holds. The tests' stand-in
+  did not undo so (it left a bare cursor in three guessed places: 23T3); it selects
+  what a change took now, where that is more than one character.
+- **What the field's undo brings back arrives SELECTED, from however far back** (seen
+  live, the ledger's entry in dd09641 at 06:19; box23b had asked; four facts). "abc"
+  selected out of "abc def ghi", Backspace, undo: "abc" is back and selected. "ghi"
+  selected, "Q" typed over it, ONE undo: "ghi" is back in place of the "Q", selected
+  (a key over a selection is one undo step). All deleted, "x" typed, undo: the box is
+  empty (the letter went); a second undo: the whole text is back in one change,
+  selected whole. The pane builds on it (`cameSelected`, below). NOT seen: that a
+  paste leaves a bare cursor behind it: no paste was made in the test app on this
+  machine (`xclip` would set Dor's own clipboard).
+- Seen live (88b2528 at 04:20; main at 3f8bea8): `!sh -c 'trap "" TERM; sleep 300';
+  echo over`, then /exit: 8 s later the shell and the `sleep` that is deaf to TERM are
+  both gone; the slot's file `alive: false`, `state: stopped`, `shells: 0`,
+  `shells_ended: true`; the rows "exit -15", then "`!sh -c …` ran, but Claude was not
+  told: Claude Code is not running", then the asleep line (23T20).
+- Seen live (6437b4e at 05:40; main at 73b6fdf): `/status` on a healthy pane is the
+  sheet as before, with no "Faults" section.
+- Not known, each a question for a Mac (the ledger, "Left by box23", item 10, "Left by
+  box23b", item 8, and "Left by draw23"): whether the kit says "change" before
+  "submit" for a held Enter's repeats (23H3's fix rests on it; it is the order the
+  code's comment has as seen); where the cursor stands after ⌘Z of one typed letter;
+  whether a paste leaves a bare cursor; what the kit does with `.w(NaN)`; how long it
+  takes to lay out one text of 500 KB. Not known of the app: whether `fonts()` ever
+  throws or lists none (only the tests' stand-in did; a list of no fonts is asked
+  again after a minute now: `ui.js`, 23C7).
 
-Claude Code (2.1.330; each read in the binary's text, none seen live):
+Claude Code (2.1.330; each read in the binary's text and not seen live, but the first):
+
+- **A "/" name Claude Code does not know is answered, not run** (seen live, the
+  ledger's entry in dd09641 at 06:19): the pane sent "/cl", and Claude Code answered
+  "The slash command /cl is not available in this session. Available slash commands
+  include: …"; the session id was the same before and after. So a half-typed name can
+  go to Claude Code as the words it is (23T1). Not seen: its answer to other unknown
+  names.
 
 - **A `<task-notification>` with a task id and NO `<status>` is a word of a task that
   goes on**, not an end (22B1): a command in the background that "appears to be
@@ -2003,18 +2040,43 @@ The pane:
   right behind the "!" of words that begin with "l", Enter in the same motion, ran
   `lx -la; rm -rf ~; ls`. A person's own edit is still read from the two texts and
   the cursor: there the texts are all there is.
-- **What the marks remember of a text** (23H1, 23H4 to 23H9; `boxmarks.js` `spans`,
-  `older`, `remember`, `undone`, `moved`, `unwritten`). `spans` is a chain of the last
-  eight texts an edit took the place of, not the first alone; a bare cursor's place is
-  remembered too; a place inside what an edit took is at the edit's start. And what
-  one undo brings back is not folded as a new paste (23H8: twelve lines and a pasted
-  log, ⌘A, Backspace, ⌘Z, and Claude got the token's words for the log, with no paste
-  under way at all).
+- **What the marks remember of a text** (23H1, 23H4 to 23H9, then 23C2; `boxmarks.js`
+  `spans`, `older`, `remember`, `moved`, `unwritten`). `spans` is a chain of texts,
+  not the first alone: box23 made it the last eight an edit took the place of;
+  box23b made it the text before EVERY edit that goes across the marks, sixty-four of
+  them (thirty-two edits back and the way forward again), always asked, and the short
+  way of reading a change is taken only where nothing is remembered. "The same text
+  has the same places" is one rule now, and `undone`, `into` and composer's `same`
+  are gone. (The thermo lens' own build of that rule remembered a text only where the
+  text after the edit was new: two pastes keyed into the empty box, the first lands,
+  Backspace, undo: "distx" for "xdist", 2 walks of 8,000.) A bare cursor's place is
+  remembered too; a place inside what an edit took is at the edit's start.
+- **What an undo brings back is not folded as a new paste** (23H8, 23T2, then the
+  main session's dd09641; `composer.js` `limbo`, `typed`, `cameSelected`). 23H8:
+  twelve lines and a pasted log, ⌘A, Backspace, ⌘Z, and Claude got the token's words
+  for the log, with no paste under way at all. 23T2: fourteen lines typed by hand,
+  deleted and undone, stood in the box as one token: sent whole, and no longer his to
+  read. The rule in two steps: no fold where the box's text is the text before his
+  last change again; and, for an undo from further back, no fold of a long text that
+  ARRIVES SELECTED (the text around the selection is the text before, around what the
+  change took): the app's undo puts a text back selected, by the live facts above.
+  The walk's oracle forgives a folded undo only where the stand-in leaves a bare
+  cursor.
+- **Enter takes a "/" list's pick only where the list is drawn** (23T1; `composer.js`
+  `submitText`, `slash`, `plain`, `opens`). Enter read the box without the blanks at
+  its end, so "/cl " was a name still being typed and Enter took the first match of a
+  list nobody saw: /clear. Old code; box23 had left it "for the main session" naming
+  /background alone, and its walk's oracle fell back to the same reading, so the
+  flag never fired. Now `slash` (the function `menu` draws by) is asked of the box as
+  he pressed Enter on it: with a blank or a line break behind the name the line goes
+  as it is, a command where the name is whole, else to Claude Code. The cost,
+  declared: "/mo " and Enter no longer completes (Tab does).
 - **A note is markup only where its words are Claude Code's, Claude's or the
   daemon's** (22S4, then 23S1 = 23B3; `rowparts.js` `plainNotice`, `MARKED`). Naming
   the plain kinds one by one left out a hook's name and output, a failed plugin
   install and a note with no plugin named; the rule is said the other way round. A
-  plain note's cut at forty lines is said ("… N more lines": 23B2).
+  plain note's cut at forty lines is said (23B2), since 23W7 as every cut is, by
+  `format.js` `notShown`, with the count grouped: "… 99,960 more lines are not shown".
 - **A task's runs are told by their names alone** (22Q1, 22C3; `store.js` `laterRun`,
   `runs`). A run is learned from a message too (a conversation read back has the
   messages alone), and the count rules three passes had mended are deleted. Declared:
@@ -2022,10 +2084,56 @@ The pane:
 - **A boundary around each part of a frame that is no row** (23R2; `main.js` `part`,
   `faults`). The store has a `try` for each line and drawing had one for each row;
   cards, the lists, the heading and the box had none. A card that could not be drawn
-  takes no yes by any door (`asks.js` `drew`, `blind`); Esc declines it. The lines
+  takes no yes by any door (`asks.js` `drew`, `blind`); Esc is its no, in the word of
+  the kind of card (`askwords.js` `escVerb`: it denies a permission, keeps planning,
+  skips a question, cancels a server's form, declines a server's other request, by
+  what Esc SENDS for each). The lines
   that say a fault name the kind of line or row and the kind of fault (23R4;
-  `store.js` `lineKind`, `faultSays`, `plainWord`), and the JS message is kept for
+  `store.js` `lineKind`, `faultSays`, `plainWord`; for a part, `drawSays`: "what it
+  shows has a shape my-claude does not know"), and the JS message is kept for
   whoever debugs (the status sheet's "Not understood").
+- **The pane's faults have one writer and a reader** (23C7 d; `store.js` `faultNoted`,
+  `FAULTS_MOST`, `FAULT_LISTED`; `sheets.js` `faultFacts`, `factRows`' third value).
+  Three sites noted a fault and disagreed (a row kept its last fault and said "1" for
+  ever, a part had no cap, an agent noted nothing), and nothing read the note. Now the
+  first fault of a name is kept with its trace, every one is counted, forty names at
+  most; `/status` lists them in a "Faults" section where there is any, a click copies
+  one with its trace, and every "… could not be drawn …" line ends "/status lists the
+  fault." A part's count is frames, not events.
+- **What keeps a conversation from being read has three causes, and only one is the
+  link** (23W2; `transport.js` `Session.away`, `onFault`, `unshaped`, `unexpected`;
+  `states.js` `awaySays`). A fault of the pane's own under the reading drew "Not
+  connected: … It tries again.. Trying again; …", with the link fine. `away` is
+  `link`, `answer` (the far side answered, and not with what a read is answered
+  with) or `own` (a TypeError, RangeError or ReferenceError of the pane's code); the
+  two sentences are made in one place, the retry is said once. Left: the header's dot
+  and `/status`' "Link" still say "offline" for all three (`STANDS`).
+- **One rule for what a card does not draw of a form** (23C1; `askwords.js`
+  `form.more`, `elicitUnshown`, `UNSHOWN_SAYS`): fields over the forty AND choices
+  over the two hundred. The cap on choices was one sum over the form while "can only
+  be declined" asked about fields alone: a needed list after a 200-choice list drew
+  no choice, and Send answered "… is needed" for ever. A form with any part not drawn
+  sends nothing; a single list of 201 choices too (the cost, taken on purpose).
+  /terminal under such a form moves the conversation and answers the form nothing
+  (run in the stubs, 23W3): the request is gone with the Claude Code that asked.
+- **One wording for each pair on screen** (23W8, 23W1, 23W3, 23W7; some forty
+  sentences). Esc by the kind of card (`escVerb`); a cut by `format.js` `notShown`
+  ("⋯ 2,655 characters are not shown ⋯", "… (800 more characters are not shown)");
+  "answered something unexpected" for the helper, the log reader and herdr-core
+  (`transport.js` `unexpected`, `NO_PLACE`); "No earlier conversation in this folder."
+  for /continue and /resume (`sheet.js` `NO_EARLIER`); "one of Claude Code's lines
+  (assistant)" for a line that cannot be read, whose: Claude Code's, the pane's own,
+  the pane's helper's, the conversation file's; "press Enter again" in every line
+  that asks for a second Enter; and "a shell command" in every line, which is the
+  help's name for what "!" starts (the documents' prose still says "shell line" and
+  ""!" line": the words lens asked which is the project's word, and the main session
+  answered for the screen only). The line over a token with no paste ends "… or press
+  Enter again to go on with these words in its place": it had said "to send the
+  words as they stand" over a "!" line, which that Enter ran.
+- A mermaid label's second quote differs by kind (23C7 a; `mermaid-layout.js` `clean`,
+  `decoded`): backticks in a flowchart (a markdown text), single quotes in a kanban's
+  values. One `clean` for every kind now; entities ("#35;", "&amp;") are decoded in a
+  pie's slices and a git graph's ids too; a class's members stay as written.
 - **A line of the log is bounded at 1 MB by cutting its LISTS and strings, not its
   records** (23R1; `bridge.py` `LINE_MOST`), so a form of 10,000 fields arrives
   whole: the card bounds it (`askwords.js` `FORM`: forty fields, 200 choices;
@@ -2060,12 +2168,41 @@ The daemon:
 - While something holds the older helper the pane's clock asks through a turn and
   under a card too (22D2; `transport.js` `renew`); the far side replaces nothing
   under a turn (pinned with a real daemon).
-- Open as this is written (the fixer d23): `end_shells` waits for and kills a running
-  "!" line only while its SHELL lives, so a job in its group that ignores TERM runs
-  on under a row that says "exit -15" (23T20); nothing asks `stopping` between a
-  line's answer and its shell's start (23D1); Claude Code's end is learned only at
-  its stdout's end (23D2); `tail.py` takes a line for a stream piece by bytes
-  anywhere in it (23D3).
+- **On Linux the daemon must collect a line's dead before it asks whether its group
+  is there** (23T20; `end_shells`, `lives`, `collected`). `end_shells` waited for and
+  killed a running "!" line only while its SHELL lived, so a job in its group that
+  ignores TERM ran on under a row that said "exit -15". The lens' one-line fix (`or
+  group_there(pid)`) was wrong alone: the daemon is handed what its lines' shells
+  leave behind, and until somebody collects them the dead are "there"
+  (`killpg(group, 0)` succeeded for 1.5 s over a shell and two children that had all
+  died at the word: `/tmp/mc-d23/zombie.py`), so every end under `!make` waited its
+  whole second. `collected` takes what has ended in the group first
+  (`waitpid(-group, WNOHANG)`), then asks. Seen live, above.
+- **A "!" line's start and the end's lists are one step under one lock** (23D1;
+  `shell_starts`, `not_run`, `apart`'s `begin`). Nothing asked `stopping` between a
+  line's answer and its shell's start: a stop within a millisecond started the shell
+  behind the end's list, and the command ran on unsaid (2 of 8 with no forcing). Not
+  `left_lock`, which the main loop takes every second: a start that does not come
+  back (the folder of a mount that is gone) would have stopped every end of the
+  daemon. A line the end overtook is not run, has no `bash` row, and says "`!x` was
+  not run: this conversation is being put to sleep: send that again" (`not_run`, the
+  one writer of that sentence).
+- **An end of Claude Code is said once, by the reader or by the loop** (23D2;
+  `claude_over`, `end_unsaid`). The end was learned only at its stdout's end; where
+  something else holds that pipe, the state stayed `running`. The main loop's second
+  now says the end of a Claude Code that is over, whose reader still lives and has
+  taken no line for `LAST_WORDS_S`. No holder is known in 2.1.330 (a wrapper under
+  `MY_CLAUDE_BIN` is the one known way).
+- **The reader asks a line's HEAD for what kind of line it is** (23D3; `tail.py`
+  `HEAD`, `PIECE`, `COUNT`, `INIT`): a tool call's input that held the object
+  `{"type":"stream_event"}` was left out of a snapshot and of `--past` and was there
+  in a live read. All recorded logs read as before (800 readings, the same bytes).
+- A daemon's end waits for a line's thread until it is OVER, its closing save too
+  (550d181; `lines_met`): `lines_say` asked for the threads still counted, and a
+  line's thread leaves that count before its closing `save()`: d22's own pin said so
+  at load 17.
+- The python suite's own limit is 900 s (467235e at 04:19): beside the reviewers'
+  mutant runs the suite took 531 s and was ended at 480 with no test red.
 
 Working:
 
@@ -2073,8 +2210,10 @@ Working:
   21 looked at what the last pass had changed, and pass 22's three highs stood in
   code nobody had changed. Two reviewers found them by walking one CLASS of fault
   over all of `mod/` by program (361 pattern literals, 192 diagram sources, each in a
-  process of its own). Pass 23 does so in every lens, and its
-  first wave found a high in everyday content (one long line in a Write).
+  process of its own). Pass 23 did so in every lens: its first wave found a high in
+  everyday content (one long line in a Write), and its tests lens found old faults in
+  both halves (23T20 in the daemon's end, by mutants over the whole file and not the
+  last fixes alone; 23T1 in the box, by reading what the walk's oracle forgives).
 - **A fix of a "never ends" that guards the first step** (22P1 in 22S1's fix, half an
   hour apart: 8f6b5fa at 00:29, ba05282 at 00:59). Ask of each such fix what input
   passes the guard and still does not end; bound every iteration by a count.
@@ -2102,7 +2241,9 @@ Working:
   flags in the walk, 17 box tests red. Two texts cannot tell a character he deleted
   from the same character typed elsewhere later; the edit-by-edit ride with a memory
   keyed by the text is the right shape, and the deletion to make within it is 23C2
-  (remember at every edit that goes across the marks; `undone` goes whole).
+  (remember at every edit that goes across the marks; `undone` goes whole). box23b
+  made it, and found the lens' own build of it short by one case (above, "What the
+  marks remember").
 - In a python test, wait for the stand-in's REQUEST, not for the stand-in (11b74bb):
   `until(lambda: d.started)` and then `answer_to(…, "initialize")` raced the daemon's
   own first request, 1 run of 30.
@@ -2113,3 +2254,36 @@ Working:
   sources of pass 22, each in a process under `timeout 12`: the gantt ran out of
   memory, the xy chart did not return, 250 blanks took 3.1 s. A test that fails
   there for a name it imports says nothing (23S1's `plainNotice`).
+  The same for pass 23's second wave (docs24): `test/box23b-t1` is 11 of 15 red there
+  ("/cl ", "/r " and "/n " with a blank and Enter ran `clear`, "/e " and "/q " `exit`,
+  "/b " `background`, "/mo " `mode`) and `test/box23b-t2` 6 of 9 (fourteen typed
+  lines, deleted and undone, stood as "[Pasted text #1 +14 lines]"); `test_d23`'s
+  tests of 23T20 fail there at their setup (the slot's file has no `shells` there)
+  and say nothing: that claim is read from the installed `end_shells`, which sends
+  one SIGTERM to a running line's group and nothing more.
+- **A walk with an oracle wherever a lens has a state machine** (pass 24's rule,
+  `tools/reviews/pass24.md`). The box's lens found three faults by hand and table;
+  the fixer's walk found six more in the same lines, its reading a seventh, and the
+  main session one more with fresh seeds after the last fix (26201130: a key typed
+  over all his lines, a blank, two undos). So each lens of pass 24 builds one: a
+  generator of sequences from a seed, an oracle that knows only what a person would
+  expect, a few thousand runs, each failure shrunk; "clean" says how many it ran.
+- **Read the oracle** (23T1). The walk's oracle had a fallback that made the flag
+  `command-not-shown` never fire, and the fixer had declared the state as on purpose and
+  left it for the main session, naming one harmless command. The tests lens read what the
+  oracle forgives and found /clear and /exit behind the same door. A walker's own
+  cost: about 34 KB a walk held, 1 GB near 30,000: run 15,000 a process (box23b).
+- **A reviewer's smallest fix was wrong three times** (pass 23): 23T20's one line
+  (above), the thermo lens' build of "every text remembered" (a hole 2 walks of
+  8,000 found), 22S1's guard of the first step. A fix comes with what was run over
+  it.
+- **The stand-in is not the app** (23T3): the test stub's undo left a bare cursor in
+  three guessed places; the app puts the selection back. With the stub answering as
+  the app does one more fault showed (`marksTo` read where his key ended from where
+  the selection BEGINS: a paste landed in the word an undo brought back).
+- **A trap for whoever counts killed mutants in python** (d23): a copy changed twice
+  within a second to the same length is read from the first change's compiled file;
+  `PYTHONDONTWRITEBYTECODE=1`.
+- In zsh, `"$n[A-Z]"` in a pattern is an array subscript, not `$n` and a class: a
+  `grep -cE "…$n[A-Z]"` in a loop counted the same lines for every pass. `${n}[A-Z]`
+  (docs24, checking PLAN's grep for open items).

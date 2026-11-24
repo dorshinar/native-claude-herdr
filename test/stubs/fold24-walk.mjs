@@ -133,7 +133,9 @@ function judge(w) {
         flags.push(`O2 ${row.id} is not in sight and no line stands for it`);
     if (folded && lines.length === 1) {
       const says = lineSays(d, lines[0]) ?? '';
-      const n = Number(/^(\d+) tool call/.exec(says)?.[1] ?? -1);
+      const n = Number(
+        /^([\d,]+) tool call/.exec(says)?.[1].replaceAll(',', '') ?? -1
+      );
       const want = stretch.filter(ended).length;
       if (n !== want)
         flags.push(`O2 ${lines[0]} says "${says}" over ${want} ended calls`);

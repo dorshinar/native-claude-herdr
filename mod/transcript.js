@@ -2906,7 +2906,8 @@ const byHand = (v, row) =>
     ? v.open.get(ids.tool(v.key, row)) === true
     : row.kind === 'thinking' && v.open.get(ids.thinking(v.key, row)) === true);
 
-// Some kinds by number, in the order each first came: "Bash ×8, Read ×4, Edit".
+// Some kinds by number, in the order each first came: "Bash ×8, Read ×4, Edit". (The
+// numbers of a run's line are grouped, as every count on screen: "Bash ×5,000".)
 // `counts`: how many there are of each, by its name (a Map, in that order); `called`:
 // what a name is called there (asked once for each name, not for each row: a run is read
 // again at every line of the log that changes it, and may be thousands of calls).
@@ -2916,7 +2917,7 @@ function byKind(counts, called = name => name) {
     const kind = called(name);
     shown.set(kind, (shown.get(kind) ?? 0) + n);
   }
-  return [...shown].map(([kind, n]) => (n > 1 ? `${kind} ×${n}` : kind)).join(', ');
+  return [...shown].map(([kind, n]) => (n > 1 ? `${kind} ×${grouped(n)}` : kind)).join(', ');
 }
 const oneMore = (counts, name) => counts.set(name, (counts.get(name) ?? 0) + 1);
 
@@ -2945,16 +2946,17 @@ function callsSay(rows, start, end) {
   }
   const notes = ['failed', 'denied', 'interrupted']
     .filter(how => ends.has(how))
-    .map(how => `, ${ends.get(how)} ${how}`)
+    .map(how => `, ${grouped(ends.get(how))} ${how}`)
     .join('');
-  return { count: `${plural(calls, 'tool call')}${notes}:`, what: byKind(names, callKind) };
+  const count = `${grouped(calls)} ${calls === 1 ? 'tool call' : 'tool calls'}`;
+  return { count: `${count}${notes}:`, what: byKind(names, callKind) };
 }
 
 function stepsSay(rows, start, end) {
   const names = new Map();
   for (let i = start; i <= end; i += 1)
     oneMore(names, rows[i].kind === 'thinking' ? 'thought' : rows[i].name);
-  return { count: `${end - start + 1} steps`, what: byKind(names) };
+  return { count: `${grouped(end - start + 1)} steps`, what: byKind(names) };
 }
 
 // The runs of the conversation, in order: [{ start, end, id, count, what }], by the look

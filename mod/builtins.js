@@ -379,6 +379,13 @@ class Builtins {
   // pane has (commands.js) nor the running Claude Code has said it knows (its list, its
   // skills, the names of its start: composer.js `named`), by any name of theirs. Made
   // again only when one of those lists is another: the list asks at every key.
+  // A command whose NAME the pane has for a command of its own (the program's
+  // `restart`, which runs only in its terminal, beside the pane's /restart) is still
+  // the program's under its other names that nobody has: they are a row ("/update"),
+  // which says whose command it is. (The whole command was dropped: "/update" had no
+  // row and went to the headless Claude Code, which knows no such command.) Not a
+  // command whose name the running Claude Code said: it runs that one itself, under
+  // its other names too.
   rows(state) {
     const session = state.session ?? {};
     const key = [
@@ -397,14 +404,20 @@ class Builtins {
       for (const name of [c?.name, ...(c?.aliases ?? [])]) taken.add(name);
     const free = name => !taken.has(name) && !commandNamed(name);
     this.free = free;
-    const rows = this.commands
-      .filter(c => free(c.name))
-      .map(c => ({
-        ...c,
-        aliases: c.aliases.filter(free),
-        source: IN_TERMINAL,
-        order: 9,
-      }));
+    const own = new Set(this.commands.map(c => c.name));
+    const rows = [];
+    for (const c of this.commands) {
+      if (free(c.name)) {
+        rows.push({ ...c, aliases: c.aliases.filter(free), source: IN_TERMINAL, order: 9 });
+        continue;
+      }
+      if (taken.has(c.name)) continue;
+      // (Not a name that is another command's own: that command has its row.)
+      const [name, ...aliases] = c.aliases.filter(a => free(a) && !own.has(a));
+      if (!name) continue;
+      const description = plainLine(`Claude Code's own /${c.name}${c.description ? `: ${c.description}` : ''}`, 200);
+      rows.push({ ...c, name, aliases, description, source: IN_TERMINAL, order: 9 });
+    }
     const byName = new Map(
       rows.flatMap(row => [row.name, ...row.aliases].map(name => [name, row]))
     );

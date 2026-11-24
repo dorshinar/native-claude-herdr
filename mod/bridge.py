@@ -4803,6 +4803,7 @@ class Log:
         self.late = []
         self.still = None
         self.overs = 0  # how often it started over under this daemon (see again): what a line says against an earlier one holds within one
+        self.last = False  # the daemon's last word is written: nothing follows it (see append)
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -4845,12 +4846,22 @@ class Log:
         except UnicodeEncodeError:
             return sound(line).encode("utf-8")
 
-    def append(self, kind, data, limit=BIG, t=None):
+    def append(self, kind, data, limit=BIG, t=None, last=False):
         """Writes a line, and says when (the time that stands in it: `t` for a line that
-        is written again, as when it was first said)."""
+        is written again, as when it was first said).
+        `last`: this line is the daemon's last word (see Daemon.note), and the log
+        takes none behind it, whoever asks: looked at here, under the lock a line is
+        written under, because the threads that read Claude Code and the commands'
+        own write their lines here without asking whether the daemon has ended. (One
+        that is still to be made is not made either: a long one writes its pictures
+        beside the log. The same for `owed` and `again`.)"""
         at = t or now_ms()
+        if self.last:
+            return at
         line = self.line(kind, data, limit, at)
         with self.lock:
+            if self.last:
+                return at
             self.owed()
             self.seq += 1
             raw = line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"
@@ -4877,6 +4888,7 @@ class Log:
             if how == LAST:
                 self.stands.pop(name, None)
                 self.stands[name] = line
+            self.last = last
         return at
 
     def put(self, raw):
@@ -4902,8 +4914,9 @@ class Log:
         Tried before each line that is written, and by the daemon's clock while none is
         (see Daemon.tend_log). Behind it, the dropped lines that cannot wait until
         Claude rests (see LATE), each while it still holds; one the disk has no room
-        for yet is dropped again, and comes with the next word on what is missing."""
-        if not self.dropped:
+        for yet is dropped again, and comes with the next word on what is missing.
+        (Not behind the daemon's last word: see append.)"""
+        if not self.dropped or self.last:
             return
         count = self.dropped
         text = ("The pane's helper could not write to disk for a moment (%s): part of what Claude did is missing here. "
@@ -4932,7 +4945,7 @@ class Log:
         write, its count not looked at, left the first lines and half a line in the
         log's place and called that whole."""
         with self.lock:
-            if self.seq != since:
+            if self.seq != since or self.last:
                 return False
             new = self.path + ".again"
             f = None
@@ -5897,14 +5910,23 @@ class Daemon:
         daemon itself (see `stop`)."""
         return rests(self.meta())
 
-    def save(self):
+    def save(self, last=False):
         # The picture is taken and written in one step. Two threads save at the same
         # moment (a command's and the one that reads Claude Code), and the one that had
         # taken its picture first could write last: the file then said the older state
         # until the next save (not "stopping" after a stop was answered, which `handed`
         # goes by; the state, the mode and the conversation a start reads).
+        # And none is made behind the daemon's last word but its own closing one
+        # (`last`: see run), whoever asks, on whichever thread: looked at here, under
+        # the lock the file is written under, so a save that is under way is over
+        # before the closing one begins and none begins behind it. A "!" line that ends
+        # by itself as the daemon ends is counted no more where the end lists whom to
+        # wait for (see lines_say) and still has its closing save to make: it made it
+        # as the process left, and a half-written `meta.json.….tmp` stayed in the slot.
         try:
             with self.saving:
+                if self.said_last and not last:
+                    return
                 write_json(os.path.join(self.dir, "meta.json"), self.meta())
         except Exception:
             pass
@@ -5914,11 +5936,13 @@ class Daemon:
         # asked of git) adds nothing after it. Looked at and written in
         # one step: a thread that looked a moment before the last word was said wrote
         # its line behind it (the look and the writing were two steps).
+        # (And the log is shut behind that word for the lines that are not noted here,
+        # Claude Code's and the person's: see Log.append.)
         with self.last_word:
             if self.said_last:
                 return None
             data["type"] = kind
-            at = self.log.append("b", data)
+            at = self.log.append("b", data, last=kind == "bridge_exit")
         self.keep("b", data, at)
         return at
 
@@ -9327,7 +9351,7 @@ class Daemon:
         with self.last_word:
             self.note("bridge_exit")
             self.said_last = True
-        self.save()
+        self.save(last=True)  # (the slot's file as the daemon leaves it: no save follows, see save)
         try:
             server.close()
             os.unlink(sock_path)

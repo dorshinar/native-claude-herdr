@@ -351,10 +351,10 @@ async function startCut(t, told) {
   const log = slot([...START(), ...NEWS()]);
   const out = alive(readReal(log.home, ['t', '0', '--wait', '0']));
   const real = parted(out);
-  const head =
-    told && real.header.n === undefined
-      ? JSON.stringify({ ...real.header, n: bytes(real.body) })
-      : real.head;
+  // (The real reader's header, with its length or without: whichever tail.py says
+  // today, both readers are walked.)
+  const { n: _said, ...bare } = real.header;
+  const head = JSON.stringify(told ? { ...bare, n: bytes(real.body) } : bare);
   const whole = `${head}\n${real.body}`;
   const twin = await reading(t, (_args, n) => (n === 1 ? whole : NEVER));
   await twin.pass(1);
@@ -414,7 +414,7 @@ test("24R1: a log's first read cut at every byte, the reader saying its length (
   assert.deepEqual(taken, [last]);
 });
 
-test("24R1: a log's first read cut at every byte, the reader of today (no `n`): a cut inside a line is not taken; one on a line's end still is", async t => {
+test("24R1: a log's first read cut at every byte, a reader that does not say its length (tail.py until it has `n`): a cut inside a line is not taken; one on a line's end still is", async t => {
   const { wrong, taken, ends, last, cuts } = await startCut(t, false);
   assert.deepEqual(
     wrong.slice(0, 6),

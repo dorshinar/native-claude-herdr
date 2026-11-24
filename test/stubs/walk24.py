@@ -227,6 +227,11 @@ def do(act):
         # there is none to change, and the line runs.)
         if shape == "nostart" and d.env is not None:
             d.env["SHELL"] = "/nonexistent/sh"
+        if act.get("overtaken"):
+            # (By hand: the line's thread stands before its first look until the
+            # daemon's end has begun. Answered yes, and not run: no seed is sure of it.)
+            real = d.run_shell
+            d.run_shell = lambda cmd: (until(lambda: d.stopping, 20), real(cmd))[1]
         try:
             r = d.handle({"op": "bash", "command": line_of(shape, u), "uuid": u, "timeout": 60})
             if shape == "nostart":
@@ -256,6 +261,17 @@ def do(act):
         return {"uuid": u, "op": act["op"], "said": sent(cmd, kind == "left", u)}
     if kind == "wait":
         return {"state": d.state, "meta_state": d.meta().get("state"), "lines_heard": d.lines_heard}
+    if kind == "until":
+        # (By hand: the walk goes on once a thing has happened, with a bound far from
+        # how long it takes, not after a rest that a loaded machine outlasts: a line's
+        # shell or its job has said its number, Claude Code's end is said, no line runs.)
+        def numbered(role):
+            names = [name for name in os.listdir(P) if name.endswith("." + role)]
+            return len([name for name in names if os.path.getsize(os.path.join(P, name))]) >= act.get("count", 1)
+
+        came = until({"shell": lambda: numbered("shell"), "job": lambda: numbered("job"), "exited": lambda: d.state == "exited",
+                      "done": lambda: not d.shells}[act["what"]], 30)
+        return {"came": came, "state": d.state}
     if kind == "interrupt":
         return d.handle({"op": "interrupt"})
     if kind == "respond":
@@ -332,7 +348,7 @@ def drive():
                 answer = do(act)
             except BaseException as e:
                 answer = {"raised": repr(e)}
-            wrote(act=act, answer=answer)
+            wrote(act=act, answer=answer, u="u%d" % counter[0])
         # (a walk whose last end was refused, a stale ask that stopped nothing: it ends all the same)
         if not until(lambda: d.stopping, 3.0):
             wrote(act={"act": "stop", "delay": 0, "late": True}, answer=d.handle({"op": "stop"}))
@@ -347,6 +363,27 @@ driver.start()
 d.run()
 said["took"] = round(time.time() - said.get("stopping_at", time.time()), 3)
 said["returned"] = round(time.time() - T0, 3)
+
+
+def stands(name):
+    try:
+        about = os.stat(os.path.join(d.dir, name))
+    except OSError:
+        return None
+    return [about.st_ino, about.st_size, about.st_mtime_ns]
+
+
+# How the slot's file and its log stand where `run` returned: the daemon's last word is
+# said, and nothing is written behind it (the test looks again when this process is gone).
+said["stood"] = dict((name, stands(name)) for name in ("meta.json", "events.jsonl"))
+# …and in every walk, whatever state it left the daemon in, what a thread that outlived
+# the end does: a save (a line's closing one), a note, a line of Claude Code's; and a
+# hand-over that comes now, which is answered as done only where it is written.
+d.save()
+d.note("stderr", text="behind the last word")
+d.log.append("c", {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "behind the last word"}]}})
+if mode == "walk":
+    wrote(act={"act": "handover", "delay": 0, "behind": True}, answer=d.handle({"op": "stop", "handoff": "terminal"}))
 # The command the walk is in the middle of comes to its end before this process does,
 # as a daemon's `run` waits for the threads that answer one (a `stop` that came as the
 # daemon ended wrote the slot's file from this thread while the process left: a

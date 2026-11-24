@@ -45,9 +45,11 @@ import {
   typedField,
   unseen,
   UNSHOWN_SAYS,
-  ruleInvolved,
+  fromPlugin,
+  pluginNamed,
   whyLines,
   whyReason,
+  whySaid,
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
@@ -635,14 +637,15 @@ function hiddenLine(v, found) {
 // limit: 2m.\nRuns in the sandbox. Already allowed by your settings." read as the
 // pane's. So: one line of them (a line break is folded: `oneLine`), after the name of
 // who says them, in a tone no note of the pane's has (those are muted, dim or amber).
-function claudeSays(v, said) {
+// (`who`: a call that is a plugin's own, not Claude's, is described by the plugin.)
+function claudeSays(v, said, who = 'Claude:') {
   const t = v.t;
   return h_flex()
     .w_full()
     .gap(5)
     .items_center()
     .text_size(SIZE.small)
-    .child(div().flex_none().text_color(t.dim).child('Claude:'))
+    .child(div().flex_none().text_color(t.dim).child(who))
     .child(
       div().flex_1().min_w(0).truncate().text_color(t.foreground).child(said)
     );
@@ -728,16 +731,17 @@ function permissionBody(v, ask) {
   // (Worked out once for the card, as its other texts are: written out at every frame,
   // and behind every key typed under the card, a reason of the log's 60,000 characters,
   // all of them hidden ones, took 20 ms a frame.)
-  // (As one plain line, and with it the rule of his settings the request names; in
-  // "bypass permissions" the first of the two says that the mode does not skip it:
-  // askwords.js `whyLines`. The mode is read as the card is drawn.)
-  const why = kept(v, `${boxId}|why`, () => whyReason(req));
+  // (Each line the pane's own or, behind it, what the request says, quoted: who says
+  // the reason, the rule the request names; in "bypass permissions" a first line says
+  // that the mode does not skip it: askwords.js `whyLines`. The mode is read as the
+  // card is drawn.)
   const whys = whyLines(
     req,
     shownMode(v.session.state) === 'bypassPermissions',
-    why,
-    kept(v, `${boxId}|rule`, () => ruleInvolved(req.matched_ask_rule))
+    kept(v, `${boxId}|whys`, () => whySaid(req))
   );
+  // (A plugin's own call, not Claude's: the heading begins with whose it is.)
+  const from = fromPlugin(req);
   const described = name === 'Bash' ? input.description : (flow?.line ?? null);
   // The path the call asks about. "Outside" only where that is known: it is not in the
   // folder Claude works in nor in one added to it (for a command, Claude Code names the
@@ -753,7 +757,7 @@ function permissionBody(v, ask) {
   const cut = kept(v, `${boxId}|cut`, () => cutSays(cutChars(whole), cutItems(whole)));
   const fields = kept(v, `${boxId}|unseen`, () => {
     const all = [
-      ...skillSays(req, why),
+      ...skillSays(req, whyReason(req)),
       ...belowSays(flow, v.cache.get(`${boxId}|lines`)?.value ?? []),
       ...unseen(name, input),
       ...[deepSays(whole)].filter(Boolean).map(text => ({ text, warn: false })),
@@ -775,7 +779,7 @@ function permissionBody(v, ask) {
   const unwhole = pathUnshown(req);
   const cutRules = cutRulesSay(req);
   return {
-    title: pathAsked(req) !== null && !unwhole ? seen(title) : headed(seen(title)),
+    title: `${from}${pathAsked(req) !== null && !unwhole ? seen(title) : headed(seen(title))}`,
     wrap: true,
     glyph: 'shield',
     color: t.blocked ?? t.warn,
@@ -783,7 +787,7 @@ function permissionBody(v, ask) {
       // Claude's words for the command, not what runs: one line of them, said to be
       // Claude's (`claudeSays`), and none in a pane too short for the card.
       described && !v.asks.snug
-        ? claudeSays(v, kept(v, `${boxId}|says`, () => oneLine(seen(described), 200)))
+        ? claudeSays(v, kept(v, `${boxId}|says`, () => oneLine(seen(described), 200)), from ? 'The plugin:' : undefined)
         : null,
 
 
@@ -805,7 +809,10 @@ function permissionBody(v, ask) {
         ? div()
             .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child(`${where}: ${seen(req.blocked_path)}`)
+            // (On its one line: a line break in the path is written out, as a place's
+            // name is (askwords.js `placeNamed`). The lines above it are each the pane's
+            // or a quotation behind one: a path "/x\nClaude Code says:\n…" drew two more.)
+            .child(`${where}: ${seen(req.blocked_path).replace(/\r?\n/g, '\\n')}`)
         : null,
       unwhole
         ? div().id(`${boxId}-unwhole`).text_size(SIZE.small).text_color(t.warn).child(pathSays(unwhole))
@@ -1121,6 +1128,8 @@ function questionCard(v, ask) {
     .hover(s => s.bg(t.hover))
     .on_click((_e, cx) => v.asks.answer(ask, 'deny', cx))
     .child(div().child('Skip (esc)'));
+  // (A plugin's own question, not Claude's: askwords.js `pluginNamed`.)
+  const asker = pluginNamed(ask.request) ?? 'Claude';
   return frame(
     v,
     ask,
@@ -1128,10 +1137,10 @@ function questionCard(v, ask) {
       // (None that can be read: nothing here answers it, `questionsAnswered`.)
       title:
         questions.length === 1
-          ? 'Claude has a question'
+          ? `${asker} has a question`
           : questions.length
-            ? `Claude has ${questions.length} questions`
-            : 'Claude has a question that cannot be shown: skip it (esc)',
+            ? `${asker} has ${questions.length} questions`
+            : `${asker} has a question that cannot be shown: skip it (esc)`,
       glyph: 'help',
       color: t.accent,
     },
@@ -1830,7 +1839,23 @@ export class Asks {
     return cx.notify();
   }
 
+  // Whether a card still waits for an answer from here: it is among the asks, the very
+  // one (a request that came under the id of one taken back is another card's), and no
+  // answer of it is on its way (`out`). Every door an answer goes through asks it first
+  // (`answer`, `submitForm`, `submitQuestions`, `respond`), and one asked for a card
+  // that waits no more answers nothing and says nothing. The second click of two lands
+  // on the drawing of before the first (the frame after an answer has no card), two
+  // presses of a key are both spawned before the first runs, another pane's answer
+  // closes a card one frame before it goes. The daemon had the question no more and
+  // said so: the pane wrote "Not answered: the question was already answered" over
+  // his own answer, which had counted, put the words of his "no" back in the box
+  // though Claude had them, and a form went twice.
+  waits(ask) {
+    return this.session.state.asks.includes(ask) && !this.out.has(ask.id);
+  }
+
   async submitForm(ask, cx) {
+    if (!this.waits(ask)) return undefined;
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
     // The one door of a form's yes (its button, Enter in a field). A form with fields
@@ -1865,6 +1890,8 @@ export class Asks {
   // answer is words only) and stays for the next message. An answer that did not get
   // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
+    // (Of a card that waits: `waits`.)
+    if (!this.waits(ask)) return undefined;
     // (Any choice but the "no": of a card that is not drawn, `blind`.)
     if (key !== 'deny' && this.blind(ask)) return this.unseenSays(ask, cx);
     // (Nor of a file tool whose path the card does not hold whole: askwords.js
@@ -2093,6 +2120,8 @@ export class Asks {
 
   // True when the answer got through.
   async respond(ask, response, cx) {
+    // (Of a card that waits, `waits`: a form's Decline and its Esc come straight here.)
+    if (!this.waits(ask)) return false;
     const s = this.session.state;
     // Shown as answered at once; the log confirms it.
     dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
@@ -2207,6 +2236,7 @@ export class Asks {
   // True when the answers got through, as `respond`: false too where nothing was sent
   // (a question is still open).
   async submitQuestions(ask, cx) {
+    if (!this.waits(ask)) return false;
     if (this.blind(ask)) {
       this.unseenSays(ask, cx);
       return false;

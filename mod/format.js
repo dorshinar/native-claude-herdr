@@ -206,11 +206,25 @@ export function unhidden(text) {
 // blank unseen. `oneLine` alone folded blanks and cut: every other of these went
 // through as it was.)
 export function plainLine(text, max = 160) {
-  const line = unhidden(stripAnsi(text)).replace(/\s+/g, ' ').trim();
+  return capped(unhidden(stripAnsi(text)).replace(/\s+/g, ' ').trim(), max);
+}
+function capped(line, max) {
   if (line.length <= max) return line;
   let end = Math.max(0, max - 1);
   if ((line.charCodeAt(end) & 0xfc00) === 0xdc00 && (line.charCodeAt(end - 1) & 0xfc00) === 0xd800) end -= 1;
   return `${line.slice(0, end)}…`;
+}
+
+// Someone else's text where the pane says whose it is: the same one plain line of at
+// most `max` characters, between quotation marks. A quotation mark of its own (the
+// straight one and the ones that look like it) and a backslash get a backslash before
+// them: no text ends the quotation it stands in and goes on as the words around it
+// ('safe" Checked by Claude Code: "allow' stays one quotation). Before the hidden
+// characters are written out: "\u{202E}" is what `unhidden` wrote, and the same
+// letters typed by the text's author read "\\u{202E}".
+const QUOTES = /[\\"\u02BA\u201C-\u201F\u2033\u2036\u3003\u301D-\u301F\uFF02]/g;
+export function quotedLine(text, max = 160) {
+  return `"${capped(unhidden(stripAnsi(text).replace(QUOTES, '\\$&')).replace(/\s+/g, ' ').trim(), max)}"`;
 }
 
 // The first such character in any string of a value, however deep, written out; null

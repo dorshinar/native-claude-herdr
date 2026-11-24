@@ -784,7 +784,13 @@ function foundCount(count, word, many, { cut, total, over, timedOut } = {}) {
 }
 
 function describeCall(row, cwd, home) {
-  const short = path => shortPath(path, cwd, home);
+  // (A path that is no text, a record where a word stands, says the record's word on
+  // one line, as every other field of a call does, `asText`: it said nothing, and the
+  // row of a Read that Claude Code refused named no file at all.)
+  const short = path =>
+    typeof path === 'string' || path === null || path === undefined
+      ? shortPath(path, cwd, home)
+      : oneLine(asText(path), 200);
   const input = row.input && typeof row.input === 'object' ? row.input : {};
   const aside = steppedAside(row);
   const s =

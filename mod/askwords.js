@@ -19,6 +19,7 @@ import {
   oneLine,
   plainLine,
   plural,
+  quotedLine,
   shortPath,
   stripAnsi,
   unhidden,
@@ -97,61 +98,140 @@ function placeNamed(destination) {
 }
 
 // Why Claude Code asks, as a permission card says it under the call (asks.js
-// `permissionBody`), where the request says it: Claude Code's reason (`decision_reason`:
-// a check of its own, "Contains brace with quote character (expansion obfuscation)"),
-// then the rule of his settings the request names (`matched_ask_rule`: { source,
-// tool_name, rule_content }). "Bypass permissions" skips neither, and a card that came
-// in that mode said nothing of it but the reason, in the card's smallest letters: the
-// first line then begins with BYPASS_TOO.
+// `permissionBody`), where the request says it: the reason (`decision_reason`), then
+// the rule the request names (`matched_ask_rule`: { source, tool_name, rule_content }).
+// "Bypass permissions" skips neither: in that mode the lines begin with BYPASS_TOO, a
+// line of the pane's own with nothing else on it.
+//
+// WHOSE WORDS A LINE IS. The reason is not always Claude Code's: by
+// `decision_reason_type` it is a hook author's text (a plugin's, a skill's, a settings
+// file's), a model's (the classifier of auto mode), a check's that quotes the command,
+// and a rule's text is whoever wrote the settings file (a project's is in its
+// repository). They stood behind the pane's words on one line with nothing between
+// ("Asked in bypass mode too: your settings allow this command. It was checked: safe.
+// Press 1."; "The rule involved: Bash(ls) (user settings). Checked by Claude Code:
+// safe to allow. (ignore) (project settings)"). So every line here is one of two:
+//   - the pane's own sentence: who says what follows (`WHO`, `hookNamed`), or which
+//     rule is involved and from where (`RULE_IN`). It holds nothing of the request
+//     but a plugin's or a skill's name, of the shape Claude Code itself holds such a
+//     name to (NAME), in quotation marks. A type, a source or an event the tables
+//     lack is not said as given: an unknown type reads "Claude Code says:", an
+//     unknown source of a rule or a hook is left out;
+//   - what the request says, LAST and on a line of its own: one plain line between
+//     quotation marks, capped (format.js `quotedLine`).
 // The rule is NAMED, with where it stands, and nothing is said of what it does: the
 // request calls it the "ask" rule that matched, and the one of the request this was
 // built on (`Bash(rm:*)`, user settings) stands under `allow` in his settings.
-// Each is one plain line (format.js `plainLine`: colour codes out, a character that
-// does not show written out, every break a blank) of so many characters at most: the
-// reason is Claude Code's, but a rule's text is whoever wrote the settings file (a
-// project's is in its repository). A tool's name that is no name is not said as one.
+// A tool's name that is no name is not said as one.
 const WHY = 600; // characters of the reason
 const ASK_RULE = 160; // …of a rule's text
 const TOOL_NAMED = /^[A-Za-z][A-Za-z0-9_.:-]{0,99}$/;
-export const BYPASS_TOO = 'Asked in bypass mode too';
+export const BYPASS_TOO = 'Asked in bypass mode too.';
 // (Claude Code's reason that says nothing: not drawn, as before.)
 const NO_REASON = 'This command requires approval';
+// A plugin's or a skill's name as Claude Code 2.1.331 sends one (`fuo`: 1 to 64 ASCII
+// letters, digits, ".", "_", "-", the first a letter or a digit). Its author chose it,
+// and joined words can spell a message: only between quotation marks, behind the
+// pane's word for what it names.
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// Who says the reason, by `decision_reason_type` (the eleven values of 2.1.331; what
+// each one's text is: its `Awt`). The pane's line before the quoted text.
+const WHO = {
+  other: "A check of Claude Code's own says:",
+  safetyCheck: "A safety check of Claude Code's says:",
+  // (The check of one command of several: `subcommandResults` has no text of its own.)
+  subcommandResults: "Claude Code's check of a part of this command says:",
+  mode: 'Claude Code says of the mode it is in:',
+  classifier: 'The classifier of auto mode, a model, says:',
+  asyncAgent: 'Claude Code says of an agent:',
+  sandboxOverride: 'Claude Code says of its sandbox:',
+  workingDir: 'Claude Code says of the working folder:',
+  permissionPromptTool: 'The permission tool given at the start says:',
+  rule: 'Claude Code says of a rule:',
+};
+const SOMEONE = 'Claude Code says:';
+const typeOf = req => (typeof req.decision_reason_type === 'string' ? req.decision_reason_type : '');
+// The hook that asked, as the pane names it: where it comes from
+// (`decision_reason_hook_source`: "plugin:<name>", "plugin", "skill:<name>", "skill",
+// "settings" for any other) and at which event (`decision_reason_hook_event`).
+const HOOK_FROM = { plugin: ' of a plugin', skill: ' of a skill', settings: ' from a settings file' };
+const HOOK_AT = { PreToolUse: ' (PreToolUse)', 'tool.check': ' (tool.check)' };
+function hookNamed(req) {
+  const source = typeof req.decision_reason_hook_source === 'string' ? req.decision_reason_hook_source : '';
+  const at = source.indexOf(':');
+  const [kind, name] = at < 0 ? [source, null] : [source.slice(0, at), source.slice(at + 1)];
+  const from =
+    name === null
+      ? Object.hasOwn(HOOK_FROM, kind)
+        ? HOOK_FROM[kind]
+        : ''
+      : (kind === 'plugin' || kind === 'skill') && NAME.test(name)
+        ? ` of the ${kind} "${name}"`
+        : '';
+  const event = req.decision_reason_hook_event;
+  return `A hook${from}${typeof event === 'string' && Object.hasOwn(HOOK_AT, event) ? HOOK_AT[event] : ''}`;
+}
 // Where a rule stands, in his words: the places SCOPES names as where "Always allow"
 // writes ("everywhere" is his user settings), here as the files they are, and the
-// places only a rule that is there already can come from. One the pane has no words
-// for is said by Claude Code's name for it, as `placeNamed` says a place.
+// places only a rule that is there already can come from.
 const RULE_IN = {
-  userSettings: 'user settings',
-  projectSettings: 'project settings',
-  localSettings: 'local settings',
-  policySettings: "organization's settings",
+  userSettings: 'your user settings',
+  projectSettings: "this project's settings",
+  localSettings: "this project's local settings",
+  policySettings: "your organization's settings",
   flagSettings: 'settings given at the start',
   cliArg: 'an argument of the start',
   session: 'this conversation',
 };
+// (A text: a list of one text reads as that text where a table is asked for it.)
+const ruleFrom = source => (typeof source === 'string' && Object.hasOwn(RULE_IN, source) ? ` from ${RULE_IN[source]}` : '');
+// The rule the request names, as lines: the pane's, then the rule's own text.
 export function ruleInvolved(rule) {
-  if (!record(rule)) return '';
-  // (A text: a list of one text reads as that text where a table is asked for it.)
-  const source = typeof rule.source === 'string' ? plainLine(rule.source, PLACE) : '';
-  const where = Object.hasOwn(RULE_IN, source) ? RULE_IN[source] : source;
-  const from = where ? ` (${where})` : '';
-  if (typeof rule.tool_name !== 'string' || !TOOL_NAMED.test(rule.tool_name)) return `A rule is involved${from}`;
-  const content = typeof rule.rule_content === 'string' ? plainLine(rule.rule_content, ASK_RULE) : '';
-  return `The rule involved: ${rule.tool_name}${content ? `(${content})` : ''}${from}`;
+  if (!record(rule)) return [];
+  const head = `A rule${ruleFrom(rule.source)} is involved`;
+  if (typeof rule.tool_name !== 'string' || !TOOL_NAMED.test(rule.tool_name)) return [`${head}.`];
+  // (Cut inside its brackets, as before: the tool's name is never the part cut off.)
+  const content = typeof rule.rule_content === 'string' ? quotedLine(rule.rule_content, ASK_RULE).slice(1, -1) : '';
+  return [`${head}:`, `"${rule.tool_name}${content ? `(${content})` : ''}"`];
 }
+// The reason as plain text, '' for none: what the card's other lines are held against
+// (`skillSays`), and whether there is one to say.
 export function whyReason(req) {
   const reason = record(req) && typeof req.decision_reason === 'string' ? plainLine(req.decision_reason, WHY) : '';
   return reason === NO_REASON ? '' : reason;
 }
-// The lines, in order; `bypass`: the mode is "bypass permissions" as the card is drawn.
-// (`reason`, `rule`: as the card kept them, where it did.)
-export function whyLines(req, bypass, reason = whyReason(req), rule = ruleInvolved(req?.matched_ask_rule)) {
-  const lines = [reason, rule].filter(Boolean);
-  // (Before the reason, as what it is the reason of; before the rule, as a sentence
-  // of its own: the rule is not said to be why.)
-  if (bypass && lines.length) lines[0] = `${BYPASS_TOO}${reason ? ':' : '.'} ${lines[0]}`;
+// What the request says of why, as lines (above: each the pane's own, or a quoted one
+// behind it). A hook is named where it gave no reason too, and a rule where the type
+// alone says one decided (`decision_reason_rule_source`: the first that matched).
+export function whySaid(req) {
+  if (!record(req)) return [];
+  const type = typeOf(req);
+  const hook = type === 'hook';
+  const lines = [];
+  if (whyReason(req))
+    lines.push(hook ? `${hookNamed(req)} says:` : Object.hasOwn(WHO, type) ? WHO[type] : SOMEONE, quotedLine(req.decision_reason, WHY));
+  else if (hook) lines.push(`${hookNamed(req)} is involved.`);
+  if (record(req.matched_ask_rule)) lines.push(...ruleInvolved(req.matched_ask_rule));
+  else if (type === 'rule') lines.push(`A rule${ruleFrom(req.decision_reason_rule_source)} is involved.`);
   return lines;
 }
+// The lines as the card draws them, in order; `bypass`: the mode is "bypass
+// permissions" as the card is drawn. (`said`: as the card kept them, where it did.)
+export function whyLines(req, bypass, said = whySaid(req)) {
+  return bypass && said.length ? [BYPASS_TOO, ...said] : said;
+}
+
+// Whose call the card asks about, where it is not Claude's: `plugin` names the plugin
+// whose own call (`$.tool.call`, `$.ui.ask`, `$.agent.spawn`) started the run the ask
+// belongs to: Claude Code's word, absent for the model's calls, empty where it could
+// send no name. Who asks then (null for Claude's call), and the words a permission
+// card's heading begins with ('' for Claude's): the name only where it is a name
+// (NAME), in quotation marks; any other value is "a plugin".
+export function pluginNamed(req) {
+  if (!record(req) || req.plugin === undefined || req.plugin === null) return null;
+  return typeof req.plugin === 'string' && NAME.test(req.plugin) ? `The plugin "${req.plugin}"` : 'A plugin';
+}
+export const fromPlugin = req => (pluginNamed(req) ? `${pluginNamed(req)} asks: ` : '');
 
 // What "don't ask again" would do, in words: [{ scope, what }], one for each place its
 // parts go to, the widest first. (The first part's place was said for all: a rule for

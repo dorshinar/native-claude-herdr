@@ -341,7 +341,8 @@ test('a right-to-left override and characters of no width are written out on a c
   assert.ok(said.join('').includes('rm -rf build \\u{202E}# txt.eton daer'), all);
   assert.ok(said.includes('in this project (local): Bash(rm -rf build \\u{202E}:*)'), all);
   assert.ok(said.includes('tidy\\u{200B} up'), all);
-  assert.ok(said.includes('needs\\u{200B} a yes'), all);
+  // (25S3: the reason in quotation marks, behind who says it.)
+  assert.ok(said.includes('"needs\\u{200B} a yes"'), all);
   assert.ok(said.includes('Outside the working folder: /etc/\\u{202E}x'), all);
   // And the card says that it did so, in the warning colour.
   const note = 'Characters that do not show are written out, like \\u{202E}.';

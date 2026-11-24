@@ -12,8 +12,9 @@
 //            is gone, then a new start (another recording from its first line)
 //   mixed    another recording's task lines between a recording's own lines
 //   hostile  one field of one real line set to a value of the wrong kind (`HOW`)
-//   scenes   a recording read whole, then five short scenes of the walk's own lines in
-//            an order of the seed's (`SCENES`), each with what a person expects of it
+//   scenes   a recording read whole, then short scenes of the walk's own lines in an
+//            order of the seed's (`SCENES`: thirteen), each with what a person expects
+//            of it, some of it asked in the middle of the scene
 // Not here: a line delivered twice (the lens' `twice`: a second row in about 7% of its
 // walks, and nothing sends a line twice: transport.js applies a chunk only at its own
 // offset).
@@ -473,8 +474,27 @@ export function walker(store = realStore) {
   //             it is among the tasks, once, and no task says "[object Object]"
   //   record    a call that holds a record where a word stands: its row says no
   //             "[object Object]", and says the record's own word
+  // And one for each fact a person notices of a call, a card, a thought, his own
+  // message and a turn (pass 25's bugs-rows lens: five faults lived that read both
+  // sides of `same` wrongly the same way; then ten more of c25's own, test/
+  // rows24-walk.test.mjs):
+  //   failed    a call answered with an error says "failed"
+  //   denied    a refusal, by its words alone or by the wire's own word, says "denied",
+  //             and what he said with his "no" stands on the row
+  //   printed   what a call printed is in its row
+  //   asks      a call Claude Code asks him about says "needs you" while its card
+  //             stands, and no longer once he answered
+  //   thought   a thought's message ends the thinking; one row says it; one that
+  //             comes whole, with no stream, has its row too
+  //   words     an answer being written reads as the pieces so far; finished, as the
+  //             message's own text
+  //   said      a message of his has one row, delivered, above the answer to it
+  //   turn      a turn that ends: one row of its end, what it cost on it, the
+  //             conversation's cost that much more, no call of it still running, and
+  //             a pane that rested before rests again
   // Each: { name, make(rnd, id) → { how, lines, before(state), expects(state) } };
-  // `expects` answers null, or what is wrong.
+  // `expects` answers null, or what is wrong. A line of `lines` may be a `check`, a
+  // `late` line or `[k, d]` (above).
   const called = (id, name, input) => ({
     type: 'assistant',
     message: {
@@ -485,7 +505,8 @@ export function walker(store = realStore) {
     },
     parent_tool_use_id: null,
   });
-  const answered = (id, content, { error = false, structured } = {}) => ({
+  // (`meta`: the wire's own word of the answer, `tool_result_meta`: who decided.)
+  const answered = (id, content, { error = false, structured, meta } = {}) => ({
     type: 'user',
     message: {
       role: 'user',
@@ -500,7 +521,79 @@ export function walker(store = realStore) {
     },
     parent_tool_use_id: null,
     ...(structured === undefined ? {} : { tool_use_result: structured }),
+    ...(meta ? { tool_result_meta: [{ id, ...meta }] } : {}),
   });
+  // A message as Claude Code streams one (fixtures/permission.jsonl, lines 19 to 94 and
+  // 145 to 155): its start, a block's start and pieces, the block's own message (which
+  // comes BEFORE the block's stop), the message's end, the turn's result.
+  const streamed = event => ({ type: 'stream_event', event, parent_tool_use_id: null });
+  const opened = mid =>
+    streamed({
+      type: 'message_start',
+      message: {
+        id: mid,
+        type: 'message',
+        role: 'assistant',
+        content: [],
+        usage: { input_tokens: 5, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 },
+      },
+    });
+  const begun = (index, kind) =>
+    streamed({
+      type: 'content_block_start',
+      index,
+      content_block: kind === 'thinking' ? { type: 'thinking', thinking: '', signature: '' } : { type: 'text', text: '' },
+    });
+  const piece = (index, kind, said) =>
+    streamed({
+      type: 'content_block_delta',
+      index,
+      delta: kind === 'thinking' ? { type: 'thinking_delta', thinking: said } : { type: 'text_delta', text: said },
+    });
+  const stopped = index => streamed({ type: 'content_block_stop', index });
+  const whole = (mid, block) => ({
+    type: 'assistant',
+    message: { id: mid, type: 'message', role: 'assistant', content: [block] },
+    parent_tool_use_id: null,
+  });
+  const closed = () => [
+    streamed({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } }),
+    streamed({ type: 'message_stop' }),
+  ];
+  // (`total`: the conversation's cost with this turn, as Claude Code counts on; `cost`:
+  // the turn's own, the daemon's word.)
+  const ended = (id, total, cost) => ({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    duration_ms: 1200,
+    duration_api_ms: 900,
+    num_turns: 1,
+    result: '',
+    total_cost_usd: total,
+    turn_cost_usd: cost,
+    usage: { input_tokens: 5, output_tokens: 5 },
+    uuid: `res-${id}`,
+  });
+  // In a scene's lines: something asked of the state where it stands (`check`: null,
+  // or what is wrong), a line made from the state where it stands (`late`), a line of
+  // another writer than Claude Code (`[k, d]`: 'u' is the pane's own).
+  const check = asks => ({ check: asks });
+  const late = makes => ({ late: makes });
+  // The word a call's row says of how it stands (transcript.js: `ENDED` and the row's
+  // own word), by its state.
+  const SAYS = {
+    done: 'ended well',
+    error: 'failed',
+    denied: 'denied',
+    asking: 'needs you',
+    interrupted: 'interrupted',
+  };
+  const says = (s, id) => {
+    const row = s.tools.get(id);
+    return row ? (SAYS[row.state] ?? `still ${row.state}`) : 'nothing: it has no row';
+  };
+  const STILL = new Set(['streaming', 'pending', 'running', 'asking']);
   const SCENES = [
     {
       name: 'refused',
@@ -601,6 +694,10 @@ export function walker(store = realStore) {
               r => r.kind === 'notice' && String(r.text).includes(`no such thing ${id}`)
             );
             if (!row) return 'what a command wrote as its error has no row';
+            const told = s.items.filter(
+              r => r.kind === 'notice' && String(r.text).includes(`no such thing ${id}`)
+            ).length;
+            if (told !== 1) return `what a command wrote as its error once is said by ${told} rows`;
             if (String(row.text) !== words)
               return `what a command wrote as its error reads ${JSON.stringify(String(row.text).slice(0, 80))}`;
             return rp.plainNotice(row)
@@ -675,6 +772,346 @@ export function walker(store = realStore) {
             return said.includes(word)
               ? null
               : `the row of a call that holds a record where a word stands says nothing of it: ${said.slice(0, 160)}`;
+          },
+        };
+      },
+    },
+    // -- 25B2: one scene for each fact a person notices of a call, a card, a thought, a
+    // turn. Pass 25's bugs-rows lens planted six faults in store.js (a failed call read
+    // as ended well, a refused one as failed, what a call printed dropped, a call that
+    // asks never marked, a thought that goes on after its message, finished words that
+    // keep the stream's letters): five lived through every kind at the suite's seeds,
+    // each read wrongly the same way on both sides of `same`. The lines are in the
+    // shapes the recordings hold (fixtures/permission.jsonl: a block's own message comes
+    // BEFORE its `content_block_stop`; a refusal's `tool_result_meta`; `rows.jsonl`,
+    // `denied.jsonl`: the words of a refusal read back from a file).
+    {
+      name: 'failed',
+      make(rnd, id) {
+        const said = pick(rnd, [
+          `Exit code 1\nno such thing ${id}`,
+          `File does not exist. Note: your current working directory is /w. ${id}`,
+          `<tool_use_error>${id} went wrong</tool_use_error>`,
+        ]);
+        return {
+          how: 'an answer that is an error, with and without a record of it',
+          lines: [
+            called(`${id}a`, 'Bash', { command: `false ${id}`, description: 'fail' }),
+            answered(`${id}a`, said, {
+              error: true,
+              structured: `Error: ${said}`,
+            }),
+            called(`${id}b`, 'Read', { file_path: `/w/none-${id}` }),
+            answered(`${id}b`, said, { error: true }),
+          ],
+          expects(s) {
+            for (const call of [`${id}a`, `${id}b`]) {
+              const word = says(s, call);
+              if (word !== 'failed')
+                return `a call answered with an error says "${word}" on its row, not "failed"`;
+            }
+            return null;
+          },
+        };
+      },
+    },
+    {
+      name: 'denied',
+      make(rnd, id) {
+        const words = `not this one ${id}`;
+        // (By words alone, as a file of before 2.1.328 is read back; and by the wire's
+        // own word, whatever the words: the recordings' forms of each.)
+        const told = [
+          ["The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.", null],
+          [`The user doesn't want to proceed with this tool use. The tool use was rejected. The user said:\n${words}`, null],
+          [`Permission to use Bash with command rm /tmp/${id} has been denied.`, null],
+          ['Error: File is in a directory that is denied by your permission settings.', null],
+          [
+            `The user doesn't want to run this. They said: ${words}`,
+            { non_execution_kind: 'permission-rule', permission_decision: { decision: 'reject', source: 'user_reject' } },
+          ],
+        ];
+        return {
+          how: 'the words of a refusal, and the wire\'s own word of one',
+          lines: told.flatMap(([content, meta], i) => [
+            called(`${id}${i}`, 'Bash', { command: `rm /tmp/${id}`, description: 'remove' }),
+            answered(`${id}${i}`, content, { error: true, meta }),
+          ]),
+          expects(s) {
+            for (let i = 0; i < told.length; i += 1) {
+              const word = says(s, `${id}${i}`);
+              if (word !== 'denied')
+                return `a call that was refused (${JSON.stringify(told[i][0].slice(0, 50))}) says "${word}" on its row, not "denied"`;
+            }
+            // What he said with his "no" stands on the row.
+            const kept = s.tools.get(`${id}1`)?.feedback;
+            return kept === words
+              ? null
+              : `the words he gave with his "no" are not on the row: ${JSON.stringify(kept)}`;
+          },
+        };
+      },
+    },
+    {
+      name: 'printed',
+      make(rnd, id) {
+        const out = n => `printed-${id}-${n}`;
+        return {
+          how: 'what a call printed, as a record and as words alone',
+          lines: [
+            // (A command's output comes twice: the answer's words and its record.)
+            called(`${id}a`, 'Bash', { command: `echo ${id}`, description: 'say it' }),
+            answered(`${id}a`, out(1), {
+              structured: { stdout: out(1), stderr: '', interrupted: false, isImage: false, noOutputExpected: false },
+            }),
+            // (In words alone: an agent's own call, a tool of a server.)
+            called(`${id}b`, 'Bash', { command: `echo ${id}`, description: 'say it' }),
+            answered(`${id}b`, out(2)),
+            called(`${id}c`, 'mcp__files__read', { path: `/w/${id}` }),
+            answered(`${id}c`, [{ type: 'text', text: out(3) }]),
+          ],
+          expects(s) {
+            for (const [call, n] of [['a', 1], ['b', 2], ['c', 3]]) {
+              const row = s.tools.get(`${id}${call}`);
+              const lines = [];
+              if (row) rowSays(row, 0, lines, []);
+              if (!lines.join('\n').includes(out(n)))
+                return `what a call printed (${out(n)}) is not in its row: ${lines.join(' ').slice(0, 160)}`;
+            }
+            return null;
+          },
+        };
+      },
+    },
+    {
+      name: 'asks',
+      make(rnd, id) {
+        const how = pick(rnd, ['allowed', 'refused']);
+        const request = `req-${id}`;
+        const input = { command: `touch /tmp/${id}`, description: 'make it' };
+        const answer =
+          how === 'allowed'
+            ? { behavior: 'allow', updatedInput: input }
+            : { behavior: 'deny', message: "The user doesn't want to proceed with this tool use. The tool use was rejected." };
+        return {
+          how: `a call that asks him, ${how}`,
+          lines: [
+            called(id, 'Bash', input),
+            {
+              type: 'control_request',
+              request_id: request,
+              request: { subtype: 'can_use_tool', tool_name: 'Bash', display_name: 'Bash', input, tool_use_id: id },
+            },
+            check(s => {
+              const word = says(s, id);
+              if (word !== 'needs you')
+                return `a call Claude Code asks him about says "${word}" on its row, not "needs you"`;
+              if (!s.asks.some(a => a.id === request)) return 'the question of a call has no card';
+              return store.isBusy(s) ? null : 'the conversation is at rest while a call waits for his answer';
+            }),
+            // (His answer, as the pane's line in the log and Claude Code's copy of it.)
+            ['u', { type: 'control_response', response: { subtype: 'success', request_id: request, response: answer } }],
+            { type: 'control_response', response: { subtype: 'success', request_id: request, response: answer } },
+            check(s => {
+              if (s.asks.some(a => a.id === request)) return 'a card stands after it was answered';
+              const word = says(s, id);
+              return word === 'needs you' ? 'a call he answered still says "needs you"' : null;
+            }),
+            how === 'allowed'
+              ? answered(id, '', {
+                  structured: { stdout: '', stderr: '', interrupted: false, isImage: false, noOutputExpected: true },
+                  meta: { permission_decision: { decision: 'accept', source: 'user_temporary' } },
+                })
+              : answered(id, answer.message, {
+                  error: true,
+                  meta: { non_execution_kind: 'permission-rule', permission_decision: { decision: 'reject', source: 'user_reject' } },
+                }),
+          ],
+          expects(s) {
+            const word = says(s, id);
+            const want = how === 'allowed' ? 'ended well' : 'denied';
+            return word === want ? null : `a call he ${how} says "${word}" at its end, not "${want}"`;
+          },
+        };
+      },
+    },
+    {
+      name: 'thought',
+      make(rnd, id) {
+        const mid = `msg_${id}`;
+        const pieces = Array.from({ length: 2 + Math.floor(rnd() * 3) }, (_, i) => `thought ${i} of ${id}. `);
+        const thought = pieces.join('');
+        // (Its `content_block_stop` comes behind the message, or never: a stream that
+        // was cut there.)
+        const stops = rnd() < 0.6;
+        const thinking = s => s.items.findLast(r => r.kind === 'thinking' && String(r.text).includes(`of ${id}.`));
+        const cost = 0.001;
+        return {
+          how: `a thought streamed in ${pieces.length} pieces, then its message${stops ? '' : ', no word that the block stopped'}`,
+          lines: [
+            opened(mid),
+            begun(0, 'thinking'),
+            ...pieces.map(text => piece(0, 'thinking', text)),
+            check(s => {
+              const row = thinking(s);
+              if (!row) return 'a thought being written has no row';
+              if (row.text !== thought) return `a thought being written reads ${JSON.stringify(String(row.text).slice(0, 80))}`;
+              return row.streaming ? null : 'a thought still being written does not say so';
+            }),
+            whole(mid, { type: 'thinking', thinking: thought, signature: '' }),
+            check(s => {
+              const row = thinking(s);
+              if (!row) return 'a thought whose message came has no row';
+              return row.streaming ? "a thought goes on being thought after its message came" : null;
+            }),
+            ...(stops ? [stopped(0)] : []),
+            ...closed(),
+            // (And one that comes whole, with no stream: as a message is read back.)
+            whole(`${mid}w`, { type: 'thinking', thinking: `come whole, ${id}!`, signature: '' }),
+            late(s => ended(id, s.usage.cost + cost, cost)),
+          ],
+          expects(s) {
+            const rows = s.items.filter(r => r.kind === 'thinking' && String(r.text).includes(`of ${id}.`));
+            if (rows.length !== 1) return `${rows.length} rows say one thought`;
+            if (rows[0].text !== thought) return `the thought reads ${JSON.stringify(String(rows[0].text).slice(0, 80))}`;
+            if (rows[0].streaming) return 'a thought goes on being thought after its turn ended';
+            const came = s.items.filter(r => r.kind === 'thinking' && r.text === `come whole, ${id}!`);
+            if (came.length !== 1) return `${came.length} rows say a thought that came whole, with no stream`;
+            return came[0].streaming ? 'a thought that came whole is still being thought' : null;
+          },
+        };
+      },
+    },
+    {
+      name: 'words',
+      make(rnd, id) {
+        const mid = `msg_${id}`;
+        const pieces = Array.from({ length: 2 + Math.floor(rnd() * 4) }, (_, i) => `word ${i} of ${id}, `);
+        const sofar = pieces.join('');
+        // (The message's own text: what the stream gave, and what a stream that lost
+        // its last pieces did not.)
+        const text = rnd() < 0.5 ? sofar : `${sofar}and the end of ${id}.`;
+        const row = s => s.items.findLast(r => r.kind === 'text' && String(r.text).includes(`of ${id},`));
+        const cost = 0.002;
+        return {
+          how: `an answer streamed in ${pieces.length} pieces, its message ${text === sofar ? 'the same' : 'longer'}`,
+          lines: [
+            opened(mid),
+            begun(0, 'text'),
+            ...pieces.flatMap((part, i) => [
+              piece(0, 'text', part),
+              check(s => {
+                const got = row(s)?.text;
+                const want = pieces.slice(0, i + 1).join('');
+                return got === want ? null : `after ${i + 1} pieces of an answer its row reads ${JSON.stringify(String(got).slice(0, 80))}, not ${JSON.stringify(want.slice(0, 80))}`;
+              }),
+            ]),
+            check(s => (row(s)?.streaming ? null : 'an answer still being written does not say so')),
+            whole(mid, { type: 'text', text }),
+            check(s => {
+              const r = row(s);
+              if (r?.text !== text) return `finished words read ${JSON.stringify(String(r?.text).slice(0, 80))}, not the message's own`;
+              return r.streaming ? 'an answer goes on being written after its message came' : null;
+            }),
+            stopped(0),
+            ...closed(),
+            late(s => ended(id, s.usage.cost + cost, cost)),
+          ],
+          expects(s) {
+            const rows = s.items.filter(r => r.kind === 'text' && String(r.text).includes(`of ${id},`));
+            if (rows.length !== 1) return `${rows.length} rows say one answer`;
+            const lines = [];
+            rowSays(rows[0], 0, lines, []);
+            return lines.join('\n').includes(text.trim())
+              ? null
+              : `the row of a finished answer does not say its words: ${lines.join(' ').slice(0, 160)}`;
+          },
+        };
+      },
+    },
+    {
+      name: 'said',
+      make(rnd, id) {
+        const uuid = `uuid-${id}`;
+        const text = `his words ${id}`;
+        const mid = `msg_${id}`;
+        const cost = 0.003;
+        const rows = s => s.items.filter(r => r.kind === 'user' && String(r.text).includes(text));
+        const life = state => ({ type: 'command_lifecycle', command_uuid: uuid, state });
+        return {
+          how: 'a message of his: the pane\'s line, Claude Code taking it, its echo, the answer',
+          lines: [
+            ['u', { type: 'user', uuid, text, images: [], files: [], local: null }],
+            life('queued'),
+            life('started'),
+            {
+              type: 'user',
+              message: { role: 'user', content: [{ type: 'text', text }] },
+              parent_tool_use_id: null,
+              uuid,
+              isReplay: true,
+            },
+            check(s => {
+              const said = rows(s);
+              if (said.length !== 1) return `${said.length} rows say one message of his`;
+              return said[0].delivery === 'delivered'
+                ? null
+                : `a message Claude Code took and echoed reads "${said[0].delivery}"`;
+            }),
+            whole(mid, { type: 'text', text: `the answer to ${id}` }),
+            late(s => ended(id, s.usage.cost + cost, cost)),
+            life('completed'),
+          ],
+          expects(s) {
+            const said = rows(s);
+            if (said.length !== 1) return `${said.length} rows say one message of his`;
+            if (s.queue.some(q => q.uuid === uuid)) return 'a message Claude Code answered still waits to be sent';
+            // His words stand above the answer to them.
+            const at = s.items.indexOf(said[0]);
+            const answer = s.items.findIndex(r => r.kind === 'text' && String(r.text).includes(`the answer to ${id}`));
+            if (answer < 0) return 'the answer to his message has no row';
+            return at < answer ? null : 'his message stands under the answer to it';
+          },
+        };
+      },
+    },
+    {
+      name: 'turn',
+      make(rnd, id) {
+        const mid = `msg_${id}`;
+        const cost = Math.round((0.01 + rnd()) * 10000) / 10000;
+        let before = null;
+        const turns = s => s.items.filter(r => r.kind === 'turn').length;
+        return {
+          how: 'a turn that ends, a call of it never answered: what it cost, and the rest after it',
+          before(s) {
+            before = { cost: s.usage.cost, turns: turns(s) };
+          },
+          lines: [
+            opened(mid),
+            begun(0, 'text'),
+            piece(0, 'text', `the turn of ${id}`),
+            whole(mid, { type: 'text', text: `the turn of ${id}` }),
+            stopped(0),
+            // (A call with no answer when the turn ends: cut, and nothing said of it.)
+            whole(mid, { type: 'tool_use', id: `${id}open`, name: 'Bash', input: { command: 'sleep 9', description: 'wait' } }),
+            ...closed(),
+            check(s => (store.isBusy(s) ? null : 'the conversation is at rest in the middle of a turn')),
+            late(s => ended(id, s.usage.cost + cost, cost)),
+          ],
+          expects(s) {
+            if (turns(s) !== before.turns + 1) return `a turn that ended has ${turns(s) - before.turns} rows of its end`;
+            const row = s.items.findLast(r => r.kind === 'turn');
+            if (Math.abs((row.cost ?? 0) - cost) > 1e-9) return `a turn that cost ${cost} says ${row.cost}`;
+            if (Math.abs(s.usage.cost - (before.cost + cost)) > 1e-9)
+              return `the conversation cost ${before.cost}, the turn ${cost}: the cost says ${s.usage.cost}`;
+            if (STILL.has(s.tools.get(`${id}open`)?.state))
+              return `a call that got no answer goes on (${says(s, `${id}open`)}) after its turn ended`;
+            // (It works on only for a card that stands or a message of his that waits
+            // behind the turn: the recording's own.)
+            if (store.isBusy(s) && !s.asks.length && !s.queue.length)
+              return `the turn ended and the pane still says it works (${s.run.state})`;
+            return null;
           },
         };
       },
@@ -952,14 +1389,23 @@ export function walker(store = realStore) {
       const told = [];
       let n = 0;
       for (const scene of order) {
-        const made = scene.make(rnd, `sc${seed}n${told.length}`);
+        const made = scene.make(rnd, `sc${seed}n${told.length}x`);
         made.before?.(s);
-        for (const d of made.lines) {
+        // (The first thing that is off is the scene's flag: asked in its middle, or at
+        // its end.)
+        let off = null;
+        for (const step of made.lines) {
+          if (step?.check) {
+            off ??= step.check(s);
+            continue;
+          }
+          const line = step?.late ? step.late(s) : step;
+          const [k, d] = Array.isArray(line) ? line : ['c', line];
           n += 1;
-          feed({ s: (last.s ?? 0) + n, t: (last.t ?? 0) + 10 * n, k: 'c', d });
+          feed({ s: (last.s ?? 0) + n, t: (last.t ?? 0) + 10 * n, k, d });
         }
         told.push(`${scene.name} (${made.how})`);
-        const off = made.expects(s);
+        off ??= made.expects(s);
         if (off) flags.push({ flag: `scene-${scene.name}`, what: off });
       }
       for (const x of saidBy(s)) if (!own.has(`${x.flag}|${x.what}`)) flags.push(x);

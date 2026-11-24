@@ -6049,3 +6049,38 @@ generated orders; time-dependent words.
   result) still replaces `state.todos`: the checklist over the box shows the refused
   list until the next TodoWrite. Fix: take the list at a result that is no error, as
   `taskListFrom` does (`store.js:1061`).
+
+## 24D: bugs-daemon (at 39badf1; the walk in /tmp/p24-daemon/: `walk.py`, `runner.py`, `standin.py`, `results-*.json`, each walk under `runs/<tag>/<seed>/`)
+
+Not clean: two lows, both in the reach of 23D2 (Claude Code dead while something
+else holds its output); d23's end of the daemon HELD. THE WALK: a real
+`Daemon.run()` against a stand-in Claude Code as a process, acts 0 to 50 ms apart
+(messages, 12 shapes of "!" line, interrupt, an answer, stop, SIGTERM, a hand-over,
+the stand-in killed, `ensure` from the same and a changed helper), then a second
+daemon on the slot: 950 walks (seeds 1000 to 1299, 2000 to 2399, 3000 to 3239): 849
+green, 101 red, all 24D1. The oracle: no job alive unless the file and a `stayed`
+row name it, `shells` equals what lives, each line one end row or one "was not run",
+`exit` once, whole JSON lines, `bridge_exit` once and last, no `pid`, `sock` or
+`.tmp` left. From `stopping` to `run` returning: median 0.9 s, at most 2.50 s (4.96 s
+with a held pipe); no walk hung. A planted 23T20 seen at once. Lock order recorded
+at run time over 246 walks: no cycle. `tail.py`'s head test over 11,144 lines of 884
+logs: every piece and count told right. Known and seen again, not reported: a
+`setsid` job and a job with its output closed outlive the daemon unnamed. Not got
+to: a `left_stayed` row, a job that survives SIGKILL, `send.py`, the python suite
+over the fix.
+
+- [ ] **24D1 (low; ran: 101 of 950 walks, shrunk to two acts: a message whose Claude
+  Code dies holding its output, then stop)**: `bridge.py:7724-7727` `kill_claude`:
+  /exit, /terminal or a signal before `end_unsaid`'s three to five seconds are up:
+  the reader's join gives up, `unheard = proc` is set, `claude_over` can never say
+  this end: no `exit` before `bridge_exit`: the pane reads `running` at `bridge_exit`
+  and shows "cut off" (Herdr: "blocked") after his own /exit, where it should say
+  asleep. Fix (run: 0 red of 120): where the reader is still alive after the join and
+  `proc.poll() is not None`, call `self.claude_over(proc, proc.poll())` before
+  `self.unheard = proc`.
+- [ ] **24D2 (low; ran: `runs/feed/1`)**: `bridge.py:7151-7153`, `end_unsaid`'s first
+  guard: Claude Code dead and a third process saying a line into its output more
+  often than every `LAST_WORDS_S`: every line starts the wait again: `running` for
+  20 s and at the stop too. Fix: keep the time the process was first seen over; lines
+  restart the wait only up to a fixed multiple of `LAST_WORDS_S` from then. (Reach as
+  23D2: no such holder is known in 2.1.330.)

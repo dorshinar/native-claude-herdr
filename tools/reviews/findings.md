@@ -5711,3 +5711,48 @@ commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING say
 - Not seen: 23D1's refused line (a stop within a millisecond of a line's answer),
   23D2 (no holder of Claude Code's pipe is known), 23D3 (an MCP tool with such an
   object in its input).
+
+## 23T, the JS half (at 1ccb696; `/tmp/p23-testsjs/`: `mutation-table.tsv` seed 23112401, `lived-reachable.tsv`, `hand.tsv`; tests in `s/test/p23t-add.test.mjs`, `s/test/p23t-card.test.mjs`)
+
+Not clean: one finding that runs a command unasked, one medium, lows. THE GROUND: 239
+mutants over all 44 modules (at least 5 in each over 300 lines): 129 killed by the
+files chosen, 37 only by the whole suite, 73 LIVED (39 equivalent or unreachable, 30
+reached by a person, 4 not judged: M091, M169, M184, M220). Second half: red-before
+on six commits holds; the walk kills 13 of 20 hand mutants in box23's diff, the
+`box23-h*` files 4 more, 3 live (23T4); the oracle's judgements hold but two (23T1,
+23T2).
+
+- [ ] **23T1 (high by the pass's weights: run unasked; ran: six cases red)**:
+  `composer.js:2601`, silenced at `test/stubs/box23-walk.mjs:475`: Enter reads the box
+  without its trailing blank and takes the "/" list's pick though NO LIST IS DRAWN
+  (`menu()` null, `mode` null): "/cl ", "/r ", "/n " + Enter restart the conversation
+  (clear); "/e ", "/q " stop it; "/m " the MCP sheet; "/b " the background tasks.
+  box23 left it "for the main session" naming /background only, and the oracle's
+  `listed` falls back to `c.slash(T().trimEnd())` so `command-not-shown` never fires.
+  Fix: take a pick only where the box as it stood is in slash mode, or the name is
+  whole; drop the oracle's fallback.
+- [ ] **23T2 (medium; ran)**: `composer.js:1263`, silenced at `box23-walk.mjs:879`:
+  fourteen lines typed by hand, select all, Backspace, one undo: the box holds
+  `[Pasted text #1 +14 lines]`: what is sent is whole, but he can no longer read or
+  edit his own text. Fix tried: `back = chunk !== null && (text === this.typed[0] ||
+  …)`: 758 box tests and the walk under both undo models stay green.
+- [ ] **23T3 (low; ran)**: the stub's undo is not the app's: `box23-walk.mjs:857, 876,
+  1076` leave a bare cursor in three guessed places; the app puts the selection back
+  (seen live). With the stub answering as the app does: h1, h4, h8 green, 5,000 fresh
+  walks no flag; `undone` and 23H8 do not change their answer. Fix: the stub restores
+  the selection.
+- [ ] **23T4 (low; ran)**: three statements of box23's diff no test holds (all three
+  removed, the whole suite green): `composer.js:497` (`marksBy`'s guard), `:2336`
+  (`land`'s early `landed(mark)`), `:1601` (`unbroken`'s said splice, apparently
+  superseded by 23H9's `remember`). Delete or pin each.
+- [ ] **23T5 (low; ran)**: 23R1's caps: `asks.js:708` with `slice(0, UNSEEN + 1)` lives
+  (41 lines, one field both shown and counted); `FORM.key` at 800,000 lives; the
+  off-by-ones on `FORM.choices/title/description/choice/order`, `colourChars`,
+  `QUICK`, `EMPTY_MS`. Tests: `s/test/p23t-card.test.mjs`.
+- [ ] **23T6 (medium as gaps; ran)**: reachable survivors, the smallest test each:
+  `tools.js:24` (M205: a tool answer as a list of parts), `format.js:51` (M067:
+  `cost(1.5) === '$1.50'`), `main.js:3171` (M096: `skip === 1` draws neither the row
+  nor the pager: "Show later (1 newer)"), `transcript.js:348` (M217: each line once
+  across a page boundary), `transcript.js:55` (M219: the cache is trimmed),
+  `mermaid.js:756` (M120: two-point lines are drawn); lows in the table: M016, M024,
+  M059, M069, M081, M092, M100, M188, M212.

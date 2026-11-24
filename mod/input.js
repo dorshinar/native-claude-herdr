@@ -362,9 +362,20 @@ export function step(pick, count, by) {
   return (pick + by + count) % count;
 }
 
+// What a row of a list is, whatever its place: a command by its name (no name is a
+// row twice: builtins.js `rows`), a file or an earlier prompt by its text.
+const rowOf = item => (item && typeof item === 'object' ? item.name : item);
+
 // The list over the box, whichever it is (commands, files, earlier prompts): which row is
 // picked and which rows are shown. Both belong to what the list is of (`id`: its kind and
-// the text it answers): for any other list they start over. `closed`: the list Esc closed.
+// the text it answers): for any other list, and for no list (`turn(null)`), they start
+// over. `closed`: the list Esc closed.
+// A pick he moved to is that ROW, wherever it stands when the list is asked again: the
+// rows of a list change under one text (Claude Code's list of commands arrives, the
+// reading of its program does, a search for files answers). (It was kept by its place:
+// he moved to /workflows, the list arrived, and the highlight stood on /mobile, which
+// Enter then ran.) Where the row is no longer there, the list picks as if he had
+// moved to none.
 export class Picks {
   constructor(rows) {
     this.rows = rows; // rows shown before the list scrolls
@@ -375,24 +386,31 @@ export class Picks {
   forget() {
     this.of = null;
     this.pick = null;
+    this.row = undefined;
     this.top = 0;
   }
 
-  // The text now asks for the list `id`: a pick made for another is not this one's.
+  // The text now asks for the list `id` (null: for none): a pick made for another is
+  // not this one's.
   turn(id) {
     if (id === this.of) return;
     this.forget();
     this.of = id;
   }
 
-  // Where the list `id` of `count` rows stands: { pick, top }. `first`: the row picked
-  // while the person chose none (-1: no row).
-  at(id, count, first) {
-    const mine = this.of === id && this.pick !== null && this.pick >= 0;
-    const pick = mine ? Math.min(this.pick, count - 1) : first;
+  // Where the list `id` stands, its rows being `items`: { pick, top }. `first`: the row
+  // picked while the person chose none (-1: no row).
+  at(id, items, first) {
+    let pick = first;
+    if (this.of === id && this.pick !== null && this.pick >= 0) {
+      // (At its place still, most often; and of two rows that read the same, the one
+      // he stands on.)
+      const at = rowOf(items[this.pick]) === this.row ? this.pick : items.findIndex(item => rowOf(item) === this.row);
+      if (at >= 0) pick = at;
+    }
     return {
       pick,
-      top: windowTop(this.of === id ? this.top : 0, Math.max(pick, 0), count, this.rows),
+      top: windowTop(this.of === id ? this.top : 0, Math.max(pick, 0), items.length, this.rows),
     };
   }
 
@@ -400,6 +418,7 @@ export class Picks {
   move(m, by) {
     this.of = m.id;
     this.pick = step(m.pick, m.items.length, by);
+    this.row = rowOf(m.items[this.pick]);
     this.top = windowTop(m.top, this.pick, m.items.length, this.rows);
   }
 }

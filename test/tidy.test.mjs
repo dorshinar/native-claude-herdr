@@ -158,26 +158,28 @@ const { field } = await import('./stubs/pane.mjs');
 test('a list keeps its pick and its window for the text it answers, and starts over for another', () => {
   const picks = new Picks(8);
   const rows = Array.from({ length: 20 }, (_, i) => i);
-  const at = (id = 'a', count = 20, first = -1) => ({ id, items: rows.slice(0, count), ...picks.at(id, count, first) });
-  assert.deepEqual(picks.at('a', 20, -1), { pick: -1, top: 0 });
+  const of = count => rows.slice(0, count);
+  const at = (id = 'a', count = 20, first = -1) => ({ id, items: of(count), ...picks.at(id, of(count), first) });
+  assert.deepEqual(picks.at('a', of(20), -1), { pick: -1, top: 0 });
   picks.move(at(), 1); // from no pick, down takes the first row
-  assert.deepEqual(picks.at('a', 20, -1), { pick: 0, top: 0 });
+  assert.deepEqual(picks.at('a', of(20), -1), { pick: 0, top: 0 });
   for (let i = 0; i < 9; i += 1) picks.move(at(), 1);
-  assert.deepEqual(picks.at('a', 20, -1), { pick: 9, top: 2 }, 'the window follows the pick');
-  // Fewer rows than the pick: the last one.
-  assert.equal(picks.at('a', 3, 0).pick, 2);
+  assert.deepEqual(picks.at('a', of(20), -1), { pick: 9, top: 2 }, 'the window follows the pick');
+  // The row he moved to is no longer there: the list's own pick. (It was the last
+  // row there is, whichever that was: 26H7.)
+  assert.equal(picks.at('a', of(3), 0).pick, 0);
   // Another list: its own first row, from the top.
-  assert.deepEqual(picks.at('b', 20, 0), { pick: 0, top: 0 });
+  assert.deepEqual(picks.at('b', of(20), 0), { pick: 0, top: 0 });
   picks.turn('a');
-  assert.equal(picks.at('a', 20, -1).pick, 9, 'the same list again keeps it');
+  assert.equal(picks.at('a', of(20), -1).pick, 9, 'the same list again keeps it');
   picks.turn('b');
-  assert.deepEqual(picks.at('a', 20, -1), { pick: -1, top: 0 }, 'typed on, the pick is forgotten');
+  assert.deepEqual(picks.at('a', of(20), -1), { pick: -1, top: 0 }, 'typed on, the pick is forgotten');
   // Up from the first row goes round to the last.
   picks.move(at('b', 20, 0), -1);
-  assert.deepEqual(picks.at('b', 20, 0), { pick: 19, top: 12 });
+  assert.deepEqual(picks.at('b', of(20), 0), { pick: 19, top: 12 });
   // A key pressed on a list of nothing leaves no pick: the first row once there are rows.
   picks.move({ id: 'c', items: [], pick: 0, top: 0 }, 1);
-  assert.equal(picks.at('c', 5, 0).pick, 0);
+  assert.equal(picks.at('c', of(5), 0).pick, 0);
 });
 
 // A pane with one of the three lists on, each opened the way a person does.

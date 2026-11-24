@@ -1407,12 +1407,21 @@ export class Composer {
     this.v.errorPassed(cx);
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
-    if (mode === 'slash') this.picks.turn(`slash|${text}`);
+    // (A list that opens anew picks by itself: a row he had moved to came back as
+    // the pick when a blank was typed behind the word and taken off again. Asked
+    // where the list comes, not where it goes: Enter's own line break takes it off
+    // for a moment, and Enter then asks for his pick, `submitText`.)
+    if (mode === 'slash') {
+      if (this.mode !== 'slash') this.picks.forget();
+      this.picks.turn(`slash|${text}`);
+    }
     this.mode = mode;
     const cursor = Math.min(this.range()?.start ?? text.length, text.length);
     const mention = mentionAt(text, cursor) ?? folderArgAt(text, cursor);
     if (mention) {
       this.fileKey = `${this.v.cwd ?? ''}|${mention.dir ? 'dir:' : ''}${mention.query}`;
+      // (The "@" list too, by the same rule.)
+      if (!this.mention) this.picks.forget();
       this.picks.turn(`file|${this.fileKey}`);
       this.mention = mention;
       this.searchFiles(cx);
@@ -1894,7 +1903,7 @@ export class Composer {
   listed(kind, of, items, first, take) {
     const id = `${kind}|${of}`;
     if (this.picks.closed === id) return null;
-    return { kind, id, items, take, ...this.picks.at(id, items.length, first) };
+    return { kind, id, items, take, ...this.picks.at(id, items, first) };
   }
 
   // The "/" list for a text, or null.

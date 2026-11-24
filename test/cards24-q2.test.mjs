@@ -50,7 +50,7 @@ test("a date: a day the calendar has passes, anything else is refused in the for
   ])
     assert.deepEqual(
       answer('date', text),
-      { error: 'When takes a date, like 2024-03-15', key: 'when' },
+      { error: '"When" takes a date, like 2024-03-15', key: 'when' },
       text
     );
 });
@@ -89,7 +89,7 @@ test('a date and a time: with its seconds, and "Z" or an offset of hours and min
     assert.deepEqual(
       answer('date-time', text),
       {
-        error: 'When takes a date and a time, like 2024-03-15T14:30:00Z',
+        error: '"When" takes a date and a time, like 2024-03-15T14:30:00Z',
         key: 'when',
       },
       text
@@ -115,7 +115,7 @@ test('an e-mail address: one with a domain that has a dot in it', () => {
   ])
     assert.deepEqual(
       answer('email', text),
-      { error: 'When takes an e-mail address', key: 'when' },
+      { error: '"When" takes an e-mail address', key: 'when' },
       text
     );
 });
@@ -125,7 +125,7 @@ test('a link is checked as before, and a format the schema does not have checks 
     content: { when: 'https://x.y/z' },
   });
   assert.deepEqual(answer('uri', 'no link'), {
-    error: 'When takes a link',
+    error: '"When" takes a link',
     key: 'when',
   });
   assert.deepEqual(answer('toString', 'anything'), {
@@ -163,8 +163,8 @@ test('on the card: "99" in a date field is not sent, the line says what a date l
   pane.type('when', '99');
   await pane.send();
   assert.deepEqual(pane.answers(), []);
-  assert.equal(pane.error(), 'When takes a date, like 2024-03-15');
-  assert.ok(pane.said().includes('When takes a date, like 2024-03-15'));
+  assert.equal(pane.error(), '"When" takes a date, like 2024-03-15');
+  assert.ok(pane.said().includes('"When" takes a date, like 2024-03-15'));
   pane.type('when', '2024-03-15');
   await pane.send();
   assert.deepEqual(pane.answers(), [

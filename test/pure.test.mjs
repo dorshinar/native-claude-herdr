@@ -314,7 +314,7 @@ test('elicitation: fields of a requested schema and the answer they make', async
     ['c', 'enum', false],
     ['d', 'boolean', false],
   ]);
-  assert.match(asks.elicitAnswer(fields, new Map()).error, /Name is needed/);
+  assert.match(asks.elicitAnswer(fields, new Map()).error, /^"Name" is needed$/);
   assert.match(asks.elicitAnswer(fields, new Map([['a', 'x'], ['b', '0']])).error, /at least 1/);
   assert.match(asks.elicitAnswer(fields, new Map([['a', 'x'], ['b', '1.5']])).error, /whole number/);
   assert.deepEqual(

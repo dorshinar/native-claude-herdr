@@ -129,24 +129,24 @@ test('"needed", `minItems` and `maxItems` in the form\'s words for a field that 
     });
     return elicitAnswer(fields, new Map([['a', picked]]));
   };
-  assert.deepEqual(check({}, [], ['a']), { error: 'Tags is needed', key: 'a' });
+  assert.deepEqual(check({}, [], ['a']), { error: '"Tags" is needed', key: 'a' });
   assert.deepEqual(check({ minItems: 0 }, undefined, ['a']), {
-    error: 'Tags is needed',
+    error: '"Tags" is needed',
     key: 'a',
   });
   assert.deepEqual(check({ minItems: 2 }, ['alpha']), {
-    error: 'Tags needs at least 2 choices',
+    error: '"Tags" needs at least 2 choices',
     key: 'a',
   });
   assert.deepEqual(check({ minItems: 1 }, ['alpha']), {
     content: { a: ['alpha'] },
   });
   assert.deepEqual(check({ maxItems: 1 }, ['alpha', 'beta']), {
-    error: 'Tags takes at most 1 choice',
+    error: '"Tags" takes at most 1 choice',
     key: 'a',
   });
   assert.deepEqual(check({ maxItems: 2 }, ['alpha', 'beta', 'gamma']), {
-    error: 'Tags takes at most 2 choices',
+    error: '"Tags" takes at most 2 choices',
     key: 'a',
   });
   assert.deepEqual(check({ minItems: 1, maxItems: 2 }, ['beta', 'alpha']), {
@@ -229,17 +229,17 @@ test('on the card: a needed field of several with none picked, too few and too m
     form({ a: plain({ minItems: 2, maxItems: 2 }) }, { required: ['a'] })
   );
   await pane.click('-send');
-  assert.equal(pane.error(), 'Tags is needed');
-  assert.ok(pane.said().includes('Tags is needed'));
+  assert.equal(pane.error(), '"Tags" is needed');
+  assert.ok(pane.said().includes('"Tags" is needed'));
   await pane.click('-a-0');
   // (A click on a choice takes the line off.)
   assert.equal(pane.error(), null);
   await pane.click('-send');
-  assert.equal(pane.error(), 'Tags needs at least 2 choices');
+  assert.equal(pane.error(), '"Tags" needs at least 2 choices');
   await pane.click('-a-1');
   await pane.click('-a-2');
   await pane.click('-send');
-  assert.equal(pane.error(), 'Tags takes at most 2 choices');
+  assert.equal(pane.error(), '"Tags" takes at most 2 choices');
   assert.deepEqual(pane.answers(), []);
   await pane.click('-a-2');
   await pane.click('-send');

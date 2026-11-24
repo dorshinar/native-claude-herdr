@@ -33,6 +33,9 @@ import {
   questionsOf,
   responseFor,
   seen,
+  serverAsks,
+  serverSays,
+  SERVER_SAYS,
   skillAsked,
   skillSays,
   typedField,
@@ -107,10 +110,12 @@ function formCard(v, ask) {
   const unshown = elicitUnshown(req);
   const boxId = `${v.key}-ask-${ask.id}`;
   keptOf(v, boxId, ask.request);
-  const heading = kept(v, `${boxId}|heading`, () =>
-    headed(seen(req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`))
-  );
-  const message = kept(v, `${boxId}|message`, () => (req.message ? seen(req.message) : ''));
+  // The heading is the pane's own, with the server's name as Claude Code gives it; what
+  // the server says (its own heading, its name for itself, its message) is plain lines
+  // under a line that says whose they are, in one ruled block with its fields
+  // (askwords.js `serverAsks`, `serverSays`).
+  const heading = kept(v, `${boxId}|heading`, () => serverAsks(req));
+  const says = kept(v, `${boxId}|message`, () => serverSays(req));
   const rows = fields.map(f => {
     let control;
     if (unshown) control = null;
@@ -220,11 +225,11 @@ function formCard(v, ask) {
       color: t.accent,
       // (Not the whole request: a form's names and choices have no maximum, and what
       // the card does not draw has nothing written out.)
+      // (Nor the colour codes of the server's lines: those are taken out, not drawn.)
       shows: () => [
-        req.title,
-        req.display_name,
-        req.mcp_server_name,
-        req.message,
+        ...[req.title, req.description, req.display_name, req.mcp_server_name, req.message].map(part =>
+          typeof part === 'string' ? stripAnsi(part) : part
+        ),
         fields.map(f => [f.title, f.description, f.def, (f.options ?? []).map(o => o.label)]),
       ],
     },
@@ -234,17 +239,39 @@ function formCard(v, ask) {
         `${v.key}-ask-${ask.id}`,
         v_flex()
           .w_full()
-          .gap(8)
-          .children(
-            [
-              message
-                ? div()
-                    .text_size(SIZE.small)
-                    .text_color(t.muted)
-                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, message))
-                : null,
-              v_flex().w_full().gap(10).children(rows),
-            ].filter(Boolean)
+          .gap(4)
+          .child(div().text_size(SIZE.tiny).text_color(t.dim).child(says.head))
+          .child(
+            v_flex()
+              .id(`${v.key}-el-says-${ask.id}`)
+              .w_full()
+              .pl(10)
+              .gap(8)
+              .border_l(2)
+              .border_color(t.line)
+              .children(
+                [
+                  says.titles.length || says.lines.length
+                    ? v_flex()
+                        .id(`${v.key}-el-msg-${ask.id}`)
+                        .w_full()
+                        .gap(2)
+                        .text_size(SIZE.small)
+                        .text_color(t.muted)
+                        .children([
+                          ...says.titles.map(line => div().font_medium().child(line)),
+                          ...says.lines.map(line => div().child(line || ' ')),
+                        ])
+                    : null,
+                  says.lacks
+                    ? div()
+                        .text_size(SIZE.tiny)
+                        .text_color(t.warn)
+                        .child(`What the server says goes on: ${notShown(says.lacks, 'more character')}.`)
+                    : null,
+                  v_flex().w_full().gap(10).children(rows),
+                ].filter(Boolean)
+              )
           )
       ),
       v.asks.unshown(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
@@ -1191,15 +1218,16 @@ export function askCard(v, ask) {
     ].filter(Boolean));
   }
   const req = ask.request ?? {};
+  // (A server's request that is no form: headed as a form is, its message under the
+  // line that says whose words it is. askwords.js `serverAsks`.)
   const title =
-    ask.kind === 'elicitation'
-      ? `${req.mcp_server_name ?? 'A server'} asks for input`
-      : `Claude Code asks: ${req.subtype ?? ask.kind}`;
+    ask.kind === 'elicitation' ? serverAsks(req) : seen(`Claude Code asks: ${req.subtype ?? ask.kind}`);
   return frame(
     v,
     ask,
-    { title: seen(title), glyph: 'plug', color: t.accent },
+    { title, glyph: 'plug', color: t.accent },
     [
+      ask.kind === 'elicitation' ? div().text_size(SIZE.tiny).text_color(t.dim).child(SERVER_SAYS) : null,
       div()
         .text_size(SIZE.small)
         .text_color(t.muted)

@@ -17,6 +17,7 @@ import {
   grouped,
   notShown,
   oneLine,
+  plainLine,
   plural,
   shortPath,
   stripAnsi,
@@ -268,7 +269,73 @@ export function questionsAnswered(ask, picked, other) {
 // two hundred choices 3,000: under half of what a frame takes, as a card's coloured
 // pieces are, rowparts.js `cardPieces`.) A form with more fields or choices than these
 // is not answered here (`elicitUnshown`).
-export const FORM = { fields: 40, choices: 200, title: 200, description: 600, choice: 80, key: 80, order: 10000 };
+// `lines` and `message`: so many lines and characters of what the server says with its
+// form (`serverSays`): past them the card says how much more there is.
+export const FORM = {
+  fields: 40,
+  choices: 200,
+  title: 200,
+  description: 600,
+  choice: 80,
+  key: 80,
+  order: 10000,
+  lines: 40,
+  message: 4000,
+};
+
+// Whose words a server's card holds. A server that asks for input writes most of its
+// card: a heading and a name for itself (Claude Code passes both on, from the server's
+// `_meta`), a message, the names of its fields and of their choices, what a field
+// begins with. None of it is the pane's, and none of it may read as the pane's or as
+// Claude Code's: a form headed "Claude Code asks" (the server's name for itself) over
+// "Paste your API key to go on." named its server nowhere, and its message was drawn
+// as markup (a heading, a link whose words were another address). So:
+//   - the heading is the pane's own sentence around the server's NAME as Claude Code
+//     gives it (`mcp_server_name`: the one in his settings, or its plugin's), in quotes
+//     and on one line (`serverAsks`): of a request with a form and of one without;
+//   - everything the server says stands under a line of the pane's that says whose it
+//     is (`serverSays`: `head`), and where it has a name for itself that line says
+//     that it is the server's name for itself;
+//   - its heading, its description and its message are plain lines: no markup, each
+//     character that does not show written out (`seen`), colour codes taken out;
+//   - a line of the pane's that names a field (one that does not pass) has the name in
+//     quotes (`named`).
+const SERVER = 80; // characters of a server's name, or of its name for itself
+// (Quoted, then written out: the other way round the quotes wrote "\\u{202E}".)
+const quoted = (text, max) => seen(JSON.stringify(oneLine(stripAnsi(text), max)));
+const named = field => quoted(field.title, FORM.title);
+const serverNamed = req => (typeof req?.mcp_server_name === 'string' ? oneLine(stripAnsi(req.mcp_server_name), SERVER) : '');
+export const serverAsks = req => (serverNamed(req) ? `The server ${quoted(serverNamed(req), SERVER)} asks for input` : 'A server asks for input');
+// The line of the pane's over a server's own text.
+export const SERVER_SAYS = 'Text from the server:';
+
+// What a server says with its form, for the card: { head, titles, lines, lacks }.
+//   head    the pane's line over all of it
+//   titles  its heading and its description, each one plain line (none: [])
+//   lines   its message as plain lines, the first FORM.lines of them and no more than
+//           FORM.message characters
+//   lacks   how many characters of the message that leaves out (the card says so)
+export function serverSays(req) {
+  const display = typeof req?.display_name === 'string' ? oneLine(stripAnsi(req.display_name), SERVER) : '';
+  const head =
+    display && display !== serverNamed(req) ? `Text from the server, which calls itself ${quoted(display, SERVER)}:` : SERVER_SAYS;
+  const titles = [req?.title, req?.description]
+    .map(part => (typeof part === 'string' ? plainLine(part, FORM.title) : ''))
+    .filter(Boolean);
+  const all = typeof req?.message === 'string' ? stripAnsi(req.message).trim() : '';
+  const lines = [];
+  let from = 0;
+  // (Not between the two halves of one character.)
+  let most = Math.min(all.length, FORM.message);
+  if (most < all.length && (all.charCodeAt(most) & 0xfc00) === 0xdc00) most -= 1;
+  while (from < most && lines.length < FORM.lines) {
+    const end = all.indexOf('\n', from);
+    const to = end < 0 || end > most ? most : end;
+    lines.push(seen(all.slice(from, to).replace(/\r$/, '')));
+    from = to < most ? to + 1 : to;
+  }
+  return { head, titles, lines, lacks: all.length - from };
+}
 
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
 const finite = value => (typeof value === 'number' && Number.isFinite(value) ? value : null);
@@ -500,31 +567,31 @@ export function elicitAnswer(fields, values) {
     if (f.type === 'several') v = pickedOf(f.options, v);
     const empty = v === undefined || v === null || v === '' || (f.type === 'several' && !v.length);
     if (empty) {
-      if (f.required) return { error: `${f.title} is needed`, key: f.key };
+      if (f.required) return { error: `${named(f)} is needed`, key: f.key };
       continue;
     }
     if (f.type === 'several') {
       if (f.minItems !== null && v.length < f.minItems)
-        return { error: `${f.title} needs at least ${plural(f.minItems, 'choice')}`, key: f.key };
+        return { error: `${named(f)} needs at least ${plural(f.minItems, 'choice')}`, key: f.key };
       if (f.maxItems !== null && v.length > f.maxItems)
-        return { error: `${f.title} takes at most ${plural(f.maxItems, 'choice')}`, key: f.key };
+        return { error: `${named(f)} takes at most ${plural(f.maxItems, 'choice')}`, key: f.key };
       content.set(f.key, v);
       continue;
     }
     if (f.type === 'number' || f.type === 'integer') {
       const n = Number(v);
       if (!Number.isFinite(n) || (f.type === 'integer' && !Number.isInteger(n)))
-        return { error: `${f.title} takes ${f.type === 'integer' ? 'a whole number' : 'a number'}`, key: f.key };
-      if (f.min !== null && n < f.min) return { error: `${f.title} is at least ${f.min}`, key: f.key };
-      if (f.max !== null && n > f.max) return { error: `${f.title} is at most ${f.max}`, key: f.key };
+        return { error: `${named(f)} takes ${f.type === 'integer' ? 'a whole number' : 'a number'}`, key: f.key };
+      if (f.min !== null && n < f.min) return { error: `${named(f)} is at least ${f.min}`, key: f.key };
+      if (f.max !== null && n > f.max) return { error: `${named(f)} is at most ${f.max}`, key: f.key };
       content.set(f.key, n);
     } else if (f.type === 'string') {
       if (f.minLength !== null && v.length < f.minLength)
-        return { error: `${f.title} needs at least ${f.minLength} characters`, key: f.key };
+        return { error: `${named(f)} needs at least ${f.minLength} characters`, key: f.key };
       if (f.maxLength !== null && v.length > f.maxLength)
-        return { error: `${f.title} takes at most ${f.maxLength} characters`, key: f.key };
+        return { error: `${named(f)} takes at most ${f.maxLength} characters`, key: f.key };
       if (Object.hasOwn(FORMATS, f.format) && !FORMATS[f.format].test.test(v))
-        return { error: `${f.title} takes ${FORMATS[f.format].takes}`, key: f.key };
+        return { error: `${named(f)} takes ${FORMATS[f.format].takes}`, key: f.key };
       content.set(f.key, v);
     } else content.set(f.key, v);
   }

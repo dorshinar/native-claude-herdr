@@ -65,7 +65,8 @@ test('23T6 M016: a form said "… is needed"; a key in that field takes the line
   cx.frame(v);
   const st = v.asks.state(ask);
   await v.asks.submitForm(ask, cx);
-  assert.equal(st.error, 'Name is needed');
+  assert.equal(st.error, '"Name" is needed');
+  assert.ok(texts(cx.frame(v)).includes('"Name" is needed'));
   assert.equal(st.errorKey, 'name');
   // The field's edge is the colour of a fault.
   const edge = () => {
@@ -82,7 +83,7 @@ test('23T6 M016: a form said "… is needed"; a key in that field takes the line
   assert.equal(st.error, null);
   assert.equal(st.errorKey, null);
   assert.equal(edge(), 'line', 'the mark is gone with the line');
-  assert.ok(!texts(cx.frame(v)).includes('Name is needed'));
+  assert.ok(!texts(cx.frame(v)).includes('"Name" is needed'));
 });
 
 test('23T6 M024: a scroll area of a card that is drawn again after another starts at its top: its end is not seen yet', async t => {

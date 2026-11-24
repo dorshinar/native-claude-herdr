@@ -37,7 +37,7 @@ test('the same field left empty does not pass: it is needed', async t => {
     ),
   });
   await pane.send();
-  assert.equal(pane.error(), 'Token is needed');
+  assert.equal(pane.error(), '"Token" is needed');
   assert.deepEqual(pane.answers(), []);
 });
 
@@ -80,7 +80,7 @@ test('fields named "constructor", "toString", "hasOwnProperty" and "__proto__", 
   assert.equal(JSON.stringify({ ...content }), JSON.stringify(content));
   // …and the needed one, missing, is said.
   assert.deepEqual(elicitAnswer(fields, new Map([['constructor', 'c']])), {
-    error: '__proto__ is needed',
+    error: '"__proto__" is needed',
     key: '__proto__',
   });
 });

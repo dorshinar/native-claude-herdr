@@ -42,21 +42,22 @@ async function prompt(m, seconds = 1) {
 
 // -- 24W3 --------------------------------------------------------------------------------
 
-test('24W3: no terminal with the conversation appears in the list: said after five seconds, as what it is', async t => {
+// (The wait was five seconds, and the sentence ended "The pane takes the conversation back.": w25, test/w25-late.test.mjs.)
+test('24W3: no terminal with the conversation appears in the list: said after twenty seconds, as what it is', async t => {
   const m = await terminalPane(t);
   app(m, () => undefined);
   m.type('/ship high');
   await m.enter();
   await m.over();
-  await m.seconds(4);
+  await m.seconds(19);
   assert.equal(m.line(), null);
   await m.seconds(3);
   await m.over();
   // (No terminal is there: nothing on his clipboard, the line is his again, and the
-  // pane takes the conversation back. 25R2; test/term25-back.test.mjs.)
+  // pane tries to take the conversation back. 25R2; test/term25-back.test.mjs.)
   assert.equal(
     m.line(),
-    "Not typed in the terminal: no terminal with this conversation appeared in the app's list within 5 seconds. The pane takes the conversation back. Your line: /ship high"
+    "Not typed in the terminal: no terminal with this conversation appeared in the app's list within 20 seconds. The pane tries to take the conversation back. Your line: /ship high"
   );
   assert.equal(m.cx.clipboard, null);
   assert.equal(m.c.text(), '/ship high');
@@ -70,11 +71,11 @@ test('…and with no conversation yet: no new terminal appeared', async t => {
   m.type('/theme');
   await m.enter();
   await m.over();
-  await m.seconds(7);
+  await m.seconds(22);
   await m.over();
   assert.equal(
     m.line(),
-    "Not typed in the terminal: no new terminal appeared in the app's list within 5 seconds. Your line: /theme"
+    "Not typed in the terminal: no new terminal appeared in the app's list within 20 seconds. Your line: /theme"
   );
   assert.equal(m.cx.clipboard, null);
   assert.equal(m.c.text(), '/theme');
@@ -150,7 +151,7 @@ test('…and where the one asked for never appears: none of the others is typed 
   m.type('/theme');
   await m.enter();
   await m.over();
-  await m.seconds(8);
+  await m.seconds(22);
   await m.over();
   assert.deepEqual(m.hc(), []);
   assert.ok(m.line().includes('no new terminal appeared'), m.line());
@@ -235,7 +236,7 @@ test('…never by a path where another program of that name was asked for, nor b
     m.type('/theme');
     await m.enter();
     await m.over();
-    await m.seconds(8);
+    await m.seconds(22);
     await m.over();
     assert.deepEqual(m.hc(), [], listed.join(' '));
     assert.ok(m.line().includes('no new terminal appeared'), m.line());

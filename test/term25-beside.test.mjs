@@ -73,7 +73,7 @@ test('the keyboard does not come back: nothing is opened, the pane says so, his 
   assert.equal(w.m.ran('terminal.open').length, 0);
   assert.equal(
     w.said(),
-    'Not opened in a terminal: this pane did not get the keyboard back, and the terminal would open beside another pane. The pane takes the conversation back.'
+    'Not opened in a terminal: this pane did not get the keyboard back, and the terminal would open beside another pane. The pane takes the conversation back. Press Enter again.'
   );
   assert.equal(w.box(), '/theme');
   assert.equal(w.starts, 0, 'not while nobody looks at the pane');

@@ -96,6 +96,9 @@ export class Scroll {
     this.userIds = []; // the person's messages among the rows drawn
     this.before = 0; // rows before the first one drawn
     this.asDrawn = null; // what the rows are as a frame's children: see `held`
+    // The window is as the last frame drew it, whole: it begins at row `before`, and
+    // nothing moved it since (see `window`).
+    this.whole = false;
     this.names = []; // the row each child draws, by its id; null for what is not a row
     this.wantEnd = false; // the next frame asks the kit for the end
     this.moves = 0; // how often the person moved the view: see `moved`
@@ -216,7 +219,8 @@ export class Scroll {
     this.skip = 0;
     this.floor = 0;
     this.room = false;
-    this.limit = Math.min(this.limit, this.base);
+    this.limit = this.base;
+    this.whole = false;
     this.spot = null;
     this.fixes = 0;
     this.wantEnd = true;
@@ -471,6 +475,7 @@ export class Scroll {
   // rows behind the line of a folded run, six clicks in a row past a run of 300 calls,
   // the page was the page it had been.)
   turn(where) {
+    this.whole = false;
     const count = this.count ?? 0;
     const until = count - this.skip;
     if (where === 'later') {
@@ -498,6 +503,7 @@ export class Scroll {
   // on are, drawn: { n: children, `most` at most, until: the first row they do not
   // hold, `upTo` at most }. `floor`: the window's first row from here on (as a find's).
   span(held, floor = this.floor) {
+    this.whole = false;
     const count = this.count ?? 0;
     const need = held(MAX_ROWS, count - this.skip).n;
     const { n, until } = held(Math.max(this.base, need), count);
@@ -555,6 +561,7 @@ export class Scroll {
   // A find's row is outside the rows drawn, or rows keep coming: the window starts at row
   // `index` and ends `below` rows under it.
   holdAt(index, below) {
+    this.whole = false;
     this.pinned = true;
     this.floor = index;
     this.skip = Math.max(0, (this.count ?? 0) - 1 - index - below);
@@ -585,20 +592,30 @@ export class Scroll {
   // with it. Otherwise no row leaves the top of what is drawn, or everything under it
   // would move up under the person's eyes: rows that come are drawn under the others, up
   // to what a frame can draw, and past that they are left out with the newest.
+  // Nor does a row come over the top of what is drawn: where the last frame was whole
+  // (`whole`), the window is as many children as the rows from its first row on are
+  // now, fewer too. (It only grew: a call that came running, a child under its run's
+  // line, made the window one larger, and when the call ended and went behind the
+  // line, the window kept that size: one more row over the page's first for every
+  // call, thirty calls forty rows to seventy, and the view sent back each time to
+  // the row the person reads.) Where the view goes after the end again the window
+  // is `base`.
   window(count) {
     const came = this.count === null ? 0 : count - this.count;
-    if (came > 0 && (!this.following || this.kept)) {
-      if (this.skip) this.skip += came;
-      else {
-        // (As children, `held`: a call that comes and goes behind its run's line takes
-        // none of the frame's room. Counted as a row each, calls that came into a folded
-        // run grew the window over its top, and then stood behind "Show later".)
-        const { n, until } = this.held(this.first, MAX_ROWS, count);
-        this.limit = Math.max(this.limit, n);
-        this.skip = count - until;
-      }
-      if (this.skip) this.leave();
+    const stays = !this.following || this.kept;
+    if (came < 0) this.whole = false; // rows were taken away: another conversation's
+    if (!stays && this.limit < this.base) this.limit = this.base;
+    if (stays && this.skip) this.skip += Math.max(0, came);
+    else if (stays && (came > 0 || this.whole)) {
+      // (As children, `held`: a call that comes and goes behind its run's line takes
+      // none of the frame's room. Counted as a row each, calls that came into a folded
+      // run grew the window over its top, and then stood behind "Show later".)
+      const { n, until } = this.held(this.first, MAX_ROWS, count);
+      if (!this.whole) this.limit = Math.max(this.limit, n);
+      else if (came > 0 || n < this.limit) this.limit = Math.max(1, n);
+      if (came > 0) this.skip = count - until;
     }
+    if (stays && came > 0 && this.skip) this.leave();
     this.count = count;
     this.skip = Math.max(0, Math.min(this.skip, count - 1));
     const until = count - this.skip;
@@ -616,11 +633,23 @@ export class Scroll {
   // `held`: what the rows are as a frame's children, for `held`. `until`: the first row
   // after what the frame holds: rows that stand behind the line of a run it draws are
   // not left out ("Show later (N newer)" counted them, and a click on it brought nothing).
-  keyRow({ users, ids, from, until = null, held = null }) {
+  // `cut`: the frame's time ended it before its window was full.
+  keyRow({ users, ids, from, until = null, held = null, cut = false }) {
     this.before = from;
     if (held) this.asDrawn = held;
     if (until !== null && this.count !== null)
       this.skip = Math.max(0, Math.min(this.skip, this.count - until));
+    // Whether the window can be held to this frame's first row (`window`): the frame
+    // drew all of its window, down to the conversation's end, and what it drew is what
+    // the count of children says of the rows from that first row on. Asked only of a
+    // view that does not go after the end: one walk of the frame's rows.
+    this.whole =
+      Boolean(this.asDrawn) &&
+      !cut &&
+      !this.skip &&
+      this.count !== null &&
+      (!this.following || this.kept) &&
+      this.held(this.first, MAX_ROWS + 1, this.count).n === ids.length;
     this.userIds = users.map(i => ids[i]);
     this.into = 0;
     if (this.keyId !== null && !this.userIds.includes(this.keyId)) {
@@ -795,6 +824,7 @@ export class Scroll {
   // Another conversation in the pane (resumed, rewound), or a pane told how many rows to
   // draw: the window's size starts over.
   rows(n = WINDOW) {
+    this.whole = false;
     this.limit = n;
     this.base = n;
   }

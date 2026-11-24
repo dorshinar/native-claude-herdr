@@ -19,16 +19,21 @@
 //       that were; unfolded, the run's rows stand under it, from the run's first where
 //       the line stood at the run's start; folded from a later page of the run, the
 //       line is the page's first child still
-//   O7  a line stands over a stretch only from three rows that are done with, a call
-//       among them, and then on every page that draws a row of the stretch
+//   O7  a line stands over a stretch only from three rows that are done with, two of
+//       them calls (25W7: one call keeps its row, with its command), and then on
+//       every page that draws a row of the stretch
 //   O8  with everything unfolded (Ctrl+O) every row of a run is in sight, but for a run
 //       he folded since
 //   O9  under a folded run's line stands nothing that is done with and that he did not
 //       unfold himself
 //   P1  a click on "Show earlier" or "Show later" brings rows that were not drawn,
 //       from that side
-//   P2  what the two lines count is rows a click brings: none that the page draws, none
-//       that stands behind a line the page draws
+//   P2  what the two lines count is the LINES a click can bring: what the rows the
+//       page does not hold are, drawn (a row that shows is one, one behind its run's
+//       folded line is none, every run among them whose line the page does not draw
+//       is one more: its line), counted
+//       from the log by what he knows of each row (25W3: the two numbers were rows,
+//       "Show earlier (1917 more)" over forty lines)
 //   E0  (the stream kind) every message of his is a row, every call has one
 //   E5  (the stream kind, with no act of his) the same log read anew, every line at
 //       once, and read back as history gives the same runs and the same screen
@@ -36,9 +41,10 @@
 // out of sight has a line" and O3 by what his click brought in sight.)
 // The rows the pager holds back ("Show earlier (N more)", "Show later (N newer)") are a
 // click away by its own line and are not asked for; a run's line is, on every page of
-// the run. How many rows the pane SAYS it holds back is held to the log (P2: it was
+// the run. How many lines the pane SAYS it holds back is held to the log (P2: it was
 // taken as said, and "Show later (30 newer)" over thirty calls behind the line drawn,
 // or a line whose click brings nothing, lived every walk), and so is each click (P1).
+// The page itself is the rows it draws, by nothing the pane says.
 // O2 holds the line's kinds too, each with its number, to a count of the log's calls
 // ("Bash ×4" over three calls lived: the line was held to its first words).
 // The acts are the log's (a call comes, ends, a thought, words, an answer of no word, a
@@ -87,6 +93,21 @@ export const PLANTS = {
   ],
   // Two calls fold to a line.
   fromtwo: ['const FOLD_FROM = 3;', 'const FOLD_FROM = 2;'],
+  // 25W7 as it was: a run with one call folds ("1 tool call: Bash").
+  onecall: ['const CALLS_FROM = 2;', 'const CALLS_FROM = 1;'],
+  // 25W3 as it was: the pager's two lines count rows.
+  rowcount: ['      const n = view.lines(a, b);', '      const n = b - a;', 'main.js'],
+  // The count of the lines above the page is kept whatever the log changed there.
+  stale: [
+    '(had.serial === entry.serial || (had.serial + 1 === entry.serial && entry.fresh >= had.b))',
+    'true',
+  ],
+  // …and whatever he unfolded or folded.
+  unturned: ["['first', 'a', 'look', 'all', 'turns', 'loose']", "['first', 'a', 'look', 'loose']"],
+  // …and though a call that ended under the page made a run of the rows above it.
+  edgeless: ['        had.over === runSaid(runs, had.b - 1) &&\n', ''],
+  // …and where the page moved on, the run it had ended inside has its line twice.
+  twice: ['now.raw = had.raw + walked(had.b, upTo) - (inside && inside.end >= had.b ? 1 : 0);', 'now.raw = had.raw + walked(had.b, upTo);'],
   // The line of a run with a failed call does not say so.
   nofail: [
     'if (how) oneMore(ends, how);',
@@ -135,8 +156,8 @@ export const PLANTS = {
   // children: "Show earlier", "Show later", what the two count, the rows that come.
   byrows: [
     [
-      '        const { n, until } = this.held(this.first, MAX_ROWS, count);\n        this.limit = Math.max(this.limit, n);\n        this.skip = count - until;',
-      '        const drawn = Math.min(came, MAX_ROWS - this.limit);\n        this.limit += Math.max(0, drawn);\n        this.skip += came - Math.max(0, drawn);',
+      '      const { n, until } = this.held(this.first, MAX_ROWS, count);\n      if (!this.whole) this.limit = Math.max(this.limit, n);\n      else if (came > 0 || n < this.limit) this.limit = Math.max(1, n);\n      if (came > 0) this.skip = count - until;',
+      '      const drawn = Math.min(came, MAX_ROWS - this.limit);\n      this.limit += Math.max(0, drawn);\n      this.skip += came - Math.max(0, drawn);',
       'scroll.js',
     ],
     [
@@ -188,6 +209,7 @@ const { foldRuns } = await import('../../mod/transcript.js');
 const TOOLS = ['Bash', 'Read', 'Edit', 'Skill', 'mcp__notion__notion-search'];
 const ENDS = ['done', 'done', 'done', 'done', 'error', 'denied', 'interrupted'];
 const FROM = 3; // a run folds from so many rows that are done with
+const CALLS = 2; // …of them calls
 // Rows over a line that stay whatever its click does to the window: a screen of them.
 // (Rows further up may leave: where the frame had no room under the line, and where the
 // run folded brings the conversation's end in view, which is followed again, by a window
@@ -363,37 +385,100 @@ function judge(w) {
     return doneWith(x) ? 'yes' : 'no';
   };
   // The rows the pager holds back ("Show earlier (N more)", "Show later (N newer)") are
-  // a click away by its own line: not asked for. How many they are is the pane's word,
-  // and is held to the log (P2, where every call folds: which rows fold in the look
-  // before is that look's own): the page holds the rows it draws, from the first to the
-  // last, and the rows right before and after them that stand behind a line it draws.
-  let low = d.seen.earlier;
-  let high = rows.length - d.seen.later;
+  // a click away by its own line: not asked for. The page holds the rows it draws,
+  // from the first to the last, and (where every call folds) the rows right before and
+  // after them that stand behind a line it draws: by the rows drawn, and by nothing
+  // the pane says. An answer of no word between them is no edge: it shows nothing
+  // wherever it stands. (A page that draws no row, a run's line alone, somewhere in
+  // the run: where it stands is not on screen, and nothing is asked of its edges.)
   const where = new Map(rows.map((row, i) => [row.id, i]));
   const drawn = seen.map(id => where.get(id)).filter(i => i !== undefined);
+  let low = 0;
+  let high = drawn.length ? rows.length : 0;
+  if (drawn.length) {
+    low = drawn[0];
+    high = drawn[drawn.length - 1] + 1;
+  }
+  // (`lowest`, `highest`: as far as the page may reach where the log does not tell
+  // whether a row is behind the line: a thought whose block has not ended.)
+  let lowest = low;
+  let highest = high;
   if (folded && drawn.length) {
-    let first = drawn[0];
-    let last = drawn[drawn.length - 1] + 1;
-    if (low > first)
+    const held = j => behind(j) === 'yes' || (!itemAt.has(j) && wordless(rows[j]));
+    // (Only as far as a row that IS behind the line: a row of no word before the
+    // page's first row is no part of the page by itself.)
+    for (let j = low - 1; j >= 0 && held(j); j -= 1) if (behind(j) === 'yes') low = j;
+    for (let j = high; j < rows.length && held(j); j += 1) if (behind(j) === 'yes') high = j + 1;
+    lowest = low;
+    highest = high;
+    for (let j = low - 1; j >= 0 && behind(j) !== 'no'; j -= 1) lowest = j;
+    for (let j = high; j < rows.length && behind(j) !== 'no'; j += 1) highest = j + 1;
+  }
+  // How many LINES the pane says it holds back on each side is held to the log (P2,
+  // where every call folds: which rows fold in the look before is that look's own).
+  // What the rows from `lo` up to `hi` are as lines, as he would count them: [the
+  // least, the most] (two numbers where the log does not tell: a thought whose block
+  // has not ended may be behind its line or not, and may be the row that makes a run
+  // fold; a row the walk's notes do not name may show or not).
+  const linesIn = (lo, hi) => {
+    let least = 0;
+    let most = 0;
+    const parts = new Map(); // a stretch → its rows among these
+    for (let j = lo; j < hi; j += 1) {
+      const x = itemAt.get(j);
+      if (!x) {
+        // (An answer of no word shows nothing.)
+        if (!wordless(rows[j])) most += 1;
+        if (!wordless(rows[j]) && !w.model) least += 1;
+      } else if (x.what === 'break') {
+        least += 1;
+        most += 1;
+      } else {
+        const of = stretches.get(x);
+        parts.set(of, [...(parts.get(of) ?? []), x]);
+      }
+    }
+    for (const [of, here] of parts) {
+      const calls = of.S.filter(x => x.what === 'call');
+      const well = calls.filter(doneWith).length;
+      const sure = of.S.filter(doneWith).length;
+      const maybe = sure + of.S.filter(x => x.st === 'ending').length;
+      const folds = well >= CALLS && sure >= FROM;
+      const may = well >= CALLS && maybe >= FROM;
+      // As a run: its line, where the page does not draw it already, and each row
+      // that does not go behind it.
+      let runLeast = of.lines.length ? 0 : 1;
+      let runMost = runLeast;
+      for (const x of here) {
+        const goes = !of.open && !w.hand.has(x.id);
+        if (!goes || (!doneWith(x) && x.st !== 'ending')) runLeast += 1;
+        if (!goes || !doneWith(x)) runMost += 1;
+      }
+      // (As no run: a row each.)
+      least += folds ? runLeast : may ? Math.min(runLeast, here.length) : here.length;
+      most += folds ? runMost : may ? Math.max(runMost, here.length) : here.length;
+    }
+    return [least, most];
+  };
+  if (folded && drawn.length) {
+    for (const [way, said, lo, hi, least, word] of [
+      ['earlier', d.seen.earlier, 0, low, linesIn(0, lowest)[0], 'more'],
+      ['later', d.seen.later, high, rows.length, linesIn(highest, rows.length)[0], 'newer'],
+    ]) {
+      const [, most] = linesIn(lo, hi);
+      // (A frame its time cut short says no number.)
+      if (said === Infinity || (said >= least && said <= most)) continue;
+      const lines = least === most ? `${least}` : `${least} to ${most}`;
+      // (The rows nearest the page on that side, for whoever reads the flag.)
+      const near = (way === 'earlier' ? rows.slice(Math.max(lo, hi - 6), hi) : rows.slice(lo, lo + 6))
+        .map(row => row.id)
+        .join(' ');
       flags.push(
-        `P2 "Show earlier (${low} more)" counts ${rows[first].id}, which the page draws`
+        said === 0
+          ? `P2 no "Show ${way}" where the rows the page does not hold are ${lines} lines (${near})`
+          : `P2 "Show ${way} (${said} ${word})" where the rows the page does not hold are ${lines} lines (${near})`
       );
-    else if (low > 0 && behind(low - 1) === 'yes')
-      flags.push(
-        `P2 "Show earlier (${low} more)" counts ${rows[low - 1].id}, which stands behind a line the page draws: no click brings it`
-      );
-    if (high < last)
-      flags.push(
-        `P2 "Show later (${d.seen.later} newer)" counts ${rows[last - 1].id}, which the page draws`
-      );
-    else if (high < rows.length && behind(high) === 'yes')
-      flags.push(
-        `P2 "Show later (${d.seen.later} newer)" counts ${rows[high].id}, which stands behind a line the page draws: no click brings it`
-      );
-    while (first > 0 && behind(first - 1) === 'yes') first -= 1;
-    while (last < rows.length && behind(last) === 'yes') last += 1;
-    low = Math.min(low, first);
-    high = Math.max(high, last);
+    }
   }
   const reach = x => x.i >= low && x.i < high;
   for (const x of items) {
@@ -434,12 +519,12 @@ function judge(w) {
       return void flags.push(
         `O2 two lines over one stretch: ${lines.join(' ')}`
       );
-    if (lines.length && !(well > 0 && maybe >= FROM))
+    if (lines.length && !(well >= CALLS && maybe >= FROM))
       return void flags.push(
-        `O7 ${lines[0]} stands over ${sure} rows that are done with, ${well} of them calls: a run folds from ${FROM}, a call among them`
+        `O7 ${lines[0]} stands over ${sure} rows that are done with, ${well} of them calls: a run folds from ${FROM}, ${CALLS} of them calls`
       );
     if (!lines.length) {
-      if (well > 0 && sure >= FROM && S.some(reach))
+      if (well >= CALLS && sure >= FROM && S.some(reach))
         flags.push(
           `O7 ${sure} rows from ${S[0].id} on are done with and no line stands on this page`
         );

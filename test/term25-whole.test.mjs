@@ -21,8 +21,13 @@ const { deadTokens, pasteTokens } = await import('../mod/input.js');
 
 const NOT_ONE_LINE =
   'Not opened in a terminal: what is typed there is one line, and this has a line break or a character that does not show.';
+// (25W6: it ended "Try again in a moment.")
 const STILL =
-  'Not opened in a terminal: Claude Code is still running here. Try again in a moment.';
+  'Not opened in a terminal: Claude Code is still running here. Press Enter again in a moment.';
+// (25W6: where he typed something else meanwhile, "Press Enter" would be over other
+// words: the sentence says where his line is.)
+const KEPT =
+  'Not opened in a terminal: Claude Code is still running here. Your line is kept: ↑ in an empty box brings it back.';
 const said = w => w.m.side.asked.filter(a => a.op === 'user').map(a => a.text);
 
 test('25H1: "/bug " and a pasted log, Enter: refused, and the box is as he pressed Enter on it, the paste behind its token', async t => {
@@ -71,11 +76,11 @@ test('never over what he typed meanwhile: the line that says why stands for a mi
   answer({ ok: true, gone: false });
   await w.over('the stop is answered');
   assert.equal(w.box(), 'typed meanwhile');
-  assert.equal(w.said(), STILL);
+  assert.equal(w.said(), KEPT);
   w.type(' and more');
-  assert.equal(w.said(), STILL, 'a key of his does not take the line away');
+  assert.equal(w.said(), KEPT, 'a key of his does not take the line away');
   await w.seconds(59);
-  assert.equal(w.said(), STILL);
+  assert.equal(w.said(), KEPT);
   await w.seconds(2);
   assert.equal(w.said(), null, 'a minute');
   assert.equal(w.m.c.sent[0], '/ship high');
@@ -132,7 +137,7 @@ test('24H5: the same where the terminal ended before its prompt, where the app l
 
   const none = await world(t, { plan: () => ({ listMs: null }) });
   await none.line('/theme', '/theme');
-  await none.seconds(7);
+  await none.seconds(22);
   assert.equal(none.box(), '/theme');
   assert.match(
     none.said(),

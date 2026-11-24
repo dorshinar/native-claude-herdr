@@ -61,7 +61,35 @@ import { SIZE, textButton } from './ui.js';
 
 // What is unfolded (the pane's `open`): a Map that says what was asked of it while a
 // row's own view draws (`watch`), so that the view knows what it read.
+// The names under which the shape of the folded runs is kept: a run's fold ("fold:…":
+// transcript.js `runsIn`) and a call's or a thought's own (rowparts.js `ids.tool`,
+// `ids.thinking`). Not the rest: how far a block is paged is kept here too, and changes
+// at every piece of an answer being written.
+const SHAPES = /^fold:|-tool-|-think-/;
 export class Opens extends Map {
+  // How often one of those changed: for who keeps something worked out from the runs
+  // as they are drawn (transcript.js `linesOf`).
+  turns = 0;
+
+  turned(key) {
+    if (typeof key !== 'string' || SHAPES.test(key)) this.turns += 1;
+  }
+
+  set(key, value) {
+    this.turned(key);
+    return super.set(key, value);
+  }
+
+  delete(key) {
+    this.turned(key);
+    return super.delete(key);
+  }
+
+  clear() {
+    this.turns += 1;
+    super.clear();
+  }
+
   get(key) {
     const value = super.get(key);
     this.watch?.('open', key, value);

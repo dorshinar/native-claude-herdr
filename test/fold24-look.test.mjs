@@ -162,7 +162,7 @@ const AFTER = {
   'plan.jsonl': [2, 1],
   'plugin-ui.jsonl': [1, 2],
   'question.jsonl': [2, 1],
-  'rows.jsonl': [36, 13],
+  'rows.jsonl': [40, 13],
   'scenes.jsonl': [0, 1],
   'signals.jsonl': [0, 1],
   'slash.jsonl': [1, 6],
@@ -219,7 +219,8 @@ test('the lines every recording draws: in the look before, what it drew before; 
       after[name][0] + after[name][1] <= before[name][0] + before[name][1],
       `${name} draws more lines folded`
     );
-  assert.deepEqual([sum(before), sum(after)], [288, 210]);
+  // (25W7: 210 before a run with one call kept its rows: four more in rows.jsonl.)
+  assert.deepEqual([sum(before), sum(after)], [288, 214]);
 });
 
 test('a turn of a hundred commands with ten lines of output each: over a thousand lines before, one now', () => {

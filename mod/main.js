@@ -65,7 +65,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { baseName, cost, duration, homeOf, notShown, oneLine, plainLine, shortPath, tokens, unhidden } from './format.js';
+import { baseName, cost, duration, grouped, homeOf, notShown, oneLine, plainLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
@@ -98,6 +98,7 @@ import {
   MOD,
   Session,
   fetchBlob,
+  going,
   heldNotice,
   newUuid,
   sendNowLater,
@@ -1912,7 +1913,12 @@ export default class MyClaude extends View {
       this.error = 'Usage: /add-dir <folder>';
       return cx.notify();
     }
-    const sent = () => this.session.send({ op: 'adddir', path }, 30000);
+    // (A daemon on its last word for longer than the send waits: its own sentence
+    // ends "send that again", and nothing was sent.)
+    const sent = () =>
+      this.session.send({ op: 'adddir', path }, 30000).catch(e => {
+        throw going(e) ? new Error('this conversation is being put to sleep: run /add-dir again.') : e;
+      });
     if (await this.attempt('Not added', sent, cx)) this.sticky();
     cx.notify();
   }
@@ -3105,7 +3111,16 @@ export default class MyClaude extends View {
     const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
     add('top', top());
     // The line over the rows that are drawn and the one under them (`way`: 'earlier' or
-    // 'later'): a click moves the window of rows a page that way.
+    // 'later'): a click moves the window of rows a page that way. Each says how many
+    // LINES are that way, as a page is counted (a folded run is one: transcript.js
+    // `linesOf`), and stands only where there is one: rows that show nothing are no
+    // page to turn to. A frame its time cut short says no number: the count reads
+    // every row that way, and the frame after it reaches further anyway.
+    const counted = (way, a, b) => {
+      if (view.cut) return `Show ${way}`;
+      const n = view.lines(a, b);
+      return n > 0 ? `Show ${way} (${grouped(n)} ${way === 'earlier' ? 'more' : 'newer'})` : null;
+    };
     const pager = (way, words) =>
       wrap(
         h_flex()
@@ -3132,7 +3147,8 @@ export default class MyClaude extends View {
       );
     // The conversation's last child: the room under its end.
     const endLine = height => div().id(`${this.key}-end`).w_full().h(height).flex_none();
-    if (from > 0) add('earlier', pager('earlier', `Show earlier (${from} more)`));
+    const earlier = from > 0 ? counted('earlier', 0, from) : null;
+    if (earlier) add('earlier', pager('earlier', earlier));
     if (s.history.loading)
       add(
         'loading',
@@ -3215,7 +3231,8 @@ export default class MyClaude extends View {
             )
         )
       );
-    if (pos.skip > 0) add('later', pager('later', `Show later (${pos.skip} newer)`));
+    const later = pos.skip > 0 ? counted('later', all.length - pos.skip, all.length) : null;
+    if (later) add('later', pager('later', later));
     if (working && !pos.skip) add('working', wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
     if (stopped && !empty) add('stopped', wrap(stopped));

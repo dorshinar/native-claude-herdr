@@ -27,6 +27,12 @@
 //                 gone starts it (`woken`, `op_restart`), and where a Claude Code has
 //                 the conversation that is REFUSED, in the daemon's sentence
 //                 (`self.elsewhere`), not answered ok;
+//               - a stop may be answered BEFORE Claude Code is gone (`refuses`:
+//                 bridge.py's stop answers `gone: not self.running()` when it has
+//                 done what it does to end Claude Code, `put_down`, and by then
+//                 its log says where the conversation goes): Claude Code ends a
+//                 while later and the daemon with it, and whatever needs Claude
+//                 Code meanwhile is told to come again (GOING);
 //               - the daemon sees a holder among the PROCESSES (`holder_of`): the
 //                 terminal's Claude Code is one only some time after the app was
 //                 asked for the terminal (`startMs`, drawn: 0 to 400 ms). Until then
@@ -37,7 +43,10 @@
 // What nothing in ref/ or the ledger's live facts backs, and the world does all the
 // same, so that the pane is held to be safe either way (each is a look in the app, in
 // the ledger's "Left by term25"): how long the app takes to list a terminal and its
-// pane (here 0 to 6.5 s); that a split of a zoomed pane is shown zoomed in its place
+// pane (here 0 to 26.5 s: later than the pane waits for one, builtins.js LISTED_MS);
+// that this build's daemon ever answers a stop with Claude Code still running (an
+// older build's says no `gone` at all, and the pane asks the slot for eight seconds:
+// the same refusal); that a split of a zoomed pane is shown zoomed in its place
 // (`carries`, both ways); that a list misses its terminals for a moment (`miss`); how
 // long `pane.focus` takes and that it shows the pane's tab; how long the app takes to
 // start the terminal's program, and that it lists a terminal as live no sooner than
@@ -118,6 +127,8 @@ const list = (name, get) =>
 //             where they are not the words asked) }
 //   stopMs    how long Claude Code takes to end here: a number, or (n) => number for
 //             the n-th stop; Infinity: until `w.release()`
+//   refuses(n) whether the n-th stop, where Claude Code takes time to end, is
+//             answered at once: not gone, and the log says "terminal"
 //   focusMs   how long `pane.focus` takes to land
 //   carries   a terminal split off a zoomed pane is shown zoomed in its place
 //   olds      terminals listed from the start: [{ argv, status }]
@@ -128,6 +139,7 @@ export async function world(t, how = {}) {
     id = 'S',
     plan = () => ({}),
     stopMs = 0,
+    refuses = () => false,
     focusMs = 0,
     carries = true,
     olds = [],
@@ -276,6 +288,23 @@ export async function world(t, how = {}) {
   };
 
   // -- the daemon ---------------------------------------------------------------------
+  // Its note of where the conversation goes, in its log once for a stop: after
+  // Claude Code's own end, or before the answer that says it still runs (bridge.py
+  // `put_down`). A line of the log arrives a moment after it was written, in the
+  // order it was written: behind the line of the start before. (The world wrote no
+  // such line. Seed 1372: "Continue here" and, in the same tenth of a second,
+  // Enter on a command for the terminal: the start's line arrived after the pane
+  // had heard the stop's answer, and the pane showed a conversation that was
+  // nowhere as one that runs here.)
+  const noted = stopping => {
+    if (stopping.noted) return;
+    stopping.noted = true;
+    w.note = 'terminal';
+    w.lines.push({
+      at: now() + GRAIN,
+      d: { type: 'handed_off', to: 'terminal', session_id: id },
+    });
+  };
   const stop = () => {
     w.stops += 1;
     if (!w.stopping) {
@@ -285,13 +314,22 @@ export async function world(t, how = {}) {
         stopping.finish = () => {
           w.stopping = null;
           w.here = false;
-          w.note = 'terminal';
+          noted(stopping);
           w.m.side.daemon = 'dead';
           resolve(GONE);
         };
       });
       w.stopping = stopping;
       if (ms <= 0) stopping.finish();
+      else if (refuses(w.stops)) {
+        noted(stopping);
+        return {
+          ok: true,
+          gone: false,
+          session_id: id,
+          handed_off: 'terminal',
+        };
+      }
       return stopping.gone;
     }
     // (A second stop while the first is under way is answered when Claude Code is gone.)
@@ -896,7 +934,8 @@ export async function world(t, how = {}) {
       w.looked = yes;
     },
     // The end of every walk: what is under way has its time, every terminal ends, and
-    // the pane is looked at for twenty seconds. Then the conversation is here again,
+    // the pane is looked at for thirty seconds (the pane's own wait for a terminal it
+    // asked for is twenty). Then the conversation is here again,
     // and the pane does not say it is in a terminal.
     async ends() {
       w.release();
@@ -911,12 +950,12 @@ export async function world(t, how = {}) {
       }
       w.unzoom();
       w.home();
-      await w.seconds(20);
+      await w.seconds(30);
       await w.over('the end');
       if (id && (v.session.handedOff || !w.here))
         flag(
           'back',
-          `every terminal ended 20 s ago, the pane is looked at, and ${v.session.handedOff ? 'it still says the conversation is in a terminal' : 'no Claude Code runs here'} (line: ${JSON.stringify(said())})`
+          `every terminal ended 30 s ago, the pane is looked at, and ${v.session.handedOff ? 'it still says the conversation is in a terminal' : 'no Claude Code runs here'} (line: ${JSON.stringify(said())})`
         );
       for (const line of w.his)
         if (!line.fate)
@@ -990,6 +1029,13 @@ export function planOf(seed, acts = null) {
   }));
   const late = rng(seed ^ 0x5bd1e995);
   for (const term of terms) term.startMs = pick(late, [0, 0, 100, 300, 400]);
+  // (By a third stream, so that a seed draws what it drew: a stop that is answered
+  // before Claude Code is gone; and a terminal the app lists later than the pane
+  // waits for one, as 6.5 s was while the pane waited five.)
+  const more = rng(seed ^ 0x2545f491);
+  const refused = stops.map(ms => ms > 0 && more() < 0.2);
+  for (const term of terms)
+    if (term.listMs === 6500 && more() < 0.5) term.listMs = 26500;
   const world = {
     id: r() < 0.85 ? 'S' : null,
     focusMs: pick(r, [0, 0, 100, 400]),
@@ -1004,6 +1050,7 @@ export function planOf(seed, acts = null) {
       ],
     ][Math.floor(r() * 4)],
     stops,
+    refused,
     terms,
   };
   const n = 5 + Math.floor(r() * 12);
@@ -1028,6 +1075,7 @@ export async function walk({ world: how, acts }, plant = null) {
       carries: how.carries,
       olds: how.olds,
       stopMs: n => how.stops[(n - 1) % how.stops.length],
+      refuses: n => how.refused?.[(n - 1) % how.refused.length] ?? false,
       plan: n => how.terms[(n - 1) % how.terms.length],
     });
     plant?.(w);

@@ -77,16 +77,32 @@ const behindBut =
     !open.includes(lineOf(row));
 
 // The page is turned `way` by its line until the line is gone: each click changes what
-// is drawn, the line's count is the rows the page does not hold on that side, and every
-// click but the last brings about a page of children that were not there.
+// is drawn, the line's count is what the rows the page does not hold on that side are
+// as LINES (25W3: it was the rows), and every click but the last brings about a page
+// of children that were not there.
 function turned(d, rows, way, behind = behindBut()) {
   const came = [];
+  // What some rows are as lines, by this test's own count: a row each, but a call
+  // that stands behind its run's line where the run is folded; and a line for every
+  // run among them whose line the page does not draw already.
+  const lines = (from, to) => {
+    const runs = new Set();
+    let n = 0;
+    for (const row of rows.slice(from, to)) {
+      if (row.kind !== 'tool') n += 1;
+      else {
+        if (!kids(d).includes(lineOf(row))) runs.add(lineOf(row));
+        if (!behind(row, [lineOf(row)])) n += 1;
+      }
+    }
+    return n + runs.size;
+  };
   const counts = () => {
     const { low, high } = held(d, rows, behind);
     assert.deepEqual(
       [d.seen.earlier, d.seen.later],
-      [low, rows.length - high],
-      `the two lines count the rows the page does not hold (${way}, click ${came.length})`
+      [lines(0, low), lines(high, rows.length)],
+      `the two lines count what the page does not hold, as lines (${way}, click ${came.length})`
     );
   };
   counts();
@@ -345,7 +361,8 @@ test('25C1: an answer of no word is no "newer" row: a run unfolded over it leave
   e.click('fold:tool:c1');
   e.run(300);
   assert.equal(kids(e).at(-1), 'tool:c78');
-  assert.equal(e.seen.later, 24, 'the 22 calls after the page, the answer of no word, his words');
+  // (25W3: 24 as rows: the answer of no word is no line.)
+  assert.equal(e.seen.later, 23, 'the 22 calls after the page and his words');
   e.click('later');
   e.run(300);
   assert.equal(kids(e).at(-1), 'a200');

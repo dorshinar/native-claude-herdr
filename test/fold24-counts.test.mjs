@@ -30,11 +30,15 @@ test('five thousand calls: "5,000 tool calls: Bash ×5,000", on the line as it i
   assert.equal(lineSays(d, 'fold:tool:c1'), '5,000 tool calls: Bash ×5,000');
 });
 
-test('one call is "1 tool call:", and a kind that came once has no number', () => {
-  const rows = [person(0), thought(1), call(2, 'Read'), thought(3), words(9)];
-  assert.deepEqual(says(rows), ['1 tool call: Read']);
+// (25W7: it was 'one call is "1 tool call:"': a thought, a call, a thought were a
+// line. A run with one call is not folded now: test/w25-fold.test.mjs.)
+test('one call among thoughts is no line; a kind that came once has no number', () => {
+  const one = [person(0), thought(1), call(2, 'Read'), thought(3), words(9)];
+  assert.deepEqual(says(one), []);
+  const rows = [person(0), thought(1), call(2, 'Read'), call(3), thought(4), words(9)];
+  assert.deepEqual(says(rows), ['2 tool calls: Read, Bash']);
   const d = drive(rows);
-  assert.equal(lineSays(d, 'fold:tool:c2'), '1 tool call: Read');
+  assert.equal(lineSays(d, 'fold:tool:c2'), '2 tool calls: Read, Bash');
   // Under a thousand, as it was.
   const some = [person(0)];
   for (let n = 1; n <= 999; n += 1) some.push(call(n, n % 2 ? 'Bash' : 'Read'));

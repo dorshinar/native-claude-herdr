@@ -59,6 +59,11 @@ const HANDED_TRIES = 3; // …and how often in all
 const STILL_ENDING = 'Claude Code is still ending here and holds the conversation: try again in a moment';
 // What a daemon that is ending answers to a command that would start Claude Code.
 const GOING = /being put to sleep/;
+// Whether a send failed with that word still standing: the daemon was on its last
+// word for longer than `send` waits (`untilGone`). Its own sentence ends "send that
+// again": who sent no message says what to do in its own words (commands.js
+// `openInTerminal`, main.js `addFolder`).
+export const going = e => GOING.test(String(e?.message ?? e ?? ''));
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
 let sendSource = null; // send.py, the same: one command to a daemon's socket
 const BIG_ARG = 60000; // a command longer than this goes as a file (one argument holds 128 KiB)

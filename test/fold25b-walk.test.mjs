@@ -69,25 +69,35 @@ const FAULTS = [
     'a click on "Show later" turns no page',
     4000,
     ['long=1'],
-    42,
-    { P1: 42 },
+    43,
+    { P1: 43 },
   ],
   [
     'inside',
     'a run folded from a later page of it: the window stays inside the folded run, and rows come over the line he clicked',
     4000,
     ['long=1'],
-    26,
-    { O6: 26 },
+    24,
+    { O6: 24 },
   ],
-  // What "Show later" counts, not held to what the frame holds.
+  // (25W3: the plant `newer`, "Show later (N newer)" counts calls that stand behind the
+  // line the page draws, was 5 of 60 by P2 and is none: the two lines count lines now,
+  // and rows behind a line the page draws are none whatever the window says of them.
+  // What it pinned is held by hand: test/fold25b-pager.test.mjs, "Show later" counts no
+  // row that stands behind a line the page draws; test/w25-count.test.mjs. For the same
+  // reason P2 no longer sees a window that is counted by rows as a wrong number
+  // (`byrows`: 23 of 60 by P2 before, now by the click alone, P1.)
+  // 25W3 as it was: the two lines count rows, which nobody sees (P2 holds the two
+  // numbers to the log as lines). The other three plants of that count (`stale`,
+  // `unturned`, `edgeless`: a count kept too long) the walk finds seldom or never:
+  // test/w25-count.test.mjs finds each by hand.
   [
-    'newer',
-    '"Show later (N newer)" counts calls that stand behind the line the page draws',
+    'rowcount',
+    '25W3 as it was: the pager’s two lines count rows',
     4000,
     ['long=1'],
-    5,
-    { P2: 5 },
+    29,
+    { P2: 29 },
   ],
   // 25C1 as it was (the window counted by rows): by every sentence, and by the click's
   // alone ("after `page later` the rows drawn end later": the clause that would have
@@ -98,16 +108,16 @@ const FAULTS = [
     '25C1 as it was: the window is counted by rows',
     4000,
     ['long=1'],
-    25,
-    { P2: 25 },
+    1,
+    { P1: 1 },
   ],
   [
     'byrows',
     '25C1 as it was, by what a click on the pager’s line brings alone',
     4000,
     ['long=1', 'only=P1'],
-    5,
-    { P1: 5 },
+    1,
+    { P1: 1 },
   ],
 ];
 

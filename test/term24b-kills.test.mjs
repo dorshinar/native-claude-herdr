@@ -269,7 +269,8 @@ test('P07 (24T6): a refusal that comes late does not put his line over what he t
   assert.equal(m.c.text(), 'typed meanwhile');
   assert.equal(
     m.line(),
-    'Not opened in a terminal: Claude Code is still running here. Try again in a moment.'
+    // (25W6: his line is not in the box, where he typed since: it is kept for ↑.)
+    'Not opened in a terminal: Claude Code is still running here. Your line is kept: ↑ in an empty box brings it back.'
   );
   assert.deepEqual(m.app, []);
 });

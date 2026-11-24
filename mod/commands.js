@@ -27,6 +27,7 @@ import { openRename, pickColor } from './screens.js';
 import { NO_EARLIER, openSheet, sheetUnfolds, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
+import { going } from './transport.js';
 
 // A command that only opens its sheet.
 const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
@@ -142,6 +143,17 @@ export const NOT_ONE_LINE =
 
 const ALREADY_THERE =
   'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there. Go on there, or quit Claude Code there first.';
+// What he can do after a refusal that the next try may get past, by where his line is
+// as the sentence is said: in the box again (composer.js `lineBack`, where the box
+// is free: his Enter runs it), kept for ↑ where he typed something else meanwhile,
+// or nowhere: he typed only /terminal, and the box is empty. (`box`: the box as he
+// pressed Enter on it, null for plain /terminal. It said "Try /terminal again" of
+// "/terminal /doctor now": a bare /terminal types nothing.) `soon`: not at once.
+function again(v, box, soon) {
+  const when = soon ? ' in a moment' : '';
+  if (!box) return `Run /terminal again${when}.`;
+  return v.composer.free() ? `Press Enter again${when}.` : 'Your line is kept: ↑ in an empty box brings it back.';
+}
 const FOCUS_NAP_MS = 40; // between two looks for the keyboard back in this pane (a pause ends with the pane's clock: a second at most)
 const FOCUS_LOOKS = 3; // …and how many
 
@@ -183,7 +195,8 @@ async function besideThis(v, from) {
 // submitted (builtins.js `typeThere`); null: nothing, the terminal stays beside the
 // pane. A line that cannot stand in a prompt as one line of his is refused before
 // anything ends here.
-// `own`: he typed /terminal himself (a sentence names the command only then).
+// `own`: he typed /terminal himself. (No sentence goes by it any more: what one tells
+// him to do goes by where his line is, `again`.)
 // `box`: the box as he pressed Enter on it ({ text, pastes }, composer.js `toTerminal`:
 // both doors with a line), for where the line comes back later (`lineBack`).
 // Where it is refused after Claude Code has ended here (the keyboard did not come back
@@ -195,8 +208,26 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
     v.error = ALREADY_THERE;
     return false;
   }
-  if (handOverOf(v.session)?.underWay()) {
-    v.error = `Not opened in a terminal: one is being opened ${id ? 'for this conversation' : 'from this pane'}.`;
+  const under = handOverOf(v.session);
+  if (under?.underWay()) {
+    // Two states, two sentences: its terminal is not in the app's list yet; or it is
+    // (`seen`), open, and its Claude Code has not shown its prompt: a question of its
+    // own stands there, for two minutes at the most (builtins.js `typeInto`).
+    const whose = id ? 'for this conversation' : 'from this pane';
+    v.error = under.seen
+      ? `Not opened in a terminal: one was opened ${whose} and waits for its prompt.`
+      : `Not opened in a terminal: one is being opened ${whose}.`;
+    return false;
+  }
+  // The terminal asked for before never was in the app's list, and the conversation
+  // is not here again: its Claude Code may run all the same (a list that is late),
+  // and only the daemon can tell, by the start the pane's clock asks of it
+  // (builtins.js `back`, within a second where nothing has the conversation).
+  // (His line had come back with "no terminal … appeared", he pressed Enter on it,
+  // and a second terminal opened beside the first: two Claude Codes on one
+  // conversation.)
+  if (under?.unseen() && v.session.handedOff) {
+    v.error = `Not opened in a terminal: the one asked for before is not in the app's list, and the pane has not got the conversation back. ${again(v, box, true)}`;
     return false;
   }
   if (line !== null && unfit(line)) {
@@ -220,11 +251,19 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       try {
         gone = await v.session.handOff();
       } catch (e) {
-        v.error = `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
+        // (The daemon was on its last word for longer than the send waits: its own
+        // sentence, "… send that again", is for a message.)
+        v.error = going(e)
+          ? `Not opened in a terminal: this conversation is being put to sleep here. ${again(v, box, true)}`
+          : `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
         return false;
       }
       if (!gone) {
-        v.error = `Not opened in a terminal: Claude Code is still running here. Try ${own ? '/terminal ' : ''}again in a moment.`;
+        // (The daemon goes on ending it, and its log says "terminal": the record
+        // keeps that for `back`. It was forgotten here, and the pane said "in a
+        // terminal" for good with none opened.)
+        record.stillEnding();
+        v.error = `Not opened in a terminal: Claude Code is still running here. ${again(v, box, true)}`;
         return false;
       }
       record.left = true;
@@ -236,7 +275,7 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       }
     }
     if (!(await besideThis(v, record.from))) {
-      v.error = `Not opened in a terminal: this pane did not get the keyboard back, and the terminal would open beside another pane.${id ? ' The pane takes the conversation back.' : ''}`;
+      v.error = `Not opened in a terminal: this pane did not get the keyboard back, and the terminal would open beside another pane.${id ? ' The pane takes the conversation back.' : ''} ${again(v, box, false)}`;
       return false;
     }
     // (That wait is the one moment between Claude Code's end here and the ask: where

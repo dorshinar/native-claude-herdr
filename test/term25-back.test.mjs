@@ -22,9 +22,14 @@ import { world } from './stubs/term25.mjs';
 const ENDED =
   'Not typed: Claude Code ended in the terminal before its prompt came up. Your line: /ship high';
 const NOT_LISTED =
-  "Not typed in the terminal: no terminal with this conversation appeared in the app's list within 5 seconds. The pane takes the conversation back. Your line: /ship high";
+  "Not typed in the terminal: no terminal with this conversation appeared in the app's list within 20 seconds. The pane tries to take the conversation back. Your line: /ship high";
+// (It was "The terminal did not open, or closed again at once: the app listed none
+// with this conversation within 5 seconds. The pane takes the conversation back.":
+// nobody knows the first of a terminal the app may list late, and the daemon may
+// refuse the second. The typing's words; plain /terminal keeps its five seconds.
+// w25, test/w25-late.test.mjs.)
 const PLAIN_NOT_LISTED =
-  'The terminal did not open, or closed again at once: the app listed none with this conversation within 5 seconds. The pane takes the conversation back.';
+  "No terminal with this conversation appeared in the app's list within 5 seconds. The pane tries to take the conversation back.";
 const here = w => w.here && !w.m.v.session.handedOff;
 
 // Second by second until the conversation is here again: how many seconds, or null.
@@ -73,11 +78,11 @@ test('the app never lists a terminal (the open failed): no clipboard, the line i
   w.copy('MINE');
   await w.line('/ship high', '/ship high');
   assert.equal(w.failed, 1);
-  await w.seconds(4);
-  assert.equal(w.said(), null, 'the app has five seconds to list one');
+  await w.seconds(19);
+  assert.equal(w.said(), null, 'the app has twenty seconds to list one');
   assert.equal(w.starts, 0, 'and nothing is taken back before');
   const at = await untilHere(w, 30);
-  assert.ok(at !== null && at <= 8, `here again after ${at + 4} s`);
+  assert.ok(at !== null && at <= 4, `here again after ${at + 19} s`);
   assert.equal(w.said(), NOT_LISTED);
   assert.equal(w.box(), '/ship high');
   assert.equal(w.m.cx.clipboard, 'MINE');
@@ -132,13 +137,19 @@ test('not looked at: it waits, and takes the conversation back when it is looked
   assert.ok(here(w));
 });
 
-test('a Claude Code the app does not list still has the conversation: the pane asks once, the daemon refuses, and it is not asked again and again', async t => {
+// (It asked once: seed 2269 of the walk, a terminal listed late that ended before a
+// look found it, and the pane said "in a terminal" for good. w25.)
+test('a Claude Code the app does not list still has the conversation: the pane asks six times, ten seconds apart, the daemon refuses, and it is asked no oftener', async t => {
   // (Nothing shows the app failing to list a terminal that runs; where it does, the
-  // record's word is taken once, HandOver `wasOpened`.)
+  // record's word is taken so often, HandOver `wasOpened`.)
   const w = await world(t, { plan: () => ({ listMs: 600000 }) });
   await w.line('/terminal');
-  await w.seconds(120);
+  await w.seconds(12);
   assert.equal(w.refused, 1, 'one start asked for, and refused');
+  await w.seconds(92);
+  assert.equal(w.refused, 6);
+  await w.seconds(120);
+  assert.equal(w.refused, 6, 'and no oftener');
   assert.equal(w.starts, 0);
   assert.equal(
     w.m.v.session.handedOff,

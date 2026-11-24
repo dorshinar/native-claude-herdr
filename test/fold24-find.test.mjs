@@ -155,11 +155,13 @@ test('a run that folds and grows under what the person reads moves nothing there
   assert.equal(lineSays(e, 'fold:tool:c1'), '9 tool calls: Bash ×9');
 });
 
-test('the pager counts the rows of a folded run and reaches its line; an unfolded run is paged from its line on', () => {
+// (25W3: the pager's count is lines. It was 'the pager counts the rows of a folded
+// run': 71 rows before the page, sixty of them behind one line.)
+test('the pager counts a folded run as its one line and reaches it; an unfolded run is paged from its line on', () => {
   const rows = [person(0), ...calls(60), ...conversation(50, { tag: 'x' })];
   const d = drive(rows, { rowH: 60 });
   assert.equal(kids(d).includes('fold:tool:c1'), false);
-  assert.equal(d.seen.earlier, 111 - 40, 'the rows before the first one drawn');
+  assert.equal(d.seen.earlier, 12, 'his message, the run’s line, ten rows');
   d.click('earlier');
   // The line stands for sixty rows: with it the first row is in.
   assert.deepEqual(kids(d).slice(0, 2), ['u0', 'fold:tool:c1']);
@@ -176,5 +178,5 @@ test('the pager counts the rows of a folded run and reaches its line; an unfolde
     'tool:c2',
   ]);
   assert.equal(kids(d).length, 80);
-  assert.equal(d.seen.later, 111 - 79, 'the newer rows are a page away');
+  assert.equal(d.seen.later, 111 - 79, 'the newer rows are a page away, a line each');
 });

@@ -191,8 +191,9 @@ for (const [what, far, sentence] of [
   [
     'Claude Code still runs here',
     { ops: { stop: { ok: true, gone: false } } },
-    // (He typed "/ship high", not /terminal: the sentence names no command. 24W2.)
-    'Not opened in a terminal: Claude Code is still running here. Try again in a moment.',
+    // (He typed "/ship high", not /terminal: the sentence names no command. 24W2.
+    // 25W6: it says what to do: his line is in the box again.)
+    'Not opened in a terminal: Claude Code is still running here. Press Enter again in a moment.',
   ],
   [
     'the daemon did not take the word',
@@ -211,8 +212,13 @@ for (const [what, far, sentence] of [
     assert.deepEqual(m.hc(), []);
   });
 
-test('…and where he typed /terminal himself, the sentence names it', async t => {
-  for (const typed of ['/terminal', '/terminal /doctor']) {
+// (25W6: it was "Try /terminal again in a moment." for both: a bare /terminal would
+// type nothing where he typed "/terminal /doctor", and his line is in the box again.)
+test('…and where he typed only /terminal, the sentence names it: the box is empty', async t => {
+  for (const [typed, tail] of [
+    ['/terminal', 'Run /terminal again in a moment.'],
+    ['/terminal /doctor', 'Press Enter again in a moment.'],
+  ]) {
     const m = await terminalPane(t, {
       far: { ops: { stop: { ok: true, gone: false } } },
     });
@@ -221,7 +227,7 @@ test('…and where he typed /terminal himself, the sentence names it', async t =
     await m.over();
     assert.equal(
       m.line(),
-      'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.',
+      `Not opened in a terminal: Claude Code is still running here. ${tail}`,
       typed
     );
     assert.deepEqual(m.app, []);

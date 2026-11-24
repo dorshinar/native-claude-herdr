@@ -47,7 +47,7 @@ const REAL = {
   tool_use_id: 'toolu_1',
 };
 const TOO = 'Asked in bypass mode too.';
-const WHO = "A check of Claude Code's own says:";
+const WHO = 'Claude Code says:';
 const SAID = `"${REASON}"`;
 const RULE = 'A rule from your user settings is involved:';
 const RULED = '"Bash(rm:*)"';

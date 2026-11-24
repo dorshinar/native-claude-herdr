@@ -177,7 +177,9 @@ test('f17: in the page a find left, a click on a run’s line brings the run’s
 
 // Every kind of child and of no child: rows, a folded run with calls that failed in it,
 // an unfolded run, an answer of no word in a run and outside one, a thought with no
-// word, runs back to back.
+// word, runs back to back, a turn's end that shows nothing (a slash command's) and one
+// that shows how long the turn took.
+const turn = (n, more) => ({ id: `turn:${n}`, kind: 'turn', rev: 1, ...more });
 const blank = n => ({
   id: `a${n}`,
   kind: 'text',
@@ -194,6 +196,7 @@ function mixed() {
     ),
     words(1001),
     blank(1002),
+    turn(1003, { local: true }),
     person(2000),
     ...calls(30, 1001),
     blank(2001),
@@ -201,6 +204,7 @@ function mixed() {
     thought(2002, { text: '' }),
     words(2003),
     blank(2004),
+    turn(2005, { ms: 4200, cost: 0.02 }),
     person(3000),
     ...calls(120, 2001),
     words(3001),

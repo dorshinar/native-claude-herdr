@@ -13,12 +13,23 @@
 //   SEEN LIVE (the test app 0.1.17, 2026-11-24): all selected, Backspace, one undo:
 //     the text is back in ONE change and SELECTED WHOLE (a letter typed next takes its
 //     place); a second undo takes off one typed letter (a letter is a step of its own).
+//     A word in the middle selected, Backspace, undo: back and selected. A letter
+//     typed over a selected word, ONE undo: the word is back in the letter's place,
+//     selected. All deleted, a letter, undo, undo: the whole text back in one change,
+//     selected whole.
+//   SEEN LIVE (the same day, pass 24): A KEY THAT WRITES WHAT STOOD THERE IS NO UNDO
+//     STEP. "abc def", "b" selected, "b" typed (the text is the same): one undo takes
+//     off the "f", a second the "e". Such a key leaves no entry in this stand-in's
+//     history, and the undo after it takes the edit before it (`noted`). (Until then
+//     it was a step here, whose undo said a change of nothing with the cursor at one
+//     of three places: ten of the eleven flags pass 24's lens had for 24H1 were that.)
 //   GENERALISED from that: whatever a change took out, more than one character of it,
-//     comes back selected, wherever it stood, and where the change had put words in
-//     its place too (a word typed over a selection).
+//     comes back selected, wherever it stood (seen for three characters and for all).
 //   NOT SEEN: where the cursor stands after the undo of a change that took one
 //     character or none (a typed letter taken off, a Backspace undone): a bare cursor
-//     at one of three places, by the act's number.
+//     at one of three places, by the act's number. And whether the field says "change"
+//     for a letter typed over the same letter: it does for Enter over a selected line
+//     break (seen in pass 20), and this stand-in says it for every key.
 //
 // The oracle (what a flag says, by its kind):
 //   field                   a key of his made another text than a plain field would
@@ -365,10 +376,14 @@ async function walk(mac, acts, mode) {
   // where his key ended) or sees made (a "!" taken away, a list's pick: said by the
   // pane): the places move.
   const noted = (at, del, ins, before, { undoable = true, caret = null } = {}) => {
-    changes += 1;
     const now = before.slice(0, at) + ins + before.slice(at + del);
+    // (A key that wrote what stood there is no step of the field's undo, and no change
+    // of the text: the undo after it takes the edit before it. Seen in the app.)
+    const same = now === before;
+    if (!same) changes += 1;
     seen.push({ text: before, anchors: places() });
-    if (undoable)
+    if (same);
+    else if (undoable)
       hist.push({ before, at, del, ins, anchors: places(), n: changes, pastes: [...c.pastes.keys()] });
     else hist = [];
     const e = { at, del, ins };
@@ -944,12 +959,7 @@ async function walk(mac, acts, mode) {
       const e = { at: h.at, del: h.ins.length, ins: back };
       for (const b of pending) {
         const snap = h.anchors.find(x => x.a === b);
-        // (His key had written what stood there, and the undo changes no text: the
-        // pane can read nothing of it, and the places are those before his key or
-        // those after it.)
-        if (snap && now === h.before)
-          b.alts = [...snap.alts.map(x => ({ ...x })), ...b.alts.filter(x => !snap.alts.some(z => sameAlt(z, x)))];
-        else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
+        if (snap) b.alts = snap.alts.map(x => ({ ...x }));
         else across(b, readings(e, now, h.before, range.end));
       }
       // (A read keyed after the change that is undone here, where the box has held
@@ -1076,6 +1086,14 @@ async function walk(mac, acts, mode) {
       if (!pasteTokens(T()).some(t => t.n === n))
         flag('paste-without-token', { n, text: T() });
     last = T();
+    // (BOX23_TRACE=1: every act with the box, the oracle's places and the pane's after it.)
+    if (process.env.BOX23_TRACE)
+      console.log(
+        `${String(i).padStart(2)} ${name.padEnd(12)} ${a.toFixed(2)} ${b.toFixed(2)} ${JSON.stringify(T())} ${JSON.stringify(c.range())}`,
+        `reads=${JSON.stringify(pending.map(p => [p.kind, p.due, p.alts.map(x => [x.s, x.e, x.touched ? 1 : 0])]))}`,
+        `marks=${JSON.stringify(c.marks.landing.map(m => [m.start, m.end, m.was]))}`,
+        flags.map(f => `${f.kind}@${f.step}`).join(' ')
+      );
   }
   stepNo = acts.length;
   try {

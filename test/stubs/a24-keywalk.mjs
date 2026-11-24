@@ -22,9 +22,12 @@
 // He acts once the app's time for a command, as it is at that moment, has passed since
 // his last act: a command asked while that time was longer is still on its way then.
 // What it does not hold against the mod: where the FIRST command of a coming (the one
-// the mod has to ask) lands after his next act, the app carried commands out in
-// another order than they were asked in, and where the keyboard ends is the app's
-// doing: such a walk is judged by the other lines alone (`overtaken`).
+// the mod has to ask) lands after his next act, he went on before the app had carried
+// out what it was asked before (its time for a command got shorter while that one was
+// on its way, and he waits the shorter one), and where the keyboard ends is not the
+// mod's doing: such a walk is judged by the other lines alone (`overtaken`). The
+// mod's own commands keep their order: the fake core lands none before one asked
+// earlier (core.mjs), as splits.mjs has the app do.
 // What it does not draw: two panes of one conversation, a zoomed pane.
 import { pane, shell, shown, standIn } from './agents.mjs';
 import { world } from './core.mjs';
@@ -94,15 +97,16 @@ async function walk(seed, acts) {
   let acted = 0; // when he last acted
   const run = world.run.bind(world);
   world.run = (name, args) => {
+    const done = run(name, args);
     if (name === 'pane.focus')
       ranAt.push({
         at: world.now,
         pane: args.pane,
-        lands: world.now + world.focusLag,
+        lands: world.focusLands,
         first: !ranAt.some(c => c.pane === args.pane && c.at >= acted),
         late: false,
       });
-    return run(name, args);
+    return done;
   };
   // He acts: what is still on its way lands after this act.
   const acts_ = () => {

@@ -13,7 +13,12 @@
 // - a machine that is away reads "unavailable" too, and nothing reaches it;
 // - a block whose terminal is gone is taken out by the app;
 // - pane.swap trades two blocks' places: the size stays with the place, the rest goes
-//   with the block.
+//   with the block;
+// - the app carries commands out in the order they were asked (herdr.d.ts `run`: "Most
+//   commands apply right after the call returns"; seen live for a swap and a close of
+//   one moment, LOG.md "the two trade places first"; splits.mjs has the same): a
+//   `pane.focus` lands no earlier than the one asked before it, however much shorter
+//   the app's time for it (`focusLag`) has become meanwhile.
 import * as fs from 'node:fs';
 
 export * from './herdr.mjs';
@@ -66,6 +71,7 @@ class World {
     this.sharedState = new Map();
     this.focus = null; // { pane, terminal }
     this.focusLag = 0; // ms from pane.focus to the focus being there (0: at once; the app: a moment later)
+    this.focusLands = 0; // when the last pane.focus that was asked lands (or landed)
     this.zoomed = null; // the pane that fills its tab, as the app names it
     this.shown = null; // the tab the app shows, as it names it (null: whichever is asked about)
     this.active = true; // the app's window is the one in front
@@ -555,8 +561,10 @@ class World {
       };
       // With a lag, whoever asks in the same moment still finds the focus where it was
       // (two copies' frames both see a stand-in in front).
-      if (this.focusLag)
-        this.timers.push({ at: this.now + this.focusLag, fn: move, cx: null });
+      // (In the order asked: not before one that is still on its way.)
+      const lands = Math.max(this.now + this.focusLag, this.focusLands);
+      this.focusLands = lands;
+      if (lands > this.now) this.timers.push({ at: lands, fn: move, cx: null });
       else move();
     }
     if (name === 'pane.swap' && args.target) this.swap(args.pane, args.target);

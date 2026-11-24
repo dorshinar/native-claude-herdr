@@ -88,7 +88,8 @@ export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 //     'left'     the app did not close it: asked again when it is tried again.
 //   A job whose pane the document has no more is gone.
 // READS: machine → how its document is read: { asked, n, pending, heard: the latest
-//   read that answered, unread: the latest one asked did not }.
+//   read that answered, unread: the latest one asked did not, again: when it was last
+//   tried again for its panes (`renew`) }.
 const WANTS = [];
 const JOBS = new Map();
 const READS = new Map();
@@ -144,8 +145,10 @@ function recall(now) {
 }
 
 const reads = machine => {
-  if (!READS.has(machine))
-    READS.set(machine, { asked: 0, n: 0, pending: false, heard: 0, unread: false });
+  if (!READS.has(machine)) {
+    const none = { asked: 0, n: 0, pending: false, heard: 0, unread: false, again: 0 };
+    READS.set(machine, none);
+  }
   return READS.get(machine);
 };
 
@@ -190,8 +193,10 @@ const busy = machine =>
 
 // It is tried again for the panes of a machine that are still there, by the next
 // document: a pane is asked for in the place of one that got none, and the app is asked
-// once more to close one whose place is taken.
-function renew(machine) {
+// once more to close one whose place is taken. (`now`: for an ask that failed and no
+// document has said so yet: `carryOn`.)
+function renew(machine, now) {
+  reads(machine).again = now;
   for (const job of JOBS.values()) {
     if (job.machine !== machine) continue;
     if (job.state === 'failed') job.state = 'found';
@@ -282,7 +287,11 @@ function wantFor(job, props, row) {
 // the pane: with a document that far behind, one key gave two conversations, one of
 // them empty. A key pressed in that second waits it out.)
 // The document has no pane in its place a second after the ask, or the app refused:
-// the split failed, and the pane waits to be tried again (its copy says so).
+// the split failed, and the pane waits to be tried again (its copy says so). Where it
+// was tried again since that second was over, and no document could be read between
+// (herdr-core was away), this document is that try's: the pane is asked for by it.
+// (That try was spent on learning that the ask had failed, and the pane waited for the
+// next one: 4 to 28 s more with its line, and for good after the last.)
 // The pane in its place is in the document: the old one goes. The two trade places
 // first (seen live: where the split lay along the row or column the old pane already
 // stood in, the room of a pane that closes goes to the pane BEFORE it, and the new pane,
@@ -313,8 +322,11 @@ function carryOn(job, block, all, now, asked, row) {
     return;
   }
   if (placed(job)) job.state = 'found';
-  if (job.state === 'asked' && (job.refused || now - job.asked >= LAND_MS))
-    Object.assign(job, { state: 'failed', failed: job.refused ? 'refused' : 'unmade' });
+  if (job.state === 'asked' && (job.refused || now - job.asked >= LAND_MS)) {
+    const tried = reads(machine).again - job.asked >= LAND_MS;
+    const failed = job.refused ? 'refused' : 'unmade';
+    Object.assign(job, { state: tried ? 'found' : 'failed', failed });
+  }
   if (job.state !== 'found') return;
   if (asked - loaded < LAND_MS) return;
   if (!job.props) {
@@ -442,7 +454,7 @@ export class Newcomer {
     WANTS.push(want);
     keep(want, this.at);
     // (What an earlier copy left to be tried again is, by the document read now.)
-    renew(this.machine);
+    renew(this.machine, this.at);
     read(this.machine, this.at);
     this.clock = cx.timer.every(LOOK_MS, cx => this.look(cx));
   }
@@ -452,18 +464,25 @@ export class Newcomer {
   // that the pane is still there: it is tried again at `AGAIN_AT`, and after the last of
   // those the clock stops. No pane left over reads for ever: what is tried from then on
   // is by another copy's start.
+  // Not while the last try's own document is awaited (for as long as a read is waited
+  // for, `HEARD_MS`): `unread` is the word of the read before it. (After a document
+  // that could not be read the clock stopped 20 ms into the last try: the pane that
+  // try's document asked for came, and the old one stayed beside it for good, saying
+  // "Close it, or press the key again.")
   look(cx) {
     const now = Date.now();
     const age = now - this.at;
-    if (age < WAIT_MS || (busy(this.machine) && !reads(this.machine).unread))
-      read(this.machine, now);
-    else if (this.tries === AGAIN_AT.length) {
+    const r = reads(this.machine);
+    if (age < WAIT_MS || (busy(this.machine) && !r.unread)) read(this.machine, now);
+    else if (this.tries < AGAIN_AT.length) {
+      if (age >= AGAIN_AT[this.tries]) {
+        this.tries += 1;
+        renew(this.machine, now);
+        read(this.machine, now);
+      }
+    } else if (!r.pending || now - r.asked >= HEARD_MS) {
       this.over = true;
       this.clock.cancel();
-    } else if (age >= AGAIN_AT[this.tries]) {
-      this.tries += 1;
-      renew(this.machine);
-      read(this.machine, now);
     }
     const line = this.says(now);
     if (line === this.line) return;

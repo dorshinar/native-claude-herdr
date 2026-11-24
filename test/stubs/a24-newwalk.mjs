@@ -26,10 +26,12 @@
 //     (the new one is named some 75 ms after it was made). The mod goes by where a
 //     key's pane stands, behind the pane he was in: a pane the stand-in put behind
 //     another than the app would takes that one's word.)
-// What it does not hold against the mod (`known`): P1 (a) after the app started again
-// in the moment between the mod's ask to close a pane and its going (the pane is closed
-// once more by the next module, which the stub counts as a pane that is not there: the
-// lens' seeds 1241, 1318, 2308, 20070: the app's own ids, the same before and after);
+// What it does not hold against the mod (`known`). (Not among them any more: every
+// P1 (a) "pane.close of" and "pane.swap of" in a scenario in which the app started
+// again. That was for a pane closed once more by the next module, in the moment after
+// it went at the ask of the module before: the lens' seeds 1241, 1318, 2308, 20070,
+// and after the mod's files were saved a fresh seed's, 16021470. The stand-in app
+// says which asks those are now, by the time since the pane went: splits.mjs `again`.)
 // P1 (e) where a later key's panes came to stand between a pane and the pane in its
 // place: the app refused a close for a while (the lens' seeds 1096, 3003: when the
 // closes are asked again, in one moment, the room of the first goes to a pane that is
@@ -84,12 +86,14 @@ export function scenario(seed) {
 
 // What the acts are in the stub's world.
 function doesOf(sc, notes) {
+  // (An act that is a function of the stub's world is a test's own: as it is.)
   return sc.acts.map(act => ({
     at: act.at,
     what:
       act.what === 'reloads' ||
       act.what === 'restarts' ||
-      act.what === 'switches'
+      act.what === 'switches' ||
+      typeof act.what === 'function'
         ? act.what
         : w => {
             const alive = w.alive();
@@ -144,8 +148,7 @@ export async function runOne(sc, held) {
   }
   const faults = [];
   let checked = 0;
-  // P1. (Not (a) where the app started again: see `known`, above.)
-  const again = sc.acts.some(a => a.what === 'restarts');
+  // P1
   const inNew = out.P.some(
     x => x.how === 'key' && out.P.find(y => y.id === x.keyFrom)?.kind === 'new'
   );
@@ -153,7 +156,6 @@ export async function runOne(sc, held) {
     sc.acts.some(a => a.what === 'switches') &&
     sc.acts.some(a => a.what === 'restarts' || a.what === 'reloads');
   for (const problem of out.problems) {
-    if (again && /^\(a\) pane\.(close|swap) of /.test(problem)) continue;
     if ((notes.failed || inNew) && problem.startsWith('(e) ')) continue;
     if (away && problem.startsWith('(c) ')) continue;
     const traded = /^\(a\) \S+ trades places with (\S+),/.exec(problem);

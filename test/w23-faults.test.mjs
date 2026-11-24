@@ -27,7 +27,7 @@ const { FAULTS_MOST, FAULT_LISTED, faultNoted } =
   await import('../mod/store.js');
 const { agentBody } = await import('../mod/transcript.js');
 
-const HEAD = 'Not drawn';
+const HEAD = 'Faults';
 // What a fault's message may hold: words of a line of the log, markup, a character
 // that turns the ones after it around.
 const RAW = "Cannot read properties of null (reading '**secret** `words` ‮<b>')";
@@ -107,7 +107,7 @@ test('23C7 (d): a part that throws and a row that throws are both listed in /sta
   const lines = await status(v, cx);
   assert.equal(
     after(lines, HEAD),
-    '2 parts of the pane. Copy these lines into a report: a click on one copies it with its trace, a click here all of them.'
+    "2 faults of the pane's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them."
   );
   const todos = v.faults.get('todos').times;
   assert.ok(todos >= 2, 'the part is counted at each frame');

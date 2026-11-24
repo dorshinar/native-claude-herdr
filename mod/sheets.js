@@ -180,7 +180,8 @@ function unread(unknown) {
   return `${plural(kinds.length, 'kind')} of message: ${kinds.map(([kind, count]) => `${kind} ×${count}`).join(', ')}`;
 }
 
-// What could not be drawn (the pane's `faults`: store.js `faultNoted`), as facts of the
+// The pane's own faults (its `faults`, store.js `faultNoted`: a part, a row or an agent
+// that could not be drawn, the reading of the log that threw), as facts of the
 // status sheet, where there is any: a line that says what to do with them, then each by
 // its name, how often it threw and the first line of its message. The line in the
 // fault's place on screen says the kind of fault and never the message; this is where
@@ -193,8 +194,8 @@ function faultFacts(faults) {
   const whole = ([name, { fault, times }]) => `${name} ×${times}\n${fault}`;
   return [
     [
-      'Not drawn',
-      `${plural(all.length, 'part')} of the pane. Copy these lines into a report: a click on one copies it with its trace, a click here all of them.`,
+      'Faults',
+      `${plural(all.length, 'fault')} of the pane's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them.`,
       all.map(whole).join('\n\n'),
     ],
     ...all.map(entry => [

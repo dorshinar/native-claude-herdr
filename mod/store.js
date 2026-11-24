@@ -205,10 +205,11 @@ export function applyLines(state, text) {
 // words. Never the JS message ("Cannot read properties of null (reading 'content')" is
 // nothing to act on, and it can quote what the line held): that is kept where whoever
 // debugs looks (a row's `fault`, the status sheet's "Not understood", the pane's `faults`).
+export const OWN_FAULT = 'my-claude ran into a fault of its own';
 export function faultSays(e) {
   if (e instanceof RangeError) return 'it is too large or nested too deep';
   if (e instanceof TypeError) return 'it has a shape my-claude does not know';
-  return 'my-claude ran into a fault of its own';
+  return OWN_FAULT;
 }
 
 // What every line of a part, a row or an agent that could not be drawn ends with: where

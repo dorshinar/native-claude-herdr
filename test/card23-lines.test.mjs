@@ -161,7 +161,7 @@ test('23R4: on screen: the row of such a line, and the line in place of a row th
   assert.match(v.faults.get('row bad').fault, /secret words of the line/);
 });
 
-test("23R4: a fault of the pane's own while it reads the log: the offline line says the kind of fault, the status sheet has the JS message", async t => {
+test("23R4: a fault of the pane's own while it reads the log: the offline line says whose fault it is (23W2: no line of the log is at fault there), the status sheet has the JS message", async t => {
   const { v, cx } = await realPane();
   const s = v.session;
   t.after(() => s.close());
@@ -198,7 +198,7 @@ test("23R4: a fault of the pane's own while it reads the log: the offline line s
   assert.equal(s.link, 'offline');
   assert.equal(
     s.error,
-    'my-claude could not go on reading the log: it has a shape my-claude does not know. It tries again.'
+    'my-claude ran into a fault of its own'
   );
   assert.match(s.phase, /secret words of the line/);
   // A failure of the link keeps its own words.

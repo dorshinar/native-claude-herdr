@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, faultSays, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
+import { OWN_FAULT, apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -23,6 +23,9 @@ const QUICK = 3;
 const EMPTY_MS = 500;
 // What a read fails with where the reader's answer names no place in the log (`inLog`).
 const NO_PLACE = 'the log reader answered something else than a place in the log';
+// A call's failure where the far side DID answer, and not with what was asked for: the
+// link is there, and the pane does not say "Not connected" of it (`Session.away`).
+const unshaped = message => Object.assign(new Error(message), { unshaped: true });
 const RENEW_MS = 60000; // a daemon of an earlier build: how soon the far side is asked again
 // A question whose answer is late is asked a second time (`twice`): how late, for each.
 const STATUS_AGAIN_MS = 2500;
@@ -443,7 +446,7 @@ export async function bridgeJson(machine, args, timeout) {
   try {
     return JSON.parse(out);
   } catch {
-    throw new Error(`the pane's helper answered something unexpected: ${out.slice(0, 200)}`);
+    throw unshaped(`the pane's helper answered something unexpected: ${out.slice(0, 200)}`);
   }
 }
 
@@ -538,12 +541,12 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   try {
     header = JSON.parse(cut < 0 ? out : out.slice(0, cut));
   } catch {
-    throw new Error(`the log reader answered something else: ${out.slice(0, 160)}`);
+    throw unshaped(`the log reader answered something else: ${out.slice(0, 160)}`);
   }
   // (Its first line is an object. `null`, a number or a list is JSON too, and a read of
   // `.error` off `null` was a TypeError, which was the pane's offline line.)
   if (!header || typeof header !== 'object' || Array.isArray(header))
-    throw new Error(`the log reader answered something else: ${out.slice(0, 160)}`);
+    throw unshaped(`the log reader answered something else: ${out.slice(0, 160)}`);
   if (header.error) throw new Error(String(header.error));
   return { header, body: cut < 0 ? '' : out.slice(cut + 1) };
 }
@@ -1040,6 +1043,12 @@ export class Session extends Deadlines {
     this.gen = null; // the log's generation, as its start said
     this.link = 'connecting'; // connecting | live | offline | stopped
     this.error = null; // why the link is not live, in words
+    // While the link is "offline", what keeps the log from being read: 'link' (Claude's
+    // machine is not reached), 'answer' (it answered, and not with what a read is
+    // answered with), 'own' (a fault of the pane's own code under the reading). The
+    // note under the rows and the greeting say each in its own words (states.js `awaySays`).
+    this.away = null;
+    this.onFault = null; // told of a fault of the pane's own under the reading: e => … (the pane notes it for "/status")
     this.closed = false; // the pane closed: every loop ends
     this.onChange = null; // told when the log brought something: cx => …
     // -- the loop that reads the log (`run`, `stream`)
@@ -1868,6 +1877,7 @@ export class Session extends Deadlines {
           if (mine !== this.generation) return;
           this.link = 'live';
           this.error = null;
+          this.away = null;
           cx.notify();
         }
         if (this.offset === 0) {
@@ -1894,7 +1904,7 @@ export class Session extends Deadlines {
             throw e;
           });
           if (this.closed || mine !== this.generation) return;
-          if (!inLog(first.header)) throw new Error(NO_PLACE);
+          if (!inLog(first.header)) throw unshaped(NO_PLACE);
           // (One that came by its second asking brought the smallest piece: that says
           // nothing of how the link carries megabytes, and gave back what misses took.)
           if (!first.again) this.arrived(first.took, patience);
@@ -1951,14 +1961,16 @@ export class Session extends Deadlines {
         failures += 1;
         this.at(`failed: ${e?.message ?? e}`);
         this.link = 'offline';
-        // A fault of the pane's own while it read (not of the link, whose words are its
-        // own): the kind of fault, as the row of a line that could not be read says it
-        // (store.js `faultSays`). The JS message is in the phase above, which the
-        // status sheet shows beside the link.
-        this.error =
-          e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
-            ? `my-claude could not go on reading the log: ${faultSays(e)}. It tries again.`
-            : String(e?.message ?? e);
+        // A fault of the pane's own while it read is not the link's, whose words are its
+        // own: it is said as such (no line of the log is at fault here: one that cannot
+        // be read has a row of its own, store.js `apply`), never by its JS message: that
+        // is in the phase above, which the status sheet shows beside the link, and the
+        // pane notes it for the sheet's list of faults. That the loop tries again is
+        // said by whoever draws this (states.js `awaySays`), once.
+        const own = e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError;
+        this.away = own ? 'own' : e?.unshaped ? 'answer' : 'link';
+        this.error = own ? OWN_FAULT : String(e?.message ?? e);
+        if (own) this.onFault?.(e);
         cx.notify();
         await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(failures, 5)));
       }
@@ -2044,7 +2056,7 @@ export class Session extends Deadlines {
         await this.breathe(cx, done.asked);
         continue;
       }
-      if (!inLog(header, true)) throw new Error(NO_PLACE);
+      if (!inLog(header, true)) throw unshaped(NO_PLACE);
       if (header.o > header.from)
         ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
       else if (!header.more && !ready.size) this.behind = false;
@@ -2264,6 +2276,7 @@ export class Session extends Deadlines {
     // listens to any more: it is said here. The new loop finds out when the link is back.
     if (why === 'silent' && before?.why === 'silent' && before.polls === polls) {
       this.link = 'offline';
+      this.away = 'link';
       this.error = `no answer from ${this.machine ?? "Claude's machine"}`;
       cx.notify();
     }

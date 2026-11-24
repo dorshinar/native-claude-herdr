@@ -68,7 +68,7 @@ import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
 import { authCard } from './notes.js';
-import { STANDS, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
+import { STANDS, awaySays, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
 import {
   apply,
   applyLines,
@@ -407,6 +407,7 @@ export default class MyClaude extends View {
       resume: p.resume ?? null,
     });
     this.session.onChange = cx => this.changed(cx);
+    this.session.onFault = e => faultNoted(this.faults, 'reading the log', e);
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     // (What the session's ledger holds unsettled is kept beside the draft: composer.js `keepSending`.)
@@ -2733,14 +2734,15 @@ export default class MyClaude extends View {
     const stands = standsAs(this.session);
     const offline = stands === 'offline';
     const starting = stands === 'connecting' || stands === 'starting';
+    const away = offline ? awaySays(this.session) : null;
     const text = offline
-      ? 'Cannot reach Claude Code'
+      ? away.title
       : starting
         ? 'Starting Claude Code…'
         : 'What should we build?';
     const detail =
       offline
-        ? this.session.error
+        ? away.detail
         : s.history.loading
           ? 'Reading the conversation…'
           : this.cwd
@@ -2790,11 +2792,7 @@ export default class MyClaude extends View {
         .border_color(t.line)
         .text_size(SIZE.small)
         .text_color(t.muted)
-        .child(
-          div().child(
-            `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
-          )
-        );
+        .child(div().child(awaySays(this.session).note));
     // What the link itself says is the header's and the greeting's: the note goes by how
     // the conversation stood when it was last heard of.
     const stands = standsAs(this.session, { link: false });

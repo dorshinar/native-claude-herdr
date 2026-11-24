@@ -1,7 +1,7 @@
 // What the stream's rarer states say to the person, in plain words: plan limits, retries,
 // login trouble, a process that ended. Pure: the store and the view call these.
-import { span } from './format.js';
-import { isBusy } from './store.js';
+import { oneLine, span } from './format.js';
+import { FAULT_LISTED, isBusy } from './store.js';
 
 const WINDOWS = {
   five_hour: '5 hour',
@@ -169,6 +169,29 @@ export function standsAs(session, { link = true } = {}) {
   if (s.asks.length) return 'asking';
   if (isBusy(s)) return 'working';
   return run.state === 'starting' ? 'starting' : 'rest';
+}
+
+// A conversation that is not being read ("offline"), as the two places that say so say
+// it: the note under a pane's rows (`note`) and the greeting of an empty pane (`title`,
+// and `detail` under it). By what keeps it from being read (transport.js `away`): only
+// a link that is down is "Not connected"; where Claude's machine answered and the
+// answer was no answer to a read, or the pane's own code threw under the reading, the
+// link is there and the conversation is not read. That it is tried again is said here,
+// once (the session's words say only what happened). A fault of the pane's own is
+// listed in "/status": said where it is the pane's.
+const AWAY = {
+  link: { head: 'Not connected', title: 'Cannot reach Claude Code', back: 'when the link is back' },
+  read: { head: 'Not reading the conversation', title: 'Cannot read the conversation', back: 'once it is read again' },
+};
+export function awaySays(session) {
+  const { head, title, back } = !session.away || session.away === 'link' ? AWAY.link : AWAY.read;
+  const why = session.error ? oneLine(session.error, 200) : '';
+  const look = session.away === 'own' ? ` ${FAULT_LISTED}` : '';
+  return {
+    title,
+    detail: why ? `${session.error}${look && `.${look}`}` : '',
+    note: `${head}${why ? `: ${why}` : ''}.${look} Trying again; what Claude does meanwhile shows ${back}.`,
+  };
 }
 
 // What is made of each word: `says` beside the header's dot, `tone` the dot's colour (a

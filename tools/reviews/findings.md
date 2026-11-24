@@ -4994,3 +4994,16 @@ every kind, one process each) and not the last pass's diff.
 - Not seen live: the three charts that never ended (by tests through the real row:
   the test app would have to be given an answer that writes one), two panes on one
   slot (22D2), a group that refuses a signal (22D3).
+
+# Pass 23 (2026-11-24; the brief: `tools/reviews/pass23.md`; main at 7e1ae94 and after: node 4448, python 1419, lint 0)
+
+Begun while pass 22's last lens (the tests of the daemon, over d22) is still out: its
+section follows when it reports, and pass 22 is closed there. THE GROUND, NOT THE DIFF:
+each lens walks its class of fault over the whole of its files first. The first wave:
+never-ends (the performance lens' class, second walk), throws (what an exception on
+content does to the pane: never walked as a whole), rows (every thing in the store
+that has a life, by generated orders), pane (a random walk over the whole box with an
+oracle), security (every place untrusted text becomes more than text, every sender of
+an answer, every file written), protocol (every field read and every type handled
+against the recordings and the binary). The agent's files did not change in pass 22:
+its clean lens of pass 22 stands unless the second wave walks them again.

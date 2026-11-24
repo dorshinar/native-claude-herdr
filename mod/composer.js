@@ -58,7 +58,6 @@ import {
   ghostFor,
   ghosted,
   mentionAt,
-  messageOnEnter,
   pasteToken,
   pasteTokens,
   tokenOf,
@@ -1481,9 +1480,7 @@ export class Composer {
   // (A "/" alone or a name still being typed is the list's, `modeOf`: Enter takes the
   // list's pick, where a moment before it sent both lines as words.)
   opens(had, rest) {
-    // (As Enter reads the box: without the blanks behind it. "/-clear " is a name being
-    // typed to Enter, which takes the list's pick: /clear.)
-    const runs = text => Boolean(this.beginsAs(text)) || modeOf(text.trimEnd()) === 'slash';
+    const runs = text => Boolean(this.beginsAs(text)) || modeOf(text) === 'slash';
     return !runs(had) && runs(rest);
   }
 
@@ -2382,12 +2379,11 @@ export class Composer {
   // file. (A lone "!" too, to `reads`: Enter and a scripted send send nothing of it,
   // `bare`.)
   plain() {
-    // (As Enter reads it: without the blanks behind it. "/ " is "/" to Enter, which
-    // takes the list's pick.)
-    const typed = this.text().trimEnd();
-    // (A name still being typed is the list's: Enter there takes its pick.)
+    // (A name still being typed is the list's: Enter there takes its pick. With a blank
+    // behind it no list is drawn, and Enter reads the line without that blank.)
+    const typed = this.text();
     if (modeOf(typed) === 'slash') return false;
-    return reads(typed, { files: this.files.length > 0, said: this.said() }).kind === 'words';
+    return reads(typed.trimEnd(), { files: this.files.length > 0, said: this.said() }).kind === 'words';
   }
 
   // The box as it stands, in all that Enter reads of it: the text, the mark of a shell
@@ -2590,15 +2586,23 @@ export class Composer {
         return;
       }
     }
-    let text = enter ? messageOnEnter(now, this.typed) : now.trimEnd();
+    // (The box as he pressed Enter on it; the message is that without the blanks at its
+    // end.)
+    const pressed = withoutEnter(now, before);
+    let text = pressed.trimEnd();
     // The Enter's own line break is no deletion: where it fell inside a token, the token
     // is whole again without it, and its paste with it (the undo of that change).
     if (text !== now) {
-      const whole = withoutEnter(now, before);
-      this.pastesNow(whole, true);
-      this.counted = whole;
+      this.pastesNow(pressed, true);
+      this.counted = pressed;
     }
-    const s = this.slash(text);
+    // The "/" list's pick, where the list is drawn for the box he pressed Enter on
+    // (`slash`, as `menu` asks it): a blank or a line break behind the name closes the
+    // list, and the line goes as it is, a command where the name is one's whole name
+    // (`reads`), else to Claude Code. (Asked of the text without the blanks at its end,
+    // Enter took the pick of a list nobody saw: "/cl " restarted the conversation, "/e "
+    // stopped it.)
+    const s = this.slash(pressed);
     if (s && s.pick >= 0) {
       const picked = s.items[s.pick];
       // A command that takes arguments is completed for them; one that takes none runs.

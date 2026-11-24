@@ -49,11 +49,10 @@
 //     nothing ("dirty"), one that brings nothing, or the same words over the same
 //     words, does not. And it is a key for the box it was pressed on as its reads
 //     found it: an edit he took back before the read answered is none.
-//   - DECLARED, AND LEFT TO THE MAIN SESSION (the ledger, "Left by box23"): Enter
-//     reads the box without the blanks at its end, so "/b " or "/⏎" is a name still
-//     being typed to Enter, which takes the list's pick (composer.js `plain`, `opens`
-//     say so), though no list is drawn for a name with a blank behind it: "/b ",
-//     Enter, ran /background. Not held against the box here.
+//   - (Held against the box since 23T1, `command-not-shown`: a command runs for a
+//     list's pick only where the list was drawn at the key. This oracle had taken the
+//     rows of the box without the blanks at its end for "listed", as Enter then read
+//     it: "/b " and Enter ran /background, "/cl " restarted the conversation.)
 //   - Where a key that waited is over, the box may have lost the blanks at its end: an
 //     Enter that sends nothing puts the words back as it read them (`setText(typed)`).
 //   - A folded landing is found by the number of the paste it made, not by the first
@@ -470,9 +469,8 @@ async function walk(mac, acts, mode) {
     from: side.asked.length,
     ranFrom: mac.ran.length,
     search: Boolean(c.search),
-    // (The list's rows; where none is drawn, those of the box without the blanks at
-    // its end, which is what Enter reads: the module's head.)
-    listed: (c.menu?.()?.items ?? c.slash(T().trimEnd())?.items ?? []).map(i => i?.name).filter(Boolean),
+    // (The rows of the list that is drawn at the key: none where none is.)
+    listed: (c.menu()?.items ?? []).map(i => i?.name).filter(Boolean),
     dirty: false,
     texts: null,
   });

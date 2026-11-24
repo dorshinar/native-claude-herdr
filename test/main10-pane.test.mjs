@@ -131,14 +131,17 @@ test('10C2: into an empty box it comes as it was typed', async t => {
   assert.equal(c.text(), '/deploy staging');
 });
 
-test('10C3: what Enter reads as a "/" alone is not plain words to a scripted send', async t => {
+// (23T1: Enter takes the list's pick only where the list is drawn. "/ " and "/⏎" draw
+// none: they are a "/" for Claude to Enter, and plain words to a scripted send, which
+// reads the box as Enter does. They were `false` here while Enter took the pick.)
+test('10C3: what Enter reads as a name still being typed is not plain words to a scripted send', async t => {
   farSide();
   const { v, cx } = await realPane();
   t.after(() => v.session.close());
   const c = v.composer;
   for (const [fill, plain] of [
-    ['/ ', false],
-    ['/\n', false],
+    ['/ ', true],
+    ['/\n', true],
     ['/', false],
     ['/pl ', false],
     ['/ foo', true],

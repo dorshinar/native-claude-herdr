@@ -4659,3 +4659,9 @@ What the pass taught, for pass 22's brief:
 
 The Mac has not answered since about 15:00 UTC on 2026-11-23: the fifteenth install
 waits. Pass 22 is next (`tools/reviews/pass22.md`), over everything pass 21 changed.
+
+# Pass 22 (2026-11-24, night; over pass 21's fixes: the main session's box, held line, rows and store, a21, d21, the tests the lenses gave; the brief: `tools/reviews/pass22.md`; main at f195d74 and after: node 4373, python 1393, lint 0)
+
+In two waves: first protocol (it found pass 21's deepest fault last), rows, pane, daemon
+with its robustness, agent with its robustness, security; then, over the first wave's
+fixes, thermo, performance, tests in two halves, words.

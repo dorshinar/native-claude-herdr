@@ -64,7 +64,7 @@ import {
   findMark,
   findProbe,
 } from './findbar.js';
-import { baseName, cost, duration, homeOf, oneLine, shortPath, tokens, unhidden } from './format.js';
+import { baseName, cost, duration, homeOf, notShown, oneLine, shortPath, tokens, unhidden } from './format.js';
 import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
@@ -84,12 +84,13 @@ import {
   tasksShown,
 } from './store.js';
 import { Quote, quoteChip } from './quote.js';
+import { CAPS } from './rowparts.js';
 import { Opens, Rows, pictureSeen } from './rowviews.js';
 import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf, named } from './standin.js';
 import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
-import { currentTodo, todoText } from './tools.js';
+import { currentTodo, todoText, todosShown } from './tools.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
@@ -2643,6 +2644,12 @@ export default class MyClaude extends View {
   }
 
   // The checklist Claude keeps, pinned over the box while there is unfinished work.
+  // Open, it shows the to-dos around the one the list is at (tools.js `todosShown`), and
+  // says how many there are above and below: AT MOST 500 CALLS OF THE KIT WHATEVER THE
+  // LIST (its line, twenty to-dos at 17, the two lines of what is not shown). It is drawn
+  // in the pane's own frame, at every frame, and it drew every to-do: 648 of them were
+  // what a frame takes, 2,119 what the kit ends a frame for, and a TaskCreate adds to
+  // the list for a whole conversation. The counts of its line are of the whole list.
   todos(t) {
     const todos = this.session.state.todos;
     if (!todos?.length) return null;
@@ -2683,20 +2690,21 @@ export default class MyClaude extends View {
       )
       .child(icon(open ? 'chevron-down' : 'chevron-up', 10, t.dim));
     if (!open) return div().w_full().pb(6).child(head);
+    const { from, to } = todosShown(todos, CAPS.checklist);
+    const cut = (n, name) =>
+      div().id(`${id}-${name}`).min_h(22).text_size(SIZE.small).text_color(t.dim).child(`… ${notShown(n, 'more to-do')}`);
+    // (A list that shows whole is drawn with not a call more than its to-dos.)
+    const over = el => (from > 0 ? el.child(cut(from, 'above')) : el);
+    const under = el => (to < todos.length ? el.child(cut(todos.length - to, 'below')) : el);
     return v_flex()
       .w_full()
       .pb(6)
       .gap(4)
       .child(
-        v_flex()
-          .w_full()
-          .px(10)
-          .py(6)
-          .gap(2)
-          .rounded(8)
-          .bg(t.codeBg)
-          .children(
-            todos.map((todo, index) => {
+        under(
+          over(v_flex().w_full().px(10).py(6).gap(2).rounded(8).bg(t.codeBg)).children(
+            todos.slice(from, to).map((todo, at) => {
+              const index = from + at;
               const isDone = todo.status === 'completed';
               const active = todo.status === 'in_progress';
               return h_flex()
@@ -2724,6 +2732,7 @@ export default class MyClaude extends View {
                 );
             })
           )
+        )
       )
       .child(head);
   }

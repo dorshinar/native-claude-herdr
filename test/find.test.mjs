@@ -365,9 +365,10 @@ test('find: a web search by its answer and by the links that show', () => {
   assert.deepEqual(at('result number 11.').open, [tool, `${tool}:all`]);
   assert.deepEqual(at('page-12/').open, [tool, `${tool}:all`]);
   assert.deepEqual(at('result number 60.').open, [tool, `${tool}:all`]);
-  assert.deepEqual(at('result number 10.').pages, {});
-  assert.deepEqual(at('result number 60.').pages, { [`${tool}:all`]: [1, Infinity] });
-  assert.deepEqual(at('result number 61.').pages, { [`${tool}:all`]: [2, Infinity] });
+  // (A page at once past the first ones, as any block: 24P3. The list only grew.)
+  assert.deepEqual(at('result number 10.').pages, { [`${tool}:all`]: [0, 1] });
+  assert.deepEqual(at('result number 60.').pages, { [`${tool}:all`]: [1, 1] });
+  assert.deepEqual(at('result number 61.').pages, { [`${tool}:all`]: [2, 2] });
   assert.equal(search(f, [many], 'so many').length, 1);
 });
 

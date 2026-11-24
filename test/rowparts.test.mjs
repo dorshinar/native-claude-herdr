@@ -931,7 +931,9 @@ test('pages: a plain "open" of a block (a scripted command) is its first page', 
   assert.deepEqual([pagesOpen(true), pagesOpen(false), pagesOpen(undefined), pagesOpen(3)], [1, 0, 0, 3]);
 });
 
-test('pages: search results past the first ones come 50 at a time, all of them', () => {
+// (A page at once past the first ones, which fold away above as any block's: 24P3. The
+// list only grew, and a result was charged less than half of what it costs.)
+test('pages: search results past the first ones come 50 at a time, every one of them', () => {
   const hits = Array.from({ length: 130 }, (_, i) => ({
     title: `Result number ${i + 1}.`,
     url: `https://example.org/page-${i + 1}/`,
@@ -953,11 +955,14 @@ test('pages: search results past the first ones come 50 at a time, all of them',
   assert.equal(count(d), 60);
   d.click(`${ids.all(block)}:more`)({}, cx);
   d = drawing(v, row);
-  assert.equal(count(d), 110);
+  assert.equal(count(d), 50);
+  assert.equal(d.said.includes('Result number 61.') && d.said.includes('Result number 110.'), true);
   assert.equal(d.said.includes('Show 20 more results'), true);
+  assert.equal(d.said.includes('Show 60 results before (results 1–60 not shown)'), true);
   d.click(`${ids.all(block)}:more`)({}, cx);
   d = drawing(v, row);
-  assert.equal(count(d), 130);
+  assert.equal(count(d), 20);
+  assert.equal(d.said.includes('Result number 130.'), true);
   assert.equal(d.click(`${ids.all(block)}:more`), null);
   d.click(`${ids.all(block)}:less`)({}, cx);
   assert.equal(count(drawing(v, row)), 10);

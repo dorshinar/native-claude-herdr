@@ -19,7 +19,19 @@ export const asText = value =>
   value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
 
 // A count that a line says: the number where it is one, else `or`.
-const count = (value, or = 0) => (Number.isFinite(value) ? value : or);
+const numberOr = (value, or = 0) => (Number.isFinite(value) ? value : or);
+
+// Which to-dos of a list show where only `most` do (the checklist over the box, open):
+// those around the one the list is at, a few of the ones before it and the ones that
+// come next; of a list that is all done, its last ones. { from, to }: from `from` up to
+// but not `to`.
+export function todosShown(todos, most) {
+  if (todos.length <= most) return { from: 0, to: todos.length };
+  const current = currentTodo(todos);
+  const at = current ? todos.indexOf(current) : todos.length - 1;
+  const from = Math.max(0, Math.min(at - (most >> 2), todos.length - most));
+  return { from, to: from + most };
+}
 
 // What a to-do line says: what is being done while it is, else what is to do.
 export const todoText = todo =>
@@ -973,7 +985,7 @@ function describeCall(row, cwd, home) {
         mono: true,
         meta:
           s || ran
-            ? foundCount(count(s?.numFiles, files.length - notes.length), 'file', undefined, {
+            ? foundCount(numberOr(s?.numFiles, files.length - notes.length), 'file', undefined, {
                 cut: s ? s.truncated === true : notes.length > 0,
                 total: s ? s.totalMatches : Number((inAll ?? atLeast)?.[1]),
                 over: s ? s.countIsComplete === false : Boolean(atLeast),
@@ -1005,10 +1017,10 @@ function describeCall(row, cwd, home) {
       // How many lines, matches or files; null when not answered, or in words that do not say.
       const matched = s
         ? mode === 'content'
-          ? count(s.numLines, text.split('\n').length)
+          ? numberOr(s.numLines, text.split('\n').length)
           : mode === 'count'
-            ? count(s.numMatches)
-            : count(s.numFiles, files.length)
+            ? numberOr(s.numMatches)
+            : numberOr(s.numFiles, files.length)
         : said === null
           ? null
           : mode === 'content'
@@ -1110,7 +1122,7 @@ function describeCall(row, cwd, home) {
       // report comes with the task's end.
       const detached = Boolean(s?.isAsync);
       const ended = taskEnded(task);
-      const uses = count(
+      const uses = numberOr(
         s?.totalToolUseCount ?? task?.usage?.tool_uses,
         (row.children ?? []).filter(c => c.kind === 'tool').length
       );
@@ -1121,7 +1133,7 @@ function describeCall(row, cwd, home) {
       // work" has it: store.js `agentEntry`. A pause brings no answer at all.)
       else if (ended && ended !== 'finished' && (detached || !row.result)) parts.push(ended);
       if (uses) parts.push(plural(uses, 'tool use'));
-      const used = count(s?.totalTokens ?? task?.usage?.total_tokens);
+      const used = numberOr(s?.totalTokens ?? task?.usage?.total_tokens);
       if (used) parts.push(`${Math.round(used / 100) / 10}k tokens`);
       return {
         ...base,
@@ -1439,8 +1451,8 @@ function describeCall(row, cwd, home) {
     case 'ExitWorktree': {
       const action = s?.action ?? input.action;
       const lost = [
-        count(s?.discardedFiles) ? plural(s.discardedFiles, 'file') : '',
-        count(s?.discardedCommits) ? plural(s.discardedCommits, 'commit') : '',
+        numberOr(s?.discardedFiles) ? plural(s.discardedFiles, 'file') : '',
+        numberOr(s?.discardedCommits) ? plural(s.discardedCommits, 'commit') : '',
       ].filter(Boolean);
       return {
         ...base,
@@ -1463,7 +1475,7 @@ function describeCall(row, cwd, home) {
         return {
           ...base,
           title: 'End loop',
-          meta: count(s?.cancelledWakeups) ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
+          meta: numberOr(s?.cancelledWakeups) ? `${plural(s.cancelledWakeups, 'wake-up')} cancelled` : '',
           body: 'none',
         };
       const delay = s?.clampedDelaySeconds ?? input.delaySeconds;

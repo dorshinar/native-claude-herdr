@@ -9,6 +9,7 @@ import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
 import {
   CAPS,
+  LISTS,
   bashOutput,
   bodyParts,
   failureTitle,
@@ -787,6 +788,36 @@ export function sliceOf(kept, page, compute) {
   return kept.slice;
 }
 
+// A list of items (a review's findings, the to-dos of a call, pictures, what a search
+// found), paged as a block pages its lines and paid from the row's budget, an item at
+// `how.cost` (rowparts.js `LISTS`). No more of them than show folded: all are drawn,
+// paid whatever is left, with not a call more than the list itself. More: `pagedBlock`,
+// its paging lines saying `how.word`.
+//   list()            the element the items stand in
+//   items(from, to)   the elements of the items from `from` up to but not `to`
+//   boxes             the items stand one under the other: a page of them to a box, so
+//                     the view stays put when a page folds away (`inPages`)
+// (Each of these drew every item, outside every count: 135 findings, 317 to-dos or 247
+// pictures were more than a row may cost, and 5,000 links paged to their end said 6,120
+// calls for 14,404.)
+function pagedList(v, id, count, how, list, items, { boxes = true, word = how.word } = {}) {
+  if (count <= how.after) {
+    spend(v, count * how.cost);
+    return list().children(items(0, count));
+  }
+  return pagedBlock(
+    v,
+    id,
+    count,
+    how.after,
+    { page: how.page, window: how.page, cost: how.cost, word, box: () => v_flex().w_full() },
+    (page, group) => {
+      const shown = items(page.start, page.shown);
+      return list().children(boxes ? group(shown) : shown);
+    }
+  );
+}
+
 // `under`: the line stands over what it belongs to, and is ruled off below.
 function more(
   v,
@@ -1051,13 +1082,9 @@ export function userBubble(v, row, { pending, queued } = {}) {
         .gap(3)
         .when(images.length > 0, el =>
           el.child(
-            h_flex()
-              .gap(6)
-              .flex_wrap()
-              .justify_end()
-              .children(
-                images.map((img, index) => thumb(v, img, `${row.id}-${index}`))
-              )
+            thumbs(v, `${v.key}-pics-${row.id}`, images, index => `${row.id}-${index}`, () =>
+              h_flex().gap(6).flex_wrap().justify_end()
+            )
           )
         )
         .when(Boolean(row.files?.length), el =>
@@ -1167,6 +1194,20 @@ function userPaged(v, id, every) {
       v_flex().w_full().children(group(every.slice(page.start, page.shown).map(userLine)))
   );
 }
+
+// The pictures of one message or of one answer, side by side: paged past so many
+// (`pagedList`; side by side, a page of them has no box of its own). `named`: a
+// picture's name by its place.
+const thumbs = (v, id, images, named, list) =>
+  pagedList(
+    v,
+    id,
+    images.length,
+    LISTS.pictures,
+    list,
+    (from, to) => images.slice(from, to).map((img, at) => thumb(v, img, named(from + at))),
+    { boxes: false }
+  );
 
 function thumb(v, img, id) {
   const t = v.t;
@@ -1809,13 +1850,17 @@ function diffBody(v, row, d, id) {
   );
 }
 
-function todoList(v, todos, id) {
+function todoList(v, todos, id, word) {
   const t = v.t;
-  return v_flex()
-    .w_full()
-    .gap(2)
-    .children(
-      (todos ?? []).map((todo, index) => {
+  return pagedList(
+    v,
+    id,
+    (todos ?? []).length,
+    LISTS.todos,
+    () => v_flex().w_full().gap(2),
+    (from, to) =>
+      todos.slice(from, to).map((todo, at) => {
+        const index = from + at;
         const done = todo.status === 'completed';
         const active = todo.status === 'in_progress';
         return h_flex()
@@ -1843,8 +1888,9 @@ function todoList(v, todos, id) {
               .when(active, el => el.font_medium())
               .child(todoText(todo))
           );
-      })
-    );
+      }),
+    { word }
+  );
 }
 
 // A review's findings: where, what, and what goes wrong.
@@ -1852,11 +1898,15 @@ function findingList(v, findings, id) {
   const t = v.t;
   const tell = toPane(v);
   const tone = { fixed: t.ok, skipped: t.dim, no_change_needed: t.dim, CONFIRMED: t.warn };
-  return v_flex()
-    .w_full()
-    .gap(8)
-    .children(
-      findings.map((f, index) => {
+  return pagedList(
+    v,
+    id,
+    findings.length,
+    LISTS.findings,
+    () => v_flex().w_full().gap(8),
+    (from, to) =>
+      findings.slice(from, to).map((f, at) => {
+        const index = from + at;
         return v_flex()
           .id(`${id}-finding-${index}`)
           .w_full()
@@ -1915,7 +1965,7 @@ function findingList(v, findings, id) {
             )
           );
       })
-    );
+  );
 }
 
 // A file that was read: its lines, numbered from where the read began (and behind the
@@ -1973,69 +2023,75 @@ function codeBody(v, row, part) {
   );
 }
 
-// What a search found, and under it what the search itself answered. Put together as
-// every block that pages (`pagedBlock`); a list that only grows (`window: Infinity`): none
-// of its rows ever folds away above.
+// What a search found, and under it what the search itself answered: a list of items
+// as any (`pagedList`). (It only grew, none of its rows ever folding away above, and a
+// result was charged 12 calls for its 28: paged to the last of 5,000 links the row drew
+// 14,404 calls and said 6,120.)
 function linksBody(v, part) {
   const t = v.t;
   const tell = toPane(v);
   const id = part.id;
-  const list = () => v_flex().w_full().gap(2);
-  return pagedBlock(
-    v,
-    id,
-    part.count,
-    CAPS.links,
-    { page: CAPS.linksPage, window: Infinity, cost: CAPS.link, word: 'result', box: list },
-    page =>
-      list().children(
-        part.links.slice(page.start, page.shown).map((link, at) => {
-          const index = page.start + at;
-          return h_flex()
-            .id(`${id}-link-${index}`)
-            .gap(8)
-            .min_h(22)
-            .items_center()
-            .cursor_pointer()
-            .text_size(SIZE.small)
-            .hover(s => s.text_color(t.accent))
-            .on_click((_e, cx) => tell(cx, cx => v.openLink(link.url, cx)))
-            .child(icon('external', 11, t.dim))
-            .child(
-              div()
-                .flex_none()
-                .max_w(420)
-                .truncate()
-                .text_color(t.foreground)
-                // (A result's name and address are text from the network: a character that
-                // does not show, or turns the ones after it around, is written out.)
-                .child(unhidden(link.title))
-            )
-            .child(
-              div()
-                .flex_1()
-                .min_w(0)
-                .truncate()
-                .text_color(t.dim)
-                .text_size(SIZE.tiny)
-                .child(unhidden(link.url))
-            );
-        })
+  // (In a box of their own, whether they page or not: what the search answered stands
+  // under it.)
+  return v_flex()
+    .w_full()
+    .gap(2)
+    .child(
+      pagedList(
+        v,
+        id,
+        part.count,
+        LISTS.links,
+        () => v_flex().w_full().gap(2),
+        (from, to) =>
+          part.links.slice(from, to).map((link, at) => {
+            const index = from + at;
+            return h_flex()
+              .id(`${id}-link-${index}`)
+              .gap(8)
+              .min_h(22)
+              .items_center()
+              .cursor_pointer()
+              .text_size(SIZE.small)
+              .hover(s => s.text_color(t.accent))
+              .on_click((_e, cx) => tell(cx, cx => v.openLink(link.url, cx)))
+              .child(icon('external', 11, t.dim))
+              .child(
+                div()
+                  .flex_none()
+                  .max_w(420)
+                  .truncate()
+                  .text_color(t.foreground)
+                  // (A result's name and address are text from the network: a character that
+                  // does not show, or turns the ones after it around, is written out.)
+                  .child(unhidden(link.title))
+              )
+              .child(
+                div()
+                  .flex_1()
+                  .min_w(0)
+                  .truncate()
+                  .text_color(t.dim)
+                  .text_size(SIZE.tiny)
+                  .child(unhidden(link.url))
+              );
+          })
       )
-  ).when(Boolean(part.said), el =>
-    el.child(
-      div()
-        .w_full()
-        .mt(4)
-        .px(10)
-        .py(6)
-        .rounded(6)
-        .bg(t.codeBg)
-        .border_1()
-        .border_color(t.line)
-        .child(markdown(v, part.saidId, part.said, t.muted))
     )
-  );
+    .when(Boolean(part.said), el =>
+      el.child(
+        div()
+          .w_full()
+          .mt(4)
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(t.codeBg)
+          .border_1()
+          .border_color(t.line)
+          .child(markdown(v, part.saidId, part.said, t.muted))
+      )
+    );
 }
 
 function questionBody(v, part) {
@@ -2254,7 +2310,7 @@ const DRAW = {
   script: (v, row, _d, part) => scriptFold(v, row, part),
   links: (v, _row, _d, part) => linksBody(v, part),
   findings: (v, _row, _d, part) => findingList(v, part.findings, part.id),
-  todos: (v, _row, _d, part) => todoList(v, part.todos, part.id),
+  todos: (v, _row, _d, part) => todoList(v, part.todos, part.id, part.word),
   question: (v, _row, _d, part) => questionBody(v, part),
   // Markdown in a box: a plan to approve stands out, what a tool answered does not.
   box: (v, _row, _d, part) =>
@@ -2279,13 +2335,8 @@ const DRAW = {
           .child(markdown(v, part.id, part.text, v.t.muted)),
   prompt: (v, _row, _d, part, id) => promptFold(v, part, id),
   steps: (v, _row, _d, part, _id, depth) => stepsBody(v, part, depth),
-  images: (v, row, _d, part) =>
-    h_flex()
-      .gap(6)
-      .flex_wrap()
-      .children(
-        part.images.map((img, index) => thumb(v, img, `${row.id}-r${index}`))
-      ),
+  images: (v, row, _d, part, id) =>
+    thumbs(v, `${id}-pics`, part.images, index => `${row.id}-r${index}`, () => h_flex().gap(6).flex_wrap()),
 };
 
 // What unfolding a tool call shows: its parts, each drawn as its kind.

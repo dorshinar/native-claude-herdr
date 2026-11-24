@@ -62,7 +62,10 @@ test('links: a click on a result opens its address', () => {
   assert.deepEqual(opened, ['https://example.org/page-2/']);
 });
 
-test('links: the list pages by its own lines under the hand, and paged to its end every result is there from the first on', () => {
+// (24P3: a page at once past the first ones, which fold away above as any block's, and
+// a line brings them back. The list only grew: 260 results at the 28 calls each costs
+// are more than a row draws for what it was asked.)
+test('links: the list pages by its own lines under the hand, a page at once, and a line brings the results before back', () => {
   const { d, row, block } = withSearch(260);
   const all = `${block}:all`;
   let stays = 0;
@@ -82,18 +85,18 @@ test('links: the list pages by its own lines under the hand, and paged to its en
   for (let page = 1; page <= 5; page += 1) {
     d.click(`tool-${row.id}:all:more`);
     assert.equal(pagesOpen(d.v.open.get(all)), page);
-    assert.equal(count(d, row), CAPS.links + page * CAPS.linksPage);
+    assert.equal(count(d, row), page === 1 ? CAPS.links + CAPS.linksPage : CAPS.linksPage);
   }
   assert.equal(stays, 5, 'each click is the hand on the block: the view stays');
-  // More than any other block draws at once (CAPS.window), and none folded away above:
-  // no line would bring them back.
-  assert.ok(260 > CAPS.window);
-  assert.ok(words(d, row).includes('Result number 1.'));
+  // The last page shows; the ones before folded away above, and a line brings them back.
+  assert.ok(!words(d, row).includes('Result number 1.'));
+  assert.ok(words(d, row).includes('Result number 211.'));
   assert.ok(words(d, row).includes('Result number 260.'));
-  assert.equal(
-    words(d, row).some(s => /not shown/.test(s)),
-    false
-  );
+  assert.ok(words(d, row).includes('Show 50 results before (results 1–210 not shown)'));
+  d.click(`tool-${row.id}:all:before`);
+  assert.equal(pagesOpen(d.v.open.get(all)), 4);
+  assert.ok(words(d, row).includes('Result number 161.'));
+  assert.ok(!words(d, row).includes('Result number 211.'));
   d.click(`tool-${row.id}:all:less`);
   assert.equal(count(d, row), CAPS.links);
 });

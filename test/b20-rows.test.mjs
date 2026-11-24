@@ -147,15 +147,19 @@ test('20B3: an ended task that starts again has nothing of its first end', () =>
 });
 
 test('21B2: the message of a first end, read after the task started again, does not end the running task', () => {
-  const started = { type: 'system', subtype: 'task_started', task_id: 't1', description: 'look', task_type: 'local_agent' };
-  const ended = { type: 'system', subtype: 'task_notification', task_id: 't1', status: 'completed', summary: 'the first report', output_file: '/tmp/o1' };
+  // (Each run named, as Claude Code names it on the lines and on the message: the store
+  // tells a message's run by its name alone since 22C3.)
+  const FIRST = '0mwkvya00-11111111';
+  const SECOND = '0mwkvyb00-22222222';
+  const started = { type: 'system', subtype: 'task_started', task_id: 't1', run_id: FIRST, description: 'look', task_type: 'local_agent' };
+  const ended = { type: 'system', subtype: 'task_notification', task_id: 't1', run_id: FIRST, status: 'completed', summary: 'the first report', output_file: '/tmp/o1' };
   const message = said(
     '<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>Agent "look" completed</summary>\n<result>the first result</result>\n</task-notification>',
-    { origin: { kind: 'task-notification' } }
+    { origin: { kind: 'task-notification', runId: FIRST } }
   );
   // The message at each place: before the second start, right behind it, behind its progress.
   for (const at of [2, 3, 4]) {
-    const events = [started, ended, started, { type: 'system', subtype: 'task_progress', task_id: 't1', description: 'again' }];
+    const events = [started, ended, { ...started, run_id: SECOND }, { type: 'system', subtype: 'task_progress', task_id: 't1', run_id: SECOND, description: 'again' }];
     events.splice(at, 0, message);
     const state = run(events);
     const task = state.tasks.get('t1');

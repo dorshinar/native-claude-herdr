@@ -277,7 +277,8 @@ function note(state, at, level, text, subtype, extra) {
 }
 
 // The line that says background work ended. Claude Code reports it twice (an event, and
-// the message Claude is given): the nth of each for a task is the same news.
+// the message Claude is given): the two of one run are the same news (`nth`: the run's
+// name, or where none is named the how-manieth of its kind).
 function taskNote(state, at, id, nth, text, status) {
   if (!id) return note(state, at, 'info', text, 'task', { status });
   const key = `tasknote:${id}:${nth}`;
@@ -1426,21 +1427,18 @@ function user(state, d, at, historical) {
       // agent under the first run's report, and read after its second end put the
       // first's result under the second's status.
       // (Not every end has both: one Claude waited for has the line alone, and one whose
-      // news began a turn of its own has no message. So the two are not paired by
-      // counting them, except where no run is named: a conversation of an older Claude
-      // Code, `noted` ends said and `told` messages read.)
+      // news began a turn of its own has no message. So the two are never paired by
+      // counting them: three fixes in a row mended such a count. Where no run is named
+      // (the daemon's lines of a workflow read back; a log older than 2.1.326) the
+      // message tells the task's one end: known where the line said it, never "again".)
       const run = typeof d.origin?.runId === 'string' ? d.origin.runId : null;
       // (A later run than any heard of, where the messages are all there is of the
       // task, a conversation read back from its file: what the earlier end left is
       // that run's. The second run's status stood over the first run's report.)
       if (run !== null && typeof before.run === 'string' && run > before.run)
         for (const key of OF_AN_END) delete before[key];
-      const counted = Boolean(before.endedAt) || (before.noted ?? 0) > (before.told ?? 0);
-      const known = run === null ? counted : Boolean(before.runs?.[run]);
-      const again =
-        run === null
-          ? counted && (!before.endedAt || (before.noted ?? 0) > (before.told ?? 0) + 1)
-          : typeof before.run === 'string' && before.run > run;
+      const known = run === null ? Boolean(before.endedAt) : Boolean(before.runs?.[run]);
+      const again = run !== null && typeof before.run === 'string' && before.run > run;
       const result = flow && said('result') !== null ? unescaped(said('result')) : said('result');
       task(state, id, {
         id,
@@ -2396,7 +2394,6 @@ function stopTasks(state, at) {
 const wait = said =>
   said && typeof said === 'object' ? (said.resets_at ?? true) : null;
 
-// What a task's end leaves on it, and its next start takes off (`task_started`).
 // The later of two runs of one task (their ids sort in the order the runs began); a run
 // that is not named is none.
 function laterRun(a, b) {
@@ -2404,6 +2401,7 @@ function laterRun(a, b) {
   return typeof a === 'string' && a > b ? a : b;
 }
 const SAYS_ENDED = new Set(['completed', 'failed', 'stopped']);
+// What a task's end leaves on it, and its next start takes off (`task_started`).
 // (A workflow's counts and failures too: the second run's end showed "agent a: boom" of
 // the first where its own message named no failure.)
 const OF_AN_END = ['endedAt', 'report', 'summary', 'output', 'usage', 'counts', 'failures'];

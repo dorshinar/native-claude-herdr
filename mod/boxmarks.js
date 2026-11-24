@@ -225,7 +225,8 @@ export class BoxMarks {
     // comparison of what stands before, with no reading of the change. (Each key read
     // the whole box otherwise, for as long as a copy stood in it.)
     const reach = this.reach;
-    const past = now.length > reach && this.text.length > reach && this.were?.text !== now;
+    const past =
+      now.length > reach && this.text.length > reach && this.were?.text !== now && !this.undone(now, caret);
     if (
       this.idle ||
       (past && (caret === null || caret > reach) && now.startsWith(this.text.slice(0, reach + 1)))
@@ -237,12 +238,23 @@ export class BoxMarks {
     return this.across(editAt(this.text, now, caret), { own, read: true, now });
   }
 
+  // Whether the change that makes `now` put back, in one step, all of what an edit took
+  // of the selections pastes were keyed over (`spans`): his undo, not the same words
+  // typed again key by key. (Asked before the short way above: an undo whose words
+  // begin as what follows them was a change "behind every place", the remembered spans
+  // were never asked, and the paste landed in front of "--force " instead of over it.)
+  undone(now, caret) {
+    if (this.spans?.text !== now) return false;
+    const e = editAt(this.text, now, caret);
+    return this.spans.marks.every(m => m.start === m.end || (e.at <= m.start && e.at + e.ins.length >= m.end));
+  }
+
   // A key of his wrote what stood there (the text is as it was: a line break over a
-  // selected line break): what a paste under way was keyed over, where it ends at the
-  // cursor, is his new key now, not the words the paste takes the place of (`was`:
-  // composer.js `land`).
+  // selected line break): what a paste under way was keyed over, where his key wrote
+  // inside it (the cursor stands behind what he wrote), holds his new key now, not
+  // only the words the paste takes the place of (`was`: composer.js `land`).
   rewritten(caret) {
-    for (const mark of this.landing) if (mark.end > mark.start && mark.end === caret) mark.was = null;
+    for (const mark of this.landing) if (mark.start < caret && caret <= mark.end) mark.was = null;
   }
 
   // Lines the pane puts above what the text holds, each on lines of its own:

@@ -40,7 +40,14 @@ test("21T3: a workflow's first end, its message read after the second start", ()
     '<task-notification>\n<task-id>w1</task-id>\n<status>failed</status>\n<summary>Workflow "flow" failed</summary>\n<result>first result</result>\n<failures>agent a: boom</failures>\n<usage><agent_count>3</agent_count><agents_done>1</agents_done><agents_error>2</agents_error><subagent_tokens>900</subagent_tokens><tool_uses>7</tool_uses><duration_ms>5000</duration_ms></usage>\n</task-notification>',
     { origin: { kind: 'task-notification' } }
   );
-  const state = run([started, ended, started, message]);
+  // (Each run named: the message's run is told by its name.)
+  const first = '0mwkvya00-11111111';
+  const state = run([
+    { ...started, run_id: first },
+    { ...ended, run_id: first },
+    { ...started, run_id: '0mwkvyb00-22222222' },
+    { ...message, origin: { ...message.origin, runId: first } },
+  ]);
   const task = state.tasks.get('w1');
   assert.equal(task.status, 'running');
   assert.equal(task.summary ?? null, null, 'summary');
@@ -50,8 +57,9 @@ test("21T3: a workflow's first end, its message read after the second start", ()
   assert.equal(task.counts ?? null, null, 'counts');
 });
 
-// 21C1: two runs of one task id, the ends and their messages in every order seen or
-// possible: each end's message tells its own run.
+// 21C1: two runs of one task id, the ends and their messages in every order: each end's
+// message tells its own run. (By the run's name: the table is `NAMED` below. Where no
+// run is named a message tells the task's one end: since 22C3 nothing is counted.)
 const begun = {
   type: 'system',
   subtype: 'task_started',
@@ -73,19 +81,10 @@ const msg = n =>
     `<task-notification>\n<task-id>t1</task-id>\n<status>${n === 2 ? 'failed' : 'completed'}</status>\n<summary>Agent "look" end ${n}</summary>\n<result>result ${n}</result>\n</task-notification>`,
     { origin: { kind: 'task-notification' } }
   );
-const ORDERS = [
-  ['in order', [begun, end(1), msg(1), begun, end(2), msg(2)], 'failed', 'result 2'],
-  ['the first message after the second start', [begun, end(1), begun, msg(1), end(2), msg(2)], 'failed', 'result 2'],
-  ['both messages after both ends', [begun, end(1), begun, end(2), msg(1), msg(2)], 'failed', 'result 2'],
-  ['the first message after both ends, the second not yet', [begun, end(1), begun, end(2), msg(1)], 'failed', null],
-  ['one run, its message late', [begun, end(1), msg(1)], 'completed', 'result 1'],
-];
-for (const [name, events, status, report] of ORDERS)
-  test(`21C1: two runs of one task, ${name}`, () => {
-    const task = run(events).tasks.get('t1');
-    assert.equal(task.status, status);
-    assert.equal(task.report ?? null, report);
-  });
+test('21C1, 22C3: where no run is named, a message tells the one end the line said', () => {
+  const task = run([begun, end(1), msg(1)]).tasks.get('t1');
+  assert.deepEqual([task.status, task.report], ['completed', 'result 1']);
+});
 
 // 21P2: a turn's end looks at the calls that had no answer, not at every call of the
 // conversation: the same rows as a walk of them all gives.

@@ -4870,3 +4870,62 @@ No high, one medium (the documents), lows.
   and still runs."
 - Not got to: LOG's new entry; MORNING below line 120; whether /exit ends a schedule
   that Claude Code keeps on disk (the held line's third sentence says it does).
+
+## 22C: thermo (at e411047; probes in /tmp/p22-thermo/)
+
+No high, no medium, three lows. "The store's task ends are one idea for named runs (44
+orders, 0 off the rule); the box's paste is not quite one idea yet."
+
+- [x] **22C1 (low; ran in the real composer; a gap in `spans`, older than this diff)**:
+  `mod/boxmarks.js` `read`'s short way exempted the copies' memory (`were`) and not the
+  pastes' (`spans`): select words, ⌘V, Backspace, ⌘Z inside the clipboard's read, where
+  what follows the selection begins as it does: the undo was "a change behind every
+  place" and the paste landed in front ("!rm P --force --recursive x"). Fixed as the
+  lens tried it: `undone(now, caret)`: the short way is not taken where the change puts
+  back, in one step, every remembered span (the same words typed again key by key stay
+  his: `s20-box`'s pin). Six cells in `test/h22-box.test.mjs`.
+- [x] **22C2 (low; ran; the rest of 22H3)**: `rewritten(caret)` asked "the mark ends at
+  the cursor" where the fact is "his key wrote inside the mark": the same letter over
+  the FIRST letter of the selected word let the paste take the word and his key. Fixed:
+  `mark.start < caret && caret <= mark.end`. Three cells.
+- [x] **22C3 (low; ran)**: the store's COUNT rules (`counted`, the count half of
+  `again`): for named runs they are never asked; for unnamed runs 6 of 24 orders were
+  off the rule, and nothing real needs them (unnamed today: the daemon's lines of a
+  workflow read back, a log older than 2.1.326). The lens advised to leave them and to
+  delete them at the next finding. DELETED now (the main session's call: three passes
+  mended a count, and a fourth lens would table the unnamed orders again): `known` is
+  "the line said this run's end" (where no run is named: "the task has ended"), `again`
+  is "the task is on a later run", by the runs' names alone. Five tests that had no
+  run ids are written with ids (21B2, 21T3, 21C1's three).
+  DECLARED for the passes to come: where no run is named, a message is taken for the
+  task's one end; an order of several unnamed runs is not on any wire this pane meets
+  and is not a finding.
+- Leftovers done: `taskNote`'s and `OF_AN_END`'s comments. [-] Left: `noteOf` kept on
+  the record (read 20 lines on: a local would do), seven `typeof … === 'string'` run
+  checks (one helper), `flowchart` asked three times in `sourceSize`; the task-ends
+  rule as pure functions in `tasks.js` (after the passes).
+
+## 22T: tests, the JS half (at e411047; table and runner in /tmp/p22-tests/)
+
+95 mutants: 45 killed, 50 lived (many shielded by a second guard, or equivalent). No
+high, one medium, lows; every finding a gap in the tests, no fix of the first wave
+failed.
+
+- [x] **22T1 (medium; ran)**: the `layoutXY` half of 22S1 was not pinned: no source in
+  the test had an axis whose step does not move (with `lo + step === lo` dropped the
+  suite stayed green and that chart ran out of memory). Pinned: `test/t22-add.test.mjs`.
+- [x] **22T2 (low to medium; ran)**: the store's run logic: `laterRun`'s second branch,
+  `runs`, the word's own key with no run named, a message before its line, `failed` and
+  `stopped` among the words that say ended. Pinned (six tests).
+- [x] **22T3 (low; ran)**: `source_tool_use_id` had no test; an agent's line between a
+  skill's answer and its words. Pinned.
+- [x] **22T4 (low; ran)**: 22S4's "in find" half. Pinned (`rowTexts`).
+- [x] **22T5 (low; ran)**: 22S2: a long line that is not the last. Pinned.
+- [x] **22T6 (low; ran)**: `rewritten`'s "at the cursor": the same letter over a letter
+  elsewhere. Pinned in `test/h22-box.test.mjs`. Noted: the stub's `undoTo` places the
+  cursor by hand: the kit's undo is the tests' guess (five placements tried: HEAD lands
+  right in each).
+- 22H1 with three pieces: `test/t22-held.test.mjs`. The lens' tests: `test/t22-add.test.
+  mjs` (11), `test/t22-box.test.mjs` (6), `test/t22-held.test.mjs`.
+- No test and no reachable state found for: `editAt`'s conditions one by one, `marksTo`'s
+  two, the note's `id &&`, two parts of `another`, `laterRun`'s first branch.

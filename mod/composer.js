@@ -830,7 +830,7 @@ export class Composer {
     const asWords = note
       ? ` ${note.text}`
       : lines && modeOf(this.text()) !== 'bash'
-        ? ' Enter here says it to Claude as words, not as a "!" line.'
+        ? ' Enter here says it to Claude as words, not as a shell command.'
         : '';
     const said = {
       text: unsure.every(m => m.card)
@@ -1072,7 +1072,7 @@ export class Composer {
     const shell = made.some(m => m.begins === 'shell');
     return {
       text: shell
-        ? 'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+        ? 'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a shell command.'
         : `"${made[0].name}" stands in the box as a paste's token: Enter here says it to Claude as words, not as the command.`,
       stays: this.byText(text => made.some(m => text.includes(m.token))),
     };
@@ -1489,7 +1489,7 @@ export class Composer {
   // …and the line that says why the empty line is there, for as long as it is.
   sayOpened() {
     this.v.errorWhile(
-      'An empty line stands above what you typed: without it, Enter would take your first line for a command or a "!" line.',
+      'An empty line stands above what you typed: without it, Enter would take your first line for a command or a shell command.',
       // (While the empty line is what keeps his first line from running: made plain
       // words since, the line under it needs none.)
       this.byText(text => text.startsWith('\n') && this.opens('', text.slice(1)))
@@ -2625,7 +2625,7 @@ export class Composer {
     // Enter's own line break, which took it off like any change: `lineWas`.)
     const dead = deadTokens(typed, this.pastes);
     const only = dead.length
-      ? `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to go on with these words in its place.`
+      ? `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter again to go on with these words in its place.`
       : null;
     const under = enter && this.lineWas?.broken === now ? this.lineWas.error : this.error;
     if (dead.length && !(this.deadSaid === typed && under === only)) {
@@ -2696,7 +2696,7 @@ export class Composer {
       this.setText(typed, cx);
       // (For as long as it is so: the file taken off, the line runs at the next Enter.)
       this.v.errorWhile(
-        'Not sent: a "!" line with a file attached is no shell command, and no answer to what Claude asks. Take the file off to run the line.',
+        'Not sent: a shell command with a file attached runs nothing, and it is no answer to what Claude asks. Take the file off to run it.',
         () => this.bang && this.files.length > 0 && this.v.session.state.asks.length > 0
       );
       cx.notify();
@@ -2759,7 +2759,7 @@ export class Composer {
         this.wentAs(text, false);
         this.session.keptUp(out.uuid);
         this.v.errorWhile(
-          `${why}. The "!" line is kept: ↑ in an empty box brings it back.`,
+          `${why}. The shell command is kept: ↑ in an empty box brings it back.`,
           () => !this.free() && out.open && !this.session.state.byId.has(`user:${out.uuid}`)
         );
       }

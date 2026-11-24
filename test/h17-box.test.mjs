@@ -43,7 +43,7 @@ const enter = async (c, cx) => {
 // -- 17H6 -----------------------------------------------------------------------------------------
 
 const FILE_LINE =
-  'Not sent: a "!" line with a file attached is no shell command, and no answer to what Claude asks. Take the file off to run the line.';
+  'Not sent: a shell command with a file attached runs nothing, and it is no answer to what Claude asks. Take the file off to run it.';
 
 // A permission card waiting, "!git status" and a file in the box, Enter pressed.
 async function shellAndFile() {

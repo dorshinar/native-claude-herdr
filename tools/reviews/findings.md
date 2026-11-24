@@ -5689,7 +5689,7 @@ commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING say
 - [x] **23W7 (low; ran)**: `rowparts.js:705`: "… 99960 more lines": the number is not
   grouped and nothing says the rest is not shown. Corrected:
   `… ${grouped(more)} more lines are not shown`.
-- [~] **23W8 (low; read only; w23 did the pairs outside the box; the box's "Press Enter again" / "once more" and its five 'a "!" line' are box23b's)**: pairs: Esc on a card "cancels" / "declines" /
+- [x] **23W8 (low; read only; w23 did the pairs outside the box; the main session the box's: "press Enter again" everywhere, "a shell command" for the five sentences that said 'a "!" line')**: pairs: Esc on a card "cancels" / "declines" /
   "skips" (and "declines" said of a form, which Esc cancels, and of a question, which
   it skips); "it has a shape my-claude does not know" reused for parts of the pane,
   "my-claude" beside "the pane", `store.js:222` "the helper's" beside "the pane's

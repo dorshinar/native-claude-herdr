@@ -145,7 +145,7 @@ test('17C2: a line that reads the box looks at its text anew only when the text 
 // The three facts of "Take the file off to run the line" (a "!" line, a file, a card):
 // whichever goes, the line goes, by the frame alone.
 const FILE_LINE =
-  'Not sent: a "!" line with a file attached is no shell command, and no answer to what Claude asks. Take the file off to run the line.';
+  'Not sent: a shell command with a file attached runs nothing, and it is no answer to what Claude asks. Take the file off to run it.';
 for (const [how, act] of [
   ['the file is taken off', (pane, c, cx) => c.detach(c.files[0].id, cx)],
   ['the card is answered by its button', pane => pane.click('allow')],

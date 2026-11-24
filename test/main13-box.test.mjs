@@ -89,7 +89,7 @@ test('13H1: "!ls" typed with a picture, no answer, words typed since: a token ab
   assert.equal(c.error, 'Not sent: no answer (sending)');
   assert.equal(
     v.error,
-    'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+    'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a shell command.'
   );
   types(v, cx, `${c.text()} and more`);
   assert.equal(c.error, null);
@@ -240,7 +240,7 @@ test('13R1: a message of files alone ahead of a kept "!" draft that waited aside
   t.after(() => v.session.close());
   assert.equal(v.composer.said(), '!ls -la\nrm these words');
   noCommand(v.composer, 'the next pane');
-  assert.match(v.error ?? '', /What you typed with "!" stands in the box as a paste's token: Enter here says it to Claude as words, not as a "!" line\.$/);
+  assert.match(v.error ?? '', /What you typed with "!" stands in the box as a paste's token: Enter here says it to Claude as words, not as a shell command\.$/);
   assert.deepEqual(await sendsBare(far, v, cx), ['user']);
   assert.deepEqual(ops(far, 'bash'), []);
 });
@@ -248,7 +248,7 @@ test('13R1: a message of files alone ahead of a kept "!" draft that waited aside
 // 13T8. With no message ahead of it nothing was on its way, and nobody else says a
 // line: the token is still said, by the start itself and by a late one.
 const TOKEN_OF_A_LINE =
-  'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.';
+  'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a shell command.';
 const WAITED_ASIDE = JSON.stringify([{ text: '!ls -la', pastes: [], draft: true, copies: [] }]);
 
 test('13T8: a kept "!" draft that waited aside, alone, above what the next pane holds: a token, and the line says what it is', async t => {
@@ -416,7 +416,7 @@ test('13W1: a lone "!" given back by a Stop above a draft: a token, and a line s
   assert.equal(v.composer.said(), '!\nmy draft');
   assert.equal(
     v.error,
-    'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a "!" line.'
+    'What you typed with "!" stands in the box as a paste\'s token: Enter here says it to Claude as words, not as a shell command.'
   );
   // The token gone, so is the line.
   types(v, cx, 'my draft');

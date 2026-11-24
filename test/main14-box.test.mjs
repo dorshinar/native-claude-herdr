@@ -323,7 +323,7 @@ for (const [under, what] of [
     assert.equal(c.mode, null, `no ${what}`);
     assert.equal(
       v.error,
-      'An empty line stands above what you typed: without it, Enter would take your first line for a command or a "!" line.'
+      'An empty line stands above what you typed: without it, Enter would take your first line for a command or a shell command.'
     );
     fail = false;
     const before = far.asked.length;
@@ -399,11 +399,11 @@ test('14H2: a "!" line whose send gets no answer while a paste keyed into the em
   assert.equal(c.sent[0], '!make test');
   assert.match(
     v.error,
-    /^Not run: no answer \(sending\)\. The "!" line is kept: ↑ in an empty box brings it back\.$/
+    /^Not run: no answer \(sending\)\. The shell command is kept: ↑ in an empty box brings it back\.$/
   );
   // (14W5: the box is not free while the paste is on its way in: the line stays.)
   v.errorPassed(cx);
-  assert.match(v.error, /The "!" line is kept/);
+  assert.match(v.error, /The shell command is kept/);
   paste.land();
   await paste.done;
   await cx.settle();

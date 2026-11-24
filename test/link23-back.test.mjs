@@ -671,7 +671,7 @@ test('the pane after a reload whose kept draft holds words typed since: the line
     'its words, behind a token'
   );
   assert.match(v.error, BACK);
-  assert.match(v.error, /Enter here says it to Claude as words, not as a "!" line\.$/, '12W2: said, where nothing in the box shows it');
+  assert.match(v.error, /Enter here says it to Claude as words, not as a shell command\.$/, '12W2: said, where nothing in the box shows it');
   assert.equal(s.sent.get(sent.uuid).box, true);
   c.submit(cx, { person: true });
   const words = await asked(1, 'user');

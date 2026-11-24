@@ -12,7 +12,7 @@ import { FAR, line, over, went } from './stubs/box23-walk.mjs';
 import { onMac } from './stubs/mac.mjs';
 
 const TOKEN = '[Pasted text #1 +14 lines]';
-const SAID = `"${TOKEN}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to go on with these words in its place.`;
+const SAID = `"${TOKEN}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter again to go on with these words in its place.`;
 
 for (const [kind, typed, did] of [
   ['words', `see ${TOKEN}`, { user: [`see ${TOKEN}`], bash: [], ran: [] }],

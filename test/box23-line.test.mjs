@@ -60,7 +60,7 @@ test('a "!" line that got no answer, the box typed in since: it is kept for ↑ 
   types(v, cx, 'typed since');
   await noAnswer();
   assert.equal(v.composer.text(), 'typed since');
-  assert.match(String(v.error), /^Not run: .*The "!" line is kept: ↑ in an empty box brings it back\.$/);
+  assert.match(String(v.error), /^Not run: .*The shell command is kept: ↑ in an empty box brings it back\.$/);
   // (14R1: kept beside the draft as one for ↑, `up`: the walk back is the pane's memory,
   // and the pane after had nothing of what the line called kept.)
   assert.deepEqual(

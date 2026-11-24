@@ -118,7 +118,7 @@ test('15H2: a "!" line with a file attached under a card runs nothing and answer
   assert.equal(v.session.state.asks[0]?.id, ask.id);
   assert.match(
     String(v.error),
-    /^Not sent: a "!" line with a file attached is no shell command/
+    /^Not sent: a shell command with a file attached runs nothing/
   );
   // 15W1: the line stands for as long as it is so: the file taken off, it goes.
   c.detach(c.files[0].id, cx);
@@ -337,7 +337,7 @@ for (const [what, goes] of [
     c.reattach({ there: '/w/notes.txt' });
     keys(c, '!cat notes.txt');
     await enter(c, cx);
-    assert.match(String(v.error), /^Not sent: a "!" line with a file attached/);
+    assert.match(String(v.error), /^Not sent: a shell command with a file attached/);
     await goes(pane);
     await cx.settle();
     v.changed(cx);

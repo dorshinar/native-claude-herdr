@@ -4850,7 +4850,7 @@ No high, one medium (the documents), lows.
 - [x] **22W2 (low)**: MORNING's first screen: when it was written, how to tell the
   session works (`--all`, and what an old commit means), "the session" among the
   words, where `claude --resume` runs, "four more lenses".
-- [ ] **22W3, 22W4 (low)**: PLAN (where the loop stands, row 22, the grep that prints
+- [~] **22W3, 22W4 (low)**: PLAN (where the loop stands, row 22, the grep that prints
   nothing for pass 21) and FEATURES (A2, C7, F6, B10, the header). → docs23, at the
   pass's close.
 - [x] **22W5**: 21W6 to 21W8 ticked.
@@ -5194,3 +5194,38 @@ Corrected: 2.1.330 DOES write `is_meta` on the wire (pass 21 said nobody does).
   and remote agents (MCP-task ends unverified). The builder of a notification has 59
   callers: 15 with an id and no status, all notes and no end but one (a hand-back
   pointer of nested agents repeats an end's sentence: a second row; low, not run).
+
+## 22T, the daemon half (at d843490, over d22; tables in /tmp/p22-testsd/)
+
+39 mutants: 33 killed, 6 lived. No fix of d22's failed. No high, no medium; four lows,
+all gaps in the tests.
+
+- [x] **22T7 (low to medium; ran)**: every test of 22D1 patched the wait's length or
+  held the line's thread at a gate: with the real constant at 0 all 26 passed and the
+  fix was gone. And d22's reason for the gate was wrong: the loss is not the machine's
+  odds but the KIND of line: one that ignores TERM lost its row 3 of 3 before the fix
+  on the real path, one that heeds it 0 of 4. Pinned with no gate and the real
+  constant: `test/test_t22.py` (`trap '' TERM; sleep 25`, a stop and a signal).
+- [x] **22T8 (low; ran)**: the row "`!…` ran, but Claude was not told: Claude Code is
+  not running" at a daemon's end was pinned nowhere. Pinned: its presence, its order
+  (Claude Code's exit, the line's end, the row, the daemon's exit) and its words. It
+  is right where Claude Code crashed under the line (the next Claude never hears of
+  the output), and true at /exit: it stays.
+- [x] **22T9 (low; ran)**: 22D2 was pinned for a "!" job alone (the same shape as
+  21T7). `test/t22d-held.test.mjs` (work in the background, a schedule).
+- [x] **22T10 (low; ran)**: `lines_say`'s `poll()` in its count. Pinned.
+- Sound: the tests' state root; the helper's race fix cannot pass where the daemon is
+  wrong; 21T11's long moments kill their mutants.
+
+## Pass 22 closed (the main session, 2026-11-24 about 02:00 UTC; node 4456, python 1423, lint 0)
+
+Every lens ran (twelve reports). NOT clean, and it found more than the two passes
+before it: THREE HIGH (22S1, 22P1, 22P2: old diagram code no pass had walked: a row's
+drawing that never returns on three lines of an answer), mediums 22H1, 22Q1 = 22B5,
+22B1, 22T1, 22W1; lows. All fixed (the main session; d22), declined with their reasons
+(22A1, 22W8's fence, 22C's "Left") or declared (22C3: a task's runs are told by their
+names; 23B4: a mid-turn snapshot's token count). 22W3 and 22W4 (PLAN, FEATURES) wait
+for the documents' next refresh.
+
+What the pass taught is in `tools/reviews/pass23.md`: the ground, not the diff. Pass 23
+began before this close and has already found one more high by that method (23P1).

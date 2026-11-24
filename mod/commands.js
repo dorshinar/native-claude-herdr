@@ -16,9 +16,9 @@
 //
 // KEYS: the pane's own keys: what the box binds, what the pane takes when the keyboard is
 // on it, and the rows /help draws of them.
-import { readTextFile, run as runApp, terminals } from 'herdr';
+import { focused, readTextFile, run as runApp, terminals } from 'herdr';
 
-import { typeThere, unfit } from './builtins.js';
+import { handOverBegins, handOverOf, heldThere, listedBy, paneNow, typeThere, unfit } from './builtins.js';
 import { closeFind, findCommand, findTyped, openFind, stepFind } from './findbar.js';
 import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
@@ -140,69 +140,141 @@ export const BESIDE = 'right';
 export const NOT_ONE_LINE =
   'Not opened in a terminal: what is typed there is one line, and this has a line break or a character that does not show.';
 
+const ALREADY_THERE =
+  'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there. Go on there, or quit Claude Code there first.';
+const FOCUS_NAP_MS = 40; // between two looks for the keyboard back in this pane (a pause ends with the pane's clock: a second at most)
+const FOCUS_LOOKS = 3; // …and how many
+
+// The terminal opens beside THIS pane (`from`: builtins.js `paneNow`, at his Enter).
+// `terminal.open` with a place names no pane: it splits the pane that has the keyboard
+// (ref/AGENTS.md), and that is asked when Claude Code has ended here, a second or more
+// after his Enter. He went to another tab meanwhile: the terminal split and zoomed over
+// the pane he was at there, with his line typed. So where the app names another pane
+// by then, this pane is asked the keyboard first (`pane.focus {pane}`: the way that
+// names a pane; `pane.split {pane, argv}` names one too and takes no folder, and Claude
+// Code finds a conversation by the folder it starts in), and the terminal is asked for
+// once the app names this pane. False where it does not come to (with the keyboard in
+// a layout's terminal block the open fails anyway): nothing is asked for.
+async function besideThis(v, from) {
+  if (!from) return true;
+  for (let look = 0; ; look += 1) {
+    if (focused()?.pane === from) return true;
+    if (look >= FOCUS_LOOKS) return false;
+    if (look === 0) runApp('pane.focus', { pane: from });
+    await v.session.nap(FOCUS_NAP_MS);
+  }
+}
+
 // /terminal, and Enter on a command only the terminal's Claude Code has (composer.js
-// `inTerminal`): the conversation goes on in a terminal. True when one was opened; else
-// the pane's line says why not, and nothing ended here.
+// `inTerminal`): the conversation goes on in a terminal. True when one was asked for;
+// else the pane's line says why not.
 // One process per conversation: this pane's is gone before the terminal's starts
 // (transport.js `handOff`). With no conversation yet (nobody logged in, say) the
 // terminal starts a plain one. Either is started as this pane's own Claude Code is
 // (`terminalArgv`): asked of the slot before anything ends here.
-// Not beside a terminal that has the conversation already (`resumedIn`): a second
+// Not beside a terminal that has the conversation already (`resumedIn`: by the app's
+// list now; builtins.js `heldThere`: by the pane's own watch of that list): a second
 // Claude Code on it would write the same file. Nothing is opened, and nothing ends.
+// Asked again once Claude Code has ended here: that took its time.
+// Not while a hand-over of this slot is under way (builtins.js HandOver, the one
+// record of it): his second Enter, or /terminal, while Claude Code is still ending
+// here opens nothing and ends nothing.
 // `line`: what is typed into the new Claude Code's prompt once it is up, and not
 // submitted (builtins.js `typeThere`); null: nothing, the terminal stays beside the
 // pane. A line that cannot stand in a prompt as one line of his is refused before
 // anything ends here.
 // `own`: he typed /terminal himself (a sentence names the command only then).
-export async function openInTerminal(v, cx, line = null, own = false) {
+// `box`: the box as he pressed Enter on it ({ text, pastes }, composer.js `inTerminal`),
+// for where the line comes back later (`lineBack`).
+// Where it is refused after Claude Code has ended here (the keyboard did not come back
+// to this pane; a terminal took the conversation meanwhile), the record says that the
+// conversation left, and the pane takes it back when nothing has it (builtins.js `back`).
+export async function openInTerminal(v, cx, line = null, own = false, box = null) {
   const id = v.session.state.session.id;
-  if (resumedIn(id)) {
-    v.error =
-      'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there. Go on there, or quit Claude Code there first.';
+  if (resumedIn(id) || heldThere(v)) {
+    v.error = ALREADY_THERE;
+    return false;
+  }
+  if (handOverOf(v.session)?.underWay()) {
+    v.error = `Not opened in a terminal: one is being opened ${id ? 'for this conversation' : 'from this pane'}.`;
     return false;
   }
   if (line !== null && unfit(line)) {
     v.error = NOT_ONE_LINE;
     return false;
   }
-  let argv, unruled;
+  const record = handOverBegins(v.session, { id, line, box, from: paneNow(v) });
+  let followed = false;
   try {
-    const start = await v.session.startedWith();
-    argv = terminalArgv(start, id);
-    unruled = start?.unruled === true;
-  } catch (e) {
-    v.error = `Not opened in a terminal: ${e?.message ?? e}`;
-    return false;
-  }
-  if (id) {
-    let gone;
+    let argv, unruled;
     try {
-      gone = await v.session.handOff();
+      const start = await v.session.startedWith();
+      argv = terminalArgv(start, id);
+      unruled = start?.unruled === true;
     } catch (e) {
-      v.error = `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
+      v.error = `Not opened in a terminal: ${e?.message ?? e}`;
       return false;
     }
-    if (!gone) {
-      v.error = `Not opened in a terminal: Claude Code is still running here. Try ${own ? '/terminal ' : ''}again in a moment.`;
+    if (id) {
+      let gone;
+      try {
+        gone = await v.session.handOff();
+      } catch (e) {
+        v.error = `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
+        return false;
+      }
+      if (!gone) {
+        v.error = `Not opened in a terminal: Claude Code is still running here. Try ${own ? '/terminal ' : ''}again in a moment.`;
+        return false;
+      }
+      record.left = true;
+      v.sticky();
+      if (resumedIn(id)) {
+        record.seen = true;
+        v.error = ALREADY_THERE;
+        return false;
+      }
+    }
+    if (!(await besideThis(v, record.from))) {
+      v.error = `Not opened in a terminal: this pane did not get the keyboard back, and the terminal would open beside another pane.${id ? ' The pane takes the conversation back.' : ''}`;
       return false;
     }
-    v.sticky();
+    // (That wait is the one moment between Claude Code's end here and the ask: where
+    // he had the conversation started here again meanwhile, nothing opens beside it.)
+    if (record.takenBack()) {
+      v.error = 'Not opened in a terminal: the conversation is here again.';
+      return false;
+    }
+    record.asked = { argv, listed: listedBy(v), at: Date.now() };
+    const opened = runApp('terminal.open', {
+      argv,
+      folder: v.cwd ?? undefined,
+      place: BESIDE,
+    });
+    // (The daemon's rule goes along in the arguments (bridge.py `for_terminal`),
+    // but not beside settings the conversation names itself: here it is a layer
+    // given to the running Claude Code, and a terminal's takes none.)
+    if (unruled)
+      v.error =
+        "In the terminal Claude Code runs under your own --settings alone: my-claude's rule that it may not write in my-claude's own folder does not go along.";
+    // (Not waited for: the app lists the terminal a moment later, and the prompt there
+    // takes seconds to come up. With no line nothing follows here: the record is over,
+    // and the clock's look finds the terminal, builtins.js `back`.)
+    if (line !== null) {
+      followed = true;
+      const said = unruled ? v.error : null;
+      cx.spawn(async cx => {
+        try {
+          await typeThere(v, cx, record, opened, said);
+        } finally {
+          record.end();
+        }
+      });
+    }
+    return true;
+  } finally {
+    if (!followed) record.end();
   }
-  const listed = new Set(terminals().map(t => t.address));
-  const opened = runApp('terminal.open', {
-    argv,
-    folder: v.cwd ?? undefined,
-    place: BESIDE,
-  });
-  // (The daemon's rule goes along in the arguments (bridge.py `for_terminal`),
-  // but not beside settings the conversation names itself: here it is a layer
-  // given to the running Claude Code, and a terminal's takes none.)
-  if (unruled)
-    v.error =
-      "In the terminal Claude Code runs under your own --settings alone: my-claude's rule that it may not write in my-claude's own folder does not go along.";
-  // (Not waited for: the prompt there takes seconds to come up.)
-  if (line !== null) cx.spawn(async cx => void (await typeThere(v, cx, opened, id, line, unruled ? v.error : null, { listed, argv })));
-  return true;
 }
 
 export const COMMANDS = [

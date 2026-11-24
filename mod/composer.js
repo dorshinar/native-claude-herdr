@@ -116,6 +116,7 @@ const terminalAsked = name =>
   `Not opened in a terminal: /${name} runs in a terminal, and Claude Code would end here with what it asks unanswered. Answer that first, then press Enter again.`;
 const terminalBusy = name =>
   `Not opened in a terminal: /${name} runs in a terminal, and Claude Code would end here in the middle of its work. Stop Claude or wait, then press Enter again.`;
+const OVER_WORDS_MS = 60000; // a line about his line, said over other words of his (`lineBack`): how long it stands
 // Whether a paste only added to a "/" line or a shell line (`pressedOn`): nothing of the
 // text it found is gone, and what it brought stands behind the first character he typed
 // after the "/" or "!". (By the two texts: a paste over "help" that brought "help me"
@@ -1796,22 +1797,53 @@ export class Composer {
           : null;
     if (why) {
       this.setText(typed, cx);
+      // (No "/" list over the line that says why: `lineBack`.)
+      this.picks.closed = `slash|${this.text()}`;
       this.v.errorWhile(why, () => this.text() === typed);
       cx.notify();
       return null;
     }
+    // (The box as it stands, a paste behind its token: `clear` empties the pastes.)
+    const box = { text: typed, pastes: new Map(this.pastes) };
     this.clear(cx);
-    // (His line, for ↑: as he typed it, to run again by his own Enter.)
-    this.wentAs(typed, false);
+    // (His line, for ↑: as he typed it, to run again by his own Enter. With a paste
+    // folded in it, written out: ↑ keeps no paste, and the line may not come back
+    // into a box he typed in meanwhile.)
+    this.wentAs(box.pastes.size ? read.text : typed, false);
     this.v.error = null;
-    if (!(await openInTerminal(this.v, cx, read.text)) && this.empty()) {
-      // (Refused: his line is his again, under the pane's line that says why.)
-      const said = this.v.error;
-      this.setText(typed, cx);
-      this.v.error = said;
-    }
+    // (Refused: his line is his again, under the pane's line that says why.)
+    if (!(await openInTerminal(this.v, cx, read.text, false, box))) this.lineBack(box, this.v.error, cx);
     cx.notify();
     return null;
+  }
+
+  // His line was taken out of the box for a terminal (`inTerminal`) and did not get
+  // there: it is his again. The one way back, for a refusal and for what fails later
+  // (builtins.js `typeThere`). `box`: as he pressed Enter on it ({ text, pastes },
+  // above); `why`: what the pane's line says of it.
+  //   - Whole: the box's own text with a paste behind its token (`giveBack`). (Put
+  //     back as a text, "[Pasted text #1 +14 lines]" came back as words and the pasted
+  //     text was gone: "/bug" with a pasted log and Enter, every time, since a folded
+  //     paste is always refused as more than one line.)
+  //   - Never over what he typed meanwhile: then `why` alone stands, for a minute (the
+  //     line is where ↑ finds it; said plainly it went with the pane's next start,
+  //     which may be seconds away).
+  //   - With the "/" list closed for it, as after Esc: a name with nothing behind it
+  //     opened the list over the line that says why. His next key opens it again.
+  // The line stands for as long as his words stand in the box as they came back.
+  lineBack(box, why, cx) {
+    // (`free`: nor into a box a paste is on its way into, which would land behind it
+    // on its line.)
+    if (this.free()) {
+      this.giveBack({ text: box.text, pastes: box.pastes ?? new Map() }, cx);
+      const put = this.text();
+      this.picks.closed = `slash|${put}`;
+      if (why) this.v.errorWhile(why, () => this.text() === put);
+    } else if (why) {
+      const until = Date.now() + OVER_WORDS_MS;
+      this.v.errorWhile(why, () => Date.now() < until);
+    }
+    cx.notify();
   }
 
   // The dim words drawn after the text (input.js `ghostFor`): what the command typed

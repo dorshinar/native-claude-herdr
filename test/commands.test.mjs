@@ -279,6 +279,9 @@ async function toTerminal(stop, daemon = 'live') {
   try {
     const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
     await v.runLocal('terminal', '', cx);
+    // (The pane closes with its /terminal: a hand-over is its slot's, and every pane
+    // here is the slot "t". builtins.js HandOver.)
+    v.session.close();
     return { far, v, opened: globalThis.__ran.filter(call => call[0] === 'terminal.open') };
   } finally {
     globalThis.__ran = undefined;

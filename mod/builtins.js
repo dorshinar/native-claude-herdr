@@ -208,10 +208,9 @@ export async function typeInto(v, address, text, seen = false) {
 // yet): the live one that was not listed before the ask and runs what was asked, word
 // for word. The first word, the program, also where the app lists it as the path it
 // was found at ("/home/u/.local/bin/claude" for `claude`): by the path's last part,
-// and only where a bare name was asked for. A path that was asked for is compared
-// whole (another program of that name is another), and so is every later word.
-const sameProgram = (listed, asked) =>
-  listed === asked || (!asked.includes('/') && listed.slice(listed.lastIndexOf('/') + 1) === asked);
+// which is only ever a bare name that was asked for. A path that was asked for is
+// compared whole (another program of that name is another), and so is every later word.
+const sameProgram = (listed, asked) => listed === asked || listed.slice(listed.lastIndexOf('/') + 1) === asked;
 const askedFor = asked =>
   asked
     ? (terminals().find(

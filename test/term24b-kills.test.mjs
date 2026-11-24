@@ -69,9 +69,9 @@ test('B11: a capital Z is typed as any capital', () => {
   ]);
 });
 
-test('B32: three askings without an answer are three for that version: the next version is asked at once', async t => {
+test('B32: three askings without an answer are three for that version: the next version is asked at once, and has three of its own', async t => {
   const m = await terminalPane(t, { known: null });
-  scans(m, n => (n <= 3 ? new Error('unreachable') : PROGRAM));
+  scans(m, n => (n <= 4 ? new Error('unreachable') : PROGRAM));
   m.v.session.state.session.version = '2.1.330';
   await m.seconds(500);
   await m.over();
@@ -82,6 +82,11 @@ test('B32: three askings without an answer are three for that version: the next 
   await m.over();
   assert.equal(m.scans.length, 4);
   assert.deepEqual(m.scans[3].args, ['--version', '2.1.331']);
+  assert.deepEqual(third(m), []);
+  // (Its first asking got no answer either: asked again a minute later.)
+  await m.seconds(61);
+  await m.over();
+  assert.equal(m.scans.length, 5);
   assert.equal(third(m).length, 4);
 });
 

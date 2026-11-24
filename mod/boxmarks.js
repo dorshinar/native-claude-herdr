@@ -101,7 +101,7 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`); composer.js `paste` notes on it the words selected there at the key (`was`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
-    this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there: that text again has them ({ text, marks: [{ mark, start, end }] })
+    this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there, or took the words a bare cursor stood in: that text again has them ({ text, marks: [{ mark, start, end }] })
   }
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
@@ -188,8 +188,15 @@ export class BoxMarks {
     // the two texts, does not always give it back (a line break Enter wrote over
     // "⏎two", taken out again: the texts cannot say which of two breaks it was). The
     // same text has the same places: they are remembered, as a copy's lines are (`were`).
+    // (A bare cursor a paste was keyed at, too, where the edit took the words it stood
+    // in or behind: it is at the edit's start from then on, and the words that come
+    // back come back behind it. "rm -rf  build", a paste keyed before "build", all of it
+    // typed over and undone: the paste landed after "rm ", and no line said so.)
     const again = this.spans?.text === now ? this.spans.marks : null;
-    const into = m => m.start < m.end && e.at < m.end && e.at + e.del > m.start;
+    const into = m =>
+      m.start < m.end
+        ? e.at < m.end && e.at + e.del > m.start
+        : e.at < m.start && e.at + e.del >= m.start;
     if (!again && this.landing.some(into))
       this.spans ??= {
         text: before,

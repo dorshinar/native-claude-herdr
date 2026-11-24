@@ -249,6 +249,16 @@ function kept(v, key, compute) {
   return value;
 }
 
+// What is kept under a card's id is one request's: a second request under the same id
+// (after the first was withdrawn) begins anew. The card of the second drew the first's
+// command and reason.
+function keptOf(v, id, req) {
+  const of = v.cache.get(`${id}|of`);
+  if (of?.value === req) return;
+  if (of) for (const key of [...v.cache.keys()]) if (String(key).startsWith(`${id}|`)) v.cache.delete(key);
+  v.cache.set(`${id}|of`, { value: req });
+}
+
 // Under a part of a card that scrolls, while not all of it shows (`Asks.scrolls`: the kit
 // draws no scroll bar until the pointer is over it, and what is below the edge is asked
 // about like the rest). `warn`: in the warning colour, where a yes covers what is not in
@@ -553,6 +563,7 @@ function permissionBody(v, ask) {
   const mcp = mcpName(name);
   const skill = skillAsked(req);
   const boxId = `${v.key}-ask-${ask.id}`;
+  keptOf(v, boxId, ask.request);
   let title = `Allow ${req.display_name ?? name}?`;
   let body = null;
   // (Worked out once for the card, as its box's text is: it writes everything the call

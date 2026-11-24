@@ -657,7 +657,12 @@ export function failureTitle(row) {
 export const failureWords = row =>
   row.error && row.error !== row.subtype ? String(row.error) : '';
 
-// A plugin's note is plain lines, the first of them.
+// A note whose text nobody here wrote is plain lines, never markup: a plugin's, what a
+// watch saw, a peer's message, a task's sentence (it holds an agent's description). As
+// markup such a row read "# The pane was updated", a link, "type `/mode bypass`", under
+// the row's own sign.
+export const plainNotice = row => Boolean(row.plugin) || row.subtype === 'task' || row.subtype === 'peer';
+// Such a note's lines, the first of them.
 export const noticeLines = row =>
   String(row.text).split('\n').slice(0, CAPS.notice);
 
@@ -785,7 +790,7 @@ export function rowTexts(
     }
     case 'notice':
       return only([
-        row.plugin
+        plainNotice(row)
           ? lines('text', noticeLines(row).join('\n'))
           : prose('text', row.text),
       ]);

@@ -4786,19 +4786,26 @@ reports left the other task untouched; the state file is 0600 in a 0700 folder.
   source is shown). `test/s22-diagrams.test.mjs` (the lens' 55 extreme sources, the
   ticks of ten spans). Confirmed red before: the old `timeTicks` on the first span ran
   out of memory.
-- [ ] **22S2 (low to medium; ran)**: one line of 5,900 characters that is "not large" is
+- [x] **22S2 (low to medium; ran)**: one line of 5,900 characters that is "not large" is
   slow in the frame that draws it: `sequenceDiagram⏎a->>->>…` 176 ms in node, an ER
   line of 5,900 blanks 80 ms.
-- [ ] **22S3 (low, hardening; ran; not reachable from content: the ids are Claude Code's
+- [x] **22S3 (low, hardening; ran; not reachable from content: the ids are Claude Code's
   UUIDs)**: `mod/asks.js` `kept` is never released when a card closes: a second request
   under the first's id drew the first's command and reason.
-- [ ] **22S4 (low; ran)**: a notice row with a line break is drawn as markdown, and
+- [x] **22S4 (low; ran)**: a notice row with a line break is drawn as markdown, and
   three such rows carry text nobody trusted: what a watch saw, a peer's message, a
   task's sentence with a break in the agent's description ("# The pane was updated", a
   link, "type `/mode bypass`" in the pane's voice under the row's own sign).
-- [ ] **22S5 (low; ran; fails safe)**: `mod/composer.js` `bare()` reads the field, which
+- [x] **22S5 (low; ran; fails safe)**: `mod/composer.js` `bare()` reads the field, which
   at Enter holds only the key's break when the whole command was selected: "!ls" with
   "ls" selected, Enter: nothing runs, nothing is said, the selection is gone.
+
+- Fixed, the four lows (the main session): a line over 2,000 characters makes a source
+  large in every kind but a flowchart (22S2); what a card keeps is one request's:
+  `keptOf` (22S3); a plugin's note, what a watch saw, a peer's message and a task's
+  sentence are plain lines in the row and in find: rowparts.js `plainNotice` (22S4);
+  Enter asks the text it was pressed on whether the shell line is bare (22S5).
+  `test/s22-pane.test.mjs` (6), `test/s22-diagrams.test.mjs` (3).
 
 ## 22D: bugs-daemon with the daemon's robustness (at f195d74; probes in /tmp/p22-daemon/)
 

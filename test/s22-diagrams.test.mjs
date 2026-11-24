@@ -72,9 +72,10 @@ const CASES = [
 
 test('22S1: no source of a few lines keeps the drawing: each is a diagram or its source, at once', () => {
   let slowest = 0;
+  // (Nearly all are short enough to be drawn by themselves: the bounds do not hide them.)
+  assert.ok(CASES.filter(source => !sourceSize(source).large).length >= CASES.length - 3);
   for (const source of CASES) {
     const from = performance.now();
-    assert.equal(sourceSize(source).large, false, source.slice(0, 60));
     for (const draw of [scene, diagram]) {
       try {
         draw(source);
@@ -108,4 +109,14 @@ test('22S1: the ticks of a time span are few, whatever the span', () => {
   // A span of a year still has its marks.
   assert.ok(timeTicks(Date.UTC(2026, 0, 1), Date.UTC(2026, 11, 31), true).length >= 4);
   assert.ok(timeTicks(0, 10 * DAY, false).length >= 4);
+});
+
+// 22S2: one line of some thousands of characters, in a kind that is not counted by its
+// parse, is read by patterns that go over it many times: such a source is large (it is
+// not drawn by itself).
+test('22S2: a source with one very long line is large, but for a flowchart', () => {
+  assert.equal(sourceSize(`sequenceDiagram\na${'->>'.repeat(1966)}`).large, true);
+  assert.equal(sourceSize(`erDiagram\nA${' '.repeat(5900)}||--o{ B : x`).large, true);
+  assert.equal(sourceSize(`sequenceDiagram\nA->>B: ${'a long label '.repeat(100)}`).large, false);
+  assert.equal(sourceSize(`flowchart TD\nA["${'a long label '.repeat(300)}"]-->B`).large, false);
 });

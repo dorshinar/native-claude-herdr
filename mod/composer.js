@@ -2481,7 +2481,9 @@ export class Composer {
     }
     const files = this.files;
     // (A shell line with no command is nothing to send either: the "!" is its mark.)
-    if ((!text.trim() && !files.length) || this.bare()) {
+    // (By the text Enter was pressed on, not by the field: with the whole command
+    // selected the field holds the key's break alone, and "!ls" did nothing, silently.)
+    if ((!text.trim() && !files.length) || (this.bang && !text.replace(/^!/, '').trim())) {
       this.setText(text, cx);
       return;
     }

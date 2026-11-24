@@ -75,7 +75,7 @@ export function kindOf(source) {
 // node. So a ";" that ends a statement counts as a line's end does, and a flowchart is
 // parsed here, which is cheap, up to `items` nodes and edges: more is large. The
 // layout is what takes the time, and it is not begun.)
-const LARGE = { lines: 120, chars: 6000, items: 240 };
+const LARGE = { lines: 120, chars: 6000, items: 240, line: 2000 };
 // The most a flowchart's parse makes for any caller: past it the source is no diagram
 // here (`diagram` answers null, and it shows as its source).
 const MOST = 5000;
@@ -89,11 +89,21 @@ export function sourceSize(source) {
   // quarter of a second of the frame that drew the row.)
   const long = text.length > LARGE.chars;
   let count = 1;
+  // (The longest line: in the other kinds one line of some thousands of characters is
+  // read by patterns that go over it many times, 176 ms for a sequence diagram's
+  // "a->>->>…" of 5,900. A flowchart is counted by its parse.)
+  let line = 0;
+  let longest = 0;
   for (let i = 0; i < text.length; i += 1) {
     const c = text.charCodeAt(i);
+    if (c === 10) {
+      longest = Math.max(longest, i - line);
+      line = i + 1;
+    }
     if (c === 10 || (flowchart && !long && c === 59 && endsStatement(text, i))) count += 1;
   }
-  let large = long || count > LARGE.lines;
+  longest = Math.max(longest, text.length - line);
+  let large = long || count > LARGE.lines || (!flowchart && longest > LARGE.line);
   if (!large && flowchart) {
     try {
       parseFlowchart(text, LARGE.items);

@@ -17,6 +17,7 @@ import {
   ids,
   inColumns,
   noticeLines,
+  plainNotice,
   pagesFor,
   pagesOpen,
   partsFold,
@@ -2354,6 +2355,23 @@ function noticeRow(v, row) {
           .flex_1()
           .min_w(0)
           .children(lines.map(line => div().child(line || ' ')))
+      );
+  }
+  if (plainNotice(row) && String(row.text).includes('\n')) {
+    // (What a watch saw, a peer's message, a task's sentence: rowparts.js `plainNotice`.)
+    return h_flex()
+      .id(`${v.key}-${row.id}`)
+      .w_full()
+      .gap(8)
+      .items_start()
+      .text_size(SIZE.small)
+      .text_color(color)
+      .child(div().pt(2).child(icon(glyph, 12, color)))
+      .child(
+        v_flex()
+          .flex_1()
+          .min_w(0)
+          .children(noticeLines(row).map(line => div().child(line || ' ')))
       );
   }
   if (row.subtype === 'command_output' || String(row.text).includes('\n')) {

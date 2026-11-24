@@ -151,7 +151,7 @@ test('23R4: on screen: the row of such a line, and the line in place of a row th
   );
   assert.ok(
     said.includes(
-      'This row could not be drawn (text): it has a shape my-claude does not know.'
+      'This row could not be drawn (text): it has a shape my-claude does not know. /status lists the fault.'
     ),
     JSON.stringify(said)
   );

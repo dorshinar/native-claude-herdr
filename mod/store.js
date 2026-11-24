@@ -211,6 +211,33 @@ export function faultSays(e) {
   return 'my-claude ran into a fault of its own';
 }
 
+// What every line of a part, a row or an agent that could not be drawn ends with: where
+// the fault itself is to be read (sheets.js `faultFacts`), which is the one thing a
+// person can do about such a line.
+export const FAULT_LISTED = '/status lists the fault.';
+
+// The pane's note of what could not be drawn (main.js `faults`), by a name ("card",
+// "row 12"): the first fault of that name (its trace, 2,000 characters: a frame drawn
+// again throws the same) and how often it threw. FAULTS_MOST names at most: one over
+// that is not kept, one that is kept goes on counting. The one writer, for a part
+// (main.js `part`), a row (transcript.js `rowOrError`) and an agent (`agentBody`):
+// the three disagreed on which fault was kept, on the count and on the cap.
+// (What was thrown may be anything, a thing with no words for itself too.)
+export const FAULTS_MOST = 40;
+export function faultNoted(faults, name, e) {
+  if (!faults) return;
+  const had = faults.get(name);
+  if (had) return void (had.times += 1);
+  if (faults.size >= FAULTS_MOST) return;
+  let fault;
+  try {
+    fault = String(e?.stack ?? e);
+  } catch {
+    fault = 'a fault with no words';
+  }
+  faults.set(name, { fault: fault.slice(0, 2000), times: 1 });
+}
+
 // A name the protocol or the store gives a thing (a line's type, a row's kind, a tool),
 // where it is a plain word: such a line says it as it is. Any other is not said at all:
 // it may be content, and no line of this kind quotes any.

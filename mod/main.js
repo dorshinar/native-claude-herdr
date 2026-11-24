@@ -75,6 +75,8 @@ import {
   canSendNow,
   createState,
   cutOut,
+  FAULT_LISTED,
+  faultNoted,
   faultSays,
   isBusy,
   lastOf,
@@ -266,7 +268,7 @@ export default class MyClaude extends View {
     this.refreshes = []; // when frames are still to come by themselves, ms from the first (`refreshSoon`)
     this.refreshAt = 0; // …and how far along those the 250 ms clock is
     this.trace = null; // the last frames, once the `stats` command asked for them
-    this.faults = new Map(); // a part of the pane that could not be drawn (`part`) → { fault: the JS error, times }: for whoever debugs
+    this.faults = new Map(); // a part, a row or an agent that could not be drawn → { fault: the JS error, times } (store.js `faultNoted`): "/status" lists them
     // -- what stands over the conversation
     this.failed = null; // the line above the box: { text, spawnedAt, since, stays } (`error`)
     this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
@@ -2906,16 +2908,15 @@ export default class MyClaude extends View {
   // request had a shape nothing expected threw out of every frame, and again at every
   // start of that conversation, which then showed nothing at all.)
   // `name`: the part, in the id of its line and in the pane's note of the fault
-  // (`faults`: the JS message, for whoever debugs; the line says the kind of fault in
-  // a person's words, store.js `faultSays`). `says(why)`: the line. `shape(el)`: what
+  // (`faults`: the JS message, which "/status" lists; the line says the kind of fault in
+  // a person's words, store.js `faultSays`, and where to look). `says(why)`: the line. `shape(el)`: what
   // the line's element needs to stand where the part would (a height, a place).
   // `failed()`: told when the part threw.
   part(name, draw, says, { shape = el => el, failed = null } = {}) {
     try {
       return draw();
     } catch (e) {
-      const had = this.faults.get(name);
-      this.faults.set(name, { fault: had?.fault ?? String(e?.stack ?? e).slice(0, 2000), times: (had?.times ?? 0) + 1 });
+      faultNoted(this.faults, name, e);
       failed?.();
       return shape(
         div()
@@ -2924,7 +2925,7 @@ export default class MyClaude extends View {
           .py(4)
           .text_size(SIZE.tiny)
           .text_color(this.t.bad)
-      ).child(says(faultSays(e)));
+      ).child(`${says(faultSays(e))} ${FAULT_LISTED}`);
     }
   }
 

@@ -8,6 +8,7 @@ import { checking, window as appWindow } from 'herdr';
 
 // (What a card says and what its answer is, with no drawing in it: askwords.js.)
 import {
+  begins,
   belowSays,
   choicesOf,
   cutChars,
@@ -1360,7 +1361,7 @@ export class Asks {
   typedIn(ask, st) {
     return elicitFields(ask.request)
       .map(field => [field, st.inputs.get(field.key)?.value() ?? ''])
-      .filter(([field, text]) => text.trim() && text !== String(field.def ?? ''))
+      .filter(([field, text]) => text.trim() && text !== begins(field))
       .map(([, text]) => text);
   }
 
@@ -1705,7 +1706,7 @@ export class Asks {
       st.form = ask; // (whose fields these are, for when the card is gone: `fieldsHome`)
       input = InputState.new({
         placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
-        value: field.def === undefined || field.def === null ? '' : String(field.def),
+        value: begins(field),
       });
       // Enter in a field sends the form, but not in the form's first moment, and not as
       // the repeat of an Enter that is still down (the one that answered the card before

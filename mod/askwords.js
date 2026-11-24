@@ -407,8 +407,13 @@ export const UNSHOWN_SAYS =
 
 // What the form holds as the answer's content, or what is wrong with it:
 // { content } | { error, key }. `values`: Map of key → string | boolean | option value.
+// (A field may be named as a member of every object is: the content is made of its
+// names and values as a list. Written into a plain record, a field "__proto__" set
+// what the record inherits from and was no field of it: a needed one passed the check
+// and was not in the answer that left.)
 export function elicitAnswer(fields, values) {
-  const content = {};
+  const held = [];
+  const content = { set: (key, value) => held.push([key, value]) };
   for (const f of fields) {
     let v = values.get(f.key);
     if (typeof v === 'string') v = v.trim();
@@ -423,7 +428,7 @@ export function elicitAnswer(fields, values) {
         return { error: `${f.title} takes ${f.type === 'integer' ? 'a whole number' : 'a number'}`, key: f.key };
       if (f.min !== null && n < f.min) return { error: `${f.title} is at least ${f.min}`, key: f.key };
       if (f.max !== null && n > f.max) return { error: `${f.title} is at most ${f.max}`, key: f.key };
-      content[f.key] = n;
+      content.set(f.key, n);
     } else if (f.type === 'string') {
       if (f.minLength !== null && v.length < f.minLength)
         return { error: `${f.title} needs at least ${f.minLength} characters`, key: f.key };
@@ -433,11 +438,17 @@ export function elicitAnswer(fields, values) {
         return { error: `${f.title} takes an e-mail address`, key: f.key };
       if (f.format === 'uri' && !/^[a-z][a-z0-9+.-]*:/i.test(v))
         return { error: `${f.title} takes a link`, key: f.key };
-      content[f.key] = v;
-    } else content[f.key] = v;
+      content.set(f.key, v);
+    } else content.set(f.key, v);
   }
-  return { content };
+  return { content: Object.fromEntries(held) };
 }
+
+// What a field to type in begins with: what the server put there, as the card draws
+// every word of the server's (`seen`): the card says of a form that holds such
+// characters that they are written out, and the field held them as they were, unseen,
+// and sent them with his yes. What is sent is what the field shows.
+export const begins = field => (field.def === undefined || field.def === null ? '' : seen(String(field.def)));
 
 // (Asked several times a frame and at every key: by what was worked out of the request
 // once, not by counting its fields again.)

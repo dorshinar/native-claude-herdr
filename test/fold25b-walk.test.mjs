@@ -77,8 +77,8 @@ const FAULTS = [
     'a run folded from a later page of it: the window stays inside the folded run, and rows come over the line he clicked',
     4000,
     ['long=1'],
-    25,
-    { O6: 25 },
+    24,
+    { O6: 24 },
   ],
   // What "Show later" counts, not held to what the frame holds.
   [
@@ -98,8 +98,8 @@ const FAULTS = [
     '25C1 as it was: the window is counted by rows',
     4000,
     ['long=1'],
-    25,
-    { P2: 25 },
+    23,
+    { P2: 23 },
   ],
   [
     'byrows',

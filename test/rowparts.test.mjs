@@ -624,7 +624,8 @@ test('rows: the folded runs are worked out again only when the rows changed', ()
   const state = load('rows.jsonl');
   const rows = state.items;
   const first = foldRuns(rows);
-  assert.equal(first.length, 9);
+  // (25W7: nine before a run with one call kept its rows: two of the recording's.)
+  assert.equal(first.length, 7);
   assert.equal(foldRuns(rows), first);
   // The rows drawn while newer ones are left out are another list with another end.
   const fewer = foldRuns(rows.slice(0, 40));

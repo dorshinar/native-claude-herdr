@@ -2826,6 +2826,7 @@ const QUIET = new Set([
   'TodoWrite', 'Skill', 'WebFetch', 'WebSearch', 'ListAgents', 'BashOutput', 'TaskOutput',
 ]);
 const FOLD_FROM = 3; // a run folds from so many
+const CALLS_FROM = 2; // …of them calls, where every call folds
 
 function quiet(row) {
   if (row.kind === 'thinking') return !row.streaming;
@@ -2853,18 +2854,22 @@ const settled = row => row.state === 'done' && !row.children?.length;
 //   of its own: a row is of a run or not for as long as it is there. So a run begins
 //   at the same row however it grows, and what the person did with its line (kept under
 //   its first call's id) holds at every call that comes. The run folds once FOLD_FROM
-//   of its rows are done with, a call among them: calls that ended well (`settled`)
-//   and thoughts that were thought, each a line nobody waits for: the rows that go
-//   behind the line. (Three calls, at first: a turn of thought, read, thought, read,
-//   which the look before drew as one line once it was over, was four.) Folded, what
-//   must be seen stays under the line, each as the row it is (`hides`).
+//   of its rows are done with, CALLS_FROM of them calls: calls that ended well
+//   (`settled`) and thoughts that were thought, each a line nobody waits for: the rows
+//   that go behind the line. (Three calls, at first: a turn of thought, read, thought,
+//   read, which the look before drew as one line once it was over, was four. Then
+//   "a call among them": a thought, a call, a thought were "1 tool call: Bash", one
+//   line where the call's own row is one line, and without its command. The fold is
+//   for many calls with little to see: one call keeps its row whatever thoughts stand
+//   around it, and thoughts alone make no line.) Folded, what must be seen stays
+//   under the line, each as the row it is (`hides`).
 // - OPEN, the look before: the quiet steps of the turns before the person's last
 //   message, FOLD_FROM rows of them, and every call opens by itself (`toolRow`).
 //   member  whether a row is of a run; one that is not ends the run. `within`: the row
 //           before it is of the run (an answer of no word begins none: so an answer's
 //           words are read only where it follows a call or a thought)
 //   counts  whether it is one of the FOLD_FROM a run needs to fold
-//   needs   and whether it is such a row as a run must have one of
+//   needs   and whether it is such a row as a run must have `least` of
 //   live    runs are found in the turn under way too
 //   first   the row a run is named by, of its rows from `start` to `end`
 //   kin     (instead of `first`, where a row is of a run by its state) whether a row is
@@ -2887,6 +2892,7 @@ const FOLDED = {
       ? settled(row)
       : row.kind === 'thinking' && !row.streaming && shows(row),
   needs: row => row.kind === 'tool' && settled(row),
+  least: CALLS_FROM,
   first(rows, start, end) {
     for (let i = start; i <= end; i += 1) if (rows[i].kind === 'tool') return rows[i];
     return rows[start];
@@ -2898,6 +2904,7 @@ const OPEN = {
   member: quiet,
   counts: () => true,
   needs: () => true,
+  least: 1,
   kin: row => row.kind === 'thinking' || (row.kind === 'tool' && QUIET.has(row.name)),
   says: stepsSay,
 };
@@ -3031,8 +3038,8 @@ function callsSay(rows, start, end) {
     .filter(how => ends.has(how))
     .map(how => `, ${grouped(ends.get(how))} ${how}`)
     .join('');
-  const count = `${grouped(calls)} ${calls === 1 ? 'tool call' : 'tool calls'}`;
-  return { count: `${count}${notes}:`, what: byKind(names, callKind) };
+  // (Never one: a run folds from CALLS_FROM calls.)
+  return { count: `${grouped(calls)} tool calls${notes}:`, what: byKind(names, callKind) };
 }
 
 function stepsSay(rows, start, end) {
@@ -3197,7 +3204,7 @@ function runsIn(rows, from, to, look) {
   const runs = [];
   let start = -1;
   let counted = 0;
-  let needed = false;
+  let needed = 0;
   let seen = [];
   // Where the stretch of `kin` the row at hand is of begins, or -1. (Read back from the
   // first row once: the rows may be read from the middle of a stretch.)
@@ -3212,14 +3219,14 @@ function runsIn(rows, from, to, look) {
       if (start < 0) {
         start = i;
         counted = 0;
-        needed = false;
+        needed = 0;
         seen = [];
       }
       if (!hides(rows[i])) seen.push(i);
       if (look.counts(rows[i])) counted += 1;
-      if (!needed && look.needs(rows[i])) needed = true;
+      if (look.needs(rows[i])) needed += 1;
     } else {
-      if (start >= 0 && counted >= FOLD_FROM && needed) {
+      if (start >= 0 && counted >= FOLD_FROM && needed >= look.least) {
         const end = i - 1;
         const id = `fold:${(kin ? rows[stretch] : look.first(rows, start, end)).id}`;
         runs.push({

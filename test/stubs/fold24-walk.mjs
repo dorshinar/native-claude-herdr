@@ -19,8 +19,9 @@
 //       that were; unfolded, the run's rows stand under it, from the run's first where
 //       the line stood at the run's start; folded from a later page of the run, the
 //       line is the page's first child still
-//   O7  a line stands over a stretch only from three rows that are done with, a call
-//       among them, and then on every page that draws a row of the stretch
+//   O7  a line stands over a stretch only from three rows that are done with, two of
+//       them calls (25W7: one call keeps its row, with its command), and then on
+//       every page that draws a row of the stretch
 //   O8  with everything unfolded (Ctrl+O) every row of a run is in sight, but for a run
 //       he folded since
 //   O9  under a folded run's line stands nothing that is done with and that he did not
@@ -87,6 +88,8 @@ export const PLANTS = {
   ],
   // Two calls fold to a line.
   fromtwo: ['const FOLD_FROM = 3;', 'const FOLD_FROM = 2;'],
+  // 25W7 as it was: a run with one call folds ("1 tool call: Bash").
+  onecall: ['const CALLS_FROM = 2;', 'const CALLS_FROM = 1;'],
   // The line of a run with a failed call does not say so.
   nofail: [
     'if (how) oneMore(ends, how);',
@@ -188,6 +191,7 @@ const { foldRuns } = await import('../../mod/transcript.js');
 const TOOLS = ['Bash', 'Read', 'Edit', 'Skill', 'mcp__notion__notion-search'];
 const ENDS = ['done', 'done', 'done', 'done', 'error', 'denied', 'interrupted'];
 const FROM = 3; // a run folds from so many rows that are done with
+const CALLS = 2; // …of them calls
 // Rows over a line that stay whatever its click does to the window: a screen of them.
 // (Rows further up may leave: where the frame had no room under the line, and where the
 // run folded brings the conversation's end in view, which is followed again, by a window
@@ -434,12 +438,12 @@ function judge(w) {
       return void flags.push(
         `O2 two lines over one stretch: ${lines.join(' ')}`
       );
-    if (lines.length && !(well > 0 && maybe >= FROM))
+    if (lines.length && !(well >= CALLS && maybe >= FROM))
       return void flags.push(
-        `O7 ${lines[0]} stands over ${sure} rows that are done with, ${well} of them calls: a run folds from ${FROM}, a call among them`
+        `O7 ${lines[0]} stands over ${sure} rows that are done with, ${well} of them calls: a run folds from ${FROM}, ${CALLS} of them calls`
       );
     if (!lines.length) {
-      if (well > 0 && sure >= FROM && S.some(reach))
+      if (well >= CALLS && sure >= FROM && S.some(reach))
         flags.push(
           `O7 ${sure} rows from ${S[0].id} on are done with and no line stands on this page`
         );

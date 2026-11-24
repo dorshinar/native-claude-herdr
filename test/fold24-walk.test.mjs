@@ -316,8 +316,8 @@ const FAULTS = [
     '24C3 as it was: a call that gets steps of its own leaves its run',
     1000,
     ['kids=1'],
-    18,
-    { O2: 10, O3: 3, O7: 8, O9: 2 },
+    14,
+    { O3: 2, O2: 8, O7: 6, O9: 1 },
   ],
   [
     'failed',
@@ -325,7 +325,7 @@ const FAULTS = [
     1,
     [],
     58,
-    { O1: 58, O7: 39 },
+    { O1: 58, O7: 40 },
   ],
   // (24C4: "stays behind the line" stood twice in `recentRows`, and this plant, laid in
   // the one of the two that had a name, changed a count and no drawing: 0 of 60.)
@@ -334,8 +334,8 @@ const FAULTS = [
     'a call or a thought he unfolded himself goes behind its run’s line',
     3000,
     ['kids=1', 'wide=1'],
-    14,
-    { O4: 14 },
+    15,
+    { O4: 15 },
   ],
   // (Pass 25's three, 25B3: each was 0 of 1,500 at the suite's seeds.)
   [
@@ -343,17 +343,19 @@ const FAULTS = [
     'Ctrl+O unfolds no run',
     3000,
     ['kids=1', 'wide=1'],
-    23,
-    { O8: 23 },
+    19,
+    { O8: 19 },
   ],
-  ['fromtwo', 'two calls fold to a line', 1, [], 60, { O7: 60 }],
+  ['fromtwo', 'two calls fold to a line', 1, [], 54, { O7: 54 }],
+  // (25W7 as it was.)
+  ['onecall', 'a run with one call folds: "1 tool call: Bash"', 1, [], 20, { O7: 20 }],
   [
     'nofail',
     'the line of a run with a failed call does not say so',
     1,
     [],
-    37,
-    { O2: 37 },
+    35,
+    { O2: 35 },
   ],
   // (The same two by the logs in Claude Code's stream shapes, judged by the lines' notes.)
   [
@@ -381,16 +383,16 @@ const FAULTS = [
     'a run’s line is drawn only by the page that reaches the run’s first row',
     4000,
     ['long=1'],
-    33,
-    { O7: 33 },
+    31,
+    { O7: 31 },
   ],
   [
     'stay',
     'a click on a run’s line leaves the window the conversation’s last rows: the line he clicked goes, or the rows over it',
     4000,
     ['long=1'],
-    47,
-    { O6: 47 },
+    48,
+    { O6: 48 },
   ],
   // (24C3b as it was: one walk of the sixty, seed 3000, the one that was excused.)
   [

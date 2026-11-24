@@ -587,13 +587,21 @@ def typed_env(shell, base, timeout=15):
     # a known name could be put there first by someone else, and its PATH believed.
     folder = tempfile.mkdtemp(prefix="my-claude-env-")
     out = os.path.join(folder, "env")
-    pid, fd = pty.fork()
+    # (Not started through `subprocess`: it says itself that it is this process's own,
+    # and when nobody here waits for it any more. See Own.)
+    OWN.begin()
+    try:
+        pid, fd = pty.fork()
+    except BaseException:
+        OWN.began()
+        raise
     if pid == 0:
         try:
             os.chdir(os.path.expanduser("~"))
             os.execve(shell, [shell, "-l", "-i"], dict(base, MY_CLAUDE_ENV_PROBE="1", TERM=base.get("TERM") or "xterm-256color"))
         finally:
             os._exit(127)
+    OWN.began(pid=pid)
     env = None
     try:
         import select
@@ -640,6 +648,7 @@ def typed_env(shell, base, timeout=15):
             os.waitpid(pid, os.WNOHANG)
         except Exception:
             pass
+        OWN.let_go(pid)
     return env if env and env.get("PATH") else None
 
 
@@ -5009,6 +5018,130 @@ def collected(group):
             return
 
 
+class Own:
+    """What this process started itself and has not waited for yet: told apart from
+    what Linux hands a daemon (see adopt_orphans), which is collected the moment it
+    ends (Daemon.collect). A child of the daemon's own is waited for where it was
+    started, and a wait taken from it there loses what it ended with (python then
+    says it ended with 0).
+
+    Every start through `subprocess` is kept here from the moment adoption begins
+    (own_starts: in its place, `subprocess.Popen` keeps each one, so a site cannot
+    be forgotten): Claude Code (Daemon.launch), each "!" line's shell (apart), the
+    person's shell asked for its environment (login_env), git (the files of a
+    folder, its branch), `claude plugin …` (plugin_details), and `ps` where there
+    is no /proc. The one start that is not through `subprocess` says itself:
+    typed_env's shell on a terminal of its own. (cmd_ensure's fork is the short
+    command's: the daemon is what it starts.)
+
+    Between a start and its keeping the child is there and not known: `flying`
+    counts the starts under way, and while one is, nothing is collected (the start
+    wakes the collector when it is kept). Under the lock a start cannot begin
+    between the question and the collecting."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.flying = 0  # starts under way: the child of each may be there, and is not kept yet
+        self.procs = {}  # by its number: each process started here, until it has been waited for
+        self.pids = set()  # the same, where there is only the number
+        self.put_off = False  # something had ended while a start was under way: looked at again when that is kept
+        self.wake = None  # what wakes the daemon's collector, where one runs
+
+    def begin(self):
+        with self.lock:
+            self.flying += 1
+
+    def began(self, proc=None, pid=None):
+        """A start that was begun is over: its process is kept (none, where it failed)."""
+        with self.lock:
+            self.flying -= 1
+            if proc is not None and getattr(proc, "pid", None) and proc.returncode is None:
+                for old in [old for old, kept in self.procs.items() if kept.returncode is not None]:
+                    del self.procs[old]
+                self.procs[proc.pid] = proc
+            if pid:
+                self.pids.add(pid)
+            again = self.put_off and not self.flying
+            if again:
+                self.put_off = False
+        if again:
+            self.woken()
+
+    def let_go(self, pid):
+        """Whoever started that one is done with it: it is collected when it ends."""
+        with self.lock:
+            self.pids.discard(pid)
+        self.woken()
+
+    def woken(self):
+        wake = self.wake
+        if wake:
+            try:
+                wake()
+            except OSError:
+                pass
+
+    def kept(self, pid):
+        """The process started here that has this number and was not waited for."""
+        proc = self.procs.get(pid)
+        return proc if proc is not None and proc.returncode is None else None
+
+    def take(self, pid):
+        """Collects a process that has ended, where it is not this process's own;
+        whether it was one to collect. (A number of one that was waited for is
+        anybody's: what has it now was handed over.)"""
+        with self.lock:
+            if self.flying:
+                self.put_off = True
+                return False
+            if pid in self.pids or self.kept(pid) is not None:
+                return False
+            try:
+                os.waitpid(pid, os.WNOHANG)
+            except OSError:
+                pass
+            return True
+
+    def end(self, pid):
+        """One that has been over for two looks of the daemon and that nobody waited
+        for. A process started here keeps what it ended with, for whoever asks its
+        `Popen` later; of any other only the number is given back."""
+        with self.lock:
+            proc = self.kept(pid)
+            self.pids.discard(pid)
+        try:
+            if proc is not None:
+                proc.poll()
+            else:
+                os.waitpid(pid, os.WNOHANG)
+        except OSError:
+            pass
+
+
+OWN = Own()
+
+
+def own_starts():
+    """From here on every process started through `subprocess` in this process is
+    kept in OWN, and so are the children it has already (by their numbers: before
+    adoption every child is its own)."""
+    plain = subprocess.Popen
+    if not getattr(plain, "kept_own", False):
+        class Started(plain):
+            kept_own = True
+
+            def __init__(self, *args, **kwargs):
+                OWN.begin()
+                try:
+                    plain.__init__(self, *args, **kwargs)
+                finally:
+                    OWN.began(self)
+
+        subprocess.Popen = Started
+    with OWN.lock:
+        OWN.pids.update(children_of_this_process() or ())
+
+
 def left_runs(left):
     """Whether what a "!" line left running still runs and would end with the daemon:
     `left`, its group and the thread that reads its line's output on (see apart).
@@ -7771,20 +7904,79 @@ class Daemon:
                 else:
                     self.unheard = proc  # (it outlived every signal: nothing is over, and no end is said)
 
+    def collect(self):
+        """Collects the processes that were handed to this daemon (see adopt_orphans)
+        and have ended, now: nobody else will. Until it is collected such a process
+        is there for whoever asks (`kill -0`, a pid file's check, `tail --pid`, a
+        wait for a group to be empty), and it was collected a second or two after it
+        ended (see reap): what Claude ran in a pane and that waited for a process it
+        had not started took those seconds for each, or ran into its limit (this
+        program's own tests did), and under a terminal's Claude Code did not: there
+        such a process is init's, collected at once.
+        Never one of the daemon's own (see Own), and never Claude Code.
+        Called when a child of this process ended (see collects) and at each look.
+        A call's work has a bound: so many are collected (COLLECTS; the next call is
+        asked for where more are left), and where one of the daemon's own stands
+        first among those that ended, each child is looked at once."""
+        proc = self.proc
+        keep = proc.pid if proc is not None else None
+        for _ in range(COLLECTS):
+            try:
+                one = os.waitid(os.P_ALL, 0, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            except OSError:
+                return  # (it has no children)
+            if one is None:
+                return
+            if one.si_pid == keep or not OWN.take(one.si_pid):
+                break
+        else:
+            OWN.woken()
+            return
+        for pid in children_of_this_process() or ():
+            if pid != keep and has_ended(pid):
+                OWN.take(pid)
+
+    def collects(self):
+        """Has `collect` called whenever a child of this process ends, on a thread of
+        its own: the system says so with a signal (SIGCHLD), and each signal python
+        takes writes a byte into the pipe that thread reads. It sleeps in that read:
+        nothing is asked at a pace. The main thread's, once (signals are)."""
+        wake, woken = os.pipe()
+        os.set_blocking(woken, False)
+        own_starts()
+        OWN.wake = lambda: os.write(woken, b"\0")
+        signal.signal(signal.SIGCHLD, lambda _sig, _frame: None)
+        # (A pipe that is full has woken the thread already: nothing is to be said of it.)
+        signal.set_wakeup_fd(woken, warn_on_full_buffer=False)
+
+        def collector():
+            while True:
+                try:
+                    if not os.read(wake, 4096):
+                        return
+                except OSError:
+                    return
+                try:
+                    self.collect()
+                except Exception as e:
+                    self.traced(e)
+
+        threading.Thread(target=collector, daemon=True).start()
+
     def reap(self):
-        """Collects the processes that were handed to this daemon (see adopt_orphans) and
-        have ended: nobody else will, and each would stay as a number that is used up.
-        The daemon's own children are waited for where they were started, and a wait
-        taken from them would lose what they ended with: so one is collected here only
-        when it has been over for two looks in a row, and is not Claude Code."""
+        """The look's part in collecting what was handed to this daemon (see collect,
+        which does it the moment one ends): once more here, should a signal not have
+        come. And what has been over for two looks in a row and is still there is
+        collected whoever it is, Claude Code alone left out: a child of the daemon's
+        own that nobody waits for (its `Popen` keeps what it ended with: see
+        Own.end), and one that was handed over while a start does not come back (the
+        folder of a mount that is gone: nothing is collected at once meanwhile)."""
+        self.collect()
         over = set(pid for pid in children_of_this_process() or () if has_ended(pid))
         proc = self.proc
         for pid in over & self.ended_before:
             if proc is None or pid != proc.pid:
-                try:
-                    os.waitpid(pid, os.WNOHANG)
-                except OSError:
-                    pass
+                OWN.end(pid)
         self.ended_before = over
 
     def put_down(self):
@@ -8974,6 +9166,8 @@ class Daemon:
             signal.signal(signal.SIGHUP, on_term)
             # (The same holds for this: it is the whole process's, for good.)
             self.adopts = adopt_orphans()
+            if self.adopts:
+                self.collects()
         # The first start holds the lock from before the socket answers: a command that
         # comes at once (the pane sends as soon as the socket is there) waits for it.
         with self.starting:
@@ -9034,7 +9228,7 @@ def adopt_orphans():
     process instead of to init (PR_SET_CHILD_SUBREAPER), and says whether that is so.
     A command of Claude Code that leaves a child running with `&` is then still in the
     daemon's family when its shell has returned: see Daemon.from_claude. Such children
-    are collected when they end: see Daemon.reap. No other system has the call."""
+    are collected when they end: see Daemon.collect. No other system has the call."""
     if not sys.platform.startswith("linux"):
         return False
     try:

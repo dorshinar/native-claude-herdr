@@ -1,5 +1,5 @@
 import * as fs from 'fs/promises';
-import { h_flex, v_flex, ScrollHandle } from 'gpui-base';
+import { h_flex, v_flex, ScrollHandle, Textarea } from 'gpui-base';
 // my-claude: a native pane for Claude Code. The session runs headless on its machine behind
 // bridge.py (see transport.js); this pane draws its transcript and takes what the person types.
 //
@@ -75,6 +75,7 @@ import {
   canSendNow,
   createState,
   cutOut,
+  faultSays,
   isBusy,
   lastOf,
   tasksShown,
@@ -264,6 +265,7 @@ export default class MyClaude extends View {
     this.refreshes = []; // when frames are still to come by themselves, ms from the first (`refreshSoon`)
     this.refreshAt = 0; // …and how far along those the 250 ms clock is
     this.trace = null; // the last frames, once the `stats` command asked for them
+    this.faults = new Map(); // a part of the pane that could not be drawn (`part`) → { fault: the JS error, times }: for whoever debugs
     // -- what stands over the conversation
     this.failed = null; // the line above the box: { text, spawnedAt, since, stays } (`error`)
     this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
@@ -2903,6 +2905,61 @@ export default class MyClaude extends View {
       );
   }
 
+  // What a frame puts together that is no row (the heading, the card, the lists over
+  // the box, the box, what covers the conversation) is drawn inside a boundary of its
+  // own, as a row is (transcript.js `rowOrError`): a part that throws leaves a line in
+  // its place, which says what could not be drawn and what stays possible, and the
+  // frame goes on with the conversation and the box. (There was none: a card whose
+  // request had a shape nothing expected threw out of every frame, and again at every
+  // start of that conversation, which then showed nothing at all.)
+  // `name`: the part, in the id of its line and in the pane's note of the fault
+  // (`faults`: the JS message, for whoever debugs; the line says the kind of fault in
+  // a person's words, store.js `faultSays`). `says(why)`: the line. `shape(el)`: what
+  // the line's element needs to stand where the part would (a height, a place).
+  // `failed()`: told when the part threw.
+  part(name, draw, says, { shape = el => el, failed = null } = {}) {
+    try {
+      return draw();
+    } catch (e) {
+      const had = this.faults.get(name);
+      this.faults.set(name, { fault: had?.fault ?? String(e?.stack ?? e).slice(0, 2000), times: (had?.times ?? 0) + 1 });
+      failed?.();
+      return shape(
+        div()
+          .id(`${this.key}-fault-${name}`)
+          .w_full()
+          .py(4)
+          .text_size(SIZE.tiny)
+          .text_color(this.t.bad)
+      ).child(says(faultSays(e)));
+    }
+  }
+
+  // The box, or, where it could not be drawn, its field alone: what is typed there and
+  // Enter still go (the field's own events), the controls under it are not there.
+  boxOr(t) {
+    return this.part(
+      'box',
+      () => this.composer.render(t),
+      why => `The box's controls could not be drawn: ${why}. Typing and Enter still work.`,
+      {
+        shape: line =>
+          v_flex()
+            .id(`${this.key}-box`)
+            .w_full()
+            .px(12)
+            .pt(10)
+            .pb(8)
+            .rounded(14)
+            .border_1()
+            .border_color(t.bad)
+            .bg(t.codeBg)
+            .child(Textarea.new(this.composer.input).w_full().text_size(SIZE.text).text_color(t.foreground))
+            .child(line),
+      }
+    );
+  }
+
   render(cx) {
     this.framing = this.ready; // until this frame's last line (see the pane's clock)
     const t = colors(theme());
@@ -2977,8 +3034,16 @@ export default class MyClaude extends View {
     const failed = outbox.filter(m => m.failed);
     const ask = s.asks[0] ?? null;
     if (ask) this.asks.arrive(ask, cx);
-    const working = this.working(t);
-    const stopped = this.stoppedNote(t) ?? authCard(this, t);
+    const working = this.part(
+      'working',
+      () => this.working(t),
+      why => `The line that says what Claude is doing could not be drawn: ${why}.`
+    );
+    const stopped = this.part(
+      'stopped',
+      () => this.stoppedNote(t) ?? authCard(this, t),
+      why => `The note of how the conversation stands could not be drawn: ${why}.`
+    );
     const empty = !all.length && !pending.length && !failed.length;
     // The scroll area's own children, one per row: the kit scrolls to a direct child, so
     // the keys can bring a message into view. Each is described once, { key, row, el }:
@@ -3078,7 +3143,13 @@ export default class MyClaude extends View {
           div()
             .w_full()
             .pt(22)
-            .child(userBubble(this, { ...m, id: `out-${m.uuid}` }, { pending: true }))
+            .child(
+              this.part(
+                `out-${m.uuid}`,
+                () => userBubble(this, { ...m, id: `out-${m.uuid}` }, { pending: true }),
+                why => `A message on its way could not be drawn: ${why}.`
+              )
+            )
         )
       );
     for (const m of failed)
@@ -3089,7 +3160,11 @@ export default class MyClaude extends View {
             .w_full()
             .pt(22)
             .child(
-              userBubble(this, { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' }, {})
+              this.part(
+                `out-${m.uuid}`,
+                () => userBubble(this, { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' }, {}),
+                why => `A message that was not sent could not be drawn: ${why}.`
+              )
             )
         )
       );
@@ -3118,7 +3193,9 @@ export default class MyClaude extends View {
             el: v_flex()
               .w_full()
               .items_center()
-              .child(this.emptyState(t))
+              .child(
+                this.part('empty', () => this.emptyState(t), why => `The greeting could not be drawn: ${why}.`)
+              )
               .when(Boolean(stopped), el => el.child(wrap(stopped))),
           },
           { key: 'end', row: null, el: endLine(1) },
@@ -3151,8 +3228,12 @@ export default class MyClaude extends View {
       ]);
       if (this.trace.length > 60) this.trace.shift();
     }
-    const queue = this.queue(t);
-    const todos = this.todos(t);
+    const queue = this.part(
+      'queue',
+      () => this.queue(t),
+      why => `The messages that wait could not be drawn: ${why}. They still go in their turn.`
+    );
+    const todos = this.part('todos', () => this.todos(t), why => `The checklist could not be drawn: ${why}.`);
     this.perf.render = Date.now() - began;
     // A frame that came close to the kit's limit: the next ones draw half as much of
     // rows that have no view yet, while there are such rows (`lean`). One that drew none
@@ -3167,6 +3248,9 @@ export default class MyClaude extends View {
     this.framing = false;
     this.cutFrames = 0;
     const port = porter((kind, at, e, cx) => this.pointed(kind, at, e, cx));
+    // Where the line of a part that covers the conversation stands, when that part
+    // could not be drawn (`part`): over its top, as the part would be over it.
+    const atop = el => el.absolute().top(0).left(0).px(12).bg(t.background);
     // (Read once a frame: the line's text may be a function of the box, `errorOf`.)
     const said = this.error;
     const news = Boolean(said && this.failed?.news); // (it says no failure: `heldSaid`)
@@ -3194,7 +3278,12 @@ export default class MyClaude extends View {
         cx.notify();
       })
       .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
-      .child(this.header(t))
+      .child(
+        this.part('head', () => this.header(t), why => `The pane's heading could not be drawn: ${why}.`, {
+          // (As tall as the heading: a card counts with that, asks.js `HEAD`.)
+          shape: el => el.h(34).flex_none().px(12).py(0).flex().items_center(),
+        })
+      )
       .child(
         div()
           .id(`${this.key}-view`)
@@ -3276,9 +3365,30 @@ export default class MyClaude extends View {
                 )
             )
           )
-          .when(Boolean(this.quote.chip), el => el.child(quoteChip(this, t)))
-          .when(Boolean(this.find), el => el.child(findBar(this, t)))
-          .when(Boolean(this.sheet), el => el.child(sheetVeil(this, t)))
+          .when(Boolean(this.quote.chip), el =>
+            el.child(
+              this.part('quote', () => quoteChip(this, t), why => `The Quote button could not be drawn: ${why}.`, {
+                shape: atop,
+              })
+            )
+          )
+          .when(Boolean(this.find), el =>
+            el.child(
+              this.part('find', () => findBar(this, t), why => `The find bar could not be drawn: ${why}. Esc closes it.`, {
+                shape: atop,
+              })
+            )
+          )
+          .when(Boolean(this.sheet), el =>
+            el.child(
+              this.part(
+                'sheet',
+                () => sheetVeil(this, t),
+                why => `What is open over the conversation could not be drawn: ${why}. Esc closes it.`,
+                { shape: atop }
+              )
+            )
+          )
       )
       .child(
         h_flex()
@@ -3334,12 +3444,26 @@ export default class MyClaude extends View {
                     .track_focus(this.keyboard.card)
                     .when(true, el => this.keyboard.keyed('card', el))
                     .on_key_down((e, cx) => this.cardKey(e, cx))
-                    .child(askCard(this, ask))
+                    // (Whether it could be drawn is the cards' to know: no key says yes to
+                    // a card that is not on screen, asks.js `drew`. Its "no" is the pane's
+                    // Esc, which reads nothing of the card.)
+                    .child(
+                      this.part(
+                        'card',
+                        () => {
+                          const card = askCard(this, ask);
+                          this.asks.drew(ask, true);
+                          return card;
+                        },
+                        why => `This card could not be drawn: ${why}. Esc declines it.`,
+                        { failed: () => this.asks.drew(ask, false) }
+                      )
+                    )
                 )
               )
               .when(Boolean(todos), el => el.child(todos))
               .when(Boolean(queue), el => el.child(queue))
-              .child(this.composer.render(t))
+              .child(this.boxOr(t))
           )
       );
     // Around it, the key context of the pane's own bound keys (keyboard.js `keyed`): the

@@ -22,8 +22,10 @@ import {
   headed,
   isForm,
   noSays,
+  optionsOf,
   questionResponse,
   questionsAnswered,
+  questionsOf,
   responseFor,
   seen,
   skillAsked,
@@ -871,7 +873,7 @@ function frame(v, ask, { title, glyph, color, wrap = false, shows = null }, chil
 
 function questionCard(v, ask) {
   const t = v.t;
-  const questions = ask.request?.input?.questions ?? [];
+  const questions = questionsOf(ask);
   const st = v.asks.state(ask);
   const done = questionsAnswered(ask, st.picked, st.other);
   const keyed = v.asks.digits(ask);
@@ -921,7 +923,7 @@ function questionCard(v, ask) {
           )
       )
       .children(
-        (q.options ?? []).map((option, oi) => {
+        optionsOf(q).map((option, oi) => {
           const on = chosen.includes(oi);
           number += 1;
           const n = number;
@@ -1032,10 +1034,13 @@ function questionCard(v, ask) {
     v,
     ask,
     {
+      // (None that can be read: nothing here answers it, `questionsAnswered`.)
       title:
         questions.length === 1
           ? 'Claude has a question'
-          : `Claude has ${questions.length} questions`,
+          : questions.length
+            ? `Claude has ${questions.length} questions`
+            : 'Claude has a question that cannot be shown: skip it (esc)',
       glyph: 'help',
       color: t.accent,
     },
@@ -1203,6 +1208,12 @@ const LINE = 19; // a line of a card's box: what stays in sight when a key turns
 const NO_LONGER_WAITS = 'Not answered: Claude Code no longer waits for this answer.';
 // Said where his own "no" left behind what he had typed as an answer (`wordsSkipped`).
 const SKIPPED = 'Skipped: what you typed as an answer did not go.';
+// Said where a yes, a pick or an answer of his own is tried on a card that could not be
+// drawn (`blind`).
+const NOT_DRAWN = 'Not answered: the card above could not be drawn, so nothing is approved or picked on it. Esc declines it.';
+// Said where an answer is tried on a question card none of whose questions can be read
+// (`questionsOf`).
+const UNSHOWN_QUESTION = 'Not answered: the question above cannot be shown, so nothing here answers it. Esc skips it.';
 // Said where a "no" would take the box's words while a paste into the box is still
 // being read (`answer`).
 const PASTE_READ = 'Not answered: the paste is still being read. Answer again once it is in the box.';
@@ -1234,6 +1245,27 @@ export class Asks {
     this.shown = null;
     this.port = null;
     this.sent = null;
+    this.faulty = null; // the ask whose card could not be drawn in the last frame: { id } (`drew`)
+  }
+
+  // The pane says, at every frame, whether the card on show could be drawn (main.js
+  // `render`: a card that throws leaves a line in its place). One that could not is
+  // not on screen: nothing of it is read, so no key, click or word from the box says
+  // yes to it or picks an answer of it (`blind`, asked by every such door). Its "no"
+  // is always taken: Esc declines it, as the line says.
+  drew(ask, ok) {
+    this.faulty = ok ? null : { id: ask.id };
+  }
+
+  blind(ask) {
+    return Boolean(this.faulty) && this.faulty.id === ask.id;
+  }
+
+  // A yes or a pick was tried on a card that is not drawn: said above the box, while
+  // that card waits and cannot be drawn.
+  unseenSays(ask, cx) {
+    this.cardSays(ask, NOT_DRAWN, () => this.blind(ask));
+    cx.notify();
   }
 
   get session() {
@@ -1371,7 +1403,9 @@ export class Asks {
       this.state(ask).shownAt = Date.now();
     }
     const spare = this.spare();
-    if (this.card?.id !== ask.id || spare === null) return this.snug;
+    // (No card yet, asked of a request with no id: `undefined !== undefined` is no card
+    // that was drawn, as in `scrolls`.)
+    if (!this.card || this.card.id !== ask.id || spare === null) return this.snug;
     const body = this.body?.height ?? null;
     const around = this.card.height - (body ?? 0);
     if (!this.snug) this.whole = around;
@@ -1605,6 +1639,7 @@ export class Asks {
   // has it and the box holds no draft (main.js `rootKey`). Never on a form, nor where
   // Claude Code asked that no single key approves (`digit`).
   digits(ask) {
+    if (this.blind(ask)) return false; // (a digit is a letter for the box then: main.js `rootKey`)
     if (isForm(ask) || (ask.kind !== 'question' && guarded(ask))) return false;
     const at = this.v.keyboard.place();
     return at === 'card' || (at === 'pane' && !this.v.sheet && this.v.composer.empty());
@@ -1689,6 +1724,7 @@ export class Asks {
   }
 
   async submitForm(ask, cx) {
+    if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
     // The one door of a form's yes (its button, Enter in a field). A form with fields
     // the card does not show sends nothing: the answer would be silent on fields the
@@ -1723,6 +1759,8 @@ export class Asks {
   // answer is words only) and stays for the next message. An answer that did not get
   // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
+    // (Any choice but the "no": of a card that is not drawn, `blind`.)
+    if (key !== 'deny' && this.blind(ask)) return this.unseenSays(ask, cx);
     // (A shell line or a "/" line in the box is no word of his to Claude: the "no" of a
     // click or of Esc goes without it, and it stays where it is, as Enter there would
     // not have given it to the card. composer.js `forNo`.)
@@ -2015,8 +2053,9 @@ export class Asks {
   }
 
   pickOption(ask, qi, oi, cx) {
+    if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
-    const q = ask.request?.input?.questions?.[qi];
+    const q = questionsOf(ask)[qi];
     const had = st.picked.get(qi) ?? [];
     if (q?.multiSelect)
       st.picked.set(
@@ -2026,7 +2065,7 @@ export class Asks {
     else st.picked.set(qi, had.includes(oi) ? [] : [oi]);
     cx.notify();
     // One question with one choice needs no second step.
-    const questions = ask.request?.input?.questions ?? [];
+    const questions = questionsOf(ask);
     if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length)
       cx.spawn(async cx => this.submitQuestions(ask, cx));
   }
@@ -2044,9 +2083,9 @@ export class Asks {
   // The nth option of a question card, counting across its questions.
   pickNumber(ask, n, cx) {
     let seen = 0;
-    const questions = ask.request?.input?.questions ?? [];
+    const questions = questionsOf(ask);
     for (let qi = 0; qi < questions.length; qi += 1) {
-      const count = questions[qi].options?.length ?? 0;
+      const count = optionsOf(questions[qi]).length;
       if (n <= seen + count) return this.pickOption(ask, qi, n - seen - 1, cx);
       seen += count;
     }
@@ -2055,12 +2094,16 @@ export class Asks {
   // True when the answers got through, as `respond`: false too where nothing was sent
   // (a question is still open).
   async submitQuestions(ask, cx) {
+    if (this.blind(ask)) {
+      this.unseenSays(ask, cx);
+      return false;
+    }
     const st = this.state(ask);
     if (!questionsAnswered(ask, st.picked, st.other)) {
       // (While the card waits and a question of it has no answer.)
       this.cardSays(
         ask,
-        'Pick an answer for every question first',
+        questionsOf(ask).length ? 'Pick an answer for every question first' : UNSHOWN_QUESTION,
         () => !questionsAnswered(ask, st.picked, st.other)
       );
       cx.notify();
@@ -2077,6 +2120,10 @@ export class Asks {
   async answerWithText(text, cx) {
     const ask = this.session.state.asks[0];
     if (!ask) return;
+    // Under a card that is not drawn (`blind`) words are an answer only as the words
+    // of a "no": for a question nobody read, or a card that takes no words, they stay
+    // in the box.
+    if (this.blind(ask) && (ask.kind === 'question' || !noSays(ask))) return this.unseenSays(ask, cx);
     if (isForm(ask)) {
       // A form is answered in its own fields: the words stay in the box. (The line
       // while the form waits: it stood on over a form that was sent or cancelled.)
@@ -2097,7 +2144,12 @@ export class Asks {
     }
     if (ask.kind === 'question') {
       const st = this.state(ask);
-      const questions = ask.request?.input?.questions ?? [];
+      const questions = questionsOf(ask);
+      // (No question to answer: the words stay in the box, his until he sends them.)
+      if (!questions.length) {
+        this.cardSays(ask, UNSHOWN_QUESTION);
+        return cx.notify();
+      }
       const open = questions.findIndex(
         (_, i) =>
           !(st.picked.get(i) ?? []).length && !(st.other.get(i) ?? '').trim()
@@ -2116,6 +2168,14 @@ export class Asks {
   key(e, cx) {
     const ask = this.session.state.asks[0];
     if (!ask) return;
+    // A card that is not drawn takes no key as an answer (`blind`: nothing of it is
+    // read, and nothing here reads its request, which is what could not be drawn):
+    // Enter and a digit do nothing, any other key is typed into the box, as under a
+    // card. (Esc is the pane's, and declines it.)
+    if (this.blind(ask)) {
+      if (e.key === 'enter' || /^[1-9]$/.test(e.key)) return cx.stop_propagation();
+      return void this.v.composer.type(e, cx);
+    }
     const key = e.key;
     const st = this.state(ask);
     const choices = choicesOf(ask);

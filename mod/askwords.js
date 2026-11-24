@@ -194,14 +194,23 @@ export function responseFor(ask, key, text) {
 // from the box for it went to nobody.
 export const noSays = ask => ask?.kind !== 'elicitation';
 
+// The questions of a question card and the options of one, as every reader of them
+// counts them: the records of the list. A list that is none asks nothing, and an item
+// that is none is no question and no option. (The card read `.header` of null, or
+// `.every` of a number, at every frame; one reader that skipped what another counted
+// would pick the option next to the one that was clicked.)
+const records = list => (Array.isArray(list) ? list.filter(item => record(item)) : []);
+export const questionsOf = ask => records(ask?.request?.input?.questions);
+export const optionsOf = q => records(q?.options);
+
 // The answers of a question card, as AskUserQuestion wants them.
 export function questionResponse(ask, picked, other) {
   const req = ask.request ?? {};
-  const questions = req.input?.questions ?? [];
+  const questions = questionsOf(ask);
   const answers = {};
   questions.forEach((q, index) => {
     const chosen = picked.get(index) ?? [];
-    const labels = chosen.map(i => q.options?.[i]?.label).filter(Boolean);
+    const labels = chosen.map(i => optionsOf(q)[i]?.label).filter(Boolean);
     const free = (other.get(index) ?? '').trim();
     if (free) labels.push(free);
     if (labels.length) answers[q.question] = labels.join(', ');
@@ -209,11 +218,15 @@ export function questionResponse(ask, picked, other) {
   return { behavior: 'allow', updatedInput: { ...(req.input ?? {}), answers } };
 }
 
+// (A card with no question that can be read has nothing to answer: it is skipped. "Every
+// one of none" was a yes, and Enter sent an answer to questions nobody saw.)
 export function questionsAnswered(ask, picked, other) {
-  const questions = ask.request?.input?.questions ?? [];
-  return questions.every(
-    (_, index) =>
-      (picked.get(index) ?? []).length > 0 || (other.get(index) ?? '').trim()
+  const questions = questionsOf(ask);
+  return (
+    questions.length > 0 &&
+    questions.every(
+      (_, index) => (picked.get(index) ?? []).length > 0 || Boolean((other.get(index) ?? '').trim())
+    )
   );
 }
 

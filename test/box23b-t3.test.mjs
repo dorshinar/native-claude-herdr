@@ -10,8 +10,8 @@ import { test } from 'node:test';
 // And one answer turned under it: the pane read where his change ended by where what is
 // selected BEGINS, which for a bare cursor is the same place and for what an undo
 // brought back is its other end (composer.js `marksTo`).
-// Red before: 4 of 5 by what `undone` leaves selected; with the stand-in as it is now
-// and the pane as it was, 1 of 5 ("a foo foo b").
+// Red before: 5 of 5 with the stand-in as it was; with the stand-in as it is now and
+// the pane as it was, 1 of 5 ("a foo foo b").
 import { FAR, LONG, over, typedOver, undone, went } from './stubs/box23-walk.mjs';
 import { onMac } from './stubs/mac.mjs';
 

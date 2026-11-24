@@ -1,6 +1,6 @@
 # Where it stands
 
-Last written 2026-11-24 about 01:00 UTC, in the middle of review pass 22 (the first
+Last written 2026-11-24 about 02:30 UTC, in the middle of review pass 23 (the first
 screen; the rest is as of midnight, commit 9f3c47d).
 
 **Do you need to do anything? No.** Your panes work as they did, and you can go on
@@ -24,7 +24,10 @@ ways to get it are under this list.
   lows; the second wave found two more highs of the same kind in the same old code
   (the chart again, and the sequence diagram). All fixed in the repo but three low
   items of the helper that are being fixed; the tests of the helper are still to be
-  reviewed. Pass 22 is NOT clean, so pass 23 follows. The ledger has every finding: `tools/reviews/findings.md`,
+  reviewed. Pass 22 was NOT clean, and pass 23 runs now with another method: each reviewer
+  walks its kind of fault over ALL of the code, not over the last pass's changes. Its
+  first six reviewers are back: one more high (the long line below), one form that a
+  server could make too big to draw, and lows; three fixers are on them. The ledger has every finding: `tools/reviews/findings.md`,
   from the line `# Pass 21` on.
 - **What the installed build still does.** The first three can meet you any day. All
   of it is mended in the repo.
@@ -45,6 +48,15 @@ ways to get it are under this list.
     stays frozen until the newer build is installed (open the conversation in a
     terminal meanwhile: `claude --resume` on Claude's machine, in that conversation's
     folder).
+  - **Found by pass 23, and this one is everyday content: one very long line of code.**
+    A Write or an Edit of a file with a line of tens of thousands of characters (a
+    minified `.js`, a long JSON line, a lock file), or a code fence of many long
+    lines: drawing that row costs more than the app gives a frame, and the pane shows
+    "This view could not be re-rendered" over all of it, the box too, until forty
+    newer rows have pushed that row out, and again when the conversation is opened
+    or scrolled back to it. Found by counting in a stand-in, not seen in the app. If
+    you meet it: go on in a terminal (`claude --resume` on Claude's machine, in that
+    conversation's folder) until the newer build is installed. A fix is being made.
   - Rare, found by pass 21, also true of the installed build: a short flowchart whose
     lines join many nodes at once (`a & b & … --> c & d & …`) is laid out while its row
     is drawn (thirteen such lines make 47,040 edges: 1.4 s in the reviewer's run). And

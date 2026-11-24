@@ -109,10 +109,12 @@
 //     the text had before the change it undoes, or had when the box last held it.
 //   - A paste of the same words over the same words changes no text, and one keyed
 //     over that selection after it still goes in behind it.
-//   - A key of his that wrote what stood there (a blank over a selected blank), undone:
-//     the text is the same three times, and the pane can read nothing of the undo. The
-//     paste keyed over that blank goes in at its place and the blank stays (composer.js
-//     `rewritten`), or takes its place: both.
+//   - (Held against the box since 24H1, `landing`: a key of his that wrote what stood
+//     there changes no text, moves no place and is no undo step. Where it wrote ALL
+//     that a paste was keyed over, one character that stands as it stood, the paste
+//     goes in before it; over a part of what was selected the paste takes its place
+//     (boxmarks.js `rewritten`; `own` here). This oracle had held "both" for every
+//     such key, and for an undo of it that the field does not have.)
 //   - With a file attached, a "/" list's pick goes to Claude as words (commands.js
 //     `reads`): "/name" was sent, not what the box showed ("/").
 //
@@ -122,8 +124,12 @@
 // from 50,000,000 on): the fresh walks had no flag, or the few said. A hand-written
 // test holds each (its ids at the end), and a change to one of these runs that test:
 // walks that stay clean say nothing of it.
-//   boxmarks.js `rewritten`, `wrote`   a key that wrote what stood there. Not to be
-//       drawn: this oracle holds both answers (above). 22C2, 22H3, 23H6, 23C5
+//   boxmarks.js `rewritten`   a key that wrote what stood there. DRAWN since pass 24
+//       by the wider bag (the oracle held both answers before): of 6,000 walks of 60
+//       acts, 79 flag the rule of pass 22 (every such key inside the mark), 19 "never
+//       his key", 21 "whatever the mark's length". Not drawn: "while what was selected
+//       stands as it stood" (0 of 6,000). 22H3, 22C2, 23C5, 24H1
+//   boxmarks.js `wrote`   what Enter's line break took, given back: 23H6
 //   boxmarks.js `unwritten`   Enter over a selected line break a paste was keyed over:
 //       a named seed has it (5005783), 1 of 3,750 with the further acts. 23H6
 //   boxmarks.js SPANS   how many texts are remembered (1 or 2 for 64): two undos in
@@ -292,9 +298,10 @@ async function walk(mac, acts, mode) {
   const flags = [];
   const flag = (kind, more) => flags.push({ kind, more, step: stepNo });
   let stepNo = -1;
-  // The reads not answered: { alts, was, clip, out, kind, due }. `alts`: where it goes
-  // in, [{ s, e, touched }]: one place, or each of the places the pane may hold it at
-  // where his change can be read in more than one way (`across`, `recall`).
+  // The reads not answered: { alts, was, clip, out, kind, due, own }. `alts`: where it
+  // goes in, [{ s, e, touched }]: one place, or each of the places the pane may hold it
+  // at where his change can be read in more than one way (`across`, `recall`). `own`:
+  // a key of his wrote all of what it was keyed over again (`noted`).
   let pending = [];
   let hist = []; // his edits: { before, at, del, ins, anchors, n }
   let seen = []; // the texts the box held before each change of his, with the places then: { text, anchors }
@@ -380,10 +387,21 @@ async function walk(mac, acts, mode) {
     // (A key that wrote what stood there is no step of the field's undo, and no change
     // of the text: the undo after it takes the edit before it. Seen in the app.)
     const same = now === before;
-    if (!same) changes += 1;
+    if (same) {
+      // …and it moves no place. Where it wrote ALL that a read was keyed over, one
+      // character that stands as it stood, that character is his new key and the read
+      // goes in before it (`own`: boxmarks.js `rewritten`); over a part of what was
+      // selected it changed nothing he selected. (`maybe`: only one of the places the
+      // pane may hold the read at is that character.)
+      for (const a of pending) {
+        const all = a.alts.filter(x => del === 1 && x.s === at && x.e === at + 1 && a.was === ins);
+        if (all.length) a.own = all.length === a.alts.length || a.own === true ? true : 'maybe';
+      }
+      return;
+    }
+    changes += 1;
     seen.push({ text: before, anchors: places() });
-    if (same);
-    else if (undoable)
+    if (undoable)
       hist.push({ before, at, del, ins, anchors: places(), n: changes, pastes: [...c.pastes.keys()] });
     else hist = [];
     const e = { at, del, ins };
@@ -417,7 +435,9 @@ async function walk(mac, acts, mode) {
       const text = pre.slice(0, at) + X + pre.slice(at + del);
       if (!out.some(x => x.text === text)) out.push({ text, at, del });
     };
-    for (const x of a.alts) add(x.s, x.e - x.s);
+    // (Before his new key, where he wrote all of what it was keyed over again: `own`.)
+    for (const x of a.alts) if (a.own !== true) add(x.s, x.e - x.s);
+    for (const x of a.alts) if (a.own) add(x.s, 0);
     for (const x of a.alts) if (x.touched) for (let p = x.s; p <= x.e; p += 1) add(p, 0);
     return out;
   };

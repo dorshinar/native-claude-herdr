@@ -110,7 +110,7 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`); composer.js `paste` notes on it the words selected there at the key (`was`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
-    this.wrote = null; // the marks whose `was` his last key took, a key that wrote what stood there: [{ mark, was }] (`rewritten`; where that key was Enter, they have it again: `unwritten`)
+    this.wrote = null; // the marks whose `was` his last key took, a key that wrote all of what stood there: [{ mark, was }] (`rewritten`; where that key was Enter, they have it again: `unwritten`)
     this.spans = null; // the text before each edit while a paste is under way, and where each paste landed then: that text again has those places ({ text, marks: [{ mark, start, end }], older }: the last, with the one before it, SPANS at most; `spanned`: the last time the box held it)
   }
 
@@ -281,13 +281,23 @@ export class BoxMarks {
   }
 
   // A key of his wrote what stood there (the text is as it was: a line break over a
-  // selected line break): what a paste under way was keyed over, where his key wrote
-  // inside it (the cursor stands behind what he wrote), holds his new key now, not
-  // only the words the paste takes the place of (`was`: composer.js `land`).
+  // selected line break, a letter over the same letter). Where it wrote ALL that a
+  // paste under way was keyed over, while that stands as it stood (one character
+  // selected, ⌘V, the same character typed before the read answered: in a plain field
+  // the paste stands before it), the mark holds his new key now, not the words the
+  // paste takes the place of (`was`: composer.js `land`), and the paste goes in before
+  // it. (`caret`: the cursor, behind what he wrote. A key writes one character: of a
+  // longer stretch written again in one change nothing says how much was written.)
+  // The same character over a PART of what was selected changed nothing he selected:
+  // the paste takes its place, that character with it. The field keeps no undo step
+  // for such a key (seen in the app), so nothing he did later gave the words back to
+  // the paste. (Every such key inside the mark took `was`: "a" selected, ⌘V, a word
+  // typed over it, a letter of that word typed over itself, undo: the "a" stood there
+  // again, every key of his undone, and the paste went in before it.)
   rewritten(caret) {
     this.wrote = [];
     for (const mark of this.landing)
-      if (mark.start < caret && caret <= mark.end) {
+      if (mark.end === caret && mark.end - mark.start === 1 && this.text[mark.start] === mark.was) {
         this.wrote.push({ mark, was: mark.was });
         mark.was = null;
       }

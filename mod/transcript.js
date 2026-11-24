@@ -3184,7 +3184,9 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   // Whether a run is unfolded: by the person or a find, and, where every call folds, with
   // everything open (Ctrl+O), unless the person folded this one since.
   const unfolded = of => Boolean(isOpen(v, of.id, look.live && v.allOpen === true));
-  // Whether a row of the run `of` stays behind the run's line.
+  // Whether a row of the run `of` stays behind the run's line. The one place that says
+  // so: the drawing below and the count of the rows whose view was lost both ask here
+  // (it stood twice, and a rule of what stays in sight had to be written into both).
   const behind = (of, row) => !unfolded(of) && hides(row) && !byHand(v, row);
   let from = rows.length;
   let cut = false;
@@ -3207,15 +3209,11 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     left -= CAPS.fold;
   };
   let run = null; // the run the row at hand is of
-  let shut = false; // and whether it is folded
   for (let i = rows.length - 1; i >= floor && built.length < limit; i -= 1) {
-    if (!run || i < run.start) {
-      run = runAt(i);
-      shut = Boolean(run) && !unfolded(run);
-    }
+    if (!run || i < run.start) run = runAt(i);
     // A row behind its run's line takes nothing of the frame; the line stands where the
     // run begins, over what is drawn of it.
-    if (shut && hides(rows[i]) && !byHand(v, rows[i])) {
+    if (run && behind(run, rows[i])) {
       from = i;
       if (i === run.start) line(run, false);
       continue;
@@ -3232,11 +3230,11 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
       if (plain && lost === 0) {
         for (let j = i, room = limit - built.length; j >= floor && room > 0; j -= 1) {
           const of = runAt(j);
-          if (of && behind(of, rows[j])) {
-            // (Its run's line takes a row's room, once.)
-            if (j === of.start) room -= 1;
-            continue;
-          }
+          // (Its run's line takes a row's room, once, whether the run's first row is
+          // behind it or drawn under it: where it is drawn, the line was not counted,
+          // and a row more than the frame draws was given a share.)
+          if (of && j === of.start) room -= 1;
+          if (of && behind(of, rows[j])) continue;
           room -= 1;
           if (views.plain(rows[j])) lost += 1;
         }
@@ -3262,7 +3260,7 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
     }
     from = i;
     if (el) built.push({ row: rows[i], el });
-    if (run && i === run.start) line(run, !shut);
+    if (run && i === run.start) line(run, unfolded(run));
   }
   built.reverse();
   let prev = null;

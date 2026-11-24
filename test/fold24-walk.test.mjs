@@ -301,6 +301,16 @@ const FAULTS = [
     58,
     { O1: 58 },
   ],
+  // (24C4: "stays behind the line" stood twice in `recentRows`, and this plant, laid in
+  // the one of the two that had a name, changed a count and no drawing: 0 of 60.)
+  [
+    'hand',
+    'a call or a thought he unfolded himself goes behind its run’s line',
+    3000,
+    ['kids=1', 'wide=1'],
+    14,
+    { O4: 14 },
+  ],
 ];
 
 for (const [plant, what, from, how, flagged, kinds] of FAULTS)

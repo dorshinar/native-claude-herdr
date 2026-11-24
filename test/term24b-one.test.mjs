@@ -161,7 +161,9 @@ test('a wrapper as the program (the reading finds no command): the table of befo
   m.v.session.state.session.version = '2.1.331';
   await m.seconds(2);
   await m.over();
-  assert.equal(m.of.known, true);
+  // (A reading that gives a reason and no command is an asking that failed: asked
+  // again a minute later, three times; the table of before decides all the while.)
+  assert.equal(m.of.known, false);
   await enter(m, '/theme');
   assert.equal(m.ran('terminal.open').length, 1);
 });

@@ -88,16 +88,25 @@ export function scanned(said) {
 // One asking of Claude's machine: the commands of the program this conversation runs.
 // The helper's source goes in one argument, as send.py's does (transport.js `sendTo`):
 // it is small, and a file of its own in the state folder would be one more thing to
-// place and to check. `version`: what Claude Code said it is; the program is the one
-// the pane's options name, else `claude` as the shell there finds it (builtins.py
-// `program`).
+// place and to check. `version`: what Claude Code said it is. The program: the one the
+// daemon said it started (its start line, store.js `spawn`: one answer to "which
+// program is claude" for the daemon and for this reading; the helper's own search
+// looks on herdr-core's PATH, the daemon's on the login shell's, and with two installs
+// the pane listed the commands of the one that does not run). Where the start line
+// names none: the one the pane's options name, else `claude` as the shell there finds
+// it (builtins.py `program`). Whichever it comes to, the helper answers no command of
+// a program that names another version than `version`.
 async function scan(session, version) {
   const source = await readTextFile(`${appHome()}/mods/${MOD}/builtins.py`);
   if (!source) throw new Error("builtins.py is missing from the mod's folder");
   const args = ['-I', '-c', source, 'scan'];
   if (VERSION.test(version ?? '')) args.push('--version', version);
-  const named = session.opts?.env?.MY_CLAUDE_BIN;
-  if (typeof named === 'string' && named) args.push('--bin', named);
+  const started = session.state.session.program;
+  // (One line of a path, as an argument can carry it.)
+  // eslint-disable-next-line no-control-regex
+  const path = value => typeof value === 'string' && value !== '' && value.length <= 1024 && !/[\u0000-\u001F\u007F]/.test(value);
+  const named = path(started) ? started : session.opts?.env?.MY_CLAUDE_BIN;
+  if (path(named)) args.push('--bin', named);
   const call = exec('python3', args, { on: session.machine, timeout: SCAN_MS });
   const result = await session.guard(
     call,

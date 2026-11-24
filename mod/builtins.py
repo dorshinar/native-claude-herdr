@@ -1,4 +1,4 @@
-"""builtins.py scan [--bin PATH] [--version V] [--state DIR] [--fresh]
+"""builtins.py scan [--bin PROGRAM] [--version V] [--state DIR] [--fresh]
 
 The slash commands that Claude Code's own program defines, read from the program's text:
 the pane lists them under "/" beside its own and those a headless Claude Code names, and
@@ -8,6 +8,9 @@ machine as it runs send.py: the source in one argument (builtins.js `scan`).
 Prints one JSON object and ends with 0, whatever happened:
   {"version", "binary", "commands": [{"name", "aliases", "kind", "description", "hint"}],
    "marks", "left_out", "ms", "cached"}, and "reason" where it has no commands to say.
+`--bin`: the program the daemon said it started (the pane hands it on); `--version`: what
+that Claude Code said it is. A program that names another version is not this
+conversation's: a reason, no command, nothing kept.
 
 How it reads. Claude Code is one file of some hundred megabytes that holds its JavaScript
 as text. A command is an object literal there: {type:"local-jsx",name:"config",
@@ -393,12 +396,13 @@ def read(path, until=None):
 
 
 def program(given=None, version=None):
-    """The program this conversation runs: the one named, else `claude` as the shell
-    finds it (as bridge.py `find_claude`), its links followed. Where another version
-    is asked for and stands beside it under that name (the installer keeps each version
-    as a file named for it, and `claude` is a link to the newest), that one: the link
-    moves on with an update, a running conversation does not."""
-    path = given or shutil.which("claude")
+    """The program this conversation runs: the one named (a bare name as the PATH has
+    it, which is how the daemon's start finds it), else `claude` as the shell finds it
+    (as bridge.py `find_claude`), its links followed. Where another version is asked
+    for and stands beside it under that name (the installer keeps each version as a
+    file named for it, and `claude` is a link to the newest), that one: the link moves
+    on with an update, a running conversation does not."""
+    path = (shutil.which(given) or given) if given else shutil.which("claude")
     for guess in ("~/.local/bin/claude", "~/.claude/local/claude", "/opt/homebrew/bin/claude", "/usr/local/bin/claude"):
         if path:
             break
@@ -484,8 +488,16 @@ def scan(args):
             found = read(path, began + SECONDS)
         except Exception as e:
             return {"commands": [], "binary": path, "reason": "%s could not be read: %s" % (path, getattr(e, "strerror", None) or e)}
-        if found["commands"] and not found.get("reason"):
-            keep(folder, path, stamp, found)
+    # Which program is `claude` was decided twice (the daemon: its login shell's PATH;
+    # here: herdr-core's, then four places), and with two installs the list of one was
+    # answered for a conversation that runs the other. Whatever led here: a program
+    # that names another version than this conversation's Claude Code said is not its
+    # program. (One that names none is read as it is: nothing says it is another.)
+    asked, said = flag("--version"), found.get("version")
+    if asked and isinstance(said, str) and re.fullmatch(r"\d+\.\d+\.\d+[0-9A-Za-z.+-]*", asked) and said != asked:
+        return {"commands": [], "binary": path, "version": said, "reason": "%s is Claude Code %s, and this conversation runs %s" % (path, said, asked)}
+    if not cached and found["commands"] and not found.get("reason"):
+        keep(folder, path, stamp, found)
     return dict(found, binary=path, cached=cached, ms=int((time.time() - began) * 1000))
 
 

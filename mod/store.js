@@ -3113,6 +3113,7 @@ function fromBridge(state, d, at) {
       // The home folder on Claude's machine: paths there are shortened with it.
       state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
+      state.session.program = d.claude ?? null; // the program it started as Claude Code (builtins.js `scan`)
       // …and the mode: it stands until Claude Code names its own (`shownMode`). A start
       // given none leaves what stood (the pane's word from the conversation's sleep).
       state.session.startMode = modeGiven(d.argv) ?? state.session.startMode ?? null;

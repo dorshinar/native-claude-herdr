@@ -86,6 +86,25 @@ const NAMES_FILE = new RegExp(`^\\s*\\/|(^|[\\s(\\["'${NAME_MARKS}])@\\S`);
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+// What the line under the "/" list's rows says of Enter (`keysSay`), by what Enter
+// does there (`onEnter`): on the row that is picked, and, with no row picked, on his
+// word as he typed it.
+const ENTER_ON_ROW = {
+  completes: '↵ or tab completes',
+  runs: '↵ runs · tab completes',
+  terminal: '↵ opens a terminal · tab completes',
+  stays: '↵ says why it cannot run now · tab completes',
+  trust: '↵ asks about the folder first · tab completes',
+  file: '↵ sends it to Claude with the file · tab completes',
+};
+const ENTER_ON_WORD = {
+  runs: word => `runs ${word} as typed`,
+  terminal: word => `opens a terminal for ${word}`,
+  stays: word => `says why ${word} cannot run now`,
+  trust: () => 'asks about the folder first',
+  file: word => `sends ${word} to Claude with the file`,
+  sends: word => `sends ${word} as typed`,
+};
 const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
 // How long an Enter waits for a paste that is still being read (`submit`). The Mac's
 // clipboard script takes a tenth of a second, half a second at its worst; an Enter that
@@ -116,25 +135,6 @@ const terminalAsked = name =>
   `Not opened in a terminal: /${name} runs in a terminal, and Claude Code would end here with what it asks unanswered. Answer that first, then press Enter again.`;
 const terminalBusy = name =>
   `Not opened in a terminal: /${name} runs in a terminal, and Claude Code would end here in the middle of its work. Stop Claude or wait, then press Enter again.`;
-// What the line under the "/" list's rows says of Enter (`keysSay`), by what Enter
-// does there (`onEnter`): on the row that is picked, and, with no row picked, on his
-// word as he typed it.
-const ENTER_ON_ROW = {
-  completes: '↵ or tab completes',
-  runs: '↵ runs · tab completes',
-  terminal: '↵ opens a terminal · tab completes',
-  stays: '↵ says why it cannot run now · tab completes',
-  trust: '↵ asks about the folder first · tab completes',
-  file: '↵ sends it to Claude with the file · tab completes',
-};
-const ENTER_ON_WORD = {
-  runs: word => `runs ${word} as typed`,
-  terminal: word => `opens a terminal for ${word}`,
-  stays: word => `says why ${word} cannot run now`,
-  trust: () => 'asks about the folder first',
-  file: word => `sends ${word} to Claude with the file`,
-  sends: word => `sends ${word} as typed`,
-};
 const OVER_WORDS_MS = 60000; // a line about his line, said over other words of his (`lineBack`): how long it stands
 // Whether a paste only added to a "/" line or a shell line (`pressedOn`): nothing of the
 // text it found is gone, and what it brought stands behind the first character he typed
@@ -3707,11 +3707,13 @@ export class Composer {
           .px(8)
           .pt(4)
           .pb(2)
+          .gap(10)
           .justify_between()
           .text_size(SIZE.tiny)
           .text_color(t.dim)
-          .child(div().child(hint))
-          .child(div().child(count ?? ''))
+          // (One line in a narrow pane too: the words give way, the count stays.)
+          .child(div().flex_1().min_w(0).truncate().child(hint))
+          .child(div().flex_none().child(count ?? ''))
       );
   }
 

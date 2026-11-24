@@ -205,3 +205,19 @@ test('the "@" list says what it said: "↵ or tab to pick"', async t => {
   const { texts, theme } = await import('./stubs/tree.mjs');
   assert.equal(texts(m.c.list(theme, m.c.menu())).at(-2), '↵ or tab to pick');
 });
+
+test('the line is one line in a narrow pane too: its words give way, the count of rows stays', async t => {
+  const m = await pane(t, ALL);
+  m.type('/');
+  const { elements, theme } = await import('./stubs/tree.mjs');
+  const drawn = elements(m.c.list(theme, m.c.menu()));
+  const holds = text =>
+    drawn.find(el =>
+      el.calls.some(([name, args]) => name === 'child' && args[0] === text)
+    );
+  const does = (el, call) => el.calls.some(([name]) => name === call);
+  const words = holds('↵ or tab completes · esc closes');
+  assert.ok(does(words, 'truncate') && does(words, 'min_w'));
+  const count = holds(`1–8 of ${m.c.menu().items.length}`);
+  assert.ok(does(count, 'flex_none') && !does(count, 'truncate'));
+});

@@ -221,12 +221,13 @@ test('23R1: one field with 100,000 choices, a title and a description of 1 MB, a
   for (const [name, change] of Object.entries(shapes)) {
     const pane = await formPane(t, change);
     const large = spent(pane);
-    // (A frame of the recorded form, and what two hundred choices more take.)
+    // (A frame of the recorded form, and what two hundred choices more take. The clock
+    // is for a frame that never ends, not for a fast one: 173 ms at load 15.)
     assert.ok(
       large.calls <= plain.calls + FORM.choices * 20,
       `${name}: ${large.calls} calls`
     );
-    assert.ok(large.slowest < 150, `${name}: ${Math.round(large.slowest)} ms`);
+    assert.ok(large.slowest < 500, `${name}: ${Math.round(large.slowest)} ms`);
     for (const text of texts(large.root))
       assert.ok(text.length <= 1000, `${name}: a text of ${text.length}`);
     // All five fields are there. With every choice of them drawn the form is answered

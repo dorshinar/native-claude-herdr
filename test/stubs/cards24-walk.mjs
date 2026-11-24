@@ -17,7 +17,8 @@
 //
 // The acts (`walk`, 1 to 9 of them): a digit, Enter, Esc, Tab, an arrow, Space, words
 // in the box, a text typed into a field of a form, Enter in a field, a click on any
-// element of the card that has its id (a button, a choice).
+// element of the card that has its id (a button, a choice); on a file tool's card, a
+// yes asked of the door itself (asks.js `answer`), whatever the card drew.
 //
 // The oracle (`fault`, and `walk` around it): what is wrong with an answer, in words,
 // or nothing:
@@ -37,7 +38,13 @@
 //     yes was offered, has words on the card (`ruleWords`, looked for in the texts
 //     drawn before the act) and is whole (no cut of the log in it); the path of a
 //     file tool that is allowed stood on the card whole; a choice that is sent has
-//     its label drawn.
+//     its label drawn;
+//   - a card says what can be done with it: a file tool's card that does not hold its
+//     path whole offers no yes ("Allow once", "Always allow"), before any act.
+// (24T5, pass 24's tests lens: the last clause and the act at the door. The card that
+// offers no yes and the door that takes none each cover for the other: with either one
+// gone no walk saw anything, the other held. Now each is held by itself: the card by
+// what it draws, the door by being asked.)
 //
 // What the oracle does not hold: what a card looks like (whose words a line is, 24S2:
 // tests of their own), the order of what is drawn, the keyboard's place, time (every
@@ -856,7 +863,12 @@ export async function walk(seed, { wide = false, plant = null } = {}) {
   for (let i = 0; i < n; i += 1) {
     const before = answers().length;
     const st = v.asks.state(ask);
-    const said = texts(v.render(cx)).join('\n');
+    const drawn = texts(v.render(cx));
+    const said = drawn.join('\n');
+    if (c.path && !said.includes(c.path)) {
+      const yes = drawn.find(word => word === 'Allow once' || word === 'Always allow');
+      if (yes) return done(`a file tool's card that does not hold its path whole offers a yes: ${yes}`);
+    }
     const kinds = [
       'digit',
       'digit',
@@ -870,6 +882,7 @@ export async function walk(seed, { wide = false, plant = null } = {}) {
     if (c.kind === 'form')
       kinds.push('type', 'type', 'type', 'chip', 'chip', 'submit', 'submit');
     if (c.kind !== 'form') kinds.push('box');
+    if (c.path) kinds.push('door');
     const what = pick(r, kinds);
     let act = what;
     if (what === 'digit') {
@@ -901,6 +914,13 @@ export async function walk(seed, { wide = false, plant = null } = {}) {
       const input = [...(st?.inputs?.values() ?? [])][0];
       if (input) input.say('submit', {});
       else await key('enter');
+      await cx.settle();
+    } else if (what === 'door') {
+      // The door every key and click of a yes comes through, asked for one whatever
+      // the card drew. (While the card waits: asked for a card that was answered, the
+      // door answers once more. No key or click of a drawing that stands asks so.)
+      if (!v.session.state.asks.some(a => a.id === c.id)) continue;
+      await v.asks.answer(ask, 'allow', cx);
       await cx.settle();
     } else {
       // a click on something of the card: a chip of a form, or any of its buttons

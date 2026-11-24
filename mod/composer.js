@@ -112,10 +112,11 @@ function addedTo(before, after) {
 }
 // The one splice that makes `next` ({ text, cursor }: input.js `applyMention`) of `text`,
 // where a list's pick took the place of what was typed from `at` on: all up to the
-// cursor is the pick, all behind it stayed. (Whether it does make it: `marksBy`.)
+// cursor is the pick, all behind it stayed. Null where that does not make it (Enter's
+// line break over a selection, whose words `next` has again): that change is read.
 function picked(text, at, next) {
-  const del = text.length - at - (next.text.length - next.cursor);
-  return del >= 0 ? { at, del, ins: next.text.slice(at, next.cursor) } : null;
+  const e = { at, del: text.length - at - (next.text.length - next.cursor), ins: next.text.slice(at, next.cursor) };
+  return e.del >= 0 && applied(text, e) === next.text ? e : null;
 }
 // Two answers of `boxNow` say the same box.
 const sameBox = (a, b) => a.text === b.text && a.bang === b.bang && a.files === b.files;
@@ -493,8 +494,9 @@ export class Composer {
   // was a change behind the characters the two share: the paste was folded without
   // them, and they stood in front of its token as typed (a shell line). Answers `e` for
   // the count of the pastes (`pastesNow`); null where there is none: that change is
-  // read, as one nobody said. (A splice of the marks' text: `changed` takes none that
-  // does not make the box's text of the text before, and `put` brings the marks there.)
+  // read, as one nobody said. (A splice that makes `now` of the marks' text, by whoever
+  // says it: `changed` takes none that does not make the box's text of the text before,
+  // `put` and `setText` bring the marks there first, `picked` asks of its own.)
   marksBy(e, now, own) {
     if (!e) return null;
     this.lapseMarks();

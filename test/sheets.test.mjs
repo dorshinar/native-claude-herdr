@@ -24,7 +24,10 @@ const { SHEETS, sheetKey, sheetView } = await import('../mod/sheet.js');
 const shown = v => v.sheet?.what ?? null;
 const pickOf = v => v.sheet.pick;
 
-const said = v => texts(sheetView(v, theme));
+// (The Conversation sheet names the helper by the pane's slot, "mc-<slot>": said
+// here as of the slot "t", which is what the kept words hold.)
+const said = v =>
+  texts(sheetView(v, theme)).map(text => text.replaceAll(v.key, 'mc-t'));
 const key = (v, cx, name) => {
   sheetKey(stood(v), { key: name }, cx);
   letGo(v, cx, name);
@@ -227,7 +230,7 @@ test('Esc closes a sheet also after a click inside it took the keyboard to the p
 test('the wheel over a sheet stops there: the conversation under it does not scroll', async () => {
   const { sheetVeil } = await import('../mod/sheet.js');
   const { v } = await opened('help');
-  const wheel = given(sheetVeil(v, theme), 'mc-t-veil', 'on_scroll_wheel');
+  const wheel = given(sheetVeil(v, theme), `${v.key}-veil`, 'on_scroll_wheel');
   assert.ok(wheel, 'the veil hears the wheel');
   let stopped = 0;
   wheel[0]({ delta: { y: -120 } }, { stop_propagation: () => (stopped += 1) });
@@ -237,10 +240,13 @@ test('the wheel over a sheet stops there: the conversation under it does not scr
 test('the close button and a click beside the sheet close it', async () => {
   const { sheetVeil } = await import('../mod/sheet.js');
   const { v, cx } = await opened('help');
-  click(sheetView(v, theme), 'mc-t-sheet-x', cx);
+  click(sheetView(v, theme), `${v.key}-sheet-x`, cx);
   assert.equal(shown(v), null);
   const again = await opened('help');
-  given(sheetVeil(again.v, theme), 'mc-t-veil', 'on_mouse_down')[1]({}, again.cx);
+  given(sheetVeil(again.v, theme), `${again.v.key}-veil`, 'on_mouse_down')[1](
+    {},
+    again.cx
+  );
   assert.equal(shown(again.v), null);
   assert.equal(again.v.composer.input.focused, true);
 });
@@ -262,7 +268,7 @@ test('earlier conversations: arrows walk the list, Enter resumes the pick', asyn
 
 test('earlier conversations: a click resumes that one', async () => {
   const { v, cx, far } = await opened('resume');
-  click(sheetView(v, theme), 'mc-t-session-0', cx);
+  click(sheetView(v, theme), `${v.key}-session-0`, cx);
   await cx.settle();
   assert.deepEqual(far.sent(), ['restart {"resume":"S1","reason":"resume"}']);
 });
@@ -374,7 +380,7 @@ test('the session sheet and the help sheet close when asked for again', async ()
 
 test('MCP: a button asks, then the sheet is read again', async () => {
   const { v, cx, far } = await opened('mcp');
-  click(sheetView(v, theme), 'mc-t-mcp-re-1', cx);
+  click(sheetView(v, theme), `${v.key}-mcp-re-1`, cx);
   await cx.settle();
   assert.deepEqual(far.sent(), [
     'control mcp_status wait=30',
@@ -492,7 +498,7 @@ test('the person asks: "Wake it and ask" starts Claude Code and shows the answer
   await v.runLocal('context', '', cx);
   await cx.settle();
   assert.equal(far.started(), false);
-  click(sheetView(v, theme), 'mc-t-sheet-wake', cx);
+  click(sheetView(v, theme), `${v.key}-sheet-wake`, cx);
   await cx.settle();
   assert.equal(far.started(), true);
   assert.ok(said(v).includes('50k of 200k tokens (25%)'), said(v).join(' | '));
@@ -508,7 +514,7 @@ test('a conversation that went to a terminal: the sheet says so, offers nothing,
     const words = said(v);
     assert.ok(words.some(line => /^This conversation went to a terminal/.test(line)), `${name}: ${words.join(' | ')}`);
     assert.ok(!words.includes('Wake it and ask'), name);
-    assert.ok(!ids(sheetView(v, theme)).includes('mc-t-sheet-wake'), name);
+    assert.ok(!ids(sheetView(v, theme)).includes(`${v.key}-sheet-wake`), name);
   }
   assert.equal(far.started(), false);
   assert.equal(v.session.handedOff, true);
@@ -521,7 +527,7 @@ test('a button of the MCP sheet does not wake a conversation that fell asleep un
   await cx.settle();
   const drawn = sheetView(v, theme);
   far.daemon = 'dead';
-  click(drawn, 'mc-t-mcp-re-1', cx);
+  click(drawn, `${v.key}-mcp-re-1`, cx);
   await cx.settle();
   assert.equal(far.started(), false);
   assert.ok(said(v).includes('Wake it and ask'));
@@ -653,7 +659,7 @@ test('plugins are not reloaded under a running turn: Claude Code is asked to ref
     const pane = await opened('plugin');
     pane.v.session.state.session.capabilities = capabilities;
     pane.v.session.state.run.state = busy ? 'running' : 'idle';
-    await click(sheetView(pane.v, theme), 'mc-t-scr-pl-reload', pane.cx);
+    await click(sheetView(pane.v, theme), `${pane.v.key}-scr-pl-reload`, pane.cx);
     await pane.cx.settle();
     return {
       asked: pane.far.asked.filter(a => a.request?.subtype === 'reload_plugins'),
@@ -686,7 +692,7 @@ test('a reload of the plugins tells the pane its commands and agents: the daemon
   const s = pane.v.session.state;
   s.commands = [{ name: 'compact', description: '' }];
   s.session.agents = ['general-purpose'];
-  await click(sheetView(pane.v, theme), 'mc-t-scr-pl-reload', pane.cx);
+  await click(sheetView(pane.v, theme), `${pane.v.key}-scr-pl-reload`, pane.cx);
   await pane.cx.settle();
   assert.ok(said(pane.v).includes('Reloaded: 1 plugin.'), said(pane.v).join(' | '));
   // The box's "/" list and the agents the pane names are those of the reloaded plugins.
@@ -697,7 +703,7 @@ test('a reload of the plugins tells the pane its commands and agents: the daemon
   const bare = await opened('plugin', { far: { control: { ...ANSWERS, reload_plugins: { plugins: [], error_count: 0 } } } });
   bare.v.session.state.commands = [{ name: 'compact', description: '' }];
   bare.v.session.state.session.agents = ['general-purpose'];
-  await click(sheetView(bare.v, theme), 'mc-t-scr-pl-reload', bare.cx);
+  await click(sheetView(bare.v, theme), `${bare.v.key}-scr-pl-reload`, bare.cx);
   await bare.cx.settle();
   assert.deepEqual(bare.v.session.state.commands, [{ name: 'compact', description: '' }]);
   assert.deepEqual(bare.v.session.state.session.agents, ['general-purpose']);

@@ -1,5 +1,7 @@
 // Imported first by a test that loads the mod's UI modules: `gpui-base`, `gpui-kit` and
 // `herdr` exist only inside the app, so here they resolve to the stand-ins beside this file.
+import './ends.mjs';
+
 import { registerHooks } from 'node:module';
 
 const here = new URL('.', import.meta.url);

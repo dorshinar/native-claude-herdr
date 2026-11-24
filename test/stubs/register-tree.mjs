@@ -1,5 +1,7 @@
 // As register.mjs, with a kit that remembers what was built (tree.mjs): for tests that
 // read a drawing back. One of the two is imported first, never both.
+import './ends.mjs';
+
 import { registerHooks } from 'node:module';
 
 const here = new URL('.', import.meta.url);

@@ -129,7 +129,6 @@ test('24H5: the same where the terminal ended before its prompt, where the app l
     'Not typed: Claude Code ended in the terminal before its prompt came up. Your line: /theme'
   );
   assert.equal(ended.m.c.menu(), null);
-  ended.m.v.session.close();
 
   const none = await world(t, { plan: () => ({ listMs: null }) });
   await none.line('/theme', '/theme');
@@ -140,7 +139,6 @@ test('24H5: the same where the terminal ended before its prompt, where the app l
     /^Not typed in the terminal: no terminal with this conversation appeared/
   );
   assert.equal(none.m.c.menu(), null);
-  none.m.v.session.close();
 
   const busy = await world(t);
   busy.m.v.session.state.run.state = 'running';

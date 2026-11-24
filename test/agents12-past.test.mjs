@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import test from 'node:test';
 
 import { farSide, piece } from './stubs/far.mjs';
-import { holdClock, realPane, settled, until } from './stubs/pane.mjs';
+import { holdClock, named, realPane, settled, until } from './stubs/pane.mjs';
 
 holdClock();
 const { STANDS, readToEnd, standsAs } = await import('../mod/states.js');
@@ -37,7 +37,8 @@ async function reading(first) {
     {},
     {
       set(all, key, value) {
-        if (key === 'my-claude.status') said.push(value?.t?.status ?? null);
+        if (key === 'my-claude.status')
+          said.push(value?.[named('t')]?.status ?? null);
         all[key] = value;
         return true;
       },

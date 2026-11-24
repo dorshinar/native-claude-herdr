@@ -11,12 +11,15 @@
 import './stubs/register.mjs';
 
 import { chain } from './stubs/chain.mjs';
+import { net, own as ownSlot } from './stubs/ends.mjs';
 import { field } from './stubs/pane.mjs';
 import { heldIn, nest, stateOf } from './stubs/views.mjs';
 
 const kit = (globalThis.__kit ??= { calls: [] });
 const { default: MyClaude } = await import('../mod/main.js');
 const { createState } = await import('../mod/store.js');
+// (Each pane a slot of its own, closed with its test: stubs/ends.mjs.)
+await net();
 
 let clock = 1_700_000_000_000;
 Date.now = () => clock; // each test file is a process of its own
@@ -162,7 +165,7 @@ export function drive(
   };
   const v = new MyClaude();
   v.init({}, cx);
-  v.start({ slot: 'scroll-test', fixture: 'none' }, cx);
+  v.start({ slot: ownSlot(null, 'scroll-test'), fixture: 'none' }, cx);
   // What the app's text fields are to the box and to the find bar: something that holds
   // the words (the kit's own would give back an element where the code wants a string).
   v.composer.input = field();

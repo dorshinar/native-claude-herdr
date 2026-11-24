@@ -195,7 +195,12 @@ test('every command of the pane: what it sends, runs, opens and says', async () 
   for (const [text, sent, ran, sheet, error, picker] of DOES) {
     const { far, v } = await typed(text);
     assert.deepEqual(far.sent(), sent, `${text}: sent`);
-    assert.deepEqual(far.ran(), ran, `${text}: ran`);
+    // (What ran names the pane's slot: said here as of the slot "t".)
+    assert.deepEqual(
+      far.ran().map(line => line.replaceAll(v.slot, 't')),
+      ran,
+      `${text}: ran`
+    );
     assert.equal(shown(v), sheet, `${text}: sheet`);
     assert.equal(v.error ?? null, error, `${text}: error`);
     assert.equal(v.composer.picker ?? null, picker, `${text}: picker`);
@@ -279,9 +284,6 @@ async function toTerminal(stop, daemon = 'live') {
   try {
     const { v, cx } = await realPane({ fixture: 'tools.jsonl' });
     await v.runLocal('terminal', '', cx);
-    // (The pane closes with its /terminal: a hand-over is its slot's, and every pane
-    // here is the slot "t". builtins.js HandOver.)
-    v.session.close();
     return { far, v, opened: globalThis.__ran.filter(call => call[0] === 'terminal.open') };
   } finally {
     globalThis.__ran = undefined;

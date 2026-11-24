@@ -52,7 +52,7 @@ test('7R6 a kept draft read late into an empty box: its pastes are kept again at
   assert.deepEqual(JSON.parse(kept.get('pastes:t')), [[1, KEPT]]);
   await kept.app.settled();
   assert.deepEqual(
-    JSON.parse(kept.app.file('pastes-t')),
+    JSON.parse(kept.app.file(`pastes-${v.slot}`)),
     [[1, KEPT]],
     'in the file'
   );

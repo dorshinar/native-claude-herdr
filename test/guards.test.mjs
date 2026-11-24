@@ -186,8 +186,8 @@ test('the shared word is written when it changes, loses entries a day old, and g
   v.session.snapshotAt = 1;
   v.changed(cx);
   // Another pane's word from the last day stays; one older, or none at all, goes.
-  assert.deepEqual(Object.keys(kept()).sort(), ['recent', 't']);
-  assert.equal(kept().t.status, 'idle');
+  assert.deepEqual(Object.keys(kept()).sort(), ['recent', v.slot]);
+  assert.equal(kept()[v.slot].status, 'idle');
   // Said again with nothing changed: nothing is written (every pane hears each write).
   const before = kept();
   v.publish(v.standing());

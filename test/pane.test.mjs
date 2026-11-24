@@ -240,10 +240,10 @@ test("a picker's list is built only while that picker is open", async () => {
   };
   const closed = c.render(theme);
   assert.deepEqual(built, []);
-  assert.ok(!ids(closed).includes('mc-t-options'));
+  assert.ok(!ids(closed).includes(`${v.key}-options`));
   // The three controls are there all the same.
-  for (const id of ['mc-t-ctl-mode', 'mc-t-ctl-model', 'mc-t-ctl-effort'])
-    assert.ok(ids(closed).includes(id), id);
+  for (const id of ['ctl-mode', 'ctl-model', 'ctl-effort'])
+    assert.ok(ids(closed).includes(`${v.key}-${id}`), id);
   for (const [picker, holds] of [
     ['mode', 'plan'],
     ['model', v.session.state.models[0].value],
@@ -254,7 +254,7 @@ test("a picker's list is built only while that picker is open", async () => {
     const drawn = c.render(theme);
     assert.equal(built.length, 1, picker);
     assert.ok(built[0].includes(holds), `${picker}: ${built[0]}`);
-    assert.ok(ids(drawn).includes('mc-t-options'), picker);
+    assert.ok(ids(drawn).includes(`${v.key}-options`), picker);
   }
 });
 
@@ -268,7 +268,7 @@ test('a pick from a list closes it and is carried out', async () => {
   const plan = Object.keys((await import('../mod/input.js')).MODES)
     .filter(key => key !== 'dontAsk')
     .indexOf('plan');
-  click(drawn, `mc-t-option-${plan}`, cx);
+  click(drawn, `${v.key}-option-${plan}`, cx);
   await cx.settle();
   assert.equal(c.picker, null);
   assert.deepEqual(far.sent(), ['control set_permission_mode wait=15']);

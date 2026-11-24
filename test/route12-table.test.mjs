@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import test from 'node:test';
 
+import { allClosed } from './stubs/ends.mjs';
 import { farSide } from './stubs/far.mjs';
 import { settled } from './stubs/pane.mjs';
 
@@ -286,6 +287,8 @@ async function standing(state, op) {
     bridge,
     ops: daemon === 'gone' ? { [op]: ending } : {},
   });
+  // (A row of the table: the session of the row before is over.)
+  allClosed();
   const s = new Session({ slot: 't', cwd: '/w' });
   for (const d of [
     { type: 'bridge' },
@@ -434,6 +437,7 @@ test('the button under a conversation nobody reads starts it, and sends nothing'
   const far = farSide({
     bridge: { ensure: { started: false, meta: { state: 'running' } } },
   });
+  allClosed();
   const s = new Session({ slot: 't', cwd: '/w' });
   s.link = 'stopped';
   await s.wakeHere();

@@ -246,6 +246,7 @@ test('a "!" line that went as words with a file comes back as it was typed: not 
   try {
     keeps.set('sending:t', JSON.stringify([{ text: '!ls', files: [{ path: '/w/a.txt', there: '/far/a.txt' }] }]));
     farSide();
+    for (const { v } of [one, two]) v.session.close();
     const three = await realPane();
     assert.equal(three.v.composer.text(), '!ls');
     assert.equal(three.v.composer.files.length, 1);

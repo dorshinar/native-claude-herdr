@@ -150,10 +150,10 @@ test("in a pane: its clock is what looks, and a draft whose write was dropped is
   cx.elapse(1000); // (the clock keeps the draft: that write is dropped)
   await turns();
   keeps.app.disk.lost.clear();
-  assert.equal(keeps.app.file('draft-t') ?? '', '');
+  assert.equal(keeps.app.file(`draft-${v.slot}`) ?? '', '');
   for (let second = 0; second < 16; second += 1) {
     cx.elapse(1000);
     await turns();
   }
-  assert.equal(keeps.app.file('draft-t'), 'a draft');
+  assert.equal(keeps.app.file(`draft-${v.slot}`), 'a draft');
 });

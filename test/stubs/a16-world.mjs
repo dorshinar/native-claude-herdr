@@ -5,6 +5,8 @@
 // first and alone: it puts the kit, and core.mjs as `herdr`, in place.
 import './register-tree.mjs';
 
+import { allClosed } from './ends.mjs';
+
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 
@@ -37,6 +39,8 @@ const linesOf = name =>
 // What the pane asks of Claude's machine goes to the far side (far.mjs); what it asks of
 // herdr-core (`hc connect`, a stand-in's feed, a daemon's `status`) to the world.
 export function fresh() {
+  // (A new app: the panes of the one before are closed.)
+  allClosed();
   forgetAll();
   world.reset();
   const held = holdClock(1_800_000_000_000);

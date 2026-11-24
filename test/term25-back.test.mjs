@@ -116,7 +116,6 @@ test('a terminal the app lists late is waited for: nothing is taken back while i
     const at = await untilHere(w, 20);
     assert.ok(at !== null && at <= 6, `${typed}: here again after ${at} s`);
     assert.deepEqual(w.flags, [], typed);
-    w.m.v.session.close();
   }
 });
 

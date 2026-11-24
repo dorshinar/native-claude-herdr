@@ -124,7 +124,6 @@ test('25A2: an app that shows the new terminal beside: asked once', async t => {
     await w.seconds(1);
     assert.deepEqual(w.m.ran('pane.zoom'), [{ pane: 'p1' }]);
     assert.equal(w.terms[0].zoomed, true);
-    w.m.v.session.close();
   }
 });
 
@@ -137,7 +136,6 @@ test("25A2: a line that is not typed shows both panes again only where the pane'
   assert.deepEqual(carried.m.ran('pane.zoom'), []);
   assert.equal(carried.terms[0].zoomed, true);
   assert.equal(carried.m.cx.clipboard, '/ship +bot');
-  carried.m.v.session.close();
   // Shown alone by the pane: both again.
   const w = await world(t, { carries: false });
   await w.line('/ship +bot', '/ship +bot');

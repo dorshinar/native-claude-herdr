@@ -642,7 +642,7 @@ test("the pane's clock replaces a loop that went silent, once", async () => {
   // The new loop asks nothing about the daemon again: the link was never lost.
   assert.deepEqual(
     far.ran().filter(c => /^(status|ensure) /.test(c)),
-    ['status t', 'ensure t --cwd /w']
+    [`status ${v.slot}`, `ensure ${v.slot} --cwd /w`]
   );
   // The new one is given its own time.
   cx.elapse(20000);

@@ -11,12 +11,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { holdClock, logged, realPane } from './stubs/pane.mjs';
+import { holdClock, logged, named, realPane } from './stubs/pane.mjs';
 
 holdClock();
 const { standsAs } = await import('../mod/states.js');
 
-const word = () => globalThis.__shared?.['my-claude.status']?.t?.status ?? null;
+const word = () =>
+  globalThis.__shared?.['my-claude.status']?.[named('t')]?.status ?? null;
 const stands = v => standsAs(v.session, { link: false });
 
 // A pane in the middle of a recorded turn (tools.jsonl is at work at its line 300),

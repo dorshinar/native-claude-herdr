@@ -597,7 +597,9 @@ test("views: every recorded conversation is the same drawing by the pane and by 
     const open = cx.frame(v);
     rows += v.session.state.items.length;
     views += held;
-    // The same, drawn by a pane that has no views at all.
+    // The same, drawn by a pane that has no views at all. (The first is closed: the
+    // next pane has its slot, and so the same ids.)
+    v.session.close();
     const plain = await realPane({ fixture: name });
     for (const run of runs) plain.v.open.set(run.id, false);
     plain.v.allOpen = true;
@@ -605,6 +607,7 @@ test("views: every recorded conversation is the same drawing by the pane and by 
     plain.v.rows.mount = () => null;
     plain.v.rows.want = () => {};
     assert.deepEqual(shape(open), shape(plain.cx.frame(plain.v)), `${name}, unfolded`);
+    plain.v.session.close();
   }
   assert.ok(rows > 300 && views > 200, `${views} views for ${rows} rows`);
 });

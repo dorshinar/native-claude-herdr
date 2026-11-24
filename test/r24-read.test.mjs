@@ -34,7 +34,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { farSide } from './stubs/far.mjs';
-import { flush, holdClock, realPane } from './stubs/pane.mjs';
+import { flush, holdClock, named, realPane } from './stubs/pane.mjs';
 
 holdClock();
 await import('../mod/main.js');
@@ -50,11 +50,12 @@ const NEVER = new Promise(() => {});
 const bytes = text => Buffer.byteLength(text);
 
 // A slot's log on this machine, as a daemon leaves it: `lines` as objects (written as
-// the daemon writes them) or as bytes of their own.
+// the daemon writes them) or as bytes of their own. The slot is the one the test's
+// pane asks the reader for (`named('t')`: the test's own).
 let slots = 0;
 function slot(lines) {
   const home = path.join(HOME, `s${(slots += 1)}`);
-  const dir = path.join(home, 'my-claude', 'slots', 't');
+  const dir = path.join(home, 'my-claude', 'slots', named('t'));
   fs.mkdirSync(dir, { recursive: true });
   const parts = lines.map(l =>
     Buffer.isBuffer(l)
@@ -206,12 +207,12 @@ const NOTE =
 test('24R1: what the real reader sends against what its header says, by kind of read', () => {
   const log = slot([...START(), ...TURN()]);
   const first = bytes(
-    `${JSON.stringify(JSON.parse(fs.readFileSync(path.join(log.home, 'my-claude/slots/t/events.jsonl'), 'utf8').split('\n')[0]))}\n`
+    `${JSON.stringify(JSON.parse(fs.readFileSync(path.join(log.home, `my-claude/slots/${named('t')}/events.jsonl`), 'utf8').split('\n')[0]))}\n`
   );
   const read = (...args) =>
-    parted(readReal(log.home, ['t', ...args.map(String)]));
+    parted(readReal(log.home, [named('t'), ...args.map(String)]));
   const size = fs.statSync(
-    path.join(log.home, 'my-claude/slots/t/events.jsonl')
+    path.join(log.home, `my-claude/slots/${named('t')}/events.jsonl`)
   ).size;
   const span = ({ header }) => header.o - header.from;
   // a live read: the bytes of the log from one place to the other
@@ -290,7 +291,7 @@ test('24R1: a line too long for one answer, read live: the short line in its pla
   assert.deepEqual([s.link, s.error], ['live', null]);
   assert.equal(
     s.offset,
-    fs.statSync(path.join(log.home, 'my-claude/slots/t/events.jsonl')).size
+    fs.statSync(path.join(log.home, `my-claude/slots/${named('t')}/events.jsonl`)).size
   );
   const drawn = JSON.stringify(s.state.items);
   assert.match(drawn, /too large to show/);
@@ -309,10 +310,10 @@ const NEWS = () => [
 
 test('24R1: a live read cut at every byte: not taken, the place not moved, the line said; the next good read brings every row and the line goes', async t => {
   const log = slot(START());
-  const first = alive(readReal(log.home, ['t', '0', '--wait', '0']));
+  const first = alive(readReal(log.home, [named('t'), '0', '--wait', '0']));
   const at = parted(first).header.o;
   log.more(NEWS());
-  const whole = alive(readReal(log.home, ['t', String(at), '--wait', '0']));
+  const whole = alive(readReal(log.home, [named('t'), String(at), '--wait', '0']));
   const { header, body, head } = parted(whole);
   assert.equal(header.o - header.from, bytes(body));
   // (What a pane that read it whole holds.)
@@ -366,7 +367,7 @@ test('24R1: a live read cut at every byte: not taken, the place not moved, the l
 // bytes it sent ('real': the reader's header as it stands). `lines`: the log.
 async function startCut(t, told, lines = [...START(), ...NEWS()]) {
   const log = slot(lines);
-  const out = alive(readReal(log.home, ['t', '0', '--wait', '0']));
+  const out = alive(readReal(log.home, [named('t'), '0', '--wait', '0']));
   const real = parted(out);
   // (The real reader's header, with its length or without: an older reader that is
   // still installed on a machine has none, and both are walked.)
@@ -491,11 +492,11 @@ test("24R1b: a log's first read as the reader sends it (its own header, shorter 
 test("24R1b: a piece of the past as the reader sends it, cut at every byte: `tail` takes the whole one and the one that lacks only its last line break; by an older reader's header a cut on a line's end is still taken", async () => {
   const log = slot([...START(), ...SHORT(), ...NEWS()]);
   const file = fs.readFileSync(
-    path.join(log.home, 'my-claude/slots/t/events.jsonl')
+    path.join(log.home, `my-claude/slots/${named('t')}/events.jsonl`)
   );
   const at = file.indexOf(10) + 1;
   const { header, body, head } = parted(
-    readReal(log.home, ['t', String(at), '--wait', '0', '--past'])
+    readReal(log.home, [named('t'), String(at), '--wait', '0', '--past'])
   );
   assert.equal(header.n, bytes(body));
   assert.ok(header.n < header.o - header.from, 'pieces were left out');
@@ -561,12 +562,12 @@ test('24R1: a letter that is no text in a line (a write that broke in half a let
 
 test('24R1: a body that differs by the same count at every read of one place, whole lines each time: three are not taken, the fourth is (a conversation is not closed for good by one line)', async t => {
   const log = slot(START());
-  const first = alive(readReal(log.home, ['t', '0', '--wait', '0']));
+  const first = alive(readReal(log.home, [named('t'), '0', '--wait', '0']));
   const at = parted(first).header.o;
   log.more([said('u1', 'two  blanks'), said('u2', 'and on')]);
   // (A far side that loses a byte inside a line, the same one each time.)
   const less = () =>
-    alive(readReal(log.home, ['t', String(at), '--wait', '0'])).replace(
+    alive(readReal(log.home, [named('t'), String(at), '--wait', '0'])).replace(
       'two  blanks',
       'two blanks'
     );
@@ -588,11 +589,11 @@ test('24R1: a body that differs by the same count at every read of one place, wh
 
 test('24R1: a body cut at another byte at every read is never taken, and the reads are paced: a handful a minute, not one a second', async t => {
   const log = slot(START());
-  const first = alive(readReal(log.home, ['t', '0', '--wait', '0']));
+  const first = alive(readReal(log.home, [named('t'), '0', '--wait', '0']));
   const at = parted(first).header.o;
   log.more(NEWS());
   const { head, body } = parted(
-    alive(readReal(log.home, ['t', String(at), '--wait', '0']))
+    alive(readReal(log.home, [named('t'), String(at), '--wait', '0']))
   );
   const raw = Buffer.from(body);
   let n = 0;
@@ -612,7 +613,7 @@ test('24R1: a body cut at another byte at every read is never taken, and the rea
 
 test('24R1 (the same pace for 23R5): a reader that names no place at every read from a place is asked a handful of times a minute', async t => {
   const log = slot(START());
-  const first = alive(readReal(log.home, ['t', '0', '--wait', '0']));
+  const first = alive(readReal(log.home, [named('t'), '0', '--wait', '0']));
   const at = parted(first).header.o;
   const { s, pass, asked } = await reading(t, (_args, read) =>
     read === 1 ? first : '{"from":0,"alive":true,"g":1}\n'
@@ -809,7 +810,7 @@ test(
     for (const name of names) {
       const log = slot([fs.readFileSync(path.join(FIXTURES, name))]);
       const size = fs.statSync(
-        path.join(log.home, 'my-claude/slots/t/events.jsonl')
+        path.join(log.home, `my-claude/slots/${named('t')}/events.jsonl`)
       ).size;
       const bodies = [];
       const made = await reading(

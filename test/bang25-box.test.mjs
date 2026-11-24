@@ -276,6 +276,7 @@ test('a kept draft "!make test" is a shell line at the pane’s start, and is ke
   assert.equal(keeps.get('draft:t'), '!make test -k');
   // A lone "!" that was kept: an empty shell line, with its way out.
   keeps.set('draft:t', '!');
+  v.session.close();
   const second = await realPane();
   t.after(() => second.v.session.close());
   stands(second.v.composer, '', '!', 'bash', 'a lone "!"');

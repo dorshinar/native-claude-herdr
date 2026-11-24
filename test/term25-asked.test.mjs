@@ -84,7 +84,6 @@ test('where the asked one never comes, a new terminal that only names the conver
     await w.line('/ship high', '/ship high');
     await w.seconds(130);
     assert.deepEqual(w.typed, [], argv.join(' '));
-    w.m.v.session.close();
   }
 });
 

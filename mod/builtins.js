@@ -1,0 +1,377 @@
+// What only the terminal's Claude Code can do, done there.
+//
+// The pane drives Claude Code without a terminal, and that Claude Code names the commands
+// it has (the "/" list shows them). The commands of its terminal UI are not among them and
+// do not run there ("/ship": "Nothing started. Claude Code's built-in /ship doesn't start
+// in this kind of session. Run claude in a terminal, and type it there."). Nobody writes
+// each of them again for the pane: this module
+//   - asks Claude's machine which commands the program defines (builtins.py reads them
+//     from the program's own text), once for each version a conversation runs (`look`);
+//   - gives the "/" list those that neither the pane nor the running Claude Code has, as
+//     rows that say "terminal" (`rows`);
+//   - types a line into the prompt of the Claude Code a terminal runs, and does NOT press
+//     Enter there (`typeInto`): the person does, in the real UI, for every command alike.
+//     ("/ship" commits and pushes only where it can tell that he typed it himself: the
+//     pane relays his line and leaves the deciding key to him.)
+//   - takes the conversation back when that Claude Code has ended (`back`), and says how
+//     to run a command that answered "doesn't start in this kind of session" (`hint`).
+// The hand-over itself is /terminal's (commands.js `openInTerminal`).
+import {
+  appHome,
+  checking,
+  exec,
+  hc,
+  panes,
+  readTextFile,
+  run as runApp,
+  terminals,
+} from 'herdr';
+
+import { commandNamed, resumedIn } from './commands.js';
+import { plainLine, unhidden } from './format.js';
+import { MOD } from './transport.js';
+
+const NAMED = /^[a-z][a-z0-9_:-]{0,48}$/; // a command's name as builtins.py says it
+const VERSION = /^\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,24}$/;
+const MOST = 300; // rows taken of one answer
+const SCAN_MS = 20000; // what the reading is given there (it takes two seconds, and none where it is kept)
+const AGAIN_MS = 60000; // an asking that got no answer: how soon it is asked again
+const TRIES = 3; // …and how often in all, for one version
+const PROMPT_MS = 20000; // how long the terminal's Claude Code has to show its prompt
+const KEYS_MS = 10000; // what herdr-core is given to press the keys
+const SAID_MS = 60000; // how long his "/" line waits for Claude Code's word that it does not start here
+const GONE_LOOKS = 2; // looks in a row without the terminal before the conversation is taken back
+const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
+// The word on a row of the "/" list, where a skill says "skill" and a plugin its name.
+export const IN_TERMINAL = 'terminal';
+// Claude Code's own words for a command that only its terminal UI runs (2.1.331).
+export const DOES_NOT_START = "doesn't start in this kind of session";
+
+// What the helper answered, as rows the pane can trust the shape of: each name one a
+// person can type, each description and hint one plain line (a character that does not
+// show is written out, format.js `plainLine`), capped as the list's other rows are.
+export function scanned(said) {
+  const out = [];
+  const seen = new Set();
+  const list = Array.isArray(said?.commands) ? said.commands : [];
+  for (const c of list) {
+    if (out.length >= MOST) break;
+    if (
+      !c ||
+      typeof c !== 'object' ||
+      typeof c.name !== 'string' ||
+      !NAMED.test(c.name) ||
+      seen.has(c.name)
+    )
+      continue;
+    seen.add(c.name);
+    const text = (value, max) =>
+      typeof value === 'string' ? plainLine(value, max) : '';
+    out.push({
+      name: c.name,
+      aliases: (Array.isArray(c.aliases) ? c.aliases : [])
+        .filter(a => typeof a === 'string' && NAMED.test(a) && a !== c.name)
+        .slice(0, 8),
+      description: text(c.description, 200),
+      hint: text(c.hint, 80),
+    });
+  }
+  return out;
+}
+
+// One asking of Claude's machine: the commands of the program this conversation runs.
+// The helper's source goes in one argument, as send.py's does (transport.js `sendTo`):
+// it is small, and a file of its own in the state folder would be one more thing to
+// place and to check. `version`: what Claude Code said it is; the program is the one
+// the pane's options name, else `claude` as the shell there finds it (builtins.py
+// `program`).
+async function scan(session, version) {
+  const source = await readTextFile(`${appHome()}/mods/${MOD}/builtins.py`);
+  if (!source) throw new Error("builtins.py is missing from the mod's folder");
+  const args = ['-I', '-c', source, 'scan'];
+  if (VERSION.test(version ?? '')) args.push('--version', version);
+  const named = session.opts?.env?.MY_CLAUDE_BIN;
+  if (typeof named === 'string' && named) args.push('--bin', named);
+  const call = exec('python3', args, { on: session.machine, timeout: SCAN_MS });
+  const result = await session.guard(
+    call,
+    SCAN_MS + 6000,
+    'reading the commands'
+  );
+  if (result.code !== 0) throw new Error(`python3 exited ${result.code}`);
+  return scanned(JSON.parse(result.stdout));
+}
+
+// What `hc keys` presses, one word a character (seen with Herdr 0.1.17): a small letter,
+// a digit, "space", "shift+a" for a capital, and these signs. Any other character (! " #
+// $ % & ( ) * + : < > ? @ ^ _ { | } ~, a letter of another script) makes the whole call
+// fail with "unknown key", nothing typed: such a line is not typed at all.
+const AS_IS = new Set("abcdefghijklmnopqrstuvwxyz0123456789',-./;=[\\]`");
+export function keysFor(text) {
+  const keys = [];
+  for (const ch of String(text)) {
+    if (ch === ' ') keys.push('space');
+    else if (AS_IS.has(ch)) keys.push(ch);
+    else if (ch >= 'A' && ch <= 'Z') keys.push(`shift+${ch.toLowerCase()}`);
+    else return { odd: ch };
+  }
+  return { keys };
+}
+
+// Whether a line cannot be typed into a prompt as one line of his: it has a line break,
+// a control character (an escape begins a key of the terminal's own) or one that does
+// not show.
+export function unfit(line) {
+  const text = String(line);
+  // eslint-disable-next-line no-control-regex
+  return /[\u0000-\u001F\u007F]/.test(text) || unhidden(text) !== text;
+}
+
+// `text` typed into the prompt of the Claude Code that the terminal `address` runs, and
+// NOT submitted. Answers null when it stands there, else why not, as the end of a
+// sentence ("Not typed in the terminal: …"); then nothing was typed.
+//   - Only once the prompt is up: the terminal says "idle" (the app's list, `status`:
+//     Claude Code reports it). Typed earlier, the keys would go to whatever is on the
+//     screen: a question of Claude Code's own, where a digit picks an answer.
+//   - By `hc keys`, which presses keys and no Enter. Never `hc send` (it pastes and
+//     presses Enter), never the line as an argument of `claude` (that submits it too).
+export async function typeInto(v, address, text) {
+  const { keys, odd } = keysFor(text);
+  if (!keys)
+    return `it has a character the pane cannot type there (${unhidden(odd)})`;
+  const until = Date.now() + PROMPT_MS;
+  for (;;) {
+    const there = terminals().find(t => t.address === address);
+    if (there?.status === 'idle') break;
+    if (there && there.state && there.state !== 'live')
+      return 'Claude Code ended there';
+    if (Date.now() >= until)
+      return `Claude Code's prompt did not come up there within ${PROMPT_MS / 1000} seconds`;
+    await v.session.nap(500);
+  }
+  let done;
+  try {
+    done = await v.session.guard(
+      hc(['keys', address, ...keys]),
+      KEYS_MS,
+      'hc keys'
+    );
+  } catch (e) {
+    return `herdr-core did not type it (${plainLine(e?.message ?? e, 120)})`;
+  }
+  if (done?.code === 0) return null;
+  return `herdr-core did not type it (${plainLine(done?.stderr || done?.stdout || `exit ${done?.code}`, 120)})`;
+}
+
+// What follows `terminal.open` where a line is to stand in the new Claude Code's prompt
+// (commands.js `openInTerminal`). `opened`: what the app answered, { pane, terminal }
+// (Herdr 0.1.17; an app that answers nothing: the terminal is looked for in its list by
+// the conversation it picks up). `said`: a line the hand-over itself left to say.
+//   - The terminal takes the pane's place: its pane is zoomed (`pane.zoom`: "Show only
+//     this pane of its tab, or all again"). When its Claude Code ends the app closes
+//     that pane, the zoom ends, and the native pane is back whole with the keyboard.
+//   - Then the line is typed (`typeInto`). Where it could not be, both panes are shown
+//     again, and the pane says the line for him to type, with it on the clipboard.
+export async function typeThere(v, cx, opened, id, line, said = null) {
+  let address = typeof opened?.terminal === 'string' ? opened.terminal : null;
+  let pane = typeof opened?.pane === 'string' ? opened.pane : null;
+  address ??= resumedIn(id)?.address ?? null;
+  pane ??= address
+    ? (panes().find(p => p.terminal === address)?.id ?? null)
+    : null;
+  if (pane) runApp('pane.zoom', { pane });
+  const why = address
+    ? await typeInto(v, address, line)
+    : 'the app did not say which terminal it opened';
+  if (!why) return true;
+  if (pane && panes().find(p => p.id === pane)?.zoomed)
+    runApp('pane.zoom', { pane });
+  v.copy(`typed:${address ?? ''}`, line, cx);
+  const text = `${said ? `${said} ` : ''}Not typed in the terminal: ${why}. Type it there yourself (it is on the clipboard): ${line}`;
+  // (While the conversation is there: a turn here is the past of this line.)
+  if (v.session.handedOff) v.errorWhile(text, () => v.session.handedOff);
+  else v.error = text;
+  cx.notify();
+  return false;
+}
+
+class Builtins {
+  constructor() {
+    this.commands = []; // what the program defines: [{ name, aliases, description, hint }]
+    this.askedFor = null; // the version it was last asked for
+    this.known = false; // …and that asking was answered
+    this.asking = false;
+    this.tries = 0;
+    this.againAt = 0;
+    this.kept = null; // the rows as last made: { key, rows, byName }
+    this.there = false; // a terminal that has the conversation was seen since it went to one
+    this.gone = 0; // looks in a row that found no such terminal since
+    this.drawAsked = 0;
+    this.slash = null; // his last "/" line that went to Claude Code: { name, text, from, at }
+  }
+
+  // Each second: the program's commands are asked for where they are not known for the
+  // version this conversation's Claude Code said it is. Once for a version, and again
+  // for another; an asking that got no answer (the link) a minute later, three times.
+  // Never by the list and never by a key: the list draws without these rows until
+  // they are there.
+  look(v, cx) {
+    const s = v.session;
+    if (v.p?.fixture || s.recorded || s.closed || checking() || this.asking)
+      return;
+    const version = s.state.session.version;
+    if (!version) return;
+    const same = this.askedFor === version;
+    if (
+      same &&
+      (this.known || this.tries >= TRIES || Date.now() < this.againAt)
+    )
+      return;
+    if (!same) this.tries = 0;
+    this.askedFor = version;
+    this.known = false;
+    this.tries += 1;
+    this.againAt = Date.now() + AGAIN_MS;
+    this.asking = true;
+    cx.spawn(async cx => {
+      try {
+        const found = await scan(s, version);
+        if (this.askedFor !== version) return;
+        this.commands = found;
+        this.known = true;
+        cx.notify();
+      } catch {
+        // (The list goes without them, and it is asked again: above.)
+      } finally {
+        this.asking = false;
+      }
+    });
+  }
+
+  // The rows of the "/" list's third group: the program's commands that neither the
+  // pane has (commands.js) nor the running Claude Code has said it knows (its list, its
+  // skills, the names of its start: composer.js `named`), by any name of theirs. Made
+  // again only when one of those lists is another: the list asks at every key.
+  rows(state) {
+    const session = state.session ?? {};
+    const key = [
+      state.commands,
+      session.skills,
+      session.slashNames,
+      this.commands,
+    ];
+    if (this.kept && key.every((part, i) => part === this.kept.key[i]))
+      return this.kept.rows;
+    const taken = new Set([
+      ...(session.skills ?? []),
+      ...(session.slashNames ?? []),
+    ]);
+    for (const c of state.commands ?? [])
+      for (const name of [c?.name, ...(c?.aliases ?? [])]) taken.add(name);
+    const free = name => !taken.has(name) && !commandNamed(name);
+    const rows = this.commands
+      .filter(c => free(c.name))
+      .map(c => ({
+        ...c,
+        aliases: c.aliases.filter(free),
+        source: IN_TERMINAL,
+        order: 9,
+      }));
+    const byName = new Map(
+      rows.flatMap(row => [row.name, ...row.aliases].map(name => [name, row]))
+    );
+    this.kept = { key, rows, byName };
+    return rows;
+  }
+
+  // The row of that group a name is, by its name or another name of it; null for a
+  // name the pane or the running Claude Code has, and for one nobody knows.
+  named(name, state) {
+    this.rows(state);
+    return this.kept.byName.get(name) ?? null;
+  }
+
+  // His "/" line went to Claude Code as it is (composer.js `submitText`): what comes
+  // back for it is looked at (`hint`).
+  sent(name, text, state) {
+    this.slash = { name, text, from: state.items.length, at: Date.now() };
+  }
+
+  // Claude Code answered his "/" line with the words of a command that only its
+  // terminal UI runs: the pane says, in its line, how to run it. (For a name the
+  // program's text did not give: the others never get here, Enter on them opens the
+  // terminal.) News, not a failure.
+  hint(v, cx) {
+    const sent = this.slash;
+    if (!sent) return;
+    if (Date.now() - sent.at > SAID_MS) return void (this.slash = null);
+    const said = v.session.state.items
+      .slice(sent.from)
+      .some(
+        row =>
+          row.kind === 'notice' &&
+          row.subtype === 'command_output' &&
+          String(row.text).includes(DOES_NOT_START)
+      );
+    if (!said) return;
+    this.slash = null;
+    if (unfit(sent.text)) return;
+    v.error = `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
+    v.failed.news = true;
+    cx.notify();
+  }
+
+  // The conversation went to a terminal, and that terminal's Claude Code has ended:
+  // the pane takes it back by itself, as its "Continue here" does, once it is looked
+  // at. By the app's list of terminals (commands.js `resumedIn`): one that has the
+  // conversation was there, and has been gone for two looks (a list that is empty for
+  // a moment is no end). A pane at rest draws nothing and so does not know whether it
+  // is looked at: it asks to be drawn, now and then. No terminal is closed from here.
+  // (The daemon starts no Claude Code beside one a terminal still runs: bridge.py
+  // `held_by`. The lines said in the terminal are read back from the conversation's
+  // file by the start, as a resumed conversation's are: bridge.py `replay_history`.)
+  back(v, looking, cx) {
+    const s = v.session;
+    if (!s.handedOff || v.p?.fixture || s.recorded || s.closed) {
+      this.there = false;
+      this.gone = 0;
+      return;
+    }
+    if (resumedIn(s.state.session.id)) {
+      this.there = true;
+      this.gone = 0;
+      return;
+    }
+    if (!this.there) return;
+    this.gone += 1;
+    if (this.gone < GONE_LOOKS) return;
+    if (!looking) {
+      if (Date.now() - this.drawAsked >= DRAW_MS) {
+        this.drawAsked = Date.now();
+        cx.notify();
+      }
+      return;
+    }
+    this.there = false;
+    this.gone = 0;
+    cx.spawn(async cx => v.attempt('Could not start', () => s.wakeHere(), cx));
+  }
+}
+
+const OF = new WeakMap();
+
+// What a pane knows of the program's commands and of the terminal its conversation
+// went to: one for each pane, made when it is first asked for.
+export function builtinsOf(v) {
+  let had = OF.get(v);
+  if (!had) OF.set(v, (had = new Builtins()));
+  return had;
+}
+
+// What the pane's clock does for all of this, each second (main.js `everySecond`).
+export function terminalLook(v, looking, cx) {
+  const of = builtinsOf(v);
+  of.look(v, cx);
+  of.back(v, looking, cx);
+  of.hint(v, cx);
+}

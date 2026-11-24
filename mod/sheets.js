@@ -1739,7 +1739,7 @@ function helpSheet(v) {
       c => `- \`/${c.name}${c.hint ? ` ${c.hint}` : ''}\` ${c.description}${c.aliases?.length ? ` (also ${c.aliases.map(a => `/${a}`).join(', ')})` : ''}`
     ),
     '',
-    'Everything else that starts with `/` goes to Claude Code as typed, except its screens that only the terminal has: the pane says so.',
+    'Everything else that starts with `/` goes to Claude Code as typed. A command that only its terminal has (the list says "terminal") opens Claude Code in a terminal with your line typed: press Enter there.',
   ].join('\n');
   return div()
     .p(12)

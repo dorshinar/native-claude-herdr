@@ -325,7 +325,9 @@ function carryOn(job, block, all, now, asked, row) {
     // The pane he was in was a conversation whose copy could not say its folder at the
     // key (it had been made anew a moment before: the mod's files saved, the app's
     // start), and the word is the tab's: then the folder and the machine that pane
-    // was made with, where the document has them (a pane with a slot of its own).
+    // was made with, where the document has them: a pane with a slot of its own and
+    // a folder goes by its props (main.js `identity`: with no machine named, this
+    // computer), which is what its copy says once it can.
     const made =
       want && !want.from.sure
         ? all.find(

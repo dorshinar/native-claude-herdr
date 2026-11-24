@@ -17,6 +17,7 @@ import unittest
 from unittest import mock
 
 import test_bridge as tb
+from test_daemon9a import a_command_that_waits
 from test_daemon11 import more, shown
 from test_link14 import what_the_pane_gives
 
@@ -266,13 +267,15 @@ class AShellThatLeavesChildren(unittest.TestCase):
 
     def test_a_shell_that_left_something_running_ends_the_row_when_the_shell_ends(self):
         d, _claude = tb.running("d13d4a")
-        mark, pidfile, gate = os.path.join(d.cwd, "went-on"), os.path.join(d.cwd, "pid"), os.path.join(d.cwd, "gate")
+        mark, pidfile = os.path.join(d.cwd, "went-on"), os.path.join(d.cwd, "pid")
         # (`server &`: something that keeps the output open and says more later. It
-        # waits for the test's own word, the file `gate`, where it slept 1.2 s and the
-        # row was to end within 1.1: by the clock, which a machine at load 40 broke.
-        # Now by what happened: the row ends while what the shell left still waits. A
-        # row that waited for it never ended: the line's fifteen seconds, said below.)
-        self.line(d, "(while [ ! -e %s ]; do sleep 0.05; done; echo late; echo late >&2; touch %s) & echo $! > %s; echo started" % (gate, mark, pidfile), "b1", timeout=15)
+        # waits for the test's own word (the suite's line for that: a loop with an end
+        # of its own), where it slept 1.2 s and the row was to end within 1.1: by the
+        # clock, which a machine at load 40 broke. Now by what happened: the row ends
+        # while what the shell left still waits. A row that waited for it never
+        # ended: the line's fifteen seconds, said below.)
+        waits, gate = a_command_that_waits(self, 40)
+        self.line(d, "(%s; echo late; echo late >&2; touch %s) & echo $! > %s; echo started" % (waits["command"], mark, pidfile), "b1", timeout=15)
         note = self.done(d, "b1")
         left = self.pid_in(pidfile)
         self.assertEqual((note["stdout"], note["stderr"], note["code"]), ("started\n", "", 0), "the row waited for what the shell left behind")

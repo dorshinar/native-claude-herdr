@@ -202,18 +202,19 @@ test('what a pane of the build before still sends is answered with an error that
   v.session.close();
 });
 
-test('"/statusline" typed in the box says that the pane shows none, and sends nothing', async () => {
+test('"/statusline" is a command of the terminal\'s Claude Code: the pane runs none of its own for it', async () => {
+  // (24C2: the pane said "/statusline sets up the terminal's status line: this pane
+  // shows none. /terminal continues this conversation there." and sent nothing. His
+  // Enter on it now opens a terminal with the line typed, as on every command of the
+  // terminal's: test/term24b-one.test.mjs. A send nobody pressed for goes as typed.)
   assert.ok(TERMINAL_ONLY.has('statusline'));
   const far = farSide();
   const { v, cx } = await realPane();
   v.composer.setValue('/statusline');
   await v.composer.submit(cx);
   await cx.settle();
-  assert.deepEqual(far.sent(), []);
-  assert.equal(
-    v.composer.error,
-    "/statusline sets up the terminal's status line: this pane shows none. /terminal continues this conversation there."
-  );
+  assert.deepEqual(far.sent(), ['user /statusline']);
+  assert.equal(v.composer.error, null);
   assert.equal(v.composer.text(), '');
   v.session.close();
 });

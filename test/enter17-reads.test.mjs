@@ -57,7 +57,6 @@ const TABLE = [
       begins: 'claude',
       name: 'compact',
       known: true,
-      screen: false,
       text: '/compact now',
     },
   ],
@@ -138,7 +137,7 @@ const TABLE = [
     '8S4 a name nobody knows: sent as typed, and Claude Code reads it as words',
     '/nonsense is what',
     { commands: KNOWN },
-    { kind: 'claude', begins: 'claude', known: false, screen: false },
+    { kind: 'claude', begins: 'claude', known: false },
   ],
   // -- 8C5, 8C6: a blank before the "!" or the "/" makes words.
   [
@@ -226,7 +225,6 @@ const TABLE = [
       kind: 'claude',
       begins: 'pane',
       name: 'rename',
-      screen: false,
       text: '/rename x',
     },
   ],
@@ -234,28 +232,30 @@ const TABLE = [
     'a screen of the terminal with a file: sent as typed',
     '/doctor',
     { files: true },
-    { kind: 'claude', screen: false },
+    { kind: 'claude' },
   ],
-  // A screen of the terminal: the pane says so, unless Claude Code listed the name.
+  // A screen of the terminal: read as any other name for Claude Code. (Whether a name
+  // is a command of the terminal's is said in one place, for Enter: builtins.js
+  // `named`, 24C2. `reads` said it too, as `screen`, by a table of its own.)
   // (`submitText` looked at the names only, `commandIn` at the other names too: a name
   // Claude Code lists as another name of a command is one it knows.)
   [
     'a screen of the terminal',
     '/doctor',
     {},
-    { kind: 'claude', begins: 'claude', known: false, screen: true },
+    { kind: 'claude', begins: 'claude', known: false },
   ],
   [
     '…that Claude Code listed',
     '/doctor',
     { commands: [{ name: 'doctor' }] },
-    { kind: 'claude', known: true, screen: false },
+    { kind: 'claude', known: true },
   ],
   [
     '…that Claude Code listed as another name',
     '/doctor',
     { commands: [{ name: 'checks', aliases: ['doctor'] }] },
-    { kind: 'claude', known: true, screen: false },
+    { kind: 'claude', known: true },
   ],
   // A "/" that names nothing: `plain` said "not words", `submitText` sent it as it is.
   [
@@ -505,13 +505,17 @@ test('a screen of the terminal that Claude Code lists as another name of a comma
   await cx.settle();
   assert.deepEqual(users(far), ['/doctor now']);
   assert.equal(c.error, null);
-  // (Not listed: the pane says where the screen is.)
+  // (Not listed: it is the terminal's, and his Enter is for a terminal. 24C2: the
+  // pane said "/doctor opens a screen in the terminal…" and cleared the box. This
+  // test's app folder has no helper to ask how the conversation is started, so the
+  // hand-over is refused in /terminal's words, and the line is his again.)
   v.session.state.commands = [];
   types(c, cx, '/doctor now');
   await c.submit(cx, { person: true });
   await cx.settle();
   assert.deepEqual(users(far), ['/doctor now'], 'nothing more went');
-  assert.match(c.error, /terminal/i);
+  assert.match(String(v.error ?? c.error), /^Not opened in a terminal: /);
+  assert.equal(c.text(), '/doctor now');
 });
 
 test('a quote is refused behind a command\'s name as before: the pane\'s, one Claude Code listed; not behind a name nobody knows', async t => {

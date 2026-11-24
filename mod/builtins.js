@@ -27,7 +27,7 @@ import {
   terminals,
 } from 'herdr';
 
-import { commandNamed, resumedIn } from './commands.js';
+import { TERMINAL_ONLY, commandNamed, resumedIn } from './commands.js';
 import { plainLine, unhidden } from './format.js';
 import { MOD } from './transport.js';
 
@@ -291,6 +291,7 @@ class Builtins {
     this.tries = 0;
     this.againAt = 0;
     this.kept = null; // the rows as last made: { key, rows, byName }
+    this.free = () => false; // whether a name is neither the pane's nor the running Claude Code's (as `rows` last found)
     this.there = false; // a terminal that has the conversation was seen since it went to one
     this.gone = 0; // looks in a row that found no such terminal since
     this.drawAsked = 0;
@@ -361,6 +362,7 @@ class Builtins {
     for (const c of state.commands ?? [])
       for (const name of [c?.name, ...(c?.aliases ?? [])]) taken.add(name);
     const free = name => !taken.has(name) && !commandNamed(name);
+    this.free = free;
     const rows = this.commands
       .filter(c => free(c.name))
       .map(c => ({
@@ -378,9 +380,19 @@ class Builtins {
 
   // The row of that group a name is, by its name or another name of it; null for a
   // name the pane or the running Claude Code has, and for one nobody knows.
+  // THE ONE PLACE that says whether a name is a command of the terminal's Claude Code
+  // (composer.js `terminalFor`: Enter). By the program's own commands once they are
+  // read; until then, and where the reading found none (a wrapper as the program) or
+  // never answered, by the table of before (commands.js TERMINAL_ONLY), under the same
+  // rule of whose name it is. Such a name is no row of the list (its rows are the
+  // program's), and Enter on it opens the terminal as on any other.
   named(name, state) {
     this.rows(state);
-    return this.kept.byName.get(name) ?? null;
+    const row = this.kept.byName.get(name) ?? null;
+    if (row || (this.known && this.commands.length)) return row;
+    return TERMINAL_ONLY.has(name) && this.free(name)
+      ? { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 }
+      : null;
   }
 
   // His "/" line went to Claude Code as it is (composer.js `submitText`): what comes

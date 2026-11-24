@@ -3467,10 +3467,15 @@ def stop_other_holders(session_id, keep):
     except OSError:
         return
     for name in names:
-        if name == keep:
+        # Whether a daemon lives there is asked first, and the slot's meta is read only
+        # then: every slot there ever was is looked at, at every start that resumes, and
+        # nearly all of them hold no daemon (no pid file: one name asked after, where
+        # a file was read and parsed). A name that is no slot's is nobody's: asked
+        # after as a slot it would end this start (see tidy_state).
+        if name == keep or not slot_named(name) or not daemon_pid(name):
             continue
         meta = read_json(os.path.join(root, name, "meta.json"), {}) or {}
-        if meta.get("session_id") != session_id or not daemon_pid(name):
+        if meta.get("session_id") != session_id:
             continue
         # A copy that has not had its first turn still goes by the name of the
         # conversation it copies, and writes a file of its own: it holds nothing.
@@ -5070,6 +5075,7 @@ LATE = (("c", "control_request"), ("b", "exit"))
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
+LOOK_S = 1.0  # the daemon's own clock: its look at what is over, what was left and who reads comes this often (see Daemon.run)
 DOOR_S = 0.05  # a daemon that has taken its socket's name away takes whoever had connected before, until nobody came for this long (see Daemon.last_callers)
 DOOR_MOST = 64  # …and no more callers than this (the socket holds sixteen that wait)
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
@@ -9596,7 +9602,7 @@ class Daemon:
             else:
                 self.spawn(self.session_id)
         while not self.stopping:
-            self.ending.wait(1.0)
+            self.ending.wait(LOOK_S)
             if self.stopping:
                 break
             if self.adopts:

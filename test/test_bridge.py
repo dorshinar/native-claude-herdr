@@ -133,6 +133,26 @@ send = load("send")
 # bound. (test_d26_window holds the wait itself, at its real length.)
 DOOR_S = bridge.DOOR_S
 bridge.DOOR_S = 0.0
+# A daemon that starts looks through every slot of the state folder, on a thread of its
+# own (tidy_state: what is days old goes). The tests share one state folder for the whole
+# run: some thousands of slots by its end, none of them old, and every daemon a test runs
+# for real walked them all, a few names at a time between the other threads' turns (pass
+# 26: 58 such threads still walked behind test_d26_table, and the first test behind it took
+# 27 s where it takes 0.15 alone). The thread a daemon starts for it says here that it was
+# asked (TIDIED) and walks nothing; the tidying itself, called by a test, is the real one
+# (TIDY), and test_d26_time runs it over the folder as the tests left it, as a daemon does.
+TIDY = bridge.tidy_state
+TIDIED = []
+
+
+def _tidy(keep):
+    if getattr(threading.current_thread(), "_target", None) is _tidy:
+        TIDIED.append(keep)
+        return None
+    return TIDY(keep)
+
+
+bridge.tidy_state = _tidy
 # The state folder is there from the start, as a daemon makes it before anything else: a
 # test run alone does not count on an earlier one having started a daemon.
 os.makedirs(bridge.STATE, exist_ok=True)

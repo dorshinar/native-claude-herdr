@@ -808,6 +808,7 @@ class AnOddLineAmongAnAgentsSteps(unittest.TestCase):
     """17S3: `agent_step`, `calls_in`, `agent_started`, `steps_page`, `agent_history`."""
 
     AGENT = "aa11bb"
+    MORE = 25  # so many odd lines at a time behind the whole file (see the walk below)
     # The lines of an agent's file, as Claude Code writes them, and one of each kind
     # more: a picture among a call's answer, the answer that names an agent it started.
     LINES = f1.steps_of(AGENT) + [
@@ -854,31 +855,44 @@ class AnOddLineAmongAnAgentsSteps(unittest.TestCase):
         told = self.page(run="wf_1")["told"]
         back = [e.get("uuid") for e in bridge.agent_history(self.folder, self.AGENT, "call-1")]
         self.assertEqual((len(good), told, len(back)), (7, ["Look around"], 11))  # (with the four of the agent it started)
-        tried = 0
+        def read(lines, others, where):
+            self.written(lines)
+            try:
+                pages = self.page(), self.page(run="wf_1")
+                history = bridge.agent_history(self.folder, self.AGENT, "call-1")
+                entries = [one for one in lines if isinstance(one, dict)]  # (as a file's lines are read: history_line)
+                bridge.calls_in(entries)
+                [bridge.agent_started(one) for one in entries]
+            except Exception as e:
+                self.fail("%s: %r" % (where, e))
+            for page in pages:
+                self.assertEqual([u for u in self.steps(page) if u in others], others, where)
+                json.dumps(page)
+            self.assertEqual([e.get("uuid") for e in history if e.get("uuid") in others], others, where)
+
+        # Each odd form of a line is read in the line's place, alone. As one line more
+        # at the file's end (under a number of its own, behind the whole file) the odd
+        # forms are read some at a time (MORE: the page of forty steps still holds every
+        # whole one): each was written and read by itself, over a thousand files more
+        # for what one file of twenty-five holds (pass 26, the performance lens: 18 s).
+        tried, more, batches = 0, [], 0
         for n, line in enumerate(self.LINES):
             for at in places(line):
                 for odd in ODD:
                     tried += 1
                     changed = with_at(line, at, odd)
-                    # In its place, and as one line more at the file's end (under a number of its own).
-                    more = dict(changed, uuid="odd-line") if isinstance(changed, dict) and isinstance(changed.get("uuid"), str) else changed
-                    for lines, others in ((self.LINES[:n] + [changed] + self.LINES[n + 1:], [u for u in good if u != line.get("uuid")]),
-                                          (self.LINES + [more], good)):
-                        self.written(lines)
-                        where = "line %d, %r = %.40r" % (n, at, odd)
-                        try:
-                            pages = self.page(), self.page(run="wf_1")
-                            history = bridge.agent_history(self.folder, self.AGENT, "call-1")
-                            entries = [one for one in lines if isinstance(one, dict)]  # (as a file's lines are read: history_line)
-                            bridge.calls_in(entries)
-                            [bridge.agent_started(one) for one in entries]
-                        except Exception as e:
-                            self.fail("%s: %r" % (where, e))
-                        for page in pages:
-                            self.assertEqual([u for u in self.steps(page) if u in others], others, where)
-                            json.dumps(page)
-                        self.assertEqual([e.get("uuid") for e in history if e.get("uuid") in others], others, where)
+                    where = "line %d, %r = %.40r" % (n, at, odd)
+                    read(self.LINES[:n] + [changed] + self.LINES[n + 1:], [u for u in good if u != line.get("uuid")], where)
+                    more.append((dict(changed, uuid="odd-line-%d" % tried) if isinstance(changed, dict) and isinstance(changed.get("uuid"), str) else changed, where))
+                    if len(more) == self.MORE:
+                        batches += 1
+                        read(self.LINES + [one for one, _where in more], good, "as lines more, from %s to %s" % (more[0][1], more[-1][1]))
+                        more = []
+        if more:
+            batches += 1
+            read(self.LINES + [one for one, _where in more], good, "as lines more, from %s to %s" % (more[0][1], more[-1][1]))
         self.assertGreater(tried, 1000)
+        self.assertGreater(batches, tried // self.MORE - 1)
 
     def test_a_resume_reads_the_agents_of_a_conversation_with_such_a_line(self):
         # (The same two readers are asked of the conversation's own entries: replay_agents.

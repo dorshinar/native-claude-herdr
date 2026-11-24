@@ -5923,3 +5923,30 @@ files I did not touch: `new18-reads` "the reads end" at the 30 s limit, `rows5-r
 7. **Walks, in all.** After each item 2,000 and more fresh ones; on the final code of the box 60,000 race (41,000,000 to 41,059,999), 10,000 twins (42,000,000), 9,000 of 60 acts (43,000,000), 13,000 with the further acts (60,000,000): no flag. Flags met on the way: 2 the fault of 23T1, 1 of 23T2, 1 the code's as found (36000605), 2 the lens' build's (23C2), 3 the oracle's (above). A walker process holds about 34 KB more a walk and ends at 1 GB near 30,000: run 15,000 a process. **The pass-20 table** after every item: 331 same, 244 held, 0 DIFF; no cell moved.
 8. **To look at live.** (1) "/cl " and Enter: Claude Code's answer to the unknown "/cl" (and that nothing restarts). (2) 23T3's generalisation: a word selected in the middle, Backspace, ⌘Z: selected again? and a word typed over a selection, ⌘Z. (3) Where the cursor stands after ⌘Z of one typed letter. (4) 23T2's open case: fourteen lines, ⌘A, Backspace, a letter, ⌘Z, ⌘Z: one change, selected? (then the selection is the sign that would close it).
 9. **For the root documents (not edited).** LOG: Enter takes a list's pick only where the list is drawn; "the same text has the same places" is one rule now (the text before every edit, 64, never the short way to one); the stand-in's undo selects; `BOX23_SEEDS` walks the wider bag too. FEATURES B18: the line's new ending. PLAN: 23T2's open case.
+
+## Live looks after box23b, and what they closed (the main session, the test app 0.1.17, main at 6e9dd86 and after: node 4709, lint 0)
+
+- 23T1 seen: "/cl " (with the blank) and Enter: the row "/cl" goes to Claude Code,
+  which answers "The slash command /cl is not available in this session. Available
+  slash commands include: …"; the conversation is the same one (the same session id
+  before and after), nothing is cleared. `errors []`.
+- LIVE FACTS of the field's undo (box23b asked; all seen): (1) "abc" selected out of
+  "abc def ghi", Backspace, undo: "abc" is back AND SELECTED; (2) "ghi" selected, "Q"
+  typed over it, ONE undo: "ghi" is back in place of the "Q", selected (a key over a
+  selection is one undo step); (3) all deleted, "x" typed, undo: the box is empty (the
+  letter went); (4) a second undo: the whole text is back in one change, SELECTED
+  WHOLE. So: what an undo brings back arrives selected, from however far back; a
+  paste leaves a bare cursor behind it.
+- **What box23b left open is closed by that fact** (the main session; `composer.js`
+  `cameSelected`): a long text that arrives selected (the text around the selection
+  is the text before around what the change took) is his undo and is not folded,
+  from however far back; `test/box23b-t2.test.mjs` three more (1 of 2 red before; the
+  third found by the walk: a key typed over all his lines, a blank, two undos: seed
+  26201130, wide, 60 acts). The walk's oracle forgives a folded undo only where the
+  stand-in leaves a bare cursor. Fresh walks: 7,000 race, 1,000 twin, 4,500 wide of
+  60 acts: no flag. Seen in the app: fourteen lines typed with Shift+Enter, all
+  deleted, "x", two undos: the fourteen lines stand in the box, selected, no token.
+- 23W8's part in the box: "press Enter again" in every such sentence, "a shell
+  command" in the box's five sentences (the tests that quote them turned).
+- Not seen: a paste in the app on this machine (`xclip` would set the person's own
+  clipboard), the Mac's paste race, Claude Code's answer to other unknown names.

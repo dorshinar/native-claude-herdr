@@ -113,3 +113,46 @@ test('23T2: a long text that arrives in one step behind his words: folded, as a 
   assert.equal(m.c.text(), 'see [Pasted text #1 +14 lines]');
   assert.equal(m.c.pastes.get(1), LONG);
 });
+
+// Seen in the app (0.1.17): all deleted, a letter typed, undo (the letter goes), undo:
+// the lines come back in one change and SELECTED WHOLE; a paste leaves a bare cursor.
+test('23T2, two steps back: his fourteen lines deleted, a letter typed, two undos: the lines come back selected and stand as they stood', async t => {
+  const m = await onMac(t, FAR);
+  lines(m, 14);
+  const box = m.c.text();
+  typedOver(m, { start: 0, end: box.length }, '');
+  m.type('x');
+  undone(m, '');
+  undone(m, box);
+  assert.deepEqual(m.c.range(), { start: 0, end: box.length });
+  assert.equal(m.c.text(), box);
+  assert.equal(m.c.pastes.size, 0);
+  await m.enter();
+  await over(m);
+  assert.deepEqual(went(m, 'user'), [box]);
+});
+
+test('23T2, two steps back, a bare cursor behind what came in: that is a paste, folded as ever', async t => {
+  const m = await onMac(t, FAR);
+  lines(m, 14);
+  const box = m.c.text();
+  typedOver(m, { start: 0, end: box.length }, '');
+  m.type('x');
+  undone(m, '');
+  undone(m, box, box.length);
+  assert.equal(m.c.pastes.size, 1);
+  assert.match(m.c.text(), /^\[Pasted text #1 \+14 lines\]$/);
+});
+
+test('23T2, two steps back over a key: his lines selected, "/" typed over them, a blank, two undos: the lines come back selected in place of the "/" and stand as they stood', async t => {
+  const m = await onMac(t, FAR);
+  lines(m, 14);
+  const box = m.c.text();
+  typedOver(m, { start: 0, end: box.length }, '/');
+  m.type(' ');
+  undone(m, '/');
+  undone(m, box);
+  assert.deepEqual(m.c.range(), { start: 0, end: box.length });
+  assert.equal(m.c.text(), box);
+  assert.equal(m.c.pastes.size, 0);
+});

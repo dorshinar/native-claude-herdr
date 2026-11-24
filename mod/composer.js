@@ -1228,6 +1228,16 @@ export class Composer {
 
   // -- what follows the text ------------------------------------------------------------------
 
+  // What a change put in is what is selected now: the text around the selection is the
+  // text before around what the change took (asked of the selection, not of where two
+  // texts that share letters differ; an undo of a key over a selection takes the key).
+  cameSelected(was, text) {
+    const at = this.range();
+    if (!at || at.end === at.start) return false;
+    const [head, tail] = [text.slice(0, at.start), text.slice(at.end)];
+    return head.length + tail.length <= was.length && was.startsWith(head) && was.endsWith(tail);
+  }
+
   // `said`: the change, where the pane made it itself: one splice of the text the box
   // held ({ at, del, ins }: `marksBy`). What it put in is its `ins`, whole: not what the
   // two texts differ by (`land`, `pasted`, `type`, `newline`, `unbang`, `backBang`).
@@ -1258,10 +1268,15 @@ export class Composer {
       // edit; and with a pasted log among them, one new paste whose words held the old
       // one's token and nothing behind it: Claude was sent "[Pasted text #1 +15 lines]"
       // for the log. And what a change took out with a paste in it, put in again at
-      // another place, `limbo`: lines cut and pasted further up.)
+      // another place, `limbo`: lines cut and pasted further up. And a text that arrives
+      // SELECTED, from however far back: the field puts the selection back with what an
+      // undo brings back, and leaves a bare cursor behind a paste (seen in the app).)
       const chunk = one;
       const back =
-        chunk !== null && (text === this.typed[0] || (this.limbo !== null && chunk.text === this.limbo.removed));
+        chunk !== null &&
+        (text === this.typed[0] ||
+          (this.limbo !== null && chunk.text === this.limbo.removed) ||
+          (!told && this.cameSelected(was, text)));
       const lines = chunk && !back ? foldable(chunk.text) : 0;
       if (lines) {
         const token = this.fold(chunk.text, lines);

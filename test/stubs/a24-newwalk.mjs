@@ -7,7 +7,12 @@
 // app's delays, 1 to 6 keys, and 0 to 5 acts at any millisecond (he goes to another
 // pane, he closes any pane, the mod's files are saved, the app starts again, he goes to
 // the other tab, the app starts or stops refusing split / swap / close, the document
-// unread for a while). `runOne(sc, held)` plays it and answers { faults, out, checked }.
+// unread for a while). `scenario(seed, true)` draws one thing more, last (the keys
+// and the acts of a seed are the same with it and without): a time in which a read of
+// the document answers late, with the document as it was when herdr-core read it
+// (splits.mjs `slow`): over half a second late the module has asked again meanwhile,
+// and the later read's answer comes first. `runOne(sc, held)` plays it and answers
+// { faults, out, checked }.
 // The oracle is a person's (nothing of the module's own state is asked):
 //  P1 the stub's own (a) to (e) hold (nothing but a `new` pane is split, traded, closed;
 //     no conversation twice in a tab; no pane blank over two seconds; a `new` copy begins
@@ -60,7 +65,7 @@ const ACTS = [
   'unread',
 ];
 
-export function scenario(seed) {
+export function scenario(seed, crossing = false) {
   const rand = seeded(seed);
   const sc = drawn(rand);
   sc.keys = sc.keys.slice(0, rand.int(1, 6));
@@ -81,6 +86,16 @@ export function scenario(seed) {
     });
   }
   sc.acts.sort((a, b) => a.at - b.at);
+  if (crossing && rand() < 0.7) {
+    // (Around the keys: from before the first one's pane is asked for to after the
+    // last one's is closed.)
+    const from = rand.int(Math.max(0, sc.keys[0] - 700), last + 1200);
+    sc.slow = [
+      from,
+      from + rand.pick([30, 100, 400, 1200, 2500]),
+      rand.pick([520, 700, 1100, 1600, 3000]),
+    ];
+  }
   return sc;
 }
 
@@ -250,6 +265,7 @@ export async function shrunk(sc, cls, held, until) {
     }))
       if (best[key] !== plain) tries.push({ ...best, [key]: plain });
     if (best.pre > 1) tries.push({ ...best, pre: best.pre - 1 });
+    if (best.slow) tries.push({ ...best, slow: undefined });
     for (const cand of tries) {
       if (performance.now() > until) return best;
       if (await same(cand)) {

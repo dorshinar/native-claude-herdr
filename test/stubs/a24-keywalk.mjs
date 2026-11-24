@@ -19,15 +19,22 @@
 // - never more than five `pane.focus` to one pane within a second;
 // - no command asked again while the one before it was on its way lands after his
 //   next act (24A40: that one takes the keyboard back from where he went).
-// He acts once the app's time for a command, as it is at that moment, has passed since
-// his last act: a command asked while that time was longer is still on its way then.
+// He acts once the app has carried out what it was asked up to the moment he makes up
+// his mind: its time for a command as it is then, and no sooner than the last command
+// already asked lands (`world.focusLands`: the fake core lands none before one asked
+// earlier, core.mjs, as splits.mjs has the app do; so a command asked while the app's
+// time was longer holds back the ones after it). A command the mod asks WHILE he
+// waits is not waited for: one asked again while the first is on its way still lands
+// after his act, and is held against the mod.
+// (He waited the app's time as it was at that moment alone: with the time made shorter
+// under a command on its way, his own next key was pressed before the app had done
+// what the key before it asked, and the first command of that coming, held back behind
+// it, was held against the mod as "asked again": seed 25400870, one fresh run of the
+// suite in forty.)
 // What it does not hold against the mod: where the FIRST command of a coming (the one
-// the mod has to ask) lands after his next act, he went on before the app had carried
-// out what it was asked before (its time for a command got shorter while that one was
-// on its way, and he waits the shorter one), and where the keyboard ends is not the
-// mod's doing: such a walk is judged by the other lines alone (`overtaken`). The
-// mod's own commands keep their order: the fake core lands none before one asked
-// earlier (core.mjs), as splits.mjs has the app do.
+// the mod has to ask) lands after his next act, the mod asked it while he was already
+// waiting, and where the keyboard ends is not the mod's doing: such a walk is judged
+// by the other lines alone (`overtaken`).
 // What it does not draw: two panes of one conversation, a zoomed pane.
 import { pane, shell, shown, standIn } from './agents.mjs';
 import { world } from './core.mjs';
@@ -151,14 +158,13 @@ async function walk(seed, acts) {
     if (what === 'lag') world.focusLag = k;
     if (what === 'wait')
       for (let left = k; left > 0; left -= 10) await step(Math.min(10, left));
-    // The person acts only once what the app still owes (a pane.focus on its way) has landed.
-    if (['jump', 'click', 'shell', 'from'].includes(what))
-      for (
-        let j = 0;
-        j < Math.ceil(world.focusLag / 10) + (world.focusLag ? 1 : 0);
-        j += 1
-      )
+    // The person acts only once what the app still owes (a pane.focus on its way) has
+    // landed: what it owes NOW. (The count is taken before the first step.)
+    if (['jump', 'click', 'shell', 'from'].includes(what)) {
+      const owed = Math.max(world.focusLag, world.focusLands - world.now);
+      for (let j = Math.ceil(owed / 10) + (owed > 0 ? 1 : 0); j > 0; j -= 1)
         await step(10);
+    }
     if (what === 'jump' && !p.closed) {
       const at = world.panes().find(x => x.terminal === standIn(p)?.address);
       if (!at) continue;

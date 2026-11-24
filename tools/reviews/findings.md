@@ -6755,3 +6755,33 @@ fixers now run below a pane's daemon. What that showed:
 6. **Walks.** After every item 4,000 fresh (2,000 race of 30 acts, 1,000 twins, 1,000 race of 60, the wide bag: 70,000,000 to 78,000,000 and 84,000,000), the widest bag 15,000 while it was built (80,000,000 to 82,000,000) and 24,740 before the last fix (85,000,000); on the final code 84,525 (86,000,000 on: 31,130 of the widest bag, 38,395 wide, 15,000 of the 44 kinds): no flag. Flags met on the way: 1 the pane's (24H1), 1 the pane's as I had left it (24H2's second half), 7 the oracle's. **The pass-20 table** after 24H1, 24H2 (twice), 24H3: 331 same, 244 held, 0 DIFF; no cell moved.
 7. **One look in the app would settle.** (1) "a x b", "x" selected, "x" typed: does the field say "change" (does a line over the box go away)? If not, the first row of the table's last block is what the pane cannot do for a letter: the paste takes his letter. (2) 24H3 on screen: "!make test", a message queued in a turn, Stop: the line, how it wraps, that it goes with the words above. (3) ⌘V of a short text over a selection, a letter, ⌘Z, ⌘Z: is the paste a step of the field's undo, and does what it took come back selected (`cutFrom` rests on the first)? (4) A text dragged onto the field: selected or a bare cursor? (5) A redo of an undone long paste.
 8. **For the root documents (not edited).** LOG: a key that writes what stood there is the paste's type-ahead only where it wrote all of the selection; `cameSelected`'s second condition and `cutFrom`; the stand-in keeps no history for such a key; the walk has three bags. FEATURES: the 24H3 sentence. PLAN: `asks.js` `wordsBack` and `underNote`; a ring of texts would end `cameSelected`'s guessing.
+
+- [ ] **FB11 (Dor: "also let's fold tool calls by default, it's just taking a lot of
+  vertical space and mostly not very interesting")**: builder fold24: every tool call
+  one line by default (nothing opens by itself); a run of three or more calls with
+  none of Claude's or his words between them is one summary line (a count and the
+  kinds by number), as Claude Code's own terminal collapses such runs; a running
+  call, a failed one and one that waits for him stay visible; find, Ctrl+O, the
+  pager and the row budget follow; one command gives the old look back.
+- [ ] **FB9, to build (after fold24: the same files)**: the generic terminal fallback:
+  `/terminal <command…>` types the command into the real Claude Code once it is up;
+  a "/" line that Claude Code answers with "… doesn't start in this kind of session.
+  Run claude in a terminal, and type it there." (the binary's `Fja`) gets a line with
+  that way on it; the pane takes the conversation back when the terminal's Claude
+  Code ends.
+
+## Merged in pass 24's first wave (the main session; main at 779c192: node 4920 with 5T2 ended at its limit (24D3), python 1474 with `test_daemon6b`'s four (24T30), lint 0)
+
+rows24 (24P1 to 24P3, 24B1, 24B2, a local command's stderr plain, the store's walk),
+r24 (24R1 for live reads, 24R2 to 24R4, the link's walk), d24 (24D1, 24D2, the
+daemon's walk), cards24 (24S1 to 24S4, 24Q1, 24Q2, 24Q3's pane half, the cards'
+walk), box24 (24H1 to 24H3, the stub's undo, the oracle). Each has its "Left by"
+section above. Still at work: a24 (the agent files), d24b (24D3, 24T30, 24R1b,
+24Q3b, 24R5), fold24 (FB11).
+
+Live look (the test app, 0.1.17, main at 8c1c33a and after): synced, `errors []`, Tab
+completes. 24P1 seen: 26 tasks made with TaskCreate, five done, the sixth started:
+the checklist's head reads "5/26 step 6"; opened, it shows steps 1 to 20 and "… 6
+more to-dos are not shown"; `errors []`. (TodoWrite is not offered to this
+conversation: Claude Code gives it the Task tools.) Not seen: a deny-only card, a
+form's multi-select, the ruled "Text from the server:" block, the 24H3 line.

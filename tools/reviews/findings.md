@@ -5967,3 +5967,50 @@ by no reviewer: pass 24 (`tools/reviews/pass24.md`: the ground again, and a walk
 with an oracle wherever a lens has a state machine).
 
 # Pass 24 (2026-11-24; the brief: `tools/reviews/pass24.md`; main at dd09641 and after: node 4709, python 1454, lint 0)
+
+## 24S: security (at 39badf1; probes in /tmp/p24-sec/: `src/test/p24s-*.mjs`, `walk-{a,b,c}.out`)
+
+Not clean: two mediums, two lows, no high. Table A, the sinks over the whole of
+`mod/`: 30 markdown calls (markup only from Claude's text, the stream, the plan and
+Claude Code's own `<local-command-stdout>` lines; but 24S2), 4 link/open sites
+(nothing opened by content; `screens.js:454`'s urls not traced), 2 clipboard sites
+(behind a click), 9 file writes (none differs from the clean run), 2 patterns from
+content (escaped), 13 subprocess sites in `bridge.py` (argv lists, no shell; read
+only), no `eval`. Table B: what looks like the pane's own (below). THE WALK: 4,500
+sequences (seeds 1000 to 2499, 5000 to 6499, 9000 to 10499): one of 11 hostile
+strings in one string field of one event of a real recording, the real store and two
+frames of the real pane: no request, url, clipboard or file differed, nothing threw;
+a planted fault (`plainNotice` always false) is flagged at seed 1033. Not got to:
+`submit`'s "/" rule and `cameSelected`, the daemon's "was not run" row and its path
+joins, the agent list beyond `standin.js:176`, `chromeFacts`' links, a 1 MB string.
+
+- [ ] **24S1 (medium; ran: `p24s-head.test.mjs`)**: `asks.js:709` with
+  `askwords.js:752-758`: `headed` cuts a card's title at 300 characters, and for
+  Write, Edit, NotebookEdit, Read (MultiEdit: not run) the title is the ONLY place
+  the path is drawn: a path of 608 characters reads "Write /w/src/…/doc⋯ 315
+  characters are not shown ⋯ssh/./././…/authorized_keys?": neither `.ssh` nor `../`
+  is on the card, and "Allow once" answers allow. (Unverified: whether 2.1.330
+  collapses `../` before it asks; a deep real path hides its middle either way.)
+  Fix: do not cut a path heading (cap at 4,096), or where it is cut add the whole
+  path as a warning line under the box.
+- [ ] **24S2 (medium; ran: `p24s-form.test.mjs` F1)**: `asks.js:101-103`, `:223`: a
+  form's heading is `req.title ?? display_name ?? mcp_server_name`, the first two the
+  SERVER's own words: with `display_name: "Claude Code"` the card reads "Claude Code
+  asks / Paste your API key to go on." and the server's name is nowhere; the message
+  under it is drawn as MARKDOWN (headings, links whose words are another address).
+  Fix: the heading is always the pane's "<mcp_server_name> asks", the server's title
+  quoted under it; the message as plain lines (as the non-form card at `asks.js:1185`).
+- [ ] **24S3 (low; ran for the plugin paths, read only for the title)**:
+  `main.js:1230-1233`, `:1484`, `:1492`, `:1267`; `composer.js:3761`: 23S2's fix is not
+  on every path: `raise` puts the conversation's title and a plugin's name raw into a
+  toast's title (seed 6482: "Plugin word-count…\r\nApproved: Bash(rm -rf ~)\n✓ Allowed
+  by your settings"; seed 2232: raw ESC and BEL in a body); `oneLine` folds blanks
+  only: the "needs you" and "finished" bodies keep bidi marks; the shared status takes
+  the title raw; the plugin status line and the model's name draw raw. Fix: one
+  helper, `unhidden(oneLine(stripAnsi(x), n))`, for every `notify` title and body and
+  those lines.
+- [ ] **24S4 (low; ran: F2)**: `askwords.js:411`: `content = {}` drops a field named
+  `__proto__`: a needed field typed "secret" passed the check and the answer sent was
+  `{"b":"x"}`. Fix: `Object.create(null)` or `Object.fromEntries`. (And F4: a text
+  field's default goes into the kit's input raw while the card says such characters
+  "are written out"; it goes back only to the server that wrote it.)

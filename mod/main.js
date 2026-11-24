@@ -1606,6 +1606,24 @@ export default class MyClaude extends View {
     cx.notify();
   }
 
+  // "/tools open", "/tools folded": whether a tool call shows what it did without a
+  // click, as it did before, or is one line, and a run of them one line (transcript.js
+  // `FOLDED`). The pane's own choice, until it is closed: it is kept nowhere.
+  showTools(open, cx) {
+    this.toolsOpen = open;
+    this.userScrolled();
+    this.error = null;
+    notify({
+      title: open ? 'Tool calls show what they did' : 'Tool calls are folded',
+      body: open
+        ? 'To fold them again: /tools folded'
+        : 'A click on a line unfolds it, Ctrl+O all of them. As before: /tools open',
+      level: 'success',
+      timeout: 8000,
+    });
+    cx.notify();
+  }
+
   // What is drawn changed shape under the person's hand (a fold opened or closed): the
   // view stays where it is. Not while a sheet covers the conversation: the hand is on
   // the sheet then, and the conversation under it goes on following its end. (A fold or

@@ -6084,3 +6084,43 @@ over the fix.
   20 s and at the stop too. Fix: keep the time the process was first seen over; lines
   restart the wait only up to a fixed multiple of `LAST_WORDS_S` from then. (Reach as
   23D2: no such holder is known in 2.1.330.)
+
+## 24R: robustness (at 39badf1; the walk in /tmp/p24-throws/: `walk.mjs`, `parts.mjs`, `flagged.tsv`, `out-*.txt`)
+
+Not clean: one medium (reach unverified), three lows. THE WALK over the link: the
+real `main.js`, composer and `transport.js` over a seeded far side: 6,800 sequences
+of 12 acts (seeds 1 to 400; 800 each from 100000 to 800000): each ensure, status,
+read, send and `hc run` answers right, late, never, an error, half, another shape,
+an older daemon's answer, "stale", "being put to sleep", or done with the answer
+lost; between calls the link drops and returns, the daemon is replaced or killed,
+the mod reloads, the pane closes, the clock jumps eight hours. Every surviving flag
+traces to three causes (24R1, 24R2, 24R3). Never fired: a spin at rest, "Not
+connected" with the link up, a line that stays, a timer after a close, one daemon
+taking a uuid twice. A planted fault (a failed send written as had) seen: 68 of 300.
+Each of the seven parts thrown at every frame with a card open: the frame draws, the
+line goes at the next good frame. Seen, not findings: a closed pane makes 3 to 22
+short calls for up to a minute (bounded); the "was not run … send that again" row
+does not name ↑ (the box stays empty, ↑ brings the line back). Not got to: parts
+thrown in bang mode, find or a sheet; a reload around a card's answer, a paste, a
+"!" line or /terminal; `renew` beyond `ensure`'s "stale".
+
+- [ ] **24R1 (medium; ran; reach unverified)**: `transport.js:551`, `:1917-1923`,
+  `:2061-2070`: a read whose header parses but whose BODY IS CUT SHORT is taken
+  whole: the offset moves to `header.o`, `applyLines` drops the half line without a
+  row: the link "live", his message a pending bubble for good, every row of the cut
+  part missing until a reload (and none at all if the reload's first read is the cut
+  one: seed 158). Unverified: whether the app's `exec` ever returns code 0 with
+  stdout cut short. Fix: in `tail()`, where `from` and `o` are whole numbers, a body
+  whose byte length is not `o - from` is `unshaped(...)`: the loop pauses and reads
+  again from the same place.
+- [ ] **24R2 (low; ran; not reachable from `send.py` / `bridge.py` as written)**:
+  `transport.js:483`, `:2509`, `:2626`: `send` believes any answer that is not
+  `ok === false` or `dead`: `{}`, `[]`, `5`, `"x"`, `{"ok":"maybe"}` each write 'had':
+  the box empty, the message in no log, nothing said. Fix: `sendTo` requires an
+  object, as `tail` does.
+- [ ] **24R3 (low; ran; same reach)**: `:2496`, `:1523`: a `null` answer puts the raw
+  JS message under the box ("Not sent: Cannot read properties of null (reading
+  'ok')"). Fix: the same object check in `sendTo` and `bridgeJson`.
+- [ ] **24R4 (low; ran)**: `main.js:2927` with `store.js:234`: once forty fault names
+  are kept the forty-first is not noted, yet its line still ends "/status lists the
+  fault.". Fix: `faultNoted` answers whether it kept the fault; the phrase only then.

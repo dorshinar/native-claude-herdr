@@ -467,7 +467,10 @@ export class Composer {
       const out = this.session.sent.get(uuid);
       return !out || (Boolean(out.log) && out.box !== true);
     });
-    for (const m of this.marks.read(now, own)) this.session.inBox(m);
+    // (The cursor, where the box holds this text and the change was his: it says where
+    // his key ended.)
+    const caret = own && now === this.text() ? (this.range()?.start ?? null) : null;
+    for (const m of this.marks.read(now, own, caret)) this.session.inBox(m);
   }
 
   // Whether the box has a message: its words stand in the box as the marks say it
@@ -1228,6 +1231,7 @@ export class Composer {
     if (rewritten) {
       this.typed = [text, text];
       this.rewrote = true;
+      this.marks.rewritten(this.range()?.start ?? null);
     }
     this.draftDirty = true; // saved by the pane's clock, not at every key
     // (Not within this change: it may be the clearing of a message that is being sent.)

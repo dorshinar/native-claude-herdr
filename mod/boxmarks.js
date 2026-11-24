@@ -54,6 +54,17 @@ export function edit(before, now) {
   };
 }
 
+// …read where the cursor says it ended, where it only put words in or only took words
+// out and the texts allow more than one place (every place between the first and the
+// last that the texts allow makes the same text).
+function editAt(before, now, caret) {
+  const e = edit(before, now);
+  if (caret === null || (e.del && e.ins.length)) return e;
+  const want = caret - e.ins.length;
+  if (want >= e.at || want < changedSpan(before, now, true).head) return e;
+  return { at: want, del: e.del, ins: now.slice(want, want + e.ins.length) };
+}
+
 // The text after an edit.
 export const applied = (text, e) =>
   text.slice(0, e.at) + e.ins + text.slice(e.at + e.del);
@@ -186,8 +197,12 @@ export class BoxMarks {
       };
     for (const mark of this.landing) {
       const was = again?.find(m => m.mark === mark);
+      // (Words put in right in front of what was selected there are no part of it: the
+      // span was "xfoo", not the "foo" the paste was keyed over, and the paste went in
+      // before the letter while "foo" stayed.)
+      const front = mark.end > mark.start && !e.del && e.at === mark.start ? e.ins.length : 0;
       Object.assign(mark, {
-        start: was ? was.start : moved(e, mark.start),
+        start: was ? was.start : front ? mark.start + front : moved(e, mark.start),
         end: was ? was.end : moved(e, mark.end),
       });
     }
@@ -198,7 +213,12 @@ export class BoxMarks {
 
   // The box holds `now`, and nobody says what changed (the person's keys: `own`; a
   // text the pane put in the box's place). Answers the marks an undo brought back.
-  read(now, own) {
+  // `caret`: where the cursor stands now, where the change was a key of his. Words put
+  // in or taken out beside the same words can be read at more than one place ("foo "
+  // out of "a foo foo b": the first or the second), and the two texts say the last:
+  // a paste keyed over the first, which he then deleted, took the place of the second,
+  // the one he kept. The cursor stands where his key ended.
+  read(now, own, caret = null) {
     if (now === this.text) return [];
     // Nothing moves where the change is behind every place and the character after
     // the last one (the copies stand at the top, and he types below their line break): seen by one
@@ -206,12 +226,23 @@ export class BoxMarks {
     // the whole box otherwise, for as long as a copy stood in it.)
     const reach = this.reach;
     const past = now.length > reach && this.text.length > reach && this.were?.text !== now;
-    if (this.idle || (past && now.startsWith(this.text.slice(0, reach + 1)))) {
+    if (
+      this.idle ||
+      (past && (caret === null || caret > reach) && now.startsWith(this.text.slice(0, reach + 1)))
+    ) {
       if (!own) this.were = null;
       this.text = now;
       return [];
     }
-    return this.across(edit(this.text, now), { own, read: true, now });
+    return this.across(editAt(this.text, now, caret), { own, read: true, now });
+  }
+
+  // A key of his wrote what stood there (the text is as it was: a line break over a
+  // selected line break): what a paste under way was keyed over, where it ends at the
+  // cursor, is his new key now, not the words the paste takes the place of (`was`:
+  // composer.js `land`).
+  rewritten(caret) {
+    for (const mark of this.landing) if (mark.end > mark.start && mark.end === caret) mark.was = null;
   }
 
   // Lines the pane puts above what the text holds, each on lines of its own:

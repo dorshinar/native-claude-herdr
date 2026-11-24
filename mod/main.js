@@ -544,7 +544,9 @@ export default class MyClaude extends View {
     // line said earlier for one of a Claude Code before it, and dropped it for good.
     // And each thing once while the daemon is held, not the last one named: a loop and
     // a "!" command now and then said their two lines in turn at every ask.)
-    if (!this.session.snapshotAt || this.heldTold.has(held) || this.error) return;
+    // (Nor while the log is still being read, piece by piece: a later piece's start of
+    // Claude Code does the same to a line said after the first.)
+    if (!this.session.snapshotAt || this.session.behind || this.heldTold.has(held) || this.error) return;
     this.heldTold.add(held);
     this.error = heldNotice(held);
     this.failed.news = true;

@@ -4665,3 +4665,59 @@ waits. Pass 22 is next (`tools/reviews/pass22.md`), over everything pass 21 chan
 In two waves: first protocol (it found pass 21's deepest fault last), rows, pane, daemon
 with its robustness, agent with its robustness, security; then, over the first wave's
 fixes, thermo, performance, tests in two halves, words.
+
+## 22H: bugs-pane (at f195d74; probes in /tmp/p22-pane/)
+
+One medium, three low. Ran and sound: the box table of pass 20 (575 cells: 334 same, 239
+held, the 2 old DIFF), 30 cells of edits between a paste's key and its landing, 640
+cells of `pressedOn` (no cell sends or runs what its twin does not; text in front of or
+over a "/" or "!" line is always refused; 21C2 holds), the held line's other readers,
+a card's kept lines, the rows' views.
+
+- [x] **22H1 (medium; ran through the real read loop; 21H1's fix did not hold for a log
+  read in pieces)**: `mod/main.js` `heldSaid` waited for `snapshotAt`, which is set
+  after the FIRST piece of the log: a later piece's start of Claude Code dropped the
+  line as one of the past, and `heldTold` kept it from being said again. The
+  conversation that holds a job for days is the one whose log is long. Fixed: not
+  while `session.behind`; `test/h22-held.test.mjs` (one piece, two pieces).
+- [x] **22H2 (low to medium; ran; a regression of 21H3's fix)**: `land`'s `stands` asks
+  whether the mark's range holds the words selected at the key; a deletion is read
+  from the two texts, which cannot tell the first of two equal stretches from the
+  second: "a foo foo b", the first "foo " selected, ⌘V, Backspace before the read
+  answered: the paste took the place of the "foo " he kept. With Enter in the same
+  motion words he saw were not what was sent. Fixed: `mod/boxmarks.js` `read(now,
+  own, caret)` / `editAt`: where the change only put in or only took out, it is read
+  where the cursor says it ended (every place between the first and the last the texts
+  allow makes the same text); the fast path only where the cursor is past every mark.
+  ASSUMED, not seen live: the kit leaves the cursor at a deletion's place (the test
+  app's paste is in the box before the key returns: the race is the Mac's).
+- [x] **22H3 (low; ran)**: a key that wrote what stood there (Shift+Enter over a
+  selected line break; the same letter over a selected letter) left the mark's span:
+  the paste took the place of his new key. Fixed: `changed`, where the text is as it
+  was, tells the marks (`rewritten(caret)`): a mark that ends at the cursor loses its
+  `was`. (Enter's own break is put back by `unbroken`, which selects the break again:
+  the paste then lands over the selection of the moment.)
+- [x] **22H4 (low; ran; the rest of 21H3)**: a letter typed right in front of the
+  selected word made the span "xfoo": the paste went in before the letter and "foo"
+  stayed ("!rm -rf distxbuild"). Fixed: in `across`, words put in right at the start
+  of a mark that has a selection stand in front of it.
+- `test/h22-box.test.mjs` (16; 9 red before). The pass-20 table after the fixes: 337
+  same, 236 held, 2 DIFF: the three cells that had moved since pass 21 are back.
+- Not got to by the lens: Esc, a switch of conversation and a card during a read
+  together with edits; twelve held panes; the kit's real undo.
+
+## 22A: agent with the pane's robustness (at f195d74; probes in /tmp/p22-agent/): CLEAN
+
+a21's three fixes hold: 6,808 cells of `docsFor` through the real `whichPanes`, no wrong
+pane; a pane of this computer with its pane listed or a local tab in front: one ask,
+30 ms, whatever the far machines do; `awaitsOwn` by its table; writes at a start and a
+reload identical to adc25e6; at rest no call of any kind.
+
+- [-] **22A1 (low; ran in the model; an option, not a fault)**: two far machines, a pane
+  on A, B listed ahead and hanging while "ready": 20 s without a name after a save
+  (a21's "Stays"). Claude's machine straight after this computer mends the 30 cells
+  where Claude runs on the pane's machine, doubles those where it runs on the other
+  far machine and adds ten. A trade that needs two far machines; left.
+- Unverified by the lens: whether `focused()` is null while the app is in the
+  background (44 model cells over 2 s for a local pane rest on "own pane not listed
+  AND no local tab in front", which the live facts do not reach).

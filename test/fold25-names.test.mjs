@@ -136,7 +136,7 @@ test('25S2: the line is bounded whatever the names: 300 names of 10,000 characte
   ]);
   const [run] = foldRuns(rows, null, false);
   assert.equal(run.count, '303 tool calls:');
-  // (It was 3,002,690 characters, handed to the kit at every frame.)
+  // (It was 3,001,397 characters, handed to the kit at every frame; it is 745.)
   assert.ok(run.what.length < 1_000, `${run.what.length} characters`);
   const kinds = run.what.split(', ');
   assert.equal(kinds[0], 'Bash ×3');

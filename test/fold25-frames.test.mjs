@@ -95,7 +95,7 @@ test('25P1: a frame that follows no change looks at no row behind a line, with n
   // (It was every row behind the line, five times each: 15,003.)
   assert.deepEqual([...seen.rows], [LAST], 'with a call unfolded by hand');
   assert.ok(seen.reads <= 4, `${seen.reads} asks of the rows`);
-  // (It was one for each row behind the line and more: 3,010.)
+  // (It was two for each row behind the line: 6,000. It is one.)
   assert.ok(folds.asks < 40, `${folds.asks} asks of where the folds are kept`);
   assert.deepEqual(kids(d), FOLDED);
 });

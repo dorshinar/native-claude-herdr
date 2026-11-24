@@ -3265,6 +3265,20 @@ def with_denial(args):
     return ["--settings", json.dumps(kept_from_claude())] + args, False
 
 
+def mode_given(words):
+    """The permission mode that the words of a start name: what stands behind the last
+    `--permission-mode` (also written as one word, `--permission-mode=plan`: of two,
+    Claude Code takes the last), or None. The pane reads a start's line by the same
+    rule (store.js `modeGiven`)."""
+    given = None
+    for n, word in enumerate(words):
+        if word == "--permission-mode" and n + 1 < len(words):
+            given = words[n + 1]
+        elif word.startswith("--permission-mode="):
+            given = word[len("--permission-mode="):]
+    return given or None
+
+
 def pane_daemon(args):
     """Whether a command line is a pane's daemon, of whatever slot: this file, told to
     `serve` (the line cmd_ensure names; "serve" alone is herdr-core's word too), or told
@@ -4803,6 +4817,7 @@ class Log:
         self.late = []
         self.still = None
         self.overs = 0  # how often it started over under this daemon (see again): what a line says against an earlier one holds within one
+        self.last = False  # the daemon's last word is written: nothing follows it (see append)
 
     def next_gen(self):
         gen_path = os.path.join(os.path.dirname(self.path), "gen")
@@ -4845,12 +4860,22 @@ class Log:
         except UnicodeEncodeError:
             return sound(line).encode("utf-8")
 
-    def append(self, kind, data, limit=BIG, t=None):
+    def append(self, kind, data, limit=BIG, t=None, last=False):
         """Writes a line, and says when (the time that stands in it: `t` for a line that
-        is written again, as when it was first said)."""
+        is written again, as when it was first said).
+        `last`: this line is the daemon's last word (see Daemon.note), and the log
+        takes none behind it, whoever asks: looked at here, under the lock a line is
+        written under, because the threads that read Claude Code and the commands'
+        own write their lines here without asking whether the daemon has ended. (One
+        that is still to be made is not made either: a long one writes its pictures
+        beside the log. The same for `owed` and `again`.)"""
         at = t or now_ms()
+        if self.last:
+            return at
         line = self.line(kind, data, limit, at)
         with self.lock:
+            if self.last:
+                return at
             self.owed()
             self.seq += 1
             raw = line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"
@@ -4877,6 +4902,7 @@ class Log:
             if how == LAST:
                 self.stands.pop(name, None)
                 self.stands[name] = line
+            self.last = last
         return at
 
     def put(self, raw):
@@ -4902,8 +4928,9 @@ class Log:
         Tried before each line that is written, and by the daemon's clock while none is
         (see Daemon.tend_log). Behind it, the dropped lines that cannot wait until
         Claude rests (see LATE), each while it still holds; one the disk has no room
-        for yet is dropped again, and comes with the next word on what is missing."""
-        if not self.dropped:
+        for yet is dropped again, and comes with the next word on what is missing.
+        (Not behind the daemon's last word: see append.)"""
+        if not self.dropped or self.last:
             return
         count = self.dropped
         text = ("The pane's helper could not write to disk for a moment (%s): part of what Claude did is missing here. "
@@ -4932,7 +4959,7 @@ class Log:
         write, its count not looked at, left the first lines and half a line in the
         log's place and called that whole."""
         with self.lock:
-            if self.seq != since:
+            if self.seq != since or self.last:
                 return False
             new = self.path + ".again"
             f = None
@@ -5897,14 +5924,23 @@ class Daemon:
         daemon itself (see `stop`)."""
         return rests(self.meta())
 
-    def save(self):
+    def save(self, last=False):
         # The picture is taken and written in one step. Two threads save at the same
         # moment (a command's and the one that reads Claude Code), and the one that had
         # taken its picture first could write last: the file then said the older state
         # until the next save (not "stopping" after a stop was answered, which `handed`
         # goes by; the state, the mode and the conversation a start reads).
+        # And none is made behind the daemon's last word but its own closing one
+        # (`last`: see run), whoever asks, on whichever thread: looked at here, under
+        # the lock the file is written under, so a save that is under way is over
+        # before the closing one begins and none begins behind it. A "!" line that ends
+        # by itself as the daemon ends is counted no more where the end lists whom to
+        # wait for (see lines_say) and still has its closing save to make: it made it
+        # as the process left, and a half-written `meta.json.….tmp` stayed in the slot.
         try:
             with self.saving:
+                if self.said_last and not last:
+                    return
                 write_json(os.path.join(self.dir, "meta.json"), self.meta())
         except Exception:
             pass
@@ -5914,11 +5950,13 @@ class Daemon:
         # asked of git) adds nothing after it. Looked at and written in
         # one step: a thread that looked a moment before the last word was said wrote
         # its line behind it (the look and the writing were two steps).
+        # (And the log is shut behind that word for the lines that are not noted here,
+        # Claude Code's and the person's: see Log.append.)
         with self.last_word:
             if self.said_last:
                 return None
             data["type"] = kind
-            at = self.log.append("b", data)
+            at = self.log.append("b", data, last=kind == "bridge_exit")
         self.keep("b", data, at)
         return at
 
@@ -5971,6 +6009,17 @@ class Daemon:
         for extra in o.get("add_dirs") or []:
             argv += ["--add-dir", extra]
         return argv
+
+    def mode_next(self):
+        """The permission mode the next start is given, as its own line will name it
+        (see argv, and the conversation's own arguments, which stand behind: start),
+        or None: said in the `reset` line. Between that line and the start's the
+        history is read back and the person's shell may be asked, a second or more,
+        and the pane, which starts its picture over at `reset`, said "ask" under the
+        box of a conversation that goes on in "accept edits" (/clear, /restart, a
+        rewind): Shift+Tab then walked on from there."""
+        mode = self.opts.get("mode")
+        return mode_given((["--permission-mode", str(mode)] if mode else []) + with_denial(self.opts.get("args") or [])[0])
 
     def flag_layer(self, dirs=None):
         """The settings the daemon gives a running Claude Code as a layer of its own
@@ -6384,8 +6433,11 @@ class Daemon:
                 self.end_cut()
             # (`copy`: the pane goes on in a copy from here, whatever the reason: /fork,
             # "Fork from here" in the Rewind sheet, a copy started again before it began.
-            # The pane says so in the conversation.)
-            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None, **({"copy": True} if fork and resume else {}))
+            # The pane says so in the conversation. `mode`: the one the start that
+            # follows is given, where it is given one: see mode_next.)
+            mode = self.mode_next()
+            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None, **({"copy": True} if fork and resume else {}),
+                      **({"mode": mode} if mode else {}))
             if resume:
                 self.session_id = resume
             else:
@@ -9327,7 +9379,7 @@ class Daemon:
         with self.last_word:
             self.note("bridge_exit")
             self.said_last = True
-        self.save()
+        self.save(last=True)  # (the slot's file as the daemon leaves it: no save follows, see save)
         try:
             server.close()
             os.unlink(sock_path)

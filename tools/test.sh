@@ -16,7 +16,7 @@ what=${1:-all}
 # run's own name, never by age or by the pattern alone (another run may be going). The
 # name is that of a folder made here, so no other run has it (this script's number is
 # not one: under a sandbox every run's is the same small number).
-# A signal is taken once what runs here has ended: nothing is removed under a run.
+# Nothing is removed under a run: a signal ends what runs here first (see `ended`).
 tmp=/tmp
 [ -d "$tmp" ] || tmp=${TMPDIR:-.}
 mark=$(mktemp -d "$tmp/mc-t-XXXXXXXX")
@@ -27,22 +27,77 @@ over() {
   rm -rf "$mark" "$tmp"/mc-t-"$MC_TEST_RUN"-*
 }
 trap over EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+# What this script runs (the lint, node, python) runs beside it, in a process group of
+# its own, and is waited for with `wait`: a signal for the script is then taken at once.
+# With the command in the foreground sh takes a signal only once that command has ended,
+# so `timeout 110 tools/test.sh node` came back after 220 s, when node had ended by
+# itself: no bound at all. (The group is made by a line of python: `set -m` wants a
+# terminal, and there is no `setsid` on a Mac. It also gives INT and QUIT back what they
+# do by default: sh has a command beside it ignore both, and everything the tests start
+# would inherit that. Without python3 it is the one process, as sh starts it.)
+child=
+group='import os, signal, sys
+os.setpgid(0, 0)
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])'
+run() {
+  if command -v python3 > /dev/null; then python3 -I -S -c "$group" "$@" & else "$@" & fi
+  child=$!
+  code=0
+  wait "$child" || code=$?
+  child=
+  return "$code"
+}
+# Whether what runs here is still there: its process, or anybody left in its group.
+# (`kill -s NAME -- -PID` is the one spelling of a group's signal that bash and dash
+# both take: dash refuses `kill -NAME -- -PID`.)
+there() { kill -s 0 "$child" 2> /dev/null || kill -s 0 -- "-$child" 2> /dev/null; }
+# …and whether it is gone, looked at for two seconds at most.
+gone() {
+  n=0
+  while there && [ "$n" -lt 20 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+  ! there
+}
+# A signal: what runs here is told to end (its group, and only that one: this script's
+# own is its caller's too), made to after two seconds, and then the script leaves with
+# the signal's code, which runs `over`: after the run, never under it.
+ended() {
+  trap '' HUP INT TERM
+  if [ -n "$child" ]; then
+    kill -s TERM -- "-$child" 2> /dev/null || kill -s TERM "$child" 2> /dev/null || :
+    if ! gone; then
+      kill -s KILL -- "-$child" 2> /dev/null || :
+      kill -s KILL "$child" 2> /dev/null || :
+      gone || :
+    fi
+  fi
+  exit "$1"
+}
+trap 'ended 129' HUP
+trap 'ended 130' INT
+trap 'ended 143' TERM
 # A loop inside the code under test that never lets go of the thread is beyond node's own
 # limit for a test: the whole run is ended after 15 minutes (MC_NODE_LIMIT_S seconds).
-limit() { if command -v timeout > /dev/null; then timeout -k 10 "${MC_NODE_LIMIT_S:-900}" "$@"; else "$@"; fi; }
 # Test files run six at a time (MC_NODE_JOBS), not one for each core: several runs at once
 # with a type check beside them brought the machine's memory guard down on a terminal.
-node_tests() { limit node --test --test-concurrency="${MC_NODE_JOBS:-6}" --test-timeout=30000 "${@:-test/}"; }
-py_tests() { python3 -m unittest discover -s test -p 'test_*.py'; }
+node_tests() {
+  if command -v timeout > /dev/null; then
+    run timeout -k 10 "${MC_NODE_LIMIT_S:-900}" node --test --test-concurrency="${MC_NODE_JOBS:-6}" --test-timeout=30000 "${@:-test/}"
+  else
+    run node --test --test-concurrency="${MC_NODE_JOBS:-6}" --test-timeout=30000 "${@:-test/}"
+  fi
+}
+py_tests() { run python3 -m unittest discover -s test -p 'test_*.py'; }
 case "$what" in
-  lint) tools/lint.sh ;;
+  lint) run tools/lint.sh ;;
   node) node_tests "$@" ;;
   py) py_tests ;;
   all)
-    tools/lint.sh
+    run tools/lint.sh
     out=$(mktemp)
     if node_tests > "$out" 2>&1; then
       grep -E '^ℹ (tests|pass|fail)' "$out"

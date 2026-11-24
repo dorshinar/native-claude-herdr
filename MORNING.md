@@ -30,8 +30,8 @@ ways to get it are under this list.
     gives one frame, and the app shows "This view could not be re-rendered" over the
     whole pane, the box too, until forty newer rows have pushed the row out, and
     again when the conversation is opened or scrolled back to it. If you meet it:
-    go on in a terminal (`claude --resume` on Claude's machine, in that
-    conversation's folder) until the newer build is installed. The repo's build
+    close that pane's tab, then go on in a terminal (`claude --resume` on Claude's
+    machine, in that conversation's folder) until the newer build is installed. The repo's build
     draws such a line plain, whole and wrapped: seen in the test app with a line of
     11,893 characters. (Found by pass 23; counted against the installed build's
     code, not seen on the Mac.)
@@ -44,10 +44,11 @@ ways to get it are under this list.
   - With two native panes in one tab, the keyboard can be in the other pane's box
     after an install or a reload. Click in the pane you mean.
   - A save or a `touch` of keys.json that changes no key kills Tab, ↑ and Esc in the
-    box, until a key changes or the mod is loaded again.
-  - **An undo that brings back a box with a pasted log in it.** Twelve lines or more
-    in the box with a folded paste among them ("[Pasted text #1 +14 lines]"), all
-    deleted and brought back by one Cmd+Z: the box shows one new token, and Claude
+    box, until a key changes or the mod is loaded again. To bring them back: change
+    any key in keys.json and save.
+  - **An undo that brings back a box with a pasted log in it.** Twelve lines or 1,600
+    characters or more in the box, with a folded paste among them ("[Pasted text #1 +14 lines]"), all
+    deleted and brought back by one Cmd+Z: the box shows one new "[Pasted text #2 …]", and Claude
     gets your lines with the words "[Pasted text #1 +14 lines]" where the log was.
     Nothing says so: paste the log again after such an undo. (Found by pass 23, by
     tests. It needs the undo to bring the text back in one step, and the app's does:

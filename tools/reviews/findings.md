@@ -5648,3 +5648,51 @@ sizes agree between the JS and `bridge.py`.
 6. **What the whole suite found, at load 17** (550d181; the first whole python run: 3 red of 1453, each looked at). (a) `test_d22` `test_a_daemon_that_nobody_read_for_a_day`: "the line's thread outlives the daemon's `run`". **d22's wait was short, and this is its own pin saying so**: `lines_say` asked for the threads that are still COUNTED (`shells`), and a line's thread leaves that count before its closing `save()` (the save must say the count without it): the wait ended there, or never began (a line whose shell died at the word has left the count long before the end comes to `lines_say`), and the process could end inside that save: the half-written `meta.json.<pid>.<thread>.tmp` d22 was about. Every thread that was counted when the end listed what is to end (`lines_met`, taken with the lists), or at a look in `lines_say`, is waited for until it is OVER, within the same `SHELL_SAYS_S`. Pin (`AStopAsALineBegins.test_the_end_waits_for_a_lines_closing_save`, forced: the line's thread held in its closing save, counted no more): the end waits (the bound 40 s there, still at it after 1.5 s), then `bash_done`, `bridge_exit`. **Red before: 1 of 1.** (b) `test_tests12` `test_the_line_sent_again_while_it_runs_is_let_go_by_a_test_that_fails_before_its_gate`: **A PIN'S SETUP TURNED, by 23D1.** Its inner test fails at once (its `until` is made to say no), and the test's own end sets `stopping` on its daemon: where that came before the line's shell was started the line is now told "was not run" and has no `bash_done`, where it ran before. (The same could happen before, between the answer and the line's `woken`; 23D1's look stands behind the line's opening `save()`, a file's write later, and at load 17 the test's end won.) The test's daemon now answers a "!" line once its shell is started; what it asserts is unchanged (the command comes to its own end, code 0). (c) `test_tests12` `test_no_other_test_starts_a_loop_of_its_own`: my plain-path test waited in a shell loop of its own; it waits by the suite's line now (`a_command_that_waits`). **The suite's time**: 390 s at load 17 for that run, against the 480 s at which a python run ends itself (`MC_TEST_LIMIT_S`); `test_d23.py` is 21 to 25 s of it and `test_t23.py` 2 s.
 7. **For the root documents (not edited).** LOG: `shell_starts` (the one lock a line's start and the end's lists are under; `left_lock` stays the lists' own); `not_run` (the one writer of "was not run"); a refused line has no `bash` row; `claude_over` / `end_unsaid` (an end is said once, by the reader or by the loop); the reader's `HEAD`, `PIECE`, `COUNT`, `INIT`; `lives` / `collected` (on Linux the daemon must collect a line's dead before it asks whether its group is there); `shell_by`. FEATURES / MORNING: /exit under `!sh -c 'trap "" TERM; server'; echo over` ends the server now (a second later); Claude Code that dies with its output held is shown as ended within about five seconds.
 8. **To look at live** (the test app, after the merge). (1) `!sh -c 'trap "" TERM; sleep 300'; echo over`, then /exit: a second later no `sleep 300` in `ps`, the row ended, `meta.json` with `shells: 0, shells_ended: true`. (2) `!sleep 300 | cat`, then /exit: no slower than before (the dead are collected: under a second). (3) 23D1 cannot be forced by hand; what can be judged is the sentence, which is the old one: "`!x` was not run: this conversation is being put to sleep: send that again" (whether the pane puts such a line back into the box is the pane's, not looked at here). (4) 23D2, if a holder is ever found: a wrapper as `MY_CLAUDE_BIN` that starts `sleep 600 &` with its stdout and then `exec`s Claude Code; `kill -9` Claude Code in a turn: "exited" within five seconds, and the next message wakes it. (5) 23D3: an MCP tool given `{"type":"stream_event"}` as its input: the call's row is still there after the tab is closed and opened.
+
+## 23W: words-and-docs (at a762c2a, over docs23; the table in /tmp/p23-words/; the second wave)
+
+Not clean: no high, no medium, eight lows. THE GROUND: 1,165 literals by program,
+about 850 reach a person, each read once (2 untrue in a state that reaches them, 14
+with no next step of which ten are the fault lines of card23's open item and one is
+23C1's, 8 pairs in two wordings); keys: no chord bound twice in a context on either
+platform, /help drawn from the table, MORNING's key table equal to it; the documents:
+261 quoted strings, about 30 numbers, 13 installed-build claims and the fenced
+commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING says).
+
+- [ ] **23W1 (low to medium; ran: `/tmp/p23-words/test/p23w-dead.test.mjs`)**:
+  `composer.js:2632`: the line over a token with no paste behind it ends "press Enter
+  once more to send the words as they stand", whatever the box holds: over
+  `!echo [Pasted text #1 +14 lines]` that Enter ran the shell line, over `/clear […]`
+  it restarted the conversation, under a card it is the card's "no" (read only).
+  23H3's sentence. Corrected: "…Paste it again, or press Enter once more to go on
+  with these words in its place."
+- [ ] **23W2 (low; ran: `p23w-says.mjs`)**: `transport.js:1960` under `main.js:2800`,
+  `:2741`: a fault of the pane's own while reading draws "Not connected: my-claude
+  could not go on reading the log: it has a shape my-claude does not know. It tries
+  again.. Trying again; what Claude does meanwhile…": the link is fine, the retry is
+  said twice with a double stop, "it" names nothing; the empty pane titles the same
+  state "Cannot reach Claude Code". Corrected: "my-claude could not go on reading the
+  log (a fault of its own)", no sentence of its own about retrying, a "Not reading"
+  head where the fault is the pane's.
+- [ ] **23W3 (low; read only)**: `askwords.js:388`: "Decline it, or answer it in a
+  terminal" names no way there, and a pending form does not move with /terminal.
+  Corrected: "…this form can only be declined here. Decline it; to fill it in, go on
+  in a terminal (/terminal) and have Claude ask again."
+- [x] **23W4 (low; ran)**: LOG's `git log --date=utc` fails on git 2.56 ("unknown date
+  format"): now `TZ=UTC git log --format='%h %cd' --date=iso-local` (the main session).
+- [x] **23W5 (low; ran at 234e0e5)**: FEATURES C7: 250 blanks return after seconds in
+  the installed build, 500 do not: said so (the main session).
+- [x] **23W6 (low)**: MORNING's first screen: the keys.json item has its step; "twelve
+  lines or 1,600 characters"; the token named; and the lens' question (a terminal
+  beside a blank pane whose Claude Code still holds the conversation; not run): the
+  step now begins "close that pane's tab" (the main session).
+- [ ] **23W7 (low; ran)**: `rowparts.js:705`: "… 99960 more lines": the number is not
+  grouped and nothing says the rest is not shown. Corrected:
+  `… ${grouped(more)} more lines are not shown`.
+- [ ] **23W8 (low; read only)**: pairs: Esc on a card "cancels" / "declines" /
+  "skips" (and "declines" said of a form, which Esc cancels, and of a question, which
+  it skips); "it has a shape my-claude does not know" reused for parts of the pane,
+  "my-claude" beside "the pane", `store.js:222` "the helper's" beside "the pane's
+  helper"; "!" line / "shell line" / "shell command"; "answered something unexpected"
+  / "something else"; "No earlier conversation in this folder" / "…conversations…";
+  "Press Enter again" / "once more"; three wordings of a cut; "an event (… line)".

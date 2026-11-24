@@ -1895,7 +1895,7 @@ Working:
 
 ## 2026-11-24, night: a loop ends by a count of its own, a line costs its pieces, who makes the change says the change, the ground and not the diff (passes 22 and 23)
 
-Hours are UTC, read from the commits (`git log --format='%cd' --date=utc`). Pass 22
+Hours are UTC, read from the commits (`TZ=UTC git log --format='%h %cd' --date=iso-local`). Pass 22
 began at 00:02 (9f3c47d; its brief f195d74 at 23:59 the evening before) and closed at
 about 02:00 by the ledger (its last fixes, f63d8eb, at 01:50). It ran every lens over
 pass 21's fixes and was not clean: THREE HIGH (22S1, 22P1, 22P2, all in diagram code

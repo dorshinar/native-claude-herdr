@@ -116,7 +116,8 @@ class MadeUp(unittest.TestCase):
         self.assertEqual(self.by["alpha"], {"name": "alpha", "aliases": ["al", "alph"], "kind": "local-jsx", "description": "Alpha does it", "hint": "<x>", "availability": None})
 
     def test_a_name_that_is_a_variable_is_the_string_in_userFacingName_or_the_first_alias(self):
-        self.assertEqual(self.by["ship"], {"name": "ship", "aliases": [], "kind": "", "description": "Ship menu words", "hint": "[low|high] [<pr#>]", "availability": None})
+        # (26Q1, "gated": its literal has an `isEnabled` the reading cannot evaluate.)
+        self.assertEqual(self.by["ship"], {"name": "ship", "aliases": [], "kind": "", "description": "Ship menu words", "hint": "[low|high] [<pr#>]", "availability": None, "gated": True})
         self.assertEqual(self.by["ship:steward"]["description"], "Steward menu words")
         self.assertEqual(self.by["ship:steward"]["hint"], "[stop]")
 

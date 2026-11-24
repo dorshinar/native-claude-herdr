@@ -9,7 +9,8 @@
    "hint": "",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "add-dir",
@@ -17,7 +18,8 @@
    "kind": "local",
    "description": "Add a working directory",
    "hint": "<path>",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "advisor",
@@ -25,7 +27,8 @@
    "kind": "local-jsx",
    "description": "Let Claude consult a stronger model at key moments",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "artifacts",
@@ -33,7 +36,8 @@
    "kind": "local-jsx",
    "description": "Browse your published and shared artifacts",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "auto-mode-setup",
@@ -41,7 +45,8 @@
    "kind": "local",
    "description": "Teach auto mode about your environment, plus optional rule tweaks",
    "hint": "[--request-id <uuid>] (--wizard posture=… scope=… depth=… --propose | --expect-sha256 <64-hex> --apply-file <path>)",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "autocompact",
@@ -49,7 +54,8 @@
    "kind": "local-jsx",
    "description": "Set how full the context gets before auto-summarizing",
    "hint": "[auto|<tokens>]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "autofix-pr",
@@ -60,7 +66,8 @@
    "availability": [
     "claude-ai",
     "console-profile"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "background",
@@ -94,7 +101,8 @@
    "kind": "local-jsx",
    "description": "Toggle brief-only mode",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "btw",
@@ -130,7 +138,8 @@
    "hint": "",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "claude-api",
@@ -138,7 +147,8 @@
    "kind": "",
    "description": "Build and debug apps that use the Claude API",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "claude-in-chrome",
@@ -146,7 +156,8 @@
    "kind": "",
    "description": "Let Claude browse and interact with pages in your Chrome",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "clear",
@@ -165,7 +176,8 @@
    "kind": "local-jsx",
    "description": "Choose whether cloud sessions use the plugins enabled on this machine",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "color",
@@ -173,7 +185,8 @@
    "kind": "local-jsx",
    "description": "Set the prompt bar color for this session",
    "hint": "[…]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "compact",
@@ -181,7 +194,8 @@
    "kind": "local",
    "description": "Free up context by summarizing the conversation so far",
    "hint": "<optional custom summarization instructions>",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "config",
@@ -191,7 +205,8 @@
    "kind": "local-jsx",
    "description": "Open settings",
    "hint": "[key=value]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "context",
@@ -199,7 +214,8 @@
    "kind": "local-jsx",
    "description": "Show what fills the context",
    "hint": "[all]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "copy",
@@ -239,7 +255,8 @@
    "kind": "local-jsx",
    "description": "Authorize design-system access for /design-sync with your claude.ai account",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "desktop",
@@ -251,7 +268,8 @@
    "hint": "",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "diff",
@@ -259,7 +277,8 @@
    "kind": "local-jsx",
    "description": "View uncommitted changes and per-turn diffs",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "doctor",
@@ -269,7 +288,8 @@
    "kind": "",
    "description": "Health-check your setup and fix issues: installation, unused extensions, duplicated or bloated memory files, slow hooks, updates, permissions",
    "hint": "[prompt-audit [<path>]]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "effort",
@@ -277,7 +297,8 @@
    "kind": "local-jsx",
    "description": "Set the model's effort level",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "exit",
@@ -303,7 +324,8 @@
    "kind": "local-jsx",
    "description": "",
    "hint": "[on|off]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "feedback",
@@ -327,7 +349,8 @@
    "kind": "local-jsx",
    "description": "Toggle focus view: just your prompt, summary, and response",
    "hint": "[on|off]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "fork",
@@ -335,7 +358,8 @@
    "kind": "local-jsx",
    "description": "Start a background agent with the full conversation",
    "hint": "<directive>",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "goal",
@@ -343,7 +367,8 @@
    "kind": "local-jsx",
    "description": "Set a goal Claude checks before stopping",
    "hint": "[<condition> | clear]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "help",
@@ -367,7 +392,8 @@
    "kind": "local-jsx",
    "description": "Manage IDE integrations and show status",
    "hint": "[open]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "import",
@@ -375,7 +401,8 @@
    "kind": "local-jsx",
    "description": "Import config from another AI coding agent",
    "hint": "[codex|gemini|cursor] [--dry-run]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "init",
@@ -410,7 +437,8 @@
    "availability": [
     "claude-ai",
     "console"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "install-slack-app",
@@ -428,7 +456,8 @@
    "kind": "local",
    "description": "Open your keyboard shortcuts file",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "list-agents",
@@ -438,7 +467,8 @@
    "kind": "local",
    "description": "List subagents, teammates, and other Claude sessions you can message",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "login",
@@ -446,7 +476,8 @@
    "kind": "local-jsx",
    "description": "Sign in with your Anthropic account",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "logout",
@@ -454,7 +485,8 @@
    "kind": "local-jsx",
    "description": "Sign out from your Anthropic account",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "mcp",
@@ -462,7 +494,8 @@
    "kind": "local",
    "description": "Manage MCP servers",
    "hint": "[reconnect|enable|disable [<server>|all]]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "memory",
@@ -489,7 +522,8 @@
    "kind": "local",
    "description": "Set the AI model for Claude Code",
    "hint": "<model>",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "motion",
@@ -505,7 +539,8 @@
    "kind": "local",
    "description": "List output styles or switch to one",
    "hint": "[style]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "passes",
@@ -513,7 +548,8 @@
    "kind": "local-jsx",
    "description": "",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "permissions",
@@ -558,7 +594,8 @@
    "kind": "local-jsx",
    "description": "View and update your privacy settings",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "proactive",
@@ -566,7 +603,8 @@
    "kind": "",
    "description": "Repeat a prompt or command on an interval (e.g. /loop 5m /foo)",
    "hint": "[interval] [prompt]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "project",
@@ -574,7 +612,8 @@
    "kind": "local",
    "description": "Set the claude.ai Project for this session's usage reports",
    "hint": "[Project ID or claude.ai address] [--save] | clear [--save]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "radio",
@@ -590,7 +629,8 @@
    "kind": "local-jsx",
    "description": "Manage usage limits and upgrade options",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "recap",
@@ -632,7 +672,8 @@
    "kind": "local-jsx",
    "description": "Control this session from your phone or claude.ai/code",
    "hint": "[name]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "remote-env",
@@ -643,7 +684,8 @@
    "availability": [
     "claude-ai",
     "console-profile"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "rename",
@@ -653,7 +695,8 @@
    "kind": "local-jsx",
    "description": "Rename the current conversation",
    "hint": "[name]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "restart",
@@ -663,7 +706,8 @@
    "kind": "local",
    "description": "",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "resume",
@@ -673,7 +717,8 @@
    "kind": "local-jsx",
    "description": "Resume a previous session",
    "hint": "[session ID or search term]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "review",
@@ -700,7 +745,8 @@
    "kind": "",
    "description": "Create and manage routines: cloud agents on a schedule",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "run",
@@ -724,7 +770,8 @@
    "kind": "local-jsx",
    "description": "",
    "hint": "exclude \"command pattern\"",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "schedule",
@@ -742,7 +789,8 @@
    "kind": "local-jsx",
    "description": "Adjust mouse wheel scroll speed",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "session",
@@ -752,7 +800,8 @@
    "kind": "local-jsx",
    "description": "Show cloud session URL and QR code",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "setup-bedrock",
@@ -760,7 +809,8 @@
    "kind": "local-jsx",
    "description": "Change Amazon Bedrock authentication, region, or pinned models",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "setup-cowork",
@@ -768,7 +818,8 @@
    "kind": "",
    "description": "Guided setup — pick a role, install a plugin, try a skill, connect tools",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "setup-vertex",
@@ -776,7 +827,8 @@
    "kind": "local-jsx",
    "description": "Change Google Vertex AI authentication, project, region, or pinned models",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "ship",
@@ -784,7 +836,8 @@
    "kind": "",
    "description": "Open a pull request if there is none, review it here, then watch it",
    "hint": "[low|medium|high|xhigh|max] [<pr#>|<pr url>|stop|terms] [+bot ...]",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "ship:steward",
@@ -800,7 +853,8 @@
    "kind": "local-jsx",
    "description": "Show which loaded skills are unused and costing context",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "skills",
@@ -840,7 +894,8 @@
    "kind": "local-jsx",
    "description": "Stop this background session; transcript and worktree are kept",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "subtask",
@@ -848,7 +903,8 @@
    "kind": "local-jsx",
    "description": "Send a subagent off with your full context; its result comes back here",
    "hint": "<task>",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "tasks",
@@ -866,7 +922,8 @@
    "kind": "prompt",
    "description": "Help teammates ramp on Claude Code with a guide from your usage",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "teleport",
@@ -879,7 +936,8 @@
    "availability": [
     "claude-ai",
     "console-profile"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "terminal-setup",
@@ -913,7 +971,8 @@
    "hint": "<prompt>",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "ultrareview",
@@ -921,7 +980,8 @@
    "kind": "local-jsx",
    "description": "",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "update-config",
@@ -939,7 +999,8 @@
    "hint": "",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "usage",
@@ -950,7 +1011,8 @@
    "kind": "local-jsx",
    "description": "Show session cost, plan usage, and activity stats",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "usage-credits",
@@ -958,7 +1020,8 @@
    "kind": "local-jsx",
    "description": "Configure usage credits or request them from your admin when you hit a limit",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   },
   {
    "name": "use-case",
@@ -968,7 +1031,8 @@
    "hint": "[use case]",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "voice",
@@ -978,7 +1042,8 @@
    "hint": "[hold|tap|off]",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "web-setup",
@@ -988,7 +1053,8 @@
    "hint": "",
    "availability": [
     "claude-ai"
-   ]
+   ],
+   "gated": true
   },
   {
    "name": "workflows",
@@ -996,8 +1062,19 @@
    "kind": "local-jsx",
    "description": "Browse running and completed workflows",
    "hint": "",
-   "availability": null
+   "availability": null,
+   "gated": true
   }
+ ],
+ "off": [
+  "break-reminder",
+  "breaks",
+  "downtime",
+  "memory-pause",
+  "pause-memory",
+  "toggle-memory",
+  "version",
+  "wellbeing"
  ],
  "marks": 620,
  "left_out": 27

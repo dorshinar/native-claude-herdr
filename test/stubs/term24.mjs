@@ -20,7 +20,8 @@ import { onMac } from './mac.mjs';
 import { holdClock, logged, looked, settled } from './pane.mjs';
 
 await import('../../mod/main.js');
-const { builtinsOf, scanned } = await import('../../mod/builtins.js');
+const { builtinsOf, scanned, switchedOff } =
+  await import('../../mod/builtins.js');
 holdClock();
 
 export const GONE = {
@@ -180,6 +181,7 @@ export async function terminalPane(
     const of = builtinsOf(v);
     v.session.state.session.version = known.version;
     of.commands = scanned(known);
+    of.off = new Set(switchedOff(known));
     of.askedFor = known.version;
     of.known = true;
   }

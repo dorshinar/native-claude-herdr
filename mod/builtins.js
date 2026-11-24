@@ -88,6 +88,12 @@ const NAP_MS = 500; // between two looks for the prompt of the terminal's Claude
 const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
 // The word on a row of the "/" list, where a skill says "skill" and a plugin its name.
 export const IN_TERMINAL = 'terminal';
+// …and on the row of a command the program gates by a function the reading cannot
+// evaluate (builtins.py "gated": an `isEnabled` or `isHidden` that is no constant;
+// 27 of 2.1.331's 45 terminal names, /update among them): whether the terminal's
+// Claude Code offers it is not known here, and the mark promises no more.
+export const MAY_BE_TERMINAL = 'terminal?';
+const OFF = 64; // names the helper says the program switched off, at most
 // Claude Code's own word for a command this kind of session cannot run and its
 // terminal can (`local_command_outcome.kind`, kept on the note: store.js). By the word,
 // not by the words: 2.1.331 says "doesn't start in this kind of session" of four names
@@ -104,6 +110,7 @@ const TURNED_OFF = / is turned off while /;
 // `availability`: the logins the program offers the command to (commands.js
 // `needsLogin`), a list of at most eight plain words, or null: every login, and
 // whatever else stands there (nothing is refused by what the pane cannot read).
+// `gated`: true where the helper said so, and only then there (MAY_BE_TERMINAL).
 export function scanned(said) {
   const out = [];
   const seen = new Set();
@@ -132,9 +139,19 @@ export function scanned(said) {
         Array.isArray(c.availability) && c.availability.length <= 8 && c.availability.every(word => typeof word === 'string' && LOGIN.test(word))
           ? [...c.availability]
           : null,
+      ...(c.gated === true ? { gated: true } : {}),
     });
   }
   return out;
+}
+
+// The names the helper said the program switches off for everybody (builtins.py
+// "off"): names a person can type, OFF at most. No rows: Claude Code answers such a
+// name as "not available here", a terminal's has no such command either, and the pane
+// says nothing of a terminal for it (`hint`).
+export function switchedOff(said) {
+  const list = Array.isArray(said?.off) ? said.off : [];
+  return [...new Set(list.filter(name => typeof name === 'string' && NAMED.test(name)))].slice(0, OFF);
 }
 
 // One asking of Claude's machine: the commands of the program this conversation runs.
@@ -173,7 +190,7 @@ async function scan(session, version) {
   // command it is an asking that failed, and with some it is what there is until a
   // whole one comes (`look` asks again either way).
   if (said?.reason && !rows.length) throw new Error(String(said.reason));
-  return { rows, whole: !said?.reason };
+  return { rows, whole: !said?.reason, off: switchedOff(said) };
 }
 
 // What `hc keys` presses, one word a character (seen with Herdr 0.1.17): a small letter,
@@ -681,6 +698,7 @@ export async function typeThere(v, cx, record, opened, said = null) {
 class Builtins {
   constructor() {
     this.commands = []; // what the program defines: [{ name, aliases, description, hint }]
+    this.off = new Set(); // …and the names it switches off for everybody (`switchedOff`)
     this.askedFor = null; // the version the program's commands were last asked for (no terminal: `openedFor`)
     this.known = false; // …and that asking was answered
     this.asking = false;
@@ -744,8 +762,10 @@ class Builtins {
         }
         // (A reading that was cut short is not known: asked again as one that failed.
         // Its rows stand meanwhile, unless one that came further stands already.)
-        if (found.whole || found.rows.length >= this.commands.length)
+        if (found.whole || found.rows.length >= this.commands.length) {
           this.commands = found.rows;
+          this.off = new Set(found.off);
+        }
         this.known = found.whole;
         cx.notify();
       } catch {
@@ -792,15 +812,16 @@ class Builtins {
     const others = c => c.aliases.filter(a => free(a) && !own.has(a));
     const rows = [];
     for (const c of this.commands) {
+      const source = c.gated ? MAY_BE_TERMINAL : IN_TERMINAL;
       if (free(c.name)) {
-        rows.push({ ...c, aliases: others(c), source: IN_TERMINAL, order: 9 });
+        rows.push({ ...c, aliases: others(c), source, order: 9 });
         continue;
       }
       if (taken.has(c.name)) continue;
       const [name, ...aliases] = others(c);
       if (!name) continue;
       const description = plainLine(`Claude Code's own /${c.name}${c.description ? `: ${c.description}` : ''}`, 200);
-      rows.push({ ...c, name, aliases, description, source: IN_TERMINAL, order: 9 });
+      rows.push({ ...c, name, aliases, description, source, order: 9 });
     }
     const byName = new Map(
       rows.flatMap(row => [row.name, ...row.aliases].map(name => [name, row]))
@@ -838,7 +859,14 @@ class Builtins {
   // (For a name the program's text did not give, or while that text is not read: the
   // others never get here, Enter on them opens the terminal.) News, not a failure.
   // Not where the answer says a setting turned the command off: Claude Code's own
-  // sentence stands, and the pane promises nothing of a terminal.
+  // sentence stands, and the pane promises nothing of a terminal. Nor for a name the
+  // program itself switches off for everybody (`off`: "/version" in 2.1.331; Claude
+  // Code says the same word of it, and its terminal has no such command: following
+  // the hint ended Claude Code here for nothing).
+  // WHAT THE SENTENCE SAYS IS WHAT THE PANE KNOWS: "runs only in a terminal's Claude
+  // Code" where the program's text, read since, gives the name as a command that
+  // nothing gates; for every other name (no row: the answer is all the pane has; a
+  // gated row) "may run" there, and no more.
   hint(v, cx) {
     const sent = this.slash;
     if (!sent) return;
@@ -854,13 +882,16 @@ class Builtins {
       );
     if (!said) return;
     this.slash = null;
-    if (unfit(sent.text)) return;
+    if (unfit(sent.text) || this.off.has(sent.name)) return;
+    this.rows(v.session.state);
+    const row = this.kept.byName.get(sent.name);
+    const runs = row && !row.gated ? 'runs only' : 'may run';
     // (A line with a character the pane cannot type there is opened and not typed:
     // "/ship:steward" is a real command. The hint promises no more than that.)
     const { odd } = keysFor(sent.text);
     v.error = odd
-      ? `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation; the line has a character the pane cannot type there (${unhidden(odd)}): type it there yourself.`
-      : `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
+      ? `/${sent.name} ${runs} in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation; the line has a character the pane cannot type there (${unhidden(odd)}): type it there yourself.`
+      : `/${sent.name} ${runs} in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
     v.failed.news = true;
     cx.notify();
   }

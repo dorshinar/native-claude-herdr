@@ -44,8 +44,11 @@ function answer(text, outcome) {
   return line;
 }
 const HEADLESS = { kind: 'unavailable_headless' };
+// (26Q1: "may run", not "runs only": the program's commands are not read in these
+// panes, and Claude Code's word is all the pane has of the name. Where the pane knows
+// more, and for a name the program switches off: test/term26-scan.test.mjs.)
 const hintFor = line =>
-  `/${line.slice(1).split(' ')[0]} runs only in a terminal's Claude Code. /terminal ${line} opens one on this conversation with that typed, for you to press Enter there.`;
+  `/${line.slice(1).split(' ')[0]} may run in a terminal's Claude Code. /terminal ${line} opens one on this conversation with that typed, for you to press Enter there.`;
 
 // His "/" line by his own Enter in a pane whose Claude Code started as the recorded one
 // did, then Claude Code's answer; what the pane's line says a second later.
@@ -159,6 +162,6 @@ test('a line with a character the pane cannot type there: the hint promises no m
   );
   assert.equal(
     got.line,
-    "/later:on runs only in a terminal's Claude Code. /terminal /later:on opens one on this conversation; the line has a character the pane cannot type there (:): type it there yourself."
+    "/later:on may run in a terminal's Claude Code. /terminal /later:on opens one on this conversation; the line has a character the pane cannot type there (:): type it there yourself."
   );
 });

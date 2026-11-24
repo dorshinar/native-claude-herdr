@@ -197,7 +197,8 @@ planted(
   'the rows are made once, never again',
   { start: 'start', account: 'vertex', way: 'open', early: true },
   [
-    'TWICE: /doctor (open, start, vertex): 2 rows of the list have that name (/doctor, claude; /doctor, terminal)',
+    // ("terminal?": 2.1.331 gates its /doctor by a function, 26Q1.)
+    'TWICE: /doctor (open, start, vertex): 2 rows of the list have that name (/doctor, claude; /doctor, terminal?)',
   ]
 );
 test('…and where no "/" was typed before the lines, that plant changes nothing (why 25T7 walks the other order)', async t => {

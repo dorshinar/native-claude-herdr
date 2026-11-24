@@ -18,7 +18,7 @@ import { logged } from './stubs/pane.mjs';
 import { terminalPane } from './stubs/term24.mjs';
 
 const { commandNamed } = await import('../mod/commands.js');
-const { IN_TERMINAL } = await import('../mod/builtins.js');
+const { IN_TERMINAL, MAY_BE_TERMINAL } = await import('../mod/builtins.js');
 
 const golden = name =>
   readFileSync(new URL(`./golden/${name}`, import.meta.url), 'utf8');
@@ -42,7 +42,11 @@ const command = (name, aliases, more = {}) => ({
   ...more,
 });
 const program = (...commands) => ({ version: '2.1.331', commands });
-const third = m => m.c.commands().filter(c => c.source === IN_TERMINAL);
+// (Both marks of the third group: 26Q1, a gated command's row says "terminal?".)
+const third = m =>
+  m.c
+    .commands()
+    .filter(c => c.source === IN_TERMINAL || c.source === MAY_BE_TERMINAL);
 const rowOf = (m, name) => third(m).find(c => c.name === name) ?? null;
 
 async function real(t) {
@@ -63,7 +67,10 @@ test("the program's `restart` beside the pane's /restart: its other name /update
     description: "Claude Code's own /restart",
     hint: '',
     availability: null,
-    source: IN_TERMINAL,
+    // (26Q1: 2.1.331 gates its `restart` by a function: the row's mark promises no
+    // more than "terminal?".)
+    gated: true,
+    source: MAY_BE_TERMINAL,
     order: 9,
   });
   // No second row of /restart: that name is the pane's.

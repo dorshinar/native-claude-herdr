@@ -44,7 +44,14 @@
 //     and Esc's own "no" as "answer-not-shown" were all a second key's send.)
 //   - A key that waits is over when every paste has landed, also one keyed after it
 //     (composer.js `asPressed`); a later paste that changes the box makes it a key for
-//     nothing ("dirty"), one that brings nothing does not.
+//     nothing ("dirty"), one that brings nothing, or the same words over the same
+//     words, does not. And it is a key for the box it was pressed on as its reads
+//     found it: an edit he took back before the read answered is none.
+//   - DECLARED, AND LEFT TO THE MAIN SESSION (the ledger, "Left by box23"): Enter
+//     reads the box without the blanks at its end, so "/b " or "/⏎" is a name still
+//     being typed to Enter, which takes the list's pick (composer.js `plain`, `opens`
+//     say so), though no list is drawn for a name with a blank behind it: "/b ",
+//     Enter, ran /background. Not held against the box here.
 //   - Where a key that waited is over, the box may have lost the blanks at its end: an
 //     Enter that sends nothing puts the words back as it read them (`setText(typed)`).
 //   - A folded landing is found by the number of the paste it made, not by the first
@@ -456,7 +463,9 @@ async function walk(mac, acts, mode) {
     from: side.asked.length,
     ranFrom: mac.ran.length,
     search: Boolean(c.search),
-    listed: (c.menu?.()?.items ?? []).map(i => i?.name).filter(Boolean),
+    // (The list's rows; where none is drawn, those of the box without the blanks at
+    // its end, which is what Enter reads: the module's head.)
+    listed: (c.menu?.()?.items ?? c.slash(T().trimEnd())?.items ?? []).map(i => i?.name).filter(Boolean),
     dirty: false,
     texts: null,
   });
@@ -467,7 +476,8 @@ async function walk(mac, acts, mode) {
     if (!k.pend) settle([k]);
     else waits.push(k);
     hist = [];
-    seen = [];
+    // (A key that left the text as it was leaves what is remembered of it.)
+    if (T() !== k.T) seen = [];
   };
 
   // The oldest read answers.
@@ -490,7 +500,7 @@ async function walk(mac, acts, mode) {
       const base = w.texts ?? [w.T];
       if (!base.includes(pre) || chips() !== w.chips) w.dirty = true;
       if (!w.anchors.includes(a)) {
-        if (text || fold || a.kind === 'file' || a.kind === 'files') w.dirty = true;
+        if (a.kind === 'file' || a.kind === 'files') w.dirty = true;
         continue;
       }
       w.texts =
@@ -517,7 +527,10 @@ async function walk(mac, acts, mode) {
     const post = T();
     if (post !== pre) changes += 1;
     const W = went(from, ranFrom);
-    if (!W.length) for (const w of waits) if (w.anchors.includes(a)) w.chips = chips();
+    if (!W.length)
+      for (const w of waits)
+        if (w.anchors.includes(a)) w.chips = chips();
+        else if ((text || fold) && post !== pre) w.dirty = true;
     // A key that waited is over once every read is: it may send, or put the words back.
     const over = waits.length > 0 && (!pending.length || W.length > 0);
     let made = null; // the edit this landing was, where it is known

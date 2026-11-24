@@ -1570,7 +1570,11 @@ export class Composer {
     if (!span) {
       // The break was written over a line break, the one thing selected (`rewrote`: the
       // text is as it was): that break is selected again.
-      if (this.rewrote && now[caret - 1] === '\n') this.setRange({ start: caret - 1, end: caret });
+      if (this.rewrote && now[caret - 1] === '\n') {
+        this.setRange({ start: caret - 1, end: caret });
+        // (…and a paste keyed over it still takes its place: boxmarks.js `unwritten`.)
+        this.marks.unwritten();
+      }
       return;
     }
     // (The break is no deletion: a token it fell inside, or stood in place of, is whole

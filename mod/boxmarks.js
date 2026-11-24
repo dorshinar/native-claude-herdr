@@ -104,6 +104,7 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`); composer.js `paste` notes on it the words selected there at the key (`was`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
+    this.wrote = null; // the marks whose `was` his last key took, a key that wrote what stood there: [{ mark, was }] (`rewritten`; where that key was Enter, they have it again: `unwritten`)
     this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there, or took the words a bare cursor stood in: that text again has them ({ text, marks: [{ mark, start, end }], older }: the last such text, with the one before it, SPANS at most: `spanned`)
   }
 
@@ -171,6 +172,7 @@ export class BoxMarks {
   // taken out again), it has the marks it had. Answers the marks that came back so.
   across(e, { own = false, read = false, now = applied(this.text, e) } = {}) {
     const before = this.text;
+    this.wrote = null;
     const back = read && this.were?.text === now ? this.were.copies : null;
     const stood =
       back ??
@@ -302,7 +304,21 @@ export class BoxMarks {
   // inside it (the cursor stands behind what he wrote), holds his new key now, not
   // only the words the paste takes the place of (`was`: composer.js `land`).
   rewritten(caret) {
-    for (const mark of this.landing) if (mark.start < caret && caret <= mark.end) mark.was = null;
+    this.wrote = [];
+    for (const mark of this.landing)
+      if (mark.start < caret && caret <= mark.end) {
+        this.wrote.push({ mark, was: mark.was });
+        mark.was = null;
+      }
+  }
+
+  // …and that key was Enter, whose line break is nobody's words where the box takes it
+  // out again (composer.js `unbroken`: over a selected line break, which is selected
+  // again): what the paste was keyed over is that line break, as it was. (The paste
+  // went in before it, and it went out with the message.)
+  unwritten() {
+    for (const { mark, was } of this.wrote ?? []) if (mark.was === null) mark.was = was;
+    this.wrote = null;
   }
 
   // Lines the pane puts above what the text holds, each on lines of its own:

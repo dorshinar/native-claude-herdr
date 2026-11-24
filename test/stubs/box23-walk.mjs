@@ -166,7 +166,7 @@ import { holdClock, letGo, logged } from './pane.mjs';
 
 await import('../../mod/main.js');
 const { keysOn } = await import('../../mod/commands.js');
-const { changedSpan, deadTokens, expandPastes, foldable, pasteTokens } = await import('../../mod/input.js');
+const { changedSpan, deadTokens, expandPastes, pasteTokens } = await import('../../mod/input.js');
 const { edit: readEdit } = await import('../../mod/boxmarks.js');
 holdClock();
 
@@ -561,6 +561,16 @@ async function walk(mac, acts, mode) {
     const now = before.slice(0, at) + '\n' + before.slice(at + e.del);
     const anchors = places();
     for (const x of anchors) across(x, readings(e, before, now, at + 1));
+    // (…and where the box held the break's text before, that moment has the places of
+    // then, as any text made again has: `recall` asked only the last time the box held
+    // a text, and for the break's text that was this moment, with the places moved
+    // across the break. "⏎", a paste keyed behind it, Backspace, Enter, Shift+Enter:
+    // behind the break. Pass 24's lens, seed 27024108.)
+    const was = seen.findLast(x => x.text === now);
+    for (const y of was?.anchors ?? []) {
+      const x = anchors.find(z => z.a === y.a);
+      for (const alt of x ? y.alts : []) if (!x.alts.some(z => sameAlt(z, alt))) x.alts.push({ ...alt });
+    }
     seen.push({ text: now, anchors });
   };
   const press = door => ({
@@ -669,9 +679,15 @@ async function walk(mac, acts, mode) {
         const X = pasteTokens(post).find(t => t.n === n)?.token ?? '';
         made = X ? (cands(pre, a, X).find(x => x.text === post) ?? null) : null;
         if (made) made.ins = X;
+        // (The same long text over itself changes nothing, and nothing is folded: the
+        // words stand as they stood. A person agrees: pass 24's lens, four twins.)
+        if (!X && post === pre) {
+          made = cands(pre, a, a.clip).find(x => x.text === pre) ?? null;
+          if (made) made.ins = a.clip;
+        }
         if (!made)
           flag('landing-fold', { pre, at: a.alts, post });
-        else if (c.pastes.get(n) !== a.clip)
+        else if (X && c.pastes.get(n) !== a.clip)
           flag('token-without-paste', { post, n });
       } else if (post !== pre)
         flag('landing-changed-text', { pre, post, kind: a.kind });
@@ -995,15 +1011,11 @@ async function walk(mac, acts, mode) {
       if (T() !== h.before) {
         // (An undo from further back than his last change is known by its SELECTION:
         // what comes back arrives selected, a paste with a bare cursor behind it (seen
-        // in the app: fourteen lines deleted, a letter typed, two undos). Only where
-        // this stand-in leaves a bare cursor is a long text that came back folded as a
-        // paste is, by design: the words are whole behind the token.)
-        const folded =
-          !next &&
-          range.start === range.end &&
-          foldable(back) &&
-          expandPastes(T(), c.pastes) === expandPastes(h.before, c.pastes);
-        if (!folded) flag('field', { undo: true, want: h.before, got: T() });
+        // in the app: fourteen lines deleted, a letter typed, two undos). Nothing an
+        // undo of this stand-in brings back is folded: more than one character comes
+        // back selected, and one character is no long text. A forgiveness for "a long
+        // text behind a bare cursor" stood here until pass 24 and was never true.)
+        flag('field', { undo: true, want: h.before, got: T() });
         for (const b of pending) b.alts = [{ s: 0, e: T().length, touched: true }];
         hist = [];
         seen = [];

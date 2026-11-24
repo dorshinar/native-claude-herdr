@@ -4914,6 +4914,10 @@ class Shut(RuntimeError):
     """Nothing can be written to Claude Code: it is gone, or its input was closed to end it."""
 
 
+class NotRun(RuntimeError):
+    """A "!" line's shell is not started: the daemon is ending (see Daemon.shell)."""
+
+
 class Stuck(RuntimeError):
     """Another write to Claude Code is in the way, and has been for too long."""
 
@@ -4980,6 +4984,27 @@ def group_refuses(group):
     except OSError:
         pass
     return False
+
+
+COLLECTS = 4096  # so many of a group's ended processes are collected at one look (see collected)
+
+
+def collected(group):
+    """Collects what has ended in the group of a "!" line whose SHELL is over and
+    collected (the one process there that the daemon started: nothing else of the
+    daemon's is in a line's group). Linux hands what a line's shell left behind to
+    the daemon (see adopt_orphans), and until somebody collects such a process its
+    group is "there" for group_there, with nobody in it that runs: the daemon's end
+    waited its whole moment for a line that had ended at the word, each time. No
+    other system hands them over: nothing is found there."""
+    if group <= 1:
+        return
+    for _ in range(COLLECTS):
+        try:
+            if not os.waitpid(-group, os.WNOHANG)[0]:
+                return
+        except OSError:
+            return
 
 
 def left_runs(left):
@@ -5121,7 +5146,7 @@ class Most:
         return start[:half] + "\n… [%d characters cut] …\n" % (len(start) - half + self.lost + len(end) - half) + end[-half:]
 
 
-def apart(argv, cwd, env, limit, running=None):
+def apart(argv, cwd, env, limit, running=None, begin=None):
     """Runs a command of the person's in a process group of its own, for `limit` seconds
     at most: what it wrote (stdout, stderr: each a Most), how it ended, whether it was stopped, and,
     where something it started still holds its output, its group with the thread that
@@ -5133,11 +5158,18 @@ def apart(argv, cwd, env, limit, running=None):
     that read and dropped: with its output closed under it, it would end at its next
     word. At the limit the whole group is told to end, and made to a moment later:
     ended alone, the shell left its children running (a pipeline, a build).
-    `running`: where its process is kept while it runs (see Daemon.end_shells)."""
-    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            bufsize=0, start_new_session=True)
-    if running is not None:
-        running.add(proc)
+    `running`: where its process is kept while it runs.
+    `begin`: what is given the start (the process made and kept in `running`, one
+    step) to take or to refuse by raising: see Daemon.shell, which keeps the
+    process itself, for the daemon's end (Daemon.end_shells)."""
+    def start():
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                bufsize=0, start_new_session=True)
+        if running is not None:
+            running.add(proc)
+        return proc
+
+    proc = begin(start) if begin else start()
     said = {proc.stdout: Most(), proc.stderr: Most()}
     reading = set(said)
     deadline = time.time() + limit
@@ -5391,6 +5423,10 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
+        self.lines_heard = 0  # how many lines were taken of what the daemon's Claude Code says (see end_unsaid)
+        self.over_seen = None  # (the Claude Code that is over and has not said so, that count), and since when: the main loop's look
+        self.over_said = None  # the Claude Code whose end is said (see claude_over)
+        self.over_lock = threading.Lock()  # held to look at that and mark it: an end is said once
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
@@ -5438,11 +5474,14 @@ class Daemon:
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
         self.shell_procs = set()  # …the shell of each
+        self.shell_by = {}  # …and the line of each shell (see end_shells)
+        self.lines_met = set()  # the threads of the lines that the daemon's end waits for, until each is over (see lines_say)
         self.shell_lines = {}  # …and the line each of those threads runs, once it has begun (see jobs_held)
         self.shells_ended = False  # the daemon's end has ended what was left of them (see run, jobs_orphaned)
         self.shells_left = []  # (group, reader) of each "!" command whose shell is over and whose output something still holds
         self.left_by = {}  # …and the line that left it, by its group: said when it is ended with the daemon (see end_shells)
         self.left_lock = threading.Lock()  # held while that list is made anew: two "!" lines may end at the same moment
+        self.shell_starts = threading.Lock()  # held while a "!" line's shell is started, and while the daemon's end lists what is to end (see shell)
         self.layered = False  # the denial goes as a layer of its own: the conversation names settings (see with_denial)
         self.said_unruled = False  # the pane was told that Claude Code does not hold it (once: see say_unruled)
         self.unruled_next = False  # …and is told again by the next Claude Code that is started (see op_restart)
@@ -7039,6 +7078,7 @@ class Daemon:
             # with, an `init` named the conversation that had just been left.
             if not self.heard(proc):
                 continue
+            self.lines_heard += 1
             try:
                 msg = json.loads(line)
             except Exception:
@@ -7056,14 +7096,24 @@ class Daemon:
                     self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
                 except Exception as unsaid:
                     self.unsaid(unsaid)
-        code = proc.wait()
+        self.claude_over(proc, proc.wait())
+
+    def claude_over(self, proc, code):
+        """A Claude Code is over, with `code`: what it leaves with the daemon, and its
+        end said where it is the one the daemon has (see heard). On the thread that
+        read it, where its output ended; or by the main loop, of one whose output
+        does not end (see end_unsaid). Said once, whichever comes first."""
         self.flush_deltas()
         # Its workflows ended with it, and say no end: the lists they said last go
         # (see on_task_progress: a list is told against one of the same Claude Code).
         for task, had in list(self.lists.items()):
             if had[0][1] is proc:
                 self.lists.pop(task, None)
-        if self.heard(proc):
+        with self.over_lock:
+            first = self.heard(proc) and proc is not self.over_said
+            if first:
+                self.over_said = proc
+        if first:
             self.state = "exited"
             self.exit = {"code": code}
             self.pending.clear()
@@ -7077,6 +7127,43 @@ class Daemon:
             self.save()
             if again:
                 threading.Thread(target=self.start_without_cut, args=(proc,), daemon=True).start()
+
+    def end_unsaid(self):
+        """Claude Code's end is learned where its output ends (read_stdout). One that
+        died while something else holds that output open (a child that took the pipe
+        along and lives on; a wrapper named by MY_CLAUDE_BIN) said no end: the state
+        stayed "running" with no `exit` line, a turn nobody runs, for as long as the
+        pipe was held. Looked at by the main loop, once a second: a Claude Code the
+        daemon has that is over, whose end is not said and whose reader still reads.
+        Where that stood for LAST_WORDS_S with no line read of it, its end is said
+        here as the reader says it (claude_over), and nothing more of it is taken, as
+        of one whose last words an end gave up on (see kill_claude).
+        Every other end is over long before: the process ends, its output ends within
+        moments, the reader says `exit` and the look finds that said. A reader that
+        is still taking what was said (a slow disk) is not at a held pipe: each line
+        it takes starts the wait again. And never while a start or an end of Claude
+        Code is under way: that one waits for the last words itself."""
+        proc, reader = self.proc, self.reader
+        if (not proc or proc.poll() is None or proc is self.over_said or not self.heard(proc)
+                or not reader or not reader.is_alive()):
+            self.over_seen = None
+            return
+        seen = (proc, self.lines_heard)
+        if not self.over_seen or self.over_seen[0] != seen:
+            self.over_seen = (seen, time.time())
+            return
+        if time.time() - self.over_seen[1] < LAST_WORDS_S or not self.starting.acquire(False):
+            return
+        try:
+            if proc is self.proc and reader is self.reader and seen[1] == self.lines_heard:
+                try:
+                    self.claude_over(proc, proc.poll())
+                except Exception as e:
+                    self.unsaid(e)  # (the daemon's loop goes on, whatever becomes of a note)
+                self.unheard = proc
+        finally:
+            self.starting.release()
+        self.over_seen = None
 
     def refused_in(self, text):
         """Keeps the entry Claude Code names where its words say that it does not have
@@ -7632,7 +7719,9 @@ class Daemon:
         proc, reader = self.proc, self.reader
         if proc and proc.poll() is None:
             self.end_process(proc)
-        if reader and reader is not threading.current_thread():
+        # (One whose last words were given up on is not waited for a second time: a
+        # wake after end_unsaid stood here for LAST_WORDS_S more.)
+        if reader and reader is not threading.current_thread() and not (proc and proc is self.unheard):
             reader.join(LAST_WORDS_S)
             if reader.is_alive():
                 self.unheard = proc
@@ -7964,11 +8053,7 @@ class Daemon:
         # yes, so the log says it.
         refused = self.woken()
         if refused:
-            # (Not known as taken any more: the same line sent again is a new one.)
-            with self.sending:
-                if cmd.get("uuid") in self.written:
-                    self.written.remove(cmd.get("uuid"))
-            self.note("error", text="%s was not run: %s" % (fenced(command), refused["error"]))
+            self.not_run(cmd, command, refused["error"])
             return
         uid = cmd.get("uuid") or hashlib.sha1(("%s%s" % (command, time.time())).encode()).hexdigest()[:32]
         out_id = hashlib.sha1((uid + ":out").encode()).hexdigest()
@@ -7992,6 +8077,16 @@ class Daemon:
             self.shells.discard(threading.current_thread())
             self.shell_lines.pop(threading.current_thread(), None)
             self.save()
+
+    def not_run(self, cmd, command, why):
+        """A "!" line that was answered yes does not run after all (see run_shell, and
+        shell for one the daemon's end overtook): the log says so, the one sentence
+        for both, and the line is not known as taken any more: the same line sent
+        again is a new one."""
+        with self.sending:
+            if cmd.get("uuid") in self.written:
+                self.written.remove(cmd.get("uuid"))
+        self.note("error", text="%s was not run: %s" % (fenced(command), why))
 
     def end_shells(self):
         """The daemon ends, and what still runs of the person's "!" commands with it, each
@@ -8020,9 +8115,73 @@ class Daemon:
         shell that has ended is collected first: see group_refuses). Gone by then, it
         has ended; one that may be signalled by then is waited for and made to end
         as the others are.
-        Last, the lines whose shells were ended write their own rows' ends: lines_say."""
-        running = list(self.shell_procs)
+        Last, the lines whose shells were ended write their own rows' ends: lines_say.
+        What is to end is listed once, under the lock each line's shell is started
+        under (see shell: a line that begins in this moment is in the list, or is not
+        run): the shells, and then what lines left running (in that order: a line
+        that ends in this moment puts what it left among those before its shell
+        leaves the others, so it is in one of the two). Waited for no longer than
+        SHELL_ENDS_S: a start that does not come back (the folder of a mount that is
+        gone) holds no daemon's end.
+        A line that ran when this began is there for as long as its SHELL runs or
+        somebody is left in its GROUP (`lives`), and is told and made to end by the
+        group. Asked of the shell alone, `!sh -c 'trap "" TERM; server'; echo over`
+        and `(server &); wait` were over once the shell had died at the word: the
+        job in its group was neither waited for nor made to end, and ran on under a
+        row that said "-15" and a file that said `shells: 1` beside `shells_ended`.
+        Such a job that stays (it is another user's) is named as what a line left
+        running is; and so is what was in the group of a line whose shell had ended
+        by itself when this began, whichever of the two lists it stood in.
+        Then the slot's file is made to say what is so: what was made to end is gone
+        a moment later, and the list of what is left is made anew."""
+        self.tend_left()
+        listed = self.shell_starts.acquire(timeout=SHELL_ENDS_S)
+        try:
+            running = list(self.shell_procs)
+            lines = dict(self.shell_by)
+            self.lines_met.update(list(self.shells))
+            with self.left_lock:
+                left = self.left_running()
+                by = dict(self.left_by)
+        finally:
+            if listed:
+                self.shell_starts.release()
         deaf = set()  # the groups that are there and took no signal
+        empty = set()  # the groups of lines' shells seen with nobody in them: not asked again (the number is anybody's from then on)
+
+        def lives(proc):
+            """Whether a line that ran when the end began is still there: its shell,
+            or whoever is left in its group (what has ended there is collected
+            first: see collected)."""
+            if proc.poll() is None:
+                return True
+            if proc.pid not in empty:
+                collected(proc.pid)
+                if not group_there(proc.pid):
+                    empty.add(proc.pid)
+            return proc.pid not in empty
+
+        # Each group that is to end, with how it is known to be there still: what a
+        # line left, as it is counted; a line by its shell and its group (one that
+        # stands in both lists, by the second: it asks no less).
+        there = {one[0]: (lambda one=one: left_runs(one)) for one in left}
+        there.update((proc.pid, lambda proc=proc: lives(proc)) for proc in running)
+        # …and the line of each whose row was written before this began: the rows
+        # below name them.
+        named = dict((group, by.get(group)) for group, _reader in left)
+        for proc in running:
+            if proc.returncode is not None and proc.pid not in named and lives(proc):
+                named[proc.pid] = lines.get(proc)
+
+        def still(seconds):
+            """Those that are there and took their signals, once none is or `seconds`
+            went by."""
+            deadline = time.time() + seconds
+            while True:
+                groups = [group for group, runs in there.items() if group not in deaf and runs()]
+                if not groups or time.time() >= deadline:
+                    return groups
+                time.sleep(0.02)
 
         def told(groups, sig):
             """The signal for each of `groups`: those that refused it and are there."""
@@ -8035,23 +8194,13 @@ class Daemon:
                     proc.poll()
                 deaf.update(group for group in groups if group_refuses(group))
 
-        unheard = told([proc.pid for proc in running], signal.SIGTERM)
-        self.tend_left()
-        with self.left_lock:
-            left = self.left_running()
-            by = dict(self.left_by)
-        refused(unheard + told([group for group, _reader in left], signal.SIGTERM))
-        deadline = time.time() + SHELL_ENDS_S
-        while True:
-            # (A line that runs, by its shell; what one left, as it is counted.)
-            still = [proc.pid for proc in running if proc.poll() is None] + [one[0] for one in left if left_runs(one)]
-            still = [group for group in still if group not in deaf]
-            if not still or time.time() >= deadline:
-                break
-            time.sleep(0.02)
-        refused(told(still, signal.SIGKILL))
-        ended = [by.get(group) for group, _reader in left if group not in deaf]
-        stayed = [by.get(group) for group, _reader in left if group in deaf]
+        refused(told(list(there), signal.SIGTERM))
+        refused(told(still(SHELL_ENDS_S), signal.SIGKILL))
+        ended = [line for group, line in named.items() if group not in deaf]
+        # (…and what a line that was ended here left in its group, where that stays:
+        # the line's own row says how its shell ended, and nothing of the job.)
+        stayed = [line for group, line in named.items() if group in deaf] + [
+            lines.get(proc) for proc in running if proc.pid in deaf and proc.pid not in named and proc.poll() is not None]
         try:
             if ended:
                 self.note("error", text=left_ended(ended), left=len(ended))
@@ -8061,6 +8210,12 @@ class Daemon:
             self.say("what the \"!\" lines left running is ended, and the log could not be told: %r" % (e,))
             self.traced(e)
         self.lines_say([proc for proc in running if proc.pid in deaf])
+        # (What still reads the output of a job that was made to end sees that end a
+        # moment later; counted before, the file said `shells: 1` of what was gone.)
+        deadline = time.time() + SHELL_LINGER_S
+        while time.time() < deadline and any(group not in deaf for group, _reader in self.left_running()):
+            time.sleep(0.02)
+        self.tend_left()
 
     def lines_say(self, deaf=()):
         """The daemon's end waits here for the "!" lines whose shells it has just ended:
@@ -8078,11 +8233,21 @@ class Daemon:
         either: as many threads as there are such shells still running are left.
         Nor is the thread that asks (a thread does not wait for itself), nor one that
         was counted at its command's answer and has not begun (see handle): it says
-        that the line was not run, or says nothing."""
+        that the line was not run, or says nothing.
+        A line's thread is waited for until it is OVER, not until it is counted no
+        more: it leaves `shells` before its closing save (which says the count
+        without it), and asked for those that are counted the wait ended there, or
+        never began (a line whose shell died at the word is counted no more long
+        before the end comes here): the process could still end inside that save
+        (seen as a test of this wait that failed on a loaded machine: the thread
+        lived where `run` returned). So: every thread that was counted when the end
+        listed what is to end (`lines_met`, see end_shells), or at a look here."""
         me = threading.current_thread()
         deadline = time.time() + SHELL_SAYS_S
+        met = self.lines_met
         while time.time() < deadline:
-            lines = [line for line in list(self.shells) if line is not me and line.is_alive()]
+            met.update(list(self.shells))
+            lines = [line for line in met if line is not me and line.is_alive()]
             if len(lines) <= len([proc for proc in deaf if proc.poll() is None]):
                 break
             time.sleep(0.02)
@@ -8104,25 +8269,59 @@ class Daemon:
             self.save()
 
     def shell(self, cmd, command, uid, out_uuid):
-        self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+        mine = []  # the line's shell, once it is started
+
+        def begin(start):
+            """The line's row, and its shell started and listed, in one step with the
+            look at whether the daemon is ending, under the lock its end takes the list
+            of shells under (see end_shells). The line's thread looked last in `woken`
+            and nothing looked after: a stop a moment behind that look had its list
+            before the shell was in it. The shell was started all the same and nobody
+            ended it: the command ran on with no daemon and no end of its row, the end
+            waited its whole SHELL_SAYS_S for the line, and the slot's file said
+            `shells: 1` beside `shells_ended`, so the next start said nothing of it.
+            The row under the lock too: a line that is not run has none."""
+            with self.shell_starts:
+                if self.stopping:
+                    raise NotRun(GOING)
+                self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+                mine.append(start())
+                self.shell_by[mine[0]] = command
+                self.shell_procs.add(mine[0])
+                return mine[0]
+
         # (Told to the Claude Code that runs now and to no later one: a command that
         # outlived a /clear told its output to the new conversation.)
         claude = self.claude_now()
         started = time.time()
         env = self.ran_in()
+        left = None
         try:
-            # In a group of its own, which is ended whole at the limit (see apart).
-            out, err, code, stopped, left = apart([env.get("SHELL") or user_shell(), "-c", command], self.cwd, env,
-                                                    float(cmd.get("timeout") or 120), self.shell_procs)
+            try:
+                # In a group of its own, which is ended whole at the limit (see apart).
+                out, err, code, stopped, left = apart([env.get("SHELL") or user_shell(), "-c", command], self.cwd, env,
+                                                        float(cmd.get("timeout") or 120), None, begin)
+            finally:
+                # What the line left running is among those that count before its
+                # shell leaves the list of those that run: the daemon's end reads
+                # the two in the other order, and so finds the job in one of them
+                # (see end_shells). The shell left first, in `apart`, and a stop
+                # between the two found the job in neither.
+                if left:
+                    with self.left_lock:
+                        self.shells_left = self.left_running() + [left]
+                        self.left_by[left[0]] = command
+                for proc in mine:
+                    self.shell_procs.discard(proc)
+                    self.shell_by.pop(proc, None)
             stdout = out.text(30000)
             stderr = err.text(30000)
             if stopped:
                 stderr += "\n(stopped after %ss)" % int(cmd.get("timeout") or 120)
                 code = 124
-            elif left:
-                with self.left_lock:
-                    self.shells_left = self.left_running() + [left]
-                    self.left_by[left[0]] = command
+        except NotRun as e:
+            self.not_run(cmd, command, str(e))
+            return
         except Exception as e:
             stdout, stderr, code = "", str(e), 127
         self.note("bash_done", uuid=uid, out=out_uuid, stdout=stdout, stderr=stderr, code=code, ms=int((time.time() - started) * 1000))
@@ -8746,6 +8945,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
+            self.end_unsaid()
             self.tend_left()
             self.tend_log()
             quiet = self.unread_for(time.time())

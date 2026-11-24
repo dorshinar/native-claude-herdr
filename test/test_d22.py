@@ -496,6 +496,7 @@ class ACollectedShell:
     def __init__(self, pid):
         self.pid = pid
         self.polls = 0
+        self.returncode = None  # (as a process has it that nobody collected: see end_shells)
 
     def poll(self):
         self.polls += 1

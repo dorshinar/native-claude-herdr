@@ -23,7 +23,32 @@ tmp=/tmp
 mark=$(mktemp -d "$tmp/mc-t-XXXXXXXX")
 export MC_TEST_RUN="${mark##*/mc-t-}"
 out=
+# What a run started in sessions of its own (a "!" line's job of a daemon's test, thirty
+# seconds of `sleep`) is in no group of this script's, and outlived a run that was ended.
+# Known by where it works: in a folder under /tmp that has this run's own name, which no
+# other run has (see `mark`), so it is this run's and nobody else's: a path that BEGINS
+# with the run's folder name and its dash, nothing that only holds it or is one letter
+# longer. Looked for once what ran here is gone (nothing starts more), at every end of
+# the script (see `over`): a run that ended at its own limit (MC_NODE_LIMIT_S, the python
+# suite's own) left them as one that was signalled did. Only where the system says where
+# a process works (/proc: not on a Mac, where such a job lives out its seconds as before).
+strays='import os, signal, sys
+for name in os.listdir("/proc"):
+    if name.isdigit() and int(name) != os.getpid():
+        try:
+            if os.readlink("/proc/%s/cwd" % name).startswith(sys.argv[1]):
+                os.kill(int(name), signal.SIGKILL)
+        except OSError:
+            pass'
+swept=
+sweep() {
+  if [ -z "$swept" ] && [ -d /proc/self ] && command -v python3 > /dev/null; then
+    swept=1
+    python3 -I -S -c "$strays" "$tmp/mc-t-$MC_TEST_RUN-" || :
+  fi
+}
 over() {
+  sweep
   if [ -n "$out" ]; then rm -f "$out"; fi
   rm -rf "$mark" "$tmp"/mc-t-"$MC_TEST_RUN"-*
 }
@@ -37,14 +62,23 @@ trap over EXIT
 # do by default: sh has a command beside it ignore both, and everything the tests start
 # would inherit that. Without python3 it is the one process, as sh starts it.)
 child=
+# (`launching`, `before`: from right before a command is started beside the script until
+# its number is kept in `child`. A signal in between found `child` empty, ended nothing
+# and left with the run alive, its folder removed under it: the trap then takes the
+# number from the shell's own word for what it started last, `$!`, where that changed.)
+launching=
+before=
 group='import os, signal, sys
 os.setpgid(0, 0)
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 signal.signal(signal.SIGQUIT, signal.SIG_DFL)
 os.execvp(sys.argv[1], sys.argv[1:])'
 run() {
+  before=${!:-}
+  launching=1
   if command -v python3 > /dev/null; then python3 -I -S -c "$group" "$@" & else "$@" & fi
   child=$!
+  launching=
   code=0
   wait "$child" || code=$?
   child=
@@ -63,20 +97,6 @@ gone() {
   done
   ! there
 }
-# What a run started in sessions of its own (a "!" line's job of a daemon's test, thirty
-# seconds of `sleep`) is in no group of this script's, and outlived a run that was ended.
-# Known by where it works: in a folder under /tmp that has this run's own name, which no
-# other run has (see `mark`), so it is this run's and nobody else's. Looked for once the
-# run's group is gone (nothing starts more), and only where the system says where a
-# process works (/proc: not on a Mac, where such a job lives out its seconds as before).
-strays='import os, signal, sys
-for name in os.listdir("/proc"):
-    if name.isdigit() and int(name) != os.getpid():
-        try:
-            if os.readlink("/proc/%s/cwd" % name).startswith(sys.argv[1]):
-                os.kill(int(name), signal.SIGKILL)
-        except OSError:
-            pass'
 # A signal: what runs here is told to end (its group, and only that one: this script's
 # own is its caller's too), made to after one second, and then the script leaves with
 # the signal's code, which runs `over`: after the run, never under it.
@@ -87,6 +107,7 @@ for name in os.listdir("/proc"):
 # and a half and is made to. `-k 1` is still too short: say `-k 5`.)
 ended() {
   trap '' HUP INT QUIT TERM
+  if [ -z "$child" ] && [ -n "$launching" ] && [ "${!:-}" != "$before" ]; then child=$!; fi
   if [ -n "$child" ]; then
     kill -s TERM -- "-$child" 2> /dev/null || kill -s TERM "$child" 2> /dev/null || :
     if ! gone; then
@@ -94,9 +115,7 @@ ended() {
       kill -s KILL "$child" 2> /dev/null || :
       gone || :
     fi
-    if [ -d /proc/self ] && command -v python3 > /dev/null; then
-      python3 -I -S -c "$strays" "$tmp/mc-t-$MC_TEST_RUN-" || :
-    fi
+    sweep
   fi
   exit "$1"
 }

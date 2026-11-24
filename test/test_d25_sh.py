@@ -18,6 +18,12 @@ process of the group is told; a second signal changes nothing; what a run starte
 session of its own, working in the run's own folder, is ended with it; and the run's
 own folders in /tmp go.
 
+Pass 26 (the daemon lens, read): a signal between the start of what the script runs and
+the keeping of its number (`&`, `child=$!`) left the run alive, its folder removed under
+it; a run that ended at its OWN limit swept no strays; and the sweep's rule (a process
+that works in a folder of this run's own name) is held with decoys beside it: a folder
+one letter longer, another run's, a path that only holds the name.
+
 Here the script itself (a copy, in a tree of the test's own with a lint that says yes and
 one test file that sleeps), in a session of its own, so that nothing of the suite that
 runs this file is in its group. Every process is started here and ended here.
@@ -77,8 +83,15 @@ class Sleeps(unittest.TestCase):
         with open(os.environ["D25_PID"] + ".part", "w") as f:
             f.write("%d %s %s" % (os.getpid(), RUN, "ignored" if signal.getsignal(signal.SIGINT) == signal.SIG_IGN else "default"))
         os.rename(os.environ["D25_PID"] + ".part", os.environ["D25_PID"])
+        if os.environ.get("D26_LIMIT"):
+            os._exit(3)  # (as a run that ends at its own limit: by itself, with what it started still there)
         time.sleep(60)
 """
+# A line for the copy of the script, right behind the start of what it runs and before the
+# number of that is kept: once the test sleeps (looked for a bounded while), the script
+# signals itself there.
+BETWEEN = ('  if [ -n "${D26_BETWEEN:-}" ]; then n=0; while [ ! -e "$D25_PID" ] && [ "$n" -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; '
+           'kill -s TERM $$; fi\n')
 # A child of the sleeping test, in the test's own group (no test file: the loader does not take it).
 CHILD = """
 import os, signal, sys, time
@@ -346,6 +359,73 @@ class TheSuitesScriptIsEndedAtOnce(unittest.TestCase):
         self.over(pid, run)
         self.assertTrue(until(lambda: not alive(more["stray"]), 3), "a job in a session of its own outlived the run")
         self.assertTrue(alive(more["elsewhere"]), "a process that does not work in the run's folder was ended")
+
+    def test_a_signal_between_the_start_and_the_keeping_of_its_number_still_ends_the_run(self):
+        # Held at the line, not by luck: the copy signals itself between `&` and `child=$!`.
+        path = os.path.join(self.root, "tools", "test.sh")
+        with open(path) as f:
+            text = f.read()
+        self.assertEqual(text.count("  child=$!\n"), 1)
+        with open(path, "w") as f:
+            f.write(text.replace("  child=$!\n", BETWEEN + "  child=$!\n"))
+        self.a_file("test_sleeps.py", PY_SLEEPS)
+        for shell in ("sh", "dash", "bash"):
+            if not shutil.which(shell):
+                continue
+            self.anew()
+            proc = self.started(["py"], shell=shell, D26_BETWEEN="1")
+            pid, run, _sigint = self.sleeping(proc)
+            self.back(proc, 143, time.time())
+            self.assertTrue(until(lambda: not alive(pid), 5), "the run lived on behind a script that had left (%s)" % shell)
+            self.over(pid, run)
+            # (…and it was told while its folder was there: nothing is removed under a run.)
+            with open(self.env["D25_TOLD"]) as f:
+                self.assertEqual(f.read(), "there", shell)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "no /proc here: such a job lives out its seconds")
+    def test_a_run_that_ends_by_itself_with_jobs_left_has_them_swept_too(self):
+        # A run that ends at its own limit (the node tests' `timeout`, the python suite's
+        # own clock): what runs here ends by itself, with what it started in sessions of
+        # its own still there. Swept at every end of the script, not only a signalled one.
+        self.a_file("test_sleeps.py", PY_SLEEPS)
+        elsewhere = os.path.join(self.root, "mc-t-another-run")
+        os.makedirs(elsewhere)
+        proc = self.started(["py"], D25_KIND="strays", D25_ELSEWHERE=elsewhere, D26_LIMIT="1")
+        # (Waited for by its end, not by its output: the jobs it left hold that open.)
+        self.assertEqual(proc.wait(120), 3)
+        with open(self.env["D25_PID"]) as f:
+            pid, run, _sigint = f.read().split()
+        more = self.more()
+        self.assertTrue(until(lambda: not alive(more["stray"]), 3), "a job in a session of its own outlived a run that ended by itself")
+        self.assertTrue(alive(more["elsewhere"]), "a process that does not work in the run's folder was ended")
+        self.over(int(pid), run)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "no /proc here: such a job lives out its seconds")
+    def test_the_sweep_ends_nothing_beside_the_runs_own_folders(self):
+        # Decoys of this test's own, each in a session of its own, working where the
+        # run's name is NEAR: a folder one letter longer than the run's, another run's
+        # whose name ends in this one's, and a path that holds the run's folder name
+        # without beginning with it. None is the run's; the run's own job goes.
+        self.a_file("test_sleeps.py", PY_SLEEPS)
+        elsewhere = os.path.join(self.root, "mc-t-another-run")
+        os.makedirs(elsewhere)
+        proc = self.started(["py"], D25_KIND="strays", D25_ELSEWHERE=elsewhere)
+        pid, run, _sigint = self.sleeping(proc)
+        more = self.more()
+        near = ["/tmp/mc-t-%s9-left" % run, "/tmp/mc-t-9%s-left" % run, os.path.join(self.root, "tmp", "mc-t-%s-left" % run)]
+        decoys = []
+        for folder in near:
+            os.makedirs(folder)
+            self.addCleanup(shutil.rmtree, folder, True)
+            decoys.append(subprocess.Popen(["sleep", "60"], cwd=folder, start_new_session=True))
+            self.addCleanup(lambda decoy=decoys[-1]: (decoy.kill(), decoy.wait()))
+        os.kill(proc.pid, signal.SIGTERM)
+        self.back(proc, 143, time.time())
+        self.over(pid, run)
+        self.assertTrue(until(lambda: not alive(more["stray"]), 3), "the run's own job outlived the run")
+        time.sleep(0.2)
+        self.assertEqual([folder for folder, decoy in zip(near, decoys) if decoy.poll() is not None], [], "the sweep ended a process that is not the run's")
+        self.assertTrue(alive(more["elsewhere"]))
 
     def test_the_usage_says_how_a_run_is_bounded(self):
         proc = self.started(["nothing"])

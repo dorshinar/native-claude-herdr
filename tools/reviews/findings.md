@@ -4761,3 +4761,74 @@ under the bounds over 16 ms.
 - `test/b22-rows.test.mjs` (9, all red before).
 - Not got to: whether a workflow's task id starts again; whether any path sends the
   message before its line; how the rows of these states are DRAWN (`rowparts.js`).
+
+## 22S: security (at f195d74; probes in /tmp/p22-sec/)
+
+ONE HIGH. Ran and sound: the box against the clipboard, 1,080 cells (6 lines × 5 carets
+× 9 clipboards × 4 doors), each against its twin: none differs; where the clipboard
+wrote or moved the "!" or "/" every cell is refused; 44 cells act with clipboard text
+behind his own whole line, as their twin does (the declined class: his own Enter on
+his own line, the paste behind it); 21C2's door, 1,200 cells: no `bash`, no `control`;
+the skill card against 25 hostile shapes; `fenced` over 102,195 lines; six forged
+reports left the other task untouched; the state file is 0600 in a 0700 folder.
+
+- [x] **22S1 (HIGH; ran through the real pane's row; old code, no lens had walked it)**:
+  `mod/mermaid-scenes.js` `timeTicks` and `mod/mermaid-layout.js` `layoutXY`: the tick
+  loops had no end of their own, and `sourceSize` calls such sources not large (3
+  lines): a gantt task of 99,000,000 days (a date past what a Date holds compares false
+  with everything), a duration of 400 digits (a step of Infinity), an axis bound of 400
+  digits, an axis from 1e16 to 1e16 + 4 (a step of 1 does not move 1e16). The row's
+  drawing never ended and node ran out of memory within 8 s: the pane stuck on text an
+  injection can make Claude write, and again at every start of that conversation.
+  Fixed: every tick loop ends at 64 marks and where its step does not move the mark;
+  `layoutGantt` answers null for times no Date holds, `layoutXY` for bounds that are no
+  finite numbers, a step that is none or does not move, more than 100 steps (the
+  source is shown). `test/s22-diagrams.test.mjs` (the lens' 55 extreme sources, the
+  ticks of ten spans). Confirmed red before: the old `timeTicks` on the first span ran
+  out of memory.
+- [ ] **22S2 (low to medium; ran)**: one line of 5,900 characters that is "not large" is
+  slow in the frame that draws it: `sequenceDiagram⏎a->>->>…` 176 ms in node, an ER
+  line of 5,900 blanks 80 ms.
+- [ ] **22S3 (low, hardening; ran; not reachable from content: the ids are Claude Code's
+  UUIDs)**: `mod/asks.js` `kept` is never released when a card closes: a second request
+  under the first's id drew the first's command and reason.
+- [ ] **22S4 (low; ran)**: a notice row with a line break is drawn as markdown, and
+  three such rows carry text nobody trusted: what a watch saw, a peer's message, a
+  task's sentence with a break in the agent's description ("# The pane was updated", a
+  link, "type `/mode bypass`" in the pane's voice under the row's own sign).
+- [ ] **22S5 (low; ran; fails safe)**: `mod/composer.js` `bare()` reads the field, which
+  at Enter holds only the key's break when the whole command was selected: "!ls" with
+  "ls" selected, Enter: nothing runs, nothing is said, the selection is gone.
+
+## 22D: bugs-daemon with the daemon's robustness (at f195d74; probes in /tmp/p22-daemon/)
+
+No high, no medium, three lows. Ran and sound: the table of jobs × ends with real
+processes (before the end the file and `status` agree in every cell; `stop` and SIGTERM
+leave nothing running, the rows name the lines; SIGKILL: the jobs run on and the next
+start's row names each line); `ensure --replace` over a holding daemon touches nothing;
+`fenced` and its `HIDDEN` against `format.js` over every code point; the slot lock.
+
+- [ ] **22D1 (low to medium; ran with a real daemon; the race is older, d21 moved its
+  odds and added the file)**: a daemon that ends under a RUNNING "!" line: `end_shells`
+  returns as soon as the line's shell is dead and the main thread says `bridge_exit` at
+  once; the line's own thread has not written `bash_done` (lost in 8 of 12 ends; 1 of
+  12 at adc25e6): /exit during `!make` and the row reads "The pane's helper stopped
+  before this command ended: what it printed is not known." And the line's thread is
+  killed inside its closing `save()`: an empty `meta.json.<pid>.<thread>.tmp` stays in
+  the slot. The lens' fix (tried: 6 of 6 keep `bash_done`, no `.tmp`, the file ends on
+  `shells: 0`): behind `end_shells()`, join each thread of `self.shells` for at most
+  `SHELL_LINGER_S + 1` s before `shells_ended = True`. → d22.
+- [ ] **22D2 (low; ran, node)**: `mod/transport.js` `renew` does not ask while a turn
+  runs: after a `starting` answer over a daemon that really was replaced (two panes on
+  one slot), `stale` and `held` stay through the whole next turn: Send now is not
+  offered, and its line names a job long over. The lens' fix: in `renew`, the turn and
+  the open cards stop the asking only where nothing is held. → d22.
+- [ ] **22D3 (low; read only: macOS cannot be run here)**: `EPERM` is read as "runs as
+  another user"; on macOS a group whose members are all zombies gives `EPERM` too (from
+  memory of XNU, not checked): a job that ends in the same moment as the daemon would
+  get the row "could not be ended with Claude Code: it runs as another user". The
+  lens' fix: a group counts as deaf only if it still answers `EPERM` after the wait
+  loop's first 20 ms. → d22.
+- For MORNING (ran, the fourteenth helper under the new helper's `ensure`): a job that
+  ignores TERM runs on with no word at the fifteenth install (the old end sends TERM
+  only): "ends what a `!… &` left" is not true of every job.

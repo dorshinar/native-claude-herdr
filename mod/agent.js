@@ -1941,6 +1941,11 @@ export class Agent {
       this.movedAt = Date.now();
       this.wrote(machine, tab, moved.block);
       this.front = moved.first;
+      // Looked into once more when the app has read that: what he does to the tab
+      // before it has (a pane traded with the block, within the app's second) gives
+      // the app's list the order it had before the move, nothing has "moved" for
+      // `astray`, and the pane sat in the block's place with no room for good.
+      this.settleAt = Date.now() + 2000;
       return;
     }
     if (!back) {

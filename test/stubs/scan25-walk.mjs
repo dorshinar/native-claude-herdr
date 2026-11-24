@@ -24,7 +24,12 @@
 // And of every Enter: exactly ONE of the four happened. Of the list: every name is a
 // row or another name of a row (none is lost), and Enter on a picked row does what the
 // row says (a row that says "terminal" opens one or is refused for the login; any
-// other row of Claude Code's goes to it; the pane's is the pane's).
+// other row of Claude Code's goes to it; the pane's is the pane's); a row picked for a
+// name is that name's row, and with no row picked Enter does what the name says.
+// `early`: he typed "/" before Claude Code had said a line (the list was asked for
+// with nothing of Claude Code's known): what it says afterwards reaches the rows all
+// the same. (Every pane had all of Claude Code's lines before its first key: rows made
+// once and never again lived the walk, 25T7.)
 import './register-tree.mjs';
 
 import { readFileSync } from 'node:fs';
@@ -148,7 +153,7 @@ const REFUSAL = /^\/\S+ needs (a|another) .*login/;
 // into a pane before it is used. Answers the flags, a sentence each; none: clean.
 export async function walk(
   t,
-  { names = TYPED, way, start, account, plant = null }
+  { names = TYPED, way, start, account, plant = null, early = false }
 ) {
   const world = STARTS[start];
   const login = ACCOUNTS[account];
@@ -158,6 +163,11 @@ export async function walk(
   let ran = [];
   async function pane() {
     m = await terminalPane(t, { known: REAL });
+    if (early) {
+      m.type('/');
+      m.c.menu();
+      m.put('');
+    }
     for (const d of world.lines) logged(m.v, m.cx, 'c', d);
     m.v.session.state.session.account = login.said;
     plant?.(m);
@@ -253,6 +263,15 @@ export async function walk(
     );
     if (!has && (start === 'start' || want !== 'claude'))
       flags.push(`LOST: ${where}: no row of the list has that name`);
+    // …and no name is a row twice (a command the running Claude Code listed, listed
+    // once more as the terminal's).
+    const its = rows.filter(
+      r => r.name === name || (r.aliases ?? []).includes(name)
+    );
+    if (its.length > 1)
+      flags.push(
+        `TWICE: ${where}: ${its.length} rows of the list have that name (${its.map(r => `/${r.name}, ${r.source ?? 'claude'}`).join('; ')})`
+      );
     // L, whichever way Enter was pressed: what the running Claude Code said it has
     // is never opened in a terminal.
     if (did.terminal && world.said.has(name))
@@ -322,5 +341,19 @@ export const PLANTS = {
       ...c,
       availability: ['claude-ai'],
     }));
+  },
+  // The list picks its best row whatever the word typed is (before 25Q5): "/doctor"
+  // before Claude Code's list came is the program's /skill-doctor, in a terminal.
+  'the list picks its best row for the whole name of another command': m => {
+    m.c.namesOther = () => false;
+  },
+  // The rows of the program's commands are made once and never again: what Claude
+  // Code said after his first "/" never reaches them, and its own commands still say
+  // "terminal".
+  'the rows are made once, never again': m => {
+    const made = Object.getPrototypeOf(m.of).rows;
+    m.of.rows = function (state) {
+      return this.kept ? this.kept.rows : made.call(this, state);
+    };
   },
 };

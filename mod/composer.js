@@ -1867,14 +1867,35 @@ export class Composer {
   }
 
   // The "/" list for a text, or null.
+  // The row it picks by itself is the one Enter runs (`submitText`), and what he sees
+  // highlighted: the best row for the word typed (input.js `highlighted`). Not where
+  // that word is the whole name of ANOTHER command (`namesOther`): no row is picked
+  // then, Enter does what the name says, as with the list closed, ↓ moves to the first
+  // row and Tab completes to it. A pick he moved to himself stands (`Picks.at`).
   slash(text) {
     const query = slashQuery(text);
     if (query === null) return null;
     const items = matches(this.commands(), query);
     if (!items.length) return null;
-    return this.listed('slash', text, items, highlighted(items), (item, cx) =>
-      this.complete(item, cx)
-    );
+    const best = highlighted(items);
+    const first = best >= 0 && this.namesOther(query, items[best]) ? -1 : best;
+    return this.listed('slash', text, items, first, (item, cx) => this.complete(item, cx));
+  }
+
+  // Whether `name`, typed whole behind the "/", is a command that Enter carries out
+  // under that name and that is not `row`: one of the pane's, one the running Claude
+  // Code said it has (`named`: its list, its skills, the names of its start), one of
+  // the terminal's (`terminalFor`). Such a name has a row of its own, which is the
+  // list's first, except in two moments: before Claude Code's own list has come the
+  // names of its start are no rows yet, and before the program's commands are read the
+  // terminal's are none. ("/doctor" and Enter in the first: the one row that held the
+  // word was the program's /skill-doctor, which runs in a terminal: Claude Code ended
+  // here, for a name it had said it has. "/theme" in the second, beside a skill
+  // "theme-factory": the skill ran.)
+  namesOther(name, row) {
+    if (!name || row.name === name || (row.aliases ?? []).includes(name)) return false;
+    const read = reads(`/${name}`, { files: this.files.length > 0, commands: this.named() });
+    return read.kind === 'pane' || (read.kind === 'claude' && (read.known || Boolean(this.terminalFor(read))));
   }
 
   // What floats over the box now: earlier prompts while they are looked through, files

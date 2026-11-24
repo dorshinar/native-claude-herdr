@@ -600,15 +600,18 @@ class Builtins {
     const free = name => !taken.has(name) && !commandNamed(name);
     this.free = free;
     const own = new Set(this.commands.map(c => c.name));
+    // (Not a name that is another command's own: that command has its row. 2.1.331's
+    // "routines" is a command and another name of /schedule: it stood in both rows,
+    // and which of the two Enter went by was the order of the program's list.)
+    const others = c => c.aliases.filter(a => free(a) && !own.has(a));
     const rows = [];
     for (const c of this.commands) {
       if (free(c.name)) {
-        rows.push({ ...c, aliases: c.aliases.filter(free), source: IN_TERMINAL, order: 9 });
+        rows.push({ ...c, aliases: others(c), source: IN_TERMINAL, order: 9 });
         continue;
       }
       if (taken.has(c.name)) continue;
-      // (Not a name that is another command's own: that command has its row.)
-      const [name, ...aliases] = c.aliases.filter(a => free(a) && !own.has(a));
+      const [name, ...aliases] = others(c);
       if (!name) continue;
       const description = plainLine(`Claude Code's own /${c.name}${c.description ? `: ${c.description}` : ''}`, 200);
       rows.push({ ...c, name, aliases, description, source: IN_TERMINAL, order: 9 });

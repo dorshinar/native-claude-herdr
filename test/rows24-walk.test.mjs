@@ -12,6 +12,19 @@
 // Its three planted faults are the tests of the oracle: each is seen, by the seeds
 // named, and the store as it is passes the same seeds.
 //
+// 24T5 (pass 24's tests lens): all of that holds a walk against the store's own reading
+// of the whole recording, and five planted faults lived, each in ground no recording
+// holds. So the walk writes lines of its own behind a recording (`scenes`: stubs/
+// rows24-walk.mjs `SCENES`) and holds each scene to what a PERSON expects, read from
+// the lines it wrote: a list that was refused is not the checklist; a task updated with
+// no new words keeps its own; what a command wrote as its error is plain lines; an
+// agent whose answer names it by no word is among the tasks; a record where a word
+// stands is said by its word, never "[object Object]". Of the suite's 300 seeds the
+// five plants are seen by 210 (S02, `todoOf`'s null), 300 (S04, a refused list), 300
+// (S05, an error as output), 174 (S06, an agent's id that is no word) and 300 (S12,
+// tools.js `asText`: planted in a copy of the tree, /tmp/mc-t24); the first four are
+// tests here.
+//
 // More walks than the suite's: ROWS24_SEEDS=5000 tools/test.sh node test/rows24-walk.test.mjs
 // (fresh seeds from ROWS24_FROM on, 100000 where none is given).
 // The whole file is bounded to 15 s: each test stops drawing seeds after BUDGET.
@@ -86,6 +99,10 @@ test('the walk: 300 recordings with one field of one line of a wrong kind: nothi
   assert.equal({}.polluted, undefined);
 });
 
+test("the walk: 300 recordings read whole, then five scenes of the walk's own lines in an order of the seed's, each held to what a person expects of it", t => {
+  walked(t, 'scenes', range(1, 300), 80);
+});
+
 // 24B2: the checklist is taken at a TodoWrite's answer. Read live, in two pieces cut at
 // every line, and from a snapshot at every seed, the recording's checklist is the same.
 test('24B2: the checklist of todos.jsonl is the same read live, in pieces cut at every line, and from a snapshot', () => {
@@ -148,6 +165,51 @@ test("the oracle sees a snapshot that begins inside a message (planted in tail.p
   assert.equal(flagged(own, 'snap', seeds, snapshots(from, to)).bad.length, 0, 'the helper as it is passes the same walks');
 });
 
+// 24T5: four of the lens' five plants (the fifth is in tools.js), each seen by the scenes
+// of the suite's first forty seeds, by the scene that is about it, and the store as it
+// is passes the same walks. `least`: how many of the forty must see it (a scene draws
+// what it tells from the seed: a null for what is being done alone, or an agent named
+// by a number, shows nothing of its plant).
+for (const [what, old, put, flag, least] of [
+  [
+    'a to-do that loses its words to an update that has none (planted: `todoOf` keeps a null as an empty text)',
+    'todo[key] === undefined || todo[key] === null',
+    'todo[key] === undefined',
+    'scene-kept',
+    20,
+  ],
+  [
+    'a list that was refused standing as the checklist (planted: `taskListFrom` no longer asks whether the answer is an error)',
+    'row.result.isError || ',
+    '',
+    'scene-refused',
+    40,
+  ],
+  [
+    "a command's error drawn as markup (planted: what it wrote as its error is a note of what it printed)",
+    "threw === null ? 'command_output' : 'command_error'",
+    "'command_output'",
+    'scene-error',
+    40,
+  ],
+  [
+    'an agent that is not among the tasks, or is there as "[object Object]" (planted: its id is whatever its answer names it by)',
+    "typeof named === 'string' && named ? named : row.toolId",
+    'named ?? row.toolId',
+    'scene-agent',
+    15,
+  ],
+])
+  test(`the oracle sees ${what}`, async () => {
+    const planted = walker(await storeWith(old, put));
+    const seeds = range(1, 40);
+    const seen = flagged(planted, 'scenes', seeds).bad;
+    assert.ok(seen.length >= least, `${seen.length} of ${seeds.length} seeds see it`);
+    const other = seen.filter(b => !b.flags.some(f => f.flag === flag));
+    assert.equal(other.length, 0, `seen by another flag than ${flag}:\n${told(other)}`);
+    assert.equal(flagged(own, 'scenes', seeds).bad.length, 0, 'the store as it is passes the same walks');
+  });
+
 if (MORE)
   test(`the walk: ${MORE} fresh walks of each kind from ${FROM}`, { timeout: 600000 }, t => {
     const seeds = range(FROM, MORE);
@@ -156,4 +218,5 @@ if (MORE)
     walked(t, 'died', seeds, MORE);
     walked(t, 'mixed', seeds, MORE);
     walked(t, 'hostile', seeds, MORE);
+    walked(t, 'scenes', seeds, MORE);
   });

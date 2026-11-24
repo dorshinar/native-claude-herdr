@@ -23,7 +23,7 @@ class TheWordBehindTheJobsEnd(d21.Jobs):
         self.addCleanup(thread.join, 20)
         self.addCleanup(d.ending.set)
         self.addCleanup(setattr, d, "stopping", True)
-        self.assertTrue(tb.until(lambda: d.started, 5))
+        self.assertTrue(tb.until(lambda: d.started and d.started[-1].asked("initialize"), 5))
         tb.answer_to(d, d.started[-1], "initialize", {})
         d.state, d.at_rest = "idle", True
         self.leaves(d)

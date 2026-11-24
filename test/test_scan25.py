@@ -169,6 +169,130 @@ class TheProgramTheConversationRuns(Scratch):
         self.assertEqual(helper.program(os.path.join(self.tmp, "none")), os.path.realpath(os.path.join(self.tmp, "none")))
 
 
+def offered(text):
+    """What the reading says of the one command in `text`."""
+    tmp = tempfile.mkdtemp(prefix="mc-scan25-")
+    try:
+        path = os.path.join(tmp, "claude")
+        with open(path, "w") as f:
+            f.write(text)
+        found = helper.read(path)
+    finally:
+        shutil.rmtree(tmp, True)
+    return {c["name"]: c.get("availability", "not said") for c in found["commands"]}
+
+
+def one(more, name="cmd"):
+    return 'var a={type:"local-jsx",name:"%s",description:"D"%s};\n' % (name, more)
+
+
+class WhoACommandIsOfferedTo(Scratch):
+    """25Q2: `availability` as the program's text gives it. 2.1.331 reads it so (`Boe`):
+    no such field: every login; a list: a login that has ONE of them ("claude-ai",
+    "console", "console-profile")."""
+
+    def test_the_list_as_the_literal_has_it(self):
+        # (Each as 2.1.331 writes it: /upgrade, /install-github-app, /teleport.)
+        self.assertEqual(offered(one(',availability:["claude-ai"],isEnabled:zNe')), {"cmd": ["claude-ai"]})
+        self.assertEqual(offered(one(',availability:["claude-ai","console"]')), {"cmd": ["claude-ai", "console"]})
+        self.assertEqual(offered(one(',aliases:["tp"],availability:["claude-ai","console-profile"],isEnabled:()=>Pt()||A3n()')), {"cmd": ["claude-ai", "console-profile"]})
+        self.assertEqual(offered(one(",availability:['claude-ai' , 'console']")), {"cmd": ["claude-ai", "console"]})
+
+    def test_a_command_with_no_such_field_is_everybodys(self):
+        self.assertEqual(offered(one("")), {"cmd": None})
+        self.assertEqual(offered(one(',aliases:["x"],argumentHint:"[y]"')), {"cmd": None})
+
+    def test_what_is_no_list_of_plain_words_says_nothing(self):
+        for more in (
+            ",availability:Xy",
+            ',availability:[Xy,"claude-ai"]',
+            ',availability:["claude-ai",...more]',
+            ',availability:e?["claude-ai"]:["console"]',
+            ',get availability(){return["claude-ai"]}',
+            ',availability:["Claude AI"]',
+            ',availability:["claude-ai\\n"]',
+            ',availability:["%s"]' % ("a" * 41),
+            ",availability:[%s]" % ",".join('"w%d"' % n for n in range(9)),
+            ',availability:"claude-ai"',
+        ):
+            self.assertEqual(offered(one(more)), {"cmd": None}, more)
+        # (A list of none is said as it is: the pane refuses nothing by it.)
+        self.assertEqual(offered(one(",availability:[]")), {"cmd": []})
+        self.assertEqual(offered(one(",availability:[%s]" % ",".join('"w%d"' % n for n in range(8)))), {"cmd": ["w%d" % n for n in range(8)]})
+
+    def test_a_command_written_twice_is_offered_as_either_literal_says(self):
+        # (2.1.331 has /teleport twice: the command, and a stand-in of three fields.)
+        stand_in = 'jte({name:"cmd",aliases:["tp"],description:"D"});\n'
+        with_list = one(',availability:["claude-ai","console-profile"]')
+        self.assertEqual(offered(with_list + stand_in), {"cmd": ["claude-ai", "console-profile"]})
+        self.assertEqual(offered(stand_in + with_list), {"cmd": ["claude-ai", "console-profile"]})
+        # Two lists: a login that either names.
+        self.assertEqual(offered(one(',availability:["claude-ai"]') + one(',availability:["console","claude-ai"]')), {"cmd": ["claude-ai", "console"]})
+
+    def test_what_was_kept_before_the_field_is_read_fresh(self):
+        self.assertEqual(helper.SCAN, 2)
+        path = self.made(os.path.join(self.tmp, "claude"), one(',availability:["claude-ai"]'))
+        about = os.stat(path)
+        old = {"commands": [{"name": "cmd", "aliases": [], "kind": "local-jsx", "description": "D", "hint": ""}], "marks": 1, "left_out": 0, "version": None}
+        with open(self.place, "w") as f:
+            json.dump({"scan": 1, "programs": {os.path.realpath(path): {"stamp": [about.st_size, about.st_mtime_ns], "found": old, "at": 1}}}, f)
+        said = self.asked("--bin", path)
+        self.assertIs(said["cached"], False)
+        self.assertEqual(said["commands"][0]["availability"], ["claude-ai"])
+        again = self.asked("--bin", path)
+        self.assertEqual((again["cached"], again["commands"][0]["availability"]), (True, ["claude-ai"]))
+
+    def test_run_as_the_pane_runs_it_the_helper_still_fits_one_argument(self):
+        with open(HELPER, encoding="utf-8") as f:
+            self.assertLess(len(f.read().encode("utf-8")), 60000)  # (one argument holds 128 KiB)
+
+
+# What the protocol lens read of 2.1.331's own text (/tmp/mc-p25-q/table.tsv, `av=`):
+# the thirteen commands it offers only to some logins.
+OFFERED_331 = {
+    "access": ["claude-ai"],
+    "autofix-pr": ["claude-ai", "console-profile"],
+    "chrome": ["claude-ai"],
+    "desktop": ["claude-ai"],
+    "install-github-app": ["claude-ai", "console"],
+    "install-slack-app": ["claude-ai"],
+    "remote-env": ["claude-ai", "console-profile"],
+    "teleport": ["claude-ai", "console-profile"],
+    "ultraplan": ["claude-ai"],
+    "upgrade": ["claude-ai"],
+    "use-case": ["claude-ai"],
+    "voice": ["claude-ai"],
+    "web-setup": ["claude-ai"],
+}
+
+
+class TheKeptAnswerOfTheRealProgram(unittest.TestCase):
+    """test/golden/scan-2.1.331.json is what the node tests take for the program's
+    commands (scan25-walk): it says what the lens read, and it is this helper's own
+    answer for the real program wherever that program is at hand."""
+
+    def setUp(self):
+        with open(GOLDEN, encoding="utf-8") as f:
+            self.golden = json.load(f)
+
+    def test_it_says_what_the_lens_read_of_the_programs_text(self):
+        self.assertEqual(self.golden["version"], "2.1.331")
+        self.assertEqual(len(self.golden["commands"]), 115)
+        self.assertEqual(sum(len(c["aliases"]) for c in self.golden["commands"]), 26)
+        self.assertEqual({c["name"]: c["availability"] for c in self.golden["commands"] if c["availability"] is not None}, OFFERED_331)
+
+    def test_it_is_the_helpers_answer_for_the_real_program(self):
+        path = os.path.join(VERSIONS, "2.1.331")
+        if not os.path.isfile(path):
+            self.skipTest("no %s on this machine" % path)
+        tmp = tempfile.mkdtemp(prefix="mc-scan25-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        done = subprocess.run([sys.executable, "-I", HELPER, "scan", "--bin", path, "--state", tmp, "--version", "2.1.331"], capture_output=True, text=True, timeout=120)
+        said = json.loads(done.stdout)
+        self.assertNotIn("reason", said)
+        self.assertEqual({key: said[key] for key in ("version", "commands", "marks", "left_out")}, self.golden)
+
+
 class TheRealProgram(unittest.TestCase):
     """Where this machine has Claude Code 2.1.331: the version it says of itself is the
     one its `init` says (the recorded start: "claude_code_version":"2.1.331"), so the

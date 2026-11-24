@@ -47,6 +47,7 @@ test("a version: asked once, on Claude's machine, and the commands nobody else h
     description:
       'Open a pull request if there is none, review it here, then watch it',
     hint: '[low|medium|high|xhigh|max] [<pr#>|<pr url>|stop|terms] [+bot ...]',
+    availability: null,
     source: 'terminal',
     order: 9,
   });

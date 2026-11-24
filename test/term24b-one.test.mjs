@@ -22,7 +22,8 @@ const { IN_TERMINAL } = await import('../mod/builtins.js');
 
 const THEME = ['/', 't', 'h', 'e', 'm', 'e'];
 // The program's commands with two the table of before has too, one of them for a
-// claude.ai login only.
+// claude.ai login only: each says who it is offered to as the reading of 2.1.331 does
+// (`availability`, test/golden/scan-2.1.331.json; `needsLogin` goes by the row).
 const MORE = {
   version: '2.1.331',
   commands: [
@@ -33,6 +34,7 @@ const MORE = {
       kind: 'local-jsx',
       description: 'Upgrade to Max',
       hint: '',
+      availability: ['claude-ai'],
     },
     {
       name: 'statusline',
@@ -47,6 +49,7 @@ const MORE = {
       kind: 'local-jsx',
       description: 'Set up Actions',
       hint: '',
+      availability: ['claude-ai', 'console'],
     },
   ],
 };

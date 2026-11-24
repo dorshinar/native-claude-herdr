@@ -30,8 +30,10 @@ import {
 import { TERMINAL_ONLY, commandNamed, resumedIn } from './commands.js';
 import { plainLine, unhidden } from './format.js';
 import { MOD } from './transport.js';
+import { namedAs } from './commands.js';
 
 const NAMED = /^[a-z][a-z0-9_:-]{0,48}$/; // a command's name as builtins.py says it
+const LOGIN = /^[a-z][a-z0-9-]{0,39}$/; // a word of a command's `availability`, as builtins.py says it
 const VERSION = /^\d+\.\d+\.\d+[0-9A-Za-z.+-]{0,24}$/;
 const MOST = 300; // rows taken of one answer
 const SCAN_MS = 20000; // what the reading is given there (it takes two seconds, and none where it is kept)
@@ -63,6 +65,9 @@ const TURNED_OFF = / is turned off while /;
 // What the helper answered, as rows the pane can trust the shape of: each name one a
 // person can type, each description and hint one plain line (a character that does not
 // show is written out, format.js `plainLine`), capped as the list's other rows are.
+// `availability`: the logins the program offers the command to (commands.js
+// `needsLogin`), a list of at most eight plain words, or null: every login, and
+// whatever else stands there (nothing is refused by what the pane cannot read).
 export function scanned(said) {
   const out = [];
   const seen = new Set();
@@ -87,6 +92,10 @@ export function scanned(said) {
         .slice(0, 8),
       description: text(c.description, 200),
       hint: text(c.hint, 80),
+      availability:
+        Array.isArray(c.availability) && c.availability.length <= 8 && c.availability.every(word => typeof word === 'string' && LOGIN.test(word))
+          ? [...c.availability]
+          : null,
     });
   }
   return out;
@@ -413,11 +422,13 @@ class Builtins {
   // program's), and Enter on it opens the terminal as on any other.
   named(name, state) {
     this.rows(state);
-    const row = this.kept.byName.get(name) ?? null;
-    if (row || (this.known && this.commands.length)) return row;
-    return TERMINAL_ONLY.has(name) && this.free(name)
-      ? { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 }
-      : null;
+    let row = this.kept.byName.get(name) ?? null;
+    if (!row && !(this.known && this.commands.length) && TERMINAL_ONLY.has(name) && this.free(name))
+      row = { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 };
+    // (What the command needs of a login is asked next, by the name alone: commands.js
+    // `needsLogin` reads it from this row. The table's row says nothing of it.)
+    namedAs(name, row);
+    return row;
   }
 
   // His "/" line went to Claude Code as it is (composer.js `submitText`): what comes

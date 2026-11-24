@@ -548,7 +548,78 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   if (!header || typeof header !== 'object' || Array.isArray(header))
     throw unshaped(unexpected('the log reader', out.slice(0, 160)));
   if (header.error) throw new Error(String(header.error));
-  return { header, body: cut < 0 ? '' : out.slice(cut + 1) };
+  const body = cut < 0 ? '' : out.slice(cut + 1);
+  // (The header alone is quoted: what was cut is a line of the conversation, and its
+  // words are not the reader's answer.)
+  if (!cameWhole(`${key(machine)}\n${slot}`, header, body, Boolean(past)))
+    throw unshaped(unexpected('the log reader', (cut < 0 ? out : out.slice(0, cut)).slice(0, 160)));
+  return { header, body };
+}
+
+// Whether a read's body came whole. The header says where the reader read from and to
+// (`from`, `o`: bytes of the log), and a plain read sends those bytes as they stand: its
+// body weighs `o - from`, to the byte. An answer that was cut on its way has a header
+// that reads and a body that ends early: taken whole, the place moved to `o`, the half
+// line was dropped without a row, and every line behind the cut was missing until the
+// pane was loaded again (where a log's first read was the cut one: an empty pane over
+// a conversation). Such a read is one that failed (`unshaped`): the loop pauses and
+// reads again from the same place.
+// Where the body is not those bytes by the reader's design (tail.py):
+//   - a log's start and a piece of the past (`snapshot`, `--past`) leave out what is
+//     needed live only and begin where the conversation does: shorter by any count,
+//     and the header does not say by how much. Where the reader says how many bytes
+//     it sent (`n`), that is the measure, for every kind of read; one that does not
+//     is held only to its last line being whole (a cut on a line's end is taken, as
+//     every cut was);
+//   - a line too long for one answer goes as one short line that says so (`left_out`:
+//     the line's length, which with its line break is `o - from`).
+// What a body may differ by without having been cut:
+//   - its last line break (an output handed on without it): every line is whole;
+//   - a letter that is no text (half a letter in the log: a write that broke on a
+//     full disk) comes as U+FFFD, three bytes for what was one to three.
+// And a difference nothing here has a name for must not close a conversation for good:
+// SHORT_MOST reads of one place in a row that each differ by the same count and are
+// made of whole lines are how those bytes arrive here, not a cut (a link cuts where it
+// drops, another byte each time, and seldom at a line's end): the next is taken as it
+// came. `where`: the slot the count is kept for.
+const SHORT_MOST = 3;
+const short = new Map();
+const LEFT_OUT = /"left_out":(\d+)\}\}\n?$/;
+function cameWhole(where, header, body, past) {
+  // (An answer that names no place is the loop's to judge: `inLog`.)
+  if (!Number.isInteger(header.from) || !Number.isInteger(header.o)) return true;
+  const ended = body === '' || body.endsWith('\n');
+  if (!ended) {
+    // The last line has no end: whole only where it reads as a line of the log does
+    // (an object: one that was cut has no closing brace).
+    let last = null;
+    try {
+      last = JSON.parse(body.slice(body.lastIndexOf('\n') + 1));
+    } catch {
+      last = null;
+    }
+    if (!last || typeof last !== 'object') {
+      short.delete(where);
+      return false;
+    }
+  }
+  const told = Number.isInteger(header.n);
+  const said = told ? header.n : header.snapshot || past ? null : header.o - header.from;
+  let by = said === null ? 0 : said - Buffer.byteLength(body) - (ended ? 0 : 1);
+  if (by < 0 && -by <= 2 * (body.split('\uFFFD').length - 1)) by = 0;
+  if (by && !told && body.indexOf('\n') >= body.length - 1 && Number(LEFT_OUT.exec(body)?.[1]) + 1 === said) by = 0;
+  if (!by) {
+    short.delete(where);
+    return true;
+  }
+  const before = short.get(where);
+  const times = before && before.from === header.from && before.by === by ? before.times + 1 : 1;
+  if (times > SHORT_MOST) {
+    short.delete(where);
+    return true;
+  }
+  short.set(where, { from: header.from, by, times });
+  return false;
 }
 
 // Whether a reader's answer names a place in the log: where it read to (`o`) and, for
@@ -1856,7 +1927,12 @@ export class Session extends Deadlines {
     // (A start the loop before this one began stays in its place: this loop waits for
     // it, `ensure`. One whose calls the app dropped was given up where that was learned:
     // `kick`.)
-    let failures = 0;
+    // (How many tries in a row failed: the pause before the next grows with it. Over
+    // once something of the log was read: `stream` says so. It was over as soon as the
+    // slot had answered: a reader whose every answer was none, with a slot that
+    // answered, was asked again each second for as long as that lasted, with a
+    // `status` and an `ensure` before each.)
+    this.failures = 0;
     // What the slot said of itself when the loop last connected (`status`), for as long
     // as the reading it began goes on: its word that the conversation is in a terminal
     // is for when the log has been read to its end (`sleepUntilWoken`).
@@ -1905,6 +1981,7 @@ export class Session extends Deadlines {
           });
           if (this.closed || mine !== this.generation) return;
           if (!inLog(first.header)) throw unshaped(NO_PLACE);
+          this.failures = 0;
           // (One that came by its second asking brought the smallest piece: that says
           // nothing of how the link carries megabytes, and gave back what misses took.)
           if (!first.again) this.arrived(first.took, patience);
@@ -1948,7 +2025,6 @@ export class Session extends Deadlines {
           }
           this.quick = 0;
         }
-        failures = 0;
         this.at('stream');
         await this.stream(cx, mine, slot);
         // (It slept and was woken, or the log started over: a daemon is there, and what
@@ -1958,7 +2034,7 @@ export class Session extends Deadlines {
         this.at('stream ended');
       } catch (e) {
         if (this.closed || mine !== this.generation) return;
-        failures += 1;
+        this.failures += 1;
         this.at(`failed: ${e?.message ?? e}`);
         this.link = 'offline';
         // A fault of the pane's own while it read is not the link's, whose words are its
@@ -1972,7 +2048,7 @@ export class Session extends Deadlines {
         this.error = own ? OWN_FAULT : String(e?.message ?? e);
         if (own) this.onFault?.(e);
         cx.notify();
-        await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(failures, 5)));
+        await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(this.failures, 5)));
       }
     }
   }
@@ -2057,6 +2133,7 @@ export class Session extends Deadlines {
         continue;
       }
       if (!inLog(header, true)) throw unshaped(NO_PLACE);
+      this.failures = 0; // (a read that was taken: see `run`)
       if (header.o > header.from)
         ready.set(header.from, { to: header.o, body: done.body, more: Boolean(header.more) });
       else if (!header.more && !ready.size) this.behind = false;

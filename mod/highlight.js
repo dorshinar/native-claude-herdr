@@ -201,18 +201,25 @@ export function languageOf(path) {
   return dot < 0 ? '' : (EXT[base.slice(dot + 1)] ?? '');
 }
 
-export function highlight(code, lang) {
+const familyOf = lang => {
   const name = String(lang ?? '').toLowerCase();
-  const resolved = FAMILY[name] !== undefined ? name : (ALIAS[name] ?? name);
+  return FAMILY[name] !== undefined ? name : (ALIAS[name] ?? name);
+};
+const MARKUP = new Set(['html', 'xml', 'svg', 'markup']);
+
+// Whether colouring a text of this language reads it letter by letter, which takes time
+// on a long one (about 1 ms for 1,000 characters). Any other is its lines as they are,
+// or told by how each line begins (a diff).
+export function scanned(lang) {
+  const resolved = familyOf(lang);
+  return MARKUP.has(resolved) || Boolean(FAMILY[resolved]);
+}
+
+export function highlight(code, lang) {
+  const resolved = familyOf(lang);
   let tokens;
   if (resolved === 'diff' || resolved === 'patch') tokens = diffTokens(code);
-  else if (
-    resolved === 'html' ||
-    resolved === 'xml' ||
-    resolved === 'svg' ||
-    resolved === 'markup'
-  )
-    tokens = markupTokens(code);
+  else if (MARKUP.has(resolved)) tokens = markupTokens(code);
   else if (resolved === 'md' || resolved === 'markdown')
     tokens = [[code, null]];
   else if (FAMILY[resolved]) tokens = scan(code, FAMILY[resolved]);

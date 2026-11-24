@@ -54,11 +54,16 @@
 //   sent-by-nobody          something went that no key explains
 //   esc-sent, esc-words-not-shown, esc-changed-box
 //                           Esc did more than close, deny or stop
+//   esc-words-lost, esc-line-as-words
+//                           Esc's "no" went without his plain words, or with a "/" line
+//                           or a shell line as words (every box since pass 24)
 //   silent                  a key sent nothing, left the box as it was and said no line
+//                           (a "/" line and a text with "@" too, since pass 24)
 //   undo-dead-token         the undo of a deletion brought a token back without its paste
 //   dead-token-unsaid       the words of a token with no paste behind it went, and no
 //                           line that says what they are stood at the key
-//   text-changed-by-itself  the text changed between two acts, and not by words coming back
+//   text-changed-by-itself  the text changed between two acts, and not by words coming
+//                           back above it (a box that emptied or filled too, since pass 24)
 //   threw, harness          something threw
 //
 // What the lens' own oracle flagged that is no fault, and how this one judges it (each
@@ -165,7 +170,7 @@ import { onMac } from './mac.mjs';
 import { holdClock, letGo, logged } from './pane.mjs';
 
 await import('../../mod/main.js');
-const { keysOn } = await import('../../mod/commands.js');
+const { boxKind, keysOn } = await import('../../mod/commands.js');
 const { changedSpan, deadTokens, expandPastes, pasteTokens } = await import('../../mod/input.js');
 const { edit: readEdit } = await import('../../mod/boxmarks.js');
 holdClock();
@@ -514,8 +519,6 @@ async function walk(mac, acts, mode) {
       T() === k.T &&
       !line() &&
       !k.search &&
-      !k.T.startsWith('/') &&
-      !k.T.includes('@') &&
       k.T !== '!' &&
       k.door !== 'esc'
     )
@@ -954,6 +957,13 @@ async function walk(mac, acts, mode) {
           const m = String(a.response.message ?? '');
           if (m.includes('rm -rf') && !said.includes('rm -rf'))
             flag('esc-words-not-shown', { shown: k.T, m });
+          // (Of every box, not only one with "rm -rf" in it: his plain words go with
+          // the "no", all of them, where no read is under way and he is not looking
+          // through earlier prompts; a "/" line or a shell line never does.)
+          const kind = boxKind(k.T);
+          if (said && kind === 'words' && !k.search && !k.pend && !m.endsWith(said))
+            flag('esc-words-lost', { shown: k.T, m });
+          if (said && kind !== 'words' && m.includes(said)) flag('esc-line-as-words', { shown: k.T, m });
         }
       }
       // (A shell line with nothing typed: the "!" goes.)
@@ -1090,8 +1100,10 @@ async function walk(mac, acts, mode) {
     if (landedNow) last = T();
     const before = T();
     if (before !== last) {
-      // The pane changed the text between two acts: only words coming back may.
-      const backs = before.endsWith(last) || last === '' || before === '';
+      // The pane changed the text between two acts: only words coming back above what
+      // the box holds may. (A box that emptied or filled by itself was forgiven until
+      // pass 24: nothing in a walk does either between two acts.)
+      const backs = last !== '' && before.endsWith(last);
       if (!backs) flag('text-changed-by-itself', { last, now: before });
       const by = before.length - last.length;
       for (const p of pending)

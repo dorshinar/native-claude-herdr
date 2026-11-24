@@ -75,7 +75,7 @@ export function kindOf(source) {
 // node. So a ";" that ends a statement counts as a line's end does, and a flowchart is
 // parsed here, which is cheap, up to `items` nodes and edges: more is large. The
 // layout is what takes the time, and it is not begun.)
-const LARGE = { lines: 120, chars: 6000, items: 240, line: 2000 };
+const LARGE = { lines: 120, chars: 6000, items: 240, line: 1000 };
 // The most a flowchart's parse makes for any caller: past it the source is no diagram
 // here (`diagram` answers null, and it shows as its source).
 const MOST = 5000;
@@ -91,7 +91,8 @@ export function sourceSize(source) {
   let count = 1;
   // (The longest line: in the other kinds one line of some thousands of characters is
   // read by patterns that go over it many times, 176 ms for a sequence diagram's
-  // "a->>->>…" of 5,900. A flowchart is counted by its parse.)
+  // "a->>->>…" of 5,900, and still 23 to 37 ms for one line of 2,000 in a class
+  // relation, an axis or a timeline. A flowchart is counted by its parse.)
   let line = 0;
   let longest = 0;
   for (let i = 0; i < text.length; i += 1) {
@@ -828,18 +829,20 @@ export function parseSequence(source) {
       )
     )
       continue;
-    m =
-      /^([^\s:+-][^:]*?)\s*(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->|->)\s*([+-]?)\s*([^:]+?)\s*:\s*(.*)$/.exec(
-        s
-      );
+    // (No two parts of this pattern may take the same blanks: with a blank's run free
+    // to four of them, "A->>" + 250 blanks + "B" and no colon took 3.8 s, 500 blanks
+    // more than a row's drawing ever gets. The names are trimmed here, and the mark of
+    // an activation before the second, "+" or "-", is taken off it.)
+    m = /^([^\s:+-][^:]*?)(<<-->>|<<->>|-->>|->>|--x|-x|--\)|-\)|-->|->)([^:]+):\s*(.*)$/.exec(s);
     if (m) {
       const from = add(m[1].trim());
-      const to = add(m[4].trim());
+      const who = m[3].trim();
+      const to = add(who.replace(/^[+-]\s*/, '') || who);
       steps.push({
         type: 'message',
         from,
         to,
-        text: clean(m[5]),
+        text: clean(m[4]),
         dashed: m[2].startsWith('--') || m[2].startsWith('<<--'),
         head: /x$/.test(m[2])
           ? 'cross'
@@ -1127,9 +1130,17 @@ function layoutXY(chart) {
   // end inside the row's drawing.)
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(step > 0) || lo + step === lo || (hi - lo) / step > 100)
     return null;
+  // (Each mark by its number, never by adding the step to the mark before: across a
+  // power of two a later mark stops moving though the first one moved, 9007199254740990
+  // to …994, or 0.9999999999999998 to 1.0000000000000002, and the ticks had no end. A
+  // mark that does not move makes no chart either.)
   const ticks = [];
-  for (let v = lo; v <= hi + step / 1000; v += step)
+  for (let i = 0; i <= 101; i += 1) {
+    const v = lo + i * step;
+    if (!(v <= hi + step / 1000)) break;
+    if (i && v === lo + (i - 1) * step) return null;
     ticks.push(Number(v.toFixed(10)));
+  }
   const fmt = v =>
     Math.abs(v) >= 1000
       ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)}k`

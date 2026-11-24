@@ -4929,3 +4929,40 @@ failed.
   mjs` (11), `test/t22-box.test.mjs` (6), `test/t22-held.test.mjs`.
 - No test and no reachable state found for: `editAt`'s conditions one by one, `marksTo`'s
   two, the note's `id &&`, two parts of `another`, `laterRun`'s first branch.
+
+## 22P: performance, and first of all work that never ends (at e411047; probes in /tmp/p22-perf/)
+
+TWO HIGH, both old code in `mod/mermaid-layout.js`, both found by walking every loop and
+pattern whose bound comes from content (361 pattern literals, 192 diagram sources of
+every kind, one process each) and not the last pass's diff.
+
+- [x] **22P1 (HIGH; ran, also through the real pane's row; 22S1's fix did not hold)**:
+  `layoutXY`: the guard asked whether the FIRST mark moves; where the axis crosses a
+  power of two a later mark stops moving: `xychart-beta⏎y-axis "Requests"
+  9007199254740990 --> 9007199254740994⏎bar [1, 2]`, and small numbers too
+  (0.9999999999999998 to 1.0000000000000002; 1,822 of 82,926 ranges around powers of
+  two in the lens' model). The row's first frame never returned. Fixed: each mark is
+  made by its number (`lo + i * step`, 102 at most), and a mark that did not move makes
+  no chart. `test/s22-diagrams.test.mjs`.
+- [x] **22P2 (HIGH; ran, also through the real pane's row; old; 22S2's bound on a line
+  did not reach it)**: `parseSequence`'s message pattern let four of its parts take the
+  same blanks: `sequenceDiagram⏎A->>` + 250 blanks + `B` (no colon) took 3.8 s, 500
+  blanks more than ten: about n⁴; 221 characters made a row's first frame take 1.5 s.
+  Fixed: no two parts of the pattern share the blanks (the names are trimmed in code,
+  the activation's "+" or "-" taken off the second there); 900 blanks: at once. Held
+  against the old pattern over 600,000 random lines (5,050 messages): none reads
+  otherwise; the lens' own check, 400,000 lines. `test/s22-diagrams.test.mjs` (the
+  time, and the messages as before).
+- [x] **22P3 (low; ran)**: `runs` copied at each end: a task taken up 3,000 times cost
+  2.4 s at every start. Added to in place.
+- [x] **22P4 (low; ran)**: patterns quadratic in one line under 2,000 characters (a
+  class relation 37 ms, an axis label 35, a timeline 28): `LARGE.line` is 1,000 now;
+  the store's strip of what a skill sent to the background appended (221 ms on 8,000
+  tabs) is found, not matched from every blank on.
+- Sound, measured: every other loop with a content-given bound ends (the gantt's ticks
+  at 64; flowcharts, pies, quadrants, journeys, timelines, git graphs, mindmaps with
+  1e308, 5e-324, cycles, things inside themselves: under 33 ms); markdown's and the
+  highlighter's patterns are linear; the first wave's box and store changes cost
+  nothing measurable.
+- Not got to: a 5 MB fence through the highlighter, find over 30 MB, a diff with hunk
+  headers of 1e9, the daemon's readers by running.

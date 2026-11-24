@@ -826,9 +826,10 @@ function assistant(state, message, parent, at, wrapper) {
   if (message.model === '<synthetic>' && (wrapper?.local_command_run || wrapper?.local_command_source)) {
     // (Without what a skill sent to the background appends for Claude Code's own use:
     // read back from the session's file the note has the words alone.)
-    const text = textOf(message.content)
-      .replace(/\s*<forked-skill-launch>[\s\S]*<\/forked-skill-launch>\s*$/, '')
-      .trim();
+    // (Found, not matched from every blank on: 8,000 tabs took a fifth of a second.)
+    const whole = textOf(message.content).trim();
+    const launch = whole.endsWith('</forked-skill-launch>') ? whole.indexOf('<forked-skill-launch>') : -1;
+    const text = launch < 0 ? whole : whole.slice(0, launch).trim();
     // /color answers in words: the pane's header takes the colour from them.
     const said = COLOR_SAID.exec(text);
     if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
@@ -1887,7 +1888,9 @@ function system(state, d, at) {
         // (Which run ended, and that its end was said: the message to Claude of this
         // end names the run.)
         run: laterRun(before.run, d.run_id),
-        ...(typeof d.run_id === 'string' ? { runs: { ...before.runs, [d.run_id]: true } } : {}),
+        // (Added to in place: a copy at each end made a task taken up 3,000 times cost
+        // seconds at every start.)
+        ...(typeof d.run_id === 'string' ? { runs: Object.assign(before.runs ?? {}, { [d.run_id]: true }) } : {}),
         // A workflow's end may carry where its agents stood last (`workflow_progress`).
         workflow: endRows(before.workflow, d.workflow_progress),
         limitWait: before.limitWait ? 0 : null,

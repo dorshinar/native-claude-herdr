@@ -7,7 +7,7 @@ import './stubs/register-core.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { diagram, sourceSize } = await import('../mod/mermaid-layout.js');
+const { diagram, parseSequence, sourceSize } = await import('../mod/mermaid-layout.js');
 const { scene, timeTicks } = await import('../mod/mermaid-scenes.js');
 
 const nines = '9'.repeat(400);
@@ -117,6 +117,63 @@ test('22S1: the ticks of a time span are few, whatever the span', () => {
 test('22S2: a source with one very long line is large, but for a flowchart', () => {
   assert.equal(sourceSize(`sequenceDiagram\na${'->>'.repeat(1966)}`).large, true);
   assert.equal(sourceSize(`erDiagram\nA${' '.repeat(5900)}||--o{ B : x`).large, true);
-  assert.equal(sourceSize(`sequenceDiagram\nA->>B: ${'a long label '.repeat(100)}`).large, false);
+  assert.equal(sourceSize(`sequenceDiagram\nA->>B: ${'a long label '.repeat(70)}`).large, false);
   assert.equal(sourceSize(`flowchart TD\nA["${'a long label '.repeat(300)}"]-->B`).large, false);
+});
+
+// 22P1: an axis that crosses a power of two: the first mark moves and a later one does
+// not. 22S1's guard asked the first alone, and the ticks had no end.
+test('22P1: an axis across a power of two is a chart or its source, at once', () => {
+  const from = performance.now();
+  for (const [lo, hi] of [
+    ['9007199254740990', '9007199254740994'],
+    ['0.9999999999999998', '1.0000000000000002'],
+    ['1023.9999999999999', '1024.0000000000002'],
+    ['-9007199254740994', '-9007199254740990'],
+    ['4503599627370495', '4503599627370497'],
+    ['0', '100'],
+  ])
+    for (const draw of [scene, diagram]) {
+      try {
+        draw(`xychart-beta\ny-axis "Requests" ${lo} --> ${hi}\nbar [1, 2]`);
+      } catch {
+        // (No chart: its source is shown.)
+      }
+    }
+  assert.ok(performance.now() - from < 500);
+  // A usual axis still has its marks.
+  assert.ok(diagram('xychart-beta\ny-axis "n" 0 --> 100\nbar [10, 90]'));
+});
+
+// 22P2: a sequence diagram's message with a long run of blanks and no colon: the
+// pattern let four of its parts take the same blanks.
+test('22P2: a run of blanks in a message line costs no more than its length', () => {
+  const from = performance.now();
+  for (const blanks of [' '.repeat(900), '\t'.repeat(900), ' '.repeat(100)])
+    for (const draw of [scene, diagram]) {
+      try {
+        draw(`sequenceDiagram\nA->>${blanks}B`);
+        draw(`sequenceDiagram\n${Array.from({ length: 40 }, () => `A->>${' '.repeat(100)}B`).join('\n')}`);
+      } catch {
+        // (No diagram: its source is shown.)
+      }
+    }
+  assert.ok(performance.now() - from < 500, `${Math.round(performance.now() - from)} ms`);
+});
+
+test('22P2: the messages of a sequence diagram read as before', () => {
+  const { steps, people } = parseSequence(
+    ['sequenceDiagram', 'A->>B: one', 'A -->> +B : two words ', 'B--x-A: three: more', 'Alice Long ->  Bob Long: four', 'A-)B:'].join('\n')
+  );
+  assert.deepEqual(
+    steps.map(step => [step.from, step.to, step.text, step.dashed, step.head]),
+    [
+      ['A', 'B', 'one', false, 'arrow'],
+      ['A', 'B', 'two words', true, 'arrow'],
+      ['B', 'A', 'three: more', true, 'cross'],
+      ['Alice Long', 'Bob Long', 'four', false, 'line'],
+      ['A', 'B', '', false, 'open'],
+    ]
+  );
+  assert.deepEqual(people, ['A', 'B', 'Alice Long', 'Bob Long']);
 });

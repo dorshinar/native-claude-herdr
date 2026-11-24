@@ -14,7 +14,7 @@
 //     ("/ship" commits and pushes only where it can tell that he typed it himself: the
 //     pane relays his line and leaves the deciding key to him.)
 //   - takes the conversation back when that Claude Code has ended (`back`), and says how
-//     to run a command that answered "doesn't start in this kind of session" (`hint`).
+//     to run a command that Claude Code said this kind of session cannot run (`hint`).
 // The hand-over itself is /terminal's (commands.js `openInTerminal`).
 import {
   appHome,
@@ -50,8 +50,15 @@ const NAP_MS = 500; // between two looks for the prompt of the terminal's Claude
 const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
 // The word on a row of the "/" list, where a skill says "skill" and a plugin its name.
 export const IN_TERMINAL = 'terminal';
-// Claude Code's own words for a command that only its terminal UI runs (2.1.331).
-export const DOES_NOT_START = "doesn't start in this kind of session";
+// Claude Code's own word for a command this kind of session cannot run and its
+// terminal can (`local_command_outcome.kind`, kept on the note: store.js). By the word,
+// not by the words: 2.1.331 says "doesn't start in this kind of session" of four names
+// and "/NAME isn't available in this environment." of every other, all under this.
+export const UNAVAILABLE_HERE = 'unavailable_headless';
+// …and its words, under the same word, for a command a setting turned off ("Nothing
+// started. Claude Code's built-in /ship is turned off while CLAUDE_CODE_DISABLE_SHIP is
+// set."): a terminal's Claude Code would not run that one either.
+const TURNED_OFF = / is turned off while /;
 
 // What the helper answered, as rows the pane can trust the shape of: each name one a
 // person can type, each description and hint one plain line (a character that does not
@@ -419,10 +426,12 @@ class Builtins {
     this.slash = { name, text, from: state.items.length, at: Date.now() };
   }
 
-  // Claude Code answered his "/" line with the words of a command that only its
-  // terminal UI runs: the pane says, in its line, how to run it. (For a name the
-  // program's text did not give: the others never get here, Enter on them opens the
-  // terminal.) News, not a failure.
+  // Claude Code answered his "/" line with its word for a command that only its
+  // terminal UI runs (UNAVAILABLE_HERE): the pane says, in its line, how to run it.
+  // (For a name the program's text did not give, or while that text is not read: the
+  // others never get here, Enter on them opens the terminal.) News, not a failure.
+  // Not where the answer says a setting turned the command off: Claude Code's own
+  // sentence stands, and the pane promises nothing of a terminal.
   hint(v, cx) {
     const sent = this.slash;
     if (!sent) return;
@@ -433,7 +442,8 @@ class Builtins {
         row =>
           row.kind === 'notice' &&
           row.subtype === 'command_output' &&
-          String(row.text).includes(DOES_NOT_START)
+          row.outcome === UNAVAILABLE_HERE &&
+          !TURNED_OFF.test(String(row.text))
       );
     if (!said) return;
     this.slash = null;

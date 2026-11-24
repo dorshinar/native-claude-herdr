@@ -910,7 +910,12 @@ function assistant(state, message, parent, at, wrapper) {
     // /color answers in words: the pane's header takes the colour from them.
     const said = COLOR_SAID.exec(text);
     if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
-    if (text) note(state, at, 'info', text, 'command_output');
+    // Claude Code's own word of what the command came to, beside the words
+    // (`local_command_outcome.kind`: "unavailable_headless", "unknown", "failed",
+    // "restart_required"; none for plain output): kept on the note (builtins.js `hint`).
+    const outcome = wrapper.local_command_outcome?.kind;
+    const kept = typeof outcome === 'string' && /^[a-z][a-z_]{0,39}$/.test(outcome) ? { outcome } : undefined;
+    if (text) note(state, at, 'info', text, 'command_output', kept);
     return;
   }
   const mid = message.id ?? `m${state.seq}`;

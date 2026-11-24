@@ -1830,7 +1830,23 @@ export class Asks {
     return cx.notify();
   }
 
+  // Whether a card still waits for an answer from here: it is among the asks, the very
+  // one (a request that came under the id of one taken back is another card's), and no
+  // answer of it is on its way (`out`). Every door an answer goes through asks it first
+  // (`answer`, `submitForm`, `submitQuestions`, `respond`), and one asked for a card
+  // that waits no more answers nothing and says nothing. The second click of two lands
+  // on the drawing of before the first (the frame after an answer has no card), two
+  // presses of a key are both spawned before the first runs, another pane's answer
+  // closes a card one frame before it goes. The daemon had the question no more and
+  // said so: the pane wrote "Not answered: the question was already answered" over
+  // his own answer, which had counted, put the words of his "no" back in the box
+  // though Claude had them, and a form went twice.
+  waits(ask) {
+    return this.session.state.asks.includes(ask) && !this.out.has(ask.id);
+  }
+
   async submitForm(ask, cx) {
+    if (!this.waits(ask)) return undefined;
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
     // The one door of a form's yes (its button, Enter in a field). A form with fields
@@ -1865,6 +1881,8 @@ export class Asks {
   // answer is words only) and stays for the next message. An answer that did not get
   // through gives the words back (`wordsBack`): they were in no other place.
   async answer(ask, key, cx, text) {
+    // (Of a card that waits: `waits`.)
+    if (!this.waits(ask)) return undefined;
     // (Any choice but the "no": of a card that is not drawn, `blind`.)
     if (key !== 'deny' && this.blind(ask)) return this.unseenSays(ask, cx);
     // (Nor of a file tool whose path the card does not hold whole: askwords.js
@@ -2093,6 +2111,8 @@ export class Asks {
 
   // True when the answer got through.
   async respond(ask, response, cx) {
+    // (Of a card that waits, `waits`: a form's Decline and its Esc come straight here.)
+    if (!this.waits(ask)) return false;
     const s = this.session.state;
     // Shown as answered at once; the log confirms it.
     dropAsk(s, ask.id, response.behavior === 'deny' ? 'deny' : 'allow', Date.now());
@@ -2207,6 +2227,7 @@ export class Asks {
   // True when the answers got through, as `respond`: false too where nothing was sent
   // (a question is still open).
   async submitQuestions(ask, cx) {
+    if (!this.waits(ask)) return false;
     if (this.blind(ask)) {
       this.unseenSays(ask, cx);
       return false;

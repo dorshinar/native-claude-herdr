@@ -917,9 +917,8 @@ export async function walk(seed, { wide = false, plant = null } = {}) {
       await cx.settle();
     } else if (what === 'door') {
       // The door every key and click of a yes comes through, asked for one whatever
-      // the card drew. (While the card waits: asked for a card that was answered, the
-      // door answers once more. No key or click of a drawing that stands asks so.)
-      if (!v.session.state.asks.some(a => a.id === c.id)) continue;
+      // the card drew, and whether the card still waits or not (24S5: asked for a
+      // card that was answered, the door answers nothing: "answered 2 times" below).
       await v.asks.answer(ask, 'allow', cx);
       await cx.settle();
     } else {

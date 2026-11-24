@@ -189,15 +189,23 @@ const PROSE = [
   'Liberation Sans', 'Arial',
 ];
 // The answer is kept for each `wanted`: a frame asks, and the list of fonts is long.
+// Not one made of no list (the app could not say, or listed none yet: it stood until
+// the app started again): that is asked again, a minute later at the soonest.
 const proseChoice = new Map();
+let noFonts = -Infinity; // when the app last listed none
 export function proseFont(wanted) {
   const key = wanted || '';
   if (proseChoice.has(key)) return proseChoice.get(key);
+  if (Date.now() - noFonts < 60000) return null;
   let installed = [];
   try {
     installed = fonts();
   } catch {
     installed = [];
+  }
+  if (!installed.length) {
+    noFonts = Date.now();
+    return null;
   }
   const has = new Set(installed);
   const choice = wanted && has.has(wanted) ? wanted : (PROSE.find(name => has.has(name)) ?? null);

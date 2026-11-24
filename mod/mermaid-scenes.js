@@ -5,25 +5,12 @@
 //
 // Colour names: fg, muted, dim, line, bg, surface, accent, ok, warn, bad, c0..c7 (the
 // series palette); "name/0.3" is that colour at 30%.
-import { layoutGraph, textWidth, wrap } from './mermaid-layout.js';
+import { clean as words, decoded, layoutGraph, lines, textWidth, wrap } from './mermaid-layout.js';
 
 const LINE = 17;
 const DAY = 86400000;
 
-function lines(source) {
-  return String(source)
-    .split('\n')
-    .map(l => l.replace(/%%.*$/, '').trimEnd())
-    .filter(l => l.trim());
-}
-
-const clean = text =>
-  String(text ?? '')
-    .trim()
-    .replace(/^"([\s\S]*)"$/, '$1')
-    .replace(/^'([\s\S]*)'$/, '$1')
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&');
+const clean = text => words(text, "'");
 
 function newScene() {
   return {
@@ -879,7 +866,7 @@ function gitOptions(text) {
   const out = {};
   const re = /(\w+)\s*:\s*(?:"([^"]*)"|(\S+))/g;
   let m;
-  while ((m = re.exec(text))) out[m[1]] = m[2] ?? m[3];
+  while ((m = re.exec(text))) out[m[1]] = decoded(m[2] ?? m[3]);
   return out;
 }
 

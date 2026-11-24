@@ -24,6 +24,7 @@ import {
   errorText,
   resultImages,
   resultText,
+  todoText,
 } from './tools.js';
 import { flowAgentId, workflowGroups, workflowOutcome, workflowResult } from './workflow.js';
 
@@ -272,12 +273,6 @@ function saidLast(kids, report) {
       return String(kids[i].text ?? '').trim() === String(report).trim();
   return false;
 }
-
-// What a to-do line says: what is being done while it is, else what is to do.
-export const todoText = todo =>
-  todo.status === 'in_progress' && todo.activeForm
-    ? todo.activeForm
-    : (todo.content ?? '');
 
 // A review's finding as the row shows it. Read while still being typed: every field may be
 // missing or half there.

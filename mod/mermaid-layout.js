@@ -36,16 +36,24 @@ export function wrap(text, max = 190) {
   return out.length ? out : [''];
 }
 
-const clean = text =>
-  String(text ?? '')
-    .trim()
-    .replace(/^"([\s\S]*)"$/, '$1')
-    .replace(/^`([\s\S]*)`$/, '$1')
+// What a label writes for a character it cannot hold, read: "#35;" is "#".
+export const decoded = text =>
+  text
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, '&')
     .replace(/#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
 
-function lines(source) {
+// A label as written, as its words, in every kind of diagram (mermaid-scenes.js too):
+// without the quotes around it ("…", then `quote`: a flowchart's markdown text stands
+// in backticks, a kanban's values in single quotes), its entities read.
+export function clean(text, quote = '`') {
+  const s = String(text ?? '')
+    .trim()
+    .replace(/^"([\s\S]*)"$/, '$1');
+  return decoded(s.length > 1 && s.startsWith(quote) && s.endsWith(quote) ? s.slice(1, -1) : s);
+}
+
+export function lines(source) {
   return String(source)
     .split('\n')
     .map(l => l.replace(/%%.*$/, '').trimEnd())
@@ -1020,7 +1028,7 @@ export function parsePie(source) {
       continue;
     }
     const m = /^"([^"]*)"\s*:\s*([\d.]+)/.exec(s);
-    if (m) pie.slices.push({ label: m[1], value: Number(m[2]) });
+    if (m) pie.slices.push({ label: decoded(m[1]), value: Number(m[2]) });
   }
   return pie;
 }

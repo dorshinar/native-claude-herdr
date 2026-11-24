@@ -5590,7 +5590,7 @@ mutants, 3 lived). Sound: the two ways of charging a row agree; `part` keeps no
 memory; `FORM` is one constant; `wrote` and `lineWas` cannot be read stale; the cut
 sizes agree between the JS and `bridge.py`.
 
-- [ ] **23C1 (medium; ran: `/tmp/p23-thermo/draw/p7.mjs`)**: `askwords.js:292-296`
+- [x] **23C1 (medium; ran: `/tmp/p23-thermo/draw/p7.mjs`)**: `askwords.js:292-296`
   against `:384` and `asks.js:1758`: the 200 choices are one sum over the form, but
   "can only be declined" asks about FIELDS alone. A 200-choice list followed by a
   needed 3-choice "Priority": Priority draws no choice, Send is drawn, and Send
@@ -5620,11 +5620,11 @@ sizes agree between the JS and `bridge.py`.
 - [ ] **23C5 (low; ran)**: `composer.js:2339` `same` decides one state and no test
   holds it ("x a y", "a" selected, a paste keyed, "a" typed over it, selected again:
   `x AA y` with, `x AAa y` without). Pin it or delete the constant and its guard.
-- [ ] **23C6 (low; ran)**: "which todo is current" is written three times
+- [x] **23C6 (low; ran)**: "which todo is current" is written three times
   (`main.js:2648`, `tools.js:904`, `rowparts.js:277`): a pending todo before an
   in-progress one with no `activeForm`: the row names one todo, the checklist
   another. Fix: one `currentTodo` beside `todoText`.
-- [ ] **23C7 (low; ran)**: `clean` has two bodies (`mermaid-layout.js:39`,
+- [~] **23C7 (low; ran; c23: (a), (b), (e) done; (c) kept as `?.`: 70 test draws have no budget; (d) `v.faults` left: a reader should exist: w23)**: `clean` has two bodies (`mermaid-layout.js:39`,
   `mermaid-scenes.js:20`: `#35;` decoded in flowcharts only); `transcript.js:212-229`
   `Budget.top` tells `take`'s rule a second time (three mutants live); the no-budget
   branches at `transcript.js:285`, `:297` are unreachable; `v.faults` has three
@@ -5756,3 +5756,106 @@ on six commits holds; the walk kills 13 of 20 hand mutants in box23's diff, the
   across a page boundary), `transcript.js:55` (M219: the cache is trimmed),
   `mermaid.js:756` (M120: two-point lines are drawn); lows in the table: M016, M024,
   M059, M069, M081, M092, M100, M188, M212.
+
+## Left by c23
+
+Three items of 23C (23C1, 23C6, 23C7), on main at bd7da5d. `mod/` is 41 lines shorter
+(23C1 −21, 23C6 −9, 23C7 −11). Node 4610 of 4610,
+python 1423 OK, lint 0. (The node suite green at the third run: the first two ran beside
+other fixers' runs, at a load of 49 and of 16 on 24 cores, and failed on the clock in
+files I did not touch: `new18-reads` "the reads end" at the 30 s limit, `rows5-regex`
+4Q3 "highlight py" at 7 ms. Both files are green alone, three times.)
+
+- **23C1** (7a72056; `test/thermo23-form.test.mjs`, 3 of 4 red before, the fourth the
+  form within both caps). One rule: `form.more` counts what the card does not draw of
+  a form, fields over the forty AND choices (over the two hundred, or cut out by the
+  log); `elicitUnshown` is that count, and every door already asked it. A form with any
+  can only be declined: no Send, no chip, no field, nothing sent by `submitForm`, Enter,
+  a digit, words from the box; Decline and Esc answer. The four cells are pinned (a
+  list of 200 then a needed field of three; the same not needed, which sent
+  `{ zone }` without the "normal" it began with; a list cut alone, by the 200 and by
+  the log; a form of 197 + 3 choices, answered with its default), and 199 + 3 (one of
+  three drawn).
+  One sentence, no count in it: "This form has more fields or choices than are shown:
+  it can only be declined here. Decline it, or answer it in a terminal."
+  (`UNSHOWN_SAYS`, a constant: `unshownSays(more)` is gone.)
+  Deleted with it, as nothing reaches them now: `optionsMore`, the line "N more choices
+  are not shown." under a field's chips, and `listedOf`'s `further` (the choice a form
+  began with, further down than a card holds, took the last place among those shown).
+  What a form starts with: every default of a form answered here is drawn whole (a
+  picked chip, a text in its field); a default under a cut is in a form that sends
+  nothing.
+  Against the lens: the reviewer's fix ("a field whose list was cut counts in
+  `form.more`") is what was built, taken to its end: a list of 201 choices ALONE could
+  be answered from its first 200 until now and cannot any more. That is the main
+  session's rule; it makes 23R's open note ("a field to type the choice into, checked
+  against the list") the way back for long lists.
+  Pins turned: `card23-form` (the sentence; "one field with 100,000 choices": the
+  `enum` and `oneOf` shapes are declined-only now, no Send, `def` of a choice past the
+  200 is undefined, the "more choices" line is gone); `card23-cards` (`optionsMore`
+  900 and 40 are `elicitUnshown(req) === 940`).
+  Left: a default that is none of the listed choices, or a yes-or-no's default that is
+  neither, is still dropped without a word in a form that IS answered here (pinned by
+  23R1 "what a form starts with is a choice that shows, or nothing").
+  Live: how the sentence reads under a form that lists its fields with no control.
+- **23C6** (a9f22f6; `test/thermo23-todos.test.mjs`, 2 of 5 red before). One
+  `currentTodo` (the one in progress, else the first not done: what Claude Code's own
+  list is at) and one `todoText`, both in `tools.js` (not `rowparts.js`: `rowparts.js`
+  imports `tools.js`, and `describe` needs them), used by `describe` (the row), by
+  `main.js` `todos` (the checklist over the box) and through `rowparts.js` /
+  `transcript.js` as before. Which was wrong: the ROW (`tools.js`): with a pending
+  to-do before one in progress that has no `activeForm` it named the pending one; the
+  checklist was right. With an empty `activeForm` both said nothing: both name the
+  to-do now.
+  Left (not in my files, or a drawing I did not change): `screens.js:746` tells
+  `todoText`'s rule once more for the tasks screen; the OPEN checklist over the box
+  draws each line's `content` where the row's list draws `todoText` (the line in
+  progress reads "Walk the dog" there, "Walking the dog" in the row).
+- **23C7** (9fd2614):
+  - (a) `test/thermo23-clean.test.mjs`: 9 of 14 kinds red before. One exported `clean`
+    (and `lines`, which also had two bodies) in `mermaid-layout.js`; the scenes pass
+    their own second quote (`'`: a kanban's values; a flowchart's is the backtick of a
+    markdown text), which is the one real difference between the two bodies. Under it
+    one `decoded` ("#35;", "&amp;", "&quot;"), also given to the two places that read
+    no entity at all: a pie's slices, a git graph's ids and tags. A class's members
+    and an entity's fields stay as written (code: "#" is a visibility there), pinned.
+    No drawing changed but for the entities: 80 sources (15 of the recordings, 65 of
+    the tests) are laid out to the same JSON before and after; 14 kinds x 24 labels in
+    every kind of quote: the same but the 6 with an entity in a pie or a git graph.
+  - (b) `test/thermo23-budget.test.mjs`: `Budget.top` is `take` now (one line of that
+    cost, from the first sum that has all of it). Six mutants killed, the reviewer's
+    three among them (as they read now: the call site's `page.pages > 0` to `false`;
+    `take` not asking `all`; `take` not charging `all`), by the budget itself
+    (`rowBudget`) and by a real answer of four fences with the last one paged. One
+    behaviour changed and is pinned: a charge is never split over two sums (200 of
+    one and 100 of the other paid before; now the lines are plain). 1 assertion red
+    before; the mutants were 3 lived of 3.
+  - (c) NOT deleted as asked, and why: in `mod/` a budget is always there (every way
+    to `pageRuns` / `paysPieces` is `textRow`, `diffBody`, `codeBody` or `figure`,
+    under `rowElement` or `toolBody`, which only `rowOrError` and `agentBody` start,
+    and both set it; `pagedBlock` calls its body at once). But some 70 draws in 15
+    test files go in by the exported `rowElement` / `toolRow` with no budget: with
+    the branches gone 11 tests of `rowparts.test.mjs` threw. Done instead: the
+    tolerance is one `?.` as in `afforded`, `paysFor`, `spend` ("where nothing is
+    drawn to a budget all of it is paid"), and the colourer's cap is told once, in
+    `Budget.colours` (the second telling, `reads > CAPS.colourChars`, is the mutant
+    that lived: nothing a person reaches). To delete the tolerance: give those tests
+    `rowOrError`.
+  - (d) `v.faults`: LEFT, a reader should exist. It is the only trace of why a row or
+    a part "could not be drawn" (the line says the kind of fault, never the message),
+    23R left "a line of the status sheet" open for it, and five assertions
+    (`card23-lines`, `card23-throws`) hold that the message is kept there and not on
+    screen. Two writers, not three, and they do disagree: `rowOrError` keeps the last
+    fault of a row, `times: 1` always, the first forty; `part` keeps the first, counts,
+    no cap; `agentBody` notes nothing. When the reader is built: one `fault(name, e)`
+    on the pane for the three.
+  - (e) `test/thermo23-fonts.test.mjs`, 2 of 2 red before, on a held clock: a list of
+    no fonts (the app threw, or listed none) is not kept; it is asked again a minute
+    later at the soonest (500 frames in the minute: one read; ten minutes of failing:
+    ten reads). +8 lines: the bound needs a time and a place to keep it.
+  Live: prose's bold and italic in an app that lists its fonts late (not reproduced
+  here); a diagram with "#35;" in a gantt or a timeline.
+- For the root documents: FEATURES (a server's form): "more fields or choices than a
+  card holds: declined only". LOG: a mermaid label's quotes differ by kind (backticks
+  in flowcharts, single quotes in kanban). Not known here: whether the real app's
+  `fonts()` ever throws or lists none (only the tests' stand-in did).

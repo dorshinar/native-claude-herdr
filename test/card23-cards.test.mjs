@@ -16,7 +16,7 @@ import { elements, ids, texts } from './stubs/tree.mjs';
 
 holdClock();
 await import('../mod/main.js');
-const { elicitFields } = await import('../mod/askwords.js');
+const { elicitFields, elicitUnshown } = await import('../mod/askwords.js');
 
 const cost = root =>
   elements(root).reduce((sum, el) => sum + 1 + el.calls.length, 0);
@@ -120,12 +120,12 @@ test('23R1: what the log put where the middle of a long list of choices was is n
     country.options.map(o => o.value),
     ['a', 'b', 'y', 'z']
   );
-  assert.equal(country.optionsMore, 900);
   assert.equal(country.def, 'y');
   assert.equal(team.type, 'enum');
   assert.deepEqual(team.options, [
     { value: 1, label: 'One' },
     { value: 9, label: 'Nine' },
   ]);
-  assert.equal(team.optionsMore, 40);
+  // (What it left out counts as choices the card does not show: 23C1.)
+  assert.equal(elicitUnshown(req), 940);
 });

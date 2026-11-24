@@ -5,9 +5,9 @@
 // drawing while the card was open, and again at every start, so the form could not even
 // be declined. A card now holds so much of a form whatever its size (askwords.js `FORM`):
 // forty fields, two hundred choices over all of them, so many characters of a title, a
-// description, a choice. A form with more fields than that is listed, not filled in:
-// nothing is sent for a field the person was not shown, so it can only be declined
-// here, and the card says so.
+// description, a choice. A form with more fields or choices than that is listed, not
+// filled in (23C1: the choices too): nothing is sent for what the person was not shown,
+// so it can only be declined here, and the card says so.
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -21,7 +21,7 @@ import { click, elements, ids, texts } from './stubs/tree.mjs';
 holdClock();
 await import('../mod/main.js');
 const { apply } = await import('../mod/store.js');
-const { FORM, elicitAnswer, elicitFields, elicitUnshown, isForm, unshownSays } =
+const { FORM, UNSHOWN_SAYS, elicitAnswer, elicitFields, elicitUnshown, isForm } =
   await import('../mod/askwords.js');
 
 const RECORDED = fs
@@ -123,10 +123,10 @@ test('23R1: a form of 10,000 fields says what it does not show, and is declined 
     const root = pane.draw();
     cx.elapse(1000);
     const said = texts(root);
-    const line = unshownSays(10000 - FORM.fields);
+    const line = UNSHOWN_SAYS;
     assert.equal(
       line,
-      '9,960 more fields are not shown: this form can only be declined here. Decline it, or answer it in a terminal.'
+      'This form has more fields or choices than are shown: it can only be declined here. Decline it, or answer it in a terminal.'
     );
     assert.ok(said.includes(line), JSON.stringify(said.slice(-12)));
     // Its first fields are named, none is a field to type in, and there is no Send.
@@ -162,7 +162,7 @@ test('23R1: no door sends an answer for a form with fields that are not shown', 
   v.changed(cx);
   pane.draw();
   cx.elapse(1000);
-  const line = unshownSays(1000 - FORM.fields);
+  const line = UNSHOWN_SAYS;
   // The door every yes of a form goes through (its button, Enter in a field).
   await v.asks.submitForm(ask, cx);
   await cx.settle();
@@ -229,15 +229,22 @@ test('23R1: one field with 100,000 choices, a title and a description of 1 MB, a
     assert.ok(large.slowest < 150, `${name}: ${Math.round(large.slowest)} ms`);
     for (const text of texts(large.root))
       assert.ok(text.length <= 1000, `${name}: a text of ${text.length}`);
-    // All five fields are there: the form is answered here.
-    assert.equal(elicitUnshown(pane.ask.request), 0, name);
-    assert.ok(
+    // All five fields are there. With every choice of them drawn the form is answered
+    // here; with choices that are not (23C1) it can only be declined, as one with
+    // fields that are not.
+    const cut = name === 'enum' || name === 'oneOf';
+    assert.equal(
+      elicitUnshown(pane.ask.request),
+      cut ? 100000 - FORM.choices : 0,
+      name
+    );
+    assert.equal(
       ids(large.root).includes(`${pane.v.key}-el-${pane.ask.id}-send`),
+      !cut,
       name
     );
   }
-  // Of 100,000 choices so many are there to click, the rest is said, and the one the
-  // form began with is among those shown: nothing is picked that does not show as picked.
+  // Of 100,000 choices so many are a card's, and the card says that it is not all.
   const [, priority] = elicitFields(
     Object.assign(structuredClone(RECORDED[5].d.request), {})
   );
@@ -246,16 +253,12 @@ test('23R1: one field with 100,000 choices, a title and a description of 1 MB, a
   shapes.enum(many);
   const field = elicitFields(many).find(f => f.key === 'priority');
   assert.equal(field.options.length, FORM.choices);
-  assert.equal(field.optionsMore, 100000 - FORM.choices);
-  assert.ok(field.options.some(o => o.value === 'p70000'));
-  assert.equal(field.def, 'p70000');
+  // (The choice the form began with is not among them: nothing is picked that does
+  // not show as picked, and no answer goes without it, as none goes.)
+  assert.equal(field.def, undefined);
   const pane = await formPane(t, shapes.enum);
   pane.v.changed(pane.cx);
-  assert.ok(
-    texts(pane.draw()).includes(
-      `${(100000 - FORM.choices).toLocaleString('en-US')} more choices are not shown.`
-    )
-  );
+  assert.ok(texts(pane.draw()).includes(UNSHOWN_SAYS));
 });
 
 test('23R1: what a form starts with is a choice that shows, or nothing', () => {

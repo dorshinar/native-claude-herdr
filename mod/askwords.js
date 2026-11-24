@@ -241,8 +241,8 @@ export function questionsAnswered(ask, picked, other) {
 // characters of a title, a description, a choice's words, a field's name in an id.
 // (A real form asks for a few values. Forty fields to type in are some 1,600 calls,
 // two hundred choices 3,000: under half of what a frame takes, as a card's coloured
-// pieces are, rowparts.js `cardPieces`.) A form with more fields than these is not
-// answered here (`elicitUnshown`).
+// pieces are, rowparts.js `cardPieces`.) A form with more fields or choices than these
+// is not answered here (`elicitUnshown`).
 export const FORM = { fields: 40, choices: 200, title: 200, description: 600, choice: 80, key: 80, order: 10000 };
 
 const record = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
@@ -251,8 +251,8 @@ const NO_FORM = { fields: [], total: 0, more: 0 };
 
 // What a request's form is, worked out once for the request (it does not change while
 // its card is open): { fields, total, more }. `fields`: those a card holds; `more`: how
-// many it does not. One pass over the form's names when it is first asked for, then
-// nothing that grows with the form.
+// many fields and choices it does not. One pass over the form's names when it is first
+// asked for, then nothing that grows with the form.
 const forms = new WeakMap();
 function formOf(req) {
   if (!record(req)) return NO_FORM;
@@ -290,10 +290,12 @@ function readForm(req, schema) {
   for (let i = 0; i < all.length && keys.length < FORM.fields; i += 1)
     if (!taken.has(all[i])) keys.push(all[i]);
   let choices = FORM.choices; // what is left of them for the fields that follow
+  let more = all.length - keys.length;
   const fields = keys.map((key, index) => {
     const p = record(props[key]) ?? {};
     const listed = listedOf(p, choices);
-    if (listed) choices -= listed.options.length;
+    choices -= listed?.options.length ?? 0;
+    more += listed?.more ?? 0;
     const type = listed
       ? 'enum'
       : p.type === 'boolean'
@@ -316,7 +318,6 @@ function readForm(req, schema) {
       description: shortened(String(p.description ?? ''), FORM.description),
       type,
       options,
-      optionsMore: listed?.more ?? 0,
       required: required.has(key),
       def,
       format: typeof p.format === 'string' ? shortened(p.format, FORM.key) : null,
@@ -326,34 +327,31 @@ function readForm(req, schema) {
       maxLength: finite(p.maxLength),
     };
   });
-  return { fields, total: all.length, more: all.length - fields.length };
+  return { fields, total: all.length, more };
 }
 
 // The choices a field lists (`enum`, or `oneOf` / `anyOf` of constants), as far as a
 // card has room for them: { options, more, def }, or null for a field that lists none.
-// `options`: the first `room` of them; `more`: how many there are besides, which cannot
-// be picked here. One pass over the list, when the form is read.
+// `options`: the first `room` of them; `more`: how many there are besides (a form with
+// any is not answered here: `elicitUnshown`). One pass over the list, when the form is
+// read.
 //   - An item the log put where the middle of a long list was (bridge.py `lists_cut`)
 //     is no choice: it says how many are missing, and they count as `more`. (It was a
 //     choice to click, and its words the answer.)
 //   - `def`: what the form starts with, where that is a choice that shows as picked:
-//     one of `options` (a choice further down the list than a card holds takes the
-//     last place among them). Any other value went with the answer and showed nowhere.
+//     one of `options`. Any other value went with the answer and showed nowhere.
 function listedOf(p, room) {
   const many = p.oneOf ?? p.anyOf;
   const plain = Array.isArray(p.enum);
   const list = plain ? p.enum : Array.isArray(many) ? many : null;
   if (!list) return null;
   const names = plain && Array.isArray(p.enumNames) ? p.enumNames : [];
-  const value = i => (plain ? list[i] : list[i].const);
   const option = i => ({
-    value: value(i),
+    value: plain ? list[i] : list[i].const,
     label: shortened(String(plain ? (names[i] ?? list[i]) : (list[i].title ?? list[i].const)), FORM.choice),
   });
   const options = [];
   let more = 0;
-  let def = p.default;
-  let further = -1; // where the choice it starts with is, past the ones shown
   for (let i = 0; i < list.length; i += 1) {
     const cut = typeof list[i] === 'string' ? ITEMS_CUT.exec(list[i]) : null;
     if (cut) {
@@ -362,30 +360,24 @@ function listedOf(p, room) {
     }
     if (!plain && !(record(list[i]) && 'const' in list[i])) return null;
     if (options.length < room) options.push(option(i));
-    else {
-      more += 1;
-      if (further < 0 && def !== undefined && value(i) === def) further = i;
-    }
+    else more += 1;
   }
-  if (def !== undefined && !options.some(o => o.value === def)) {
-    if (further >= 0 && options.length) options[options.length - 1] = option(further);
-    else def = undefined;
-  }
+  const def = options.some(o => o.value === p.default) ? p.default : undefined;
   return { options, more, def };
 }
 
 // The fields of the form a server asks for, in its order: those a card holds (`FORM`).
 export const elicitFields = req => formOf(req).fields;
 
-// How many fields of the form a card does not hold. Such a form is not answered here:
-// an answer would say nothing of fields the person never saw, some of them needed, and
-// a yes to what was not shown is no yes. It is declined, or answered where it is shown
-// whole.
+// How many fields and choices of the form a card does not hold. Such a form is not
+// answered here: an answer would say nothing of fields the person never saw, some of
+// them needed, or go without the choice a field began with, and a yes to what was not
+// shown is no yes. It is declined, or answered where it is shown whole.
 export const elicitUnshown = req => formOf(req).more;
 
 // What the card of such a form says, and what its yes is refused with.
-export const unshownSays = more =>
-  `${grouped(more)} more ${more === 1 ? 'field is' : 'fields are'} not shown: this form can only be declined here. Decline it, or answer it in a terminal.`;
+export const UNSHOWN_SAYS =
+  'This form has more fields or choices than are shown: it can only be declined here. Decline it, or answer it in a terminal.';
 
 // What the form holds as the answer's content, or what is wrong with it:
 // { content } | { error, key }. `values`: Map of key → string | boolean | option value.

@@ -938,7 +938,6 @@ function assistant(state, message, parent, at, wrapper) {
         const said = COLOR_SAID.exec(block.text ?? '');
         if (said) state.session.color = said[1] && said[1] !== 'default' ? said[1] : null;
       }
-      if (row?.kind === 'tool') afterToolUse(state, row);
       if (row?.kind === 'tool') inLine(state, row, at);
       if (row?.kind === 'thinking' && wrapper?.thinkingDurationMs)
         row.ms = wrapper.thinkingDurationMs;
@@ -956,24 +955,12 @@ function assistant(state, message, parent, at, wrapper) {
     } else if (row.kind === 'tool') {
       row.input = block.input ?? row.input;
       if (row.state === 'streaming') row.state = 'pending';
-      afterToolUse(state, row);
       inLine(state, row, at);
     }
     touch(row);
   }
   if (!parent && message.model && message.model !== '<synthetic>')
     state.session.modelUsed = message.model;
-}
-
-// What a tool call means for the pane beyond its row: the checklist.
-function afterToolUse(state, row) {
-  if (row.name === 'TodoWrite' && Array.isArray(row.input?.todos)) {
-    // (The list's records: a model's call is what it wrote, and an item that is none
-    // threw here, the whole message with it. The checklist shows the rest.)
-    state.todos = row.input.todos
-      .filter(t => t && typeof t === 'object')
-      .map(t => todoOf({ content: t.content, status: t.status, activeForm: t.activeForm }));
-  }
 }
 
 // A to-do as the checklist keeps it: its words are text (tools.js `asText`), whatever
@@ -1065,9 +1052,24 @@ function timeReadBack(state, row, at, decision) {
     if (rows[i].kind === 'tool' && !rows[i].result) rows[i].startedAt = at;
 }
 
-// TaskCreate / TaskUpdate / TaskList results carry the list as structured output.
+// What a call's answer means for the pane beyond its row: the checklist. It is taken at
+// an answer that is no error, never at the call: a list Claude Code refused (a to-do of
+// the wrong shape: the call is answered with an error) stood over the box until the
+// next one, and one whose call is still being checked shows the list before it meanwhile.
+// TaskCreate / TaskUpdate / TaskList results carry the list as structured output; a
+// TodoWrite's list is the call's own (an agent's call is answered in words alone).
 function taskListFrom(state, row) {
   const s = row.result?.structured;
+  if (row.name === 'TodoWrite') {
+    const todos = row.input?.todos ?? s?.newTodos;
+    if (row.result.isError || !Array.isArray(todos)) return;
+    // (The list's records: a model's call is what it wrote, and an item that is none
+    // threw here, the whole message with it. The checklist shows the rest.)
+    state.todos = todos
+      .filter(t => t && typeof t === 'object')
+      .map(t => todoOf({ content: t.content, status: t.status, activeForm: t.activeForm }));
+    return;
+  }
   if (!s || typeof s !== 'object') return;
   if (row.name === 'TaskCreate' && s.task)
     upsertTodo(state, s.task.id, {

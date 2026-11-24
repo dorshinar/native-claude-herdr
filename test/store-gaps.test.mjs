@@ -124,6 +124,12 @@ test('a conversation Claude Code starts over begins without the old checklist an
       content: [{ type: 'tool_use', id: 'toolu_1', name: 'TodoWrite', input: { todos: [{ content: 'ship it', status: 'pending', activeForm: 'Shipping' }] } }],
     },
   });
+  // (The checklist is taken at the call's answer: 24B2.)
+  assert.equal(s.todos, null);
+  put(s, 'c', {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'Todos have been modified successfully' }] },
+  });
   assert.equal(s.todos.length, 1);
   s.usage.context = 150000;
   put(s, 'c', { type: 'conversation_reset', trigger: 'clear', new_conversation_id: 'N' });

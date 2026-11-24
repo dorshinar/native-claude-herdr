@@ -10,9 +10,9 @@
 // 24B2: the checklist was taken at a TodoWrite's CALL: a list Claude Code refused stood
 // over the box until the next one. It is taken at an answer that is no error.
 //
-// Red before (at e98d8ca): 494 of the 16,632 runs of the first test (in 72 fields: 48
-// that said "[object Object]" in a row or handed a record to the checklist, and the
-// rest that threw); the second 7 of 20 tools; the store's four tests of 24B1 and 24B2.
+// Red before (at e98d8ca): 7 of 7. The first test 494 of its 16,632 runs (72 fields: 48
+// that said "[object Object]" in a row or handed a record to the checklist, the rest
+// threw); the second 36 of 1,507.
 import './stubs/register-core.mjs';
 
 import assert from 'node:assert/strict';
@@ -329,7 +329,16 @@ function told(events, k = 'c') {
   for (const d of [INIT, ...events]) apply(state, line(d, k));
   return state;
 }
+const TWO = [
+  {
+    content: 'Write the tests',
+    status: 'in_progress',
+    activeForm: 'Writing the tests',
+  },
+  { content: 'Ship', status: 'pending', activeForm: 'Shipping' },
+];
 const OK = 'Todos have been modified successfully';
+const list = state => (state.todos ?? []).map(t => [t.content, t.status]);
 const errors = state =>
   state.items.filter(row => row.kind === 'notice' && row.subtype === 'store');
 
@@ -409,4 +418,130 @@ test("24B1: a task's subject and a TaskList's subjects are kept as text too, and
     ['{"toString":1}', undefined]
   );
   assert.equal(asText({ toString: 1 }), '{"toString":1}');
+});
+
+test('24B2: a TodoWrite that Claude Code refused does not replace the checklist; one still being checked shows the list before it', () => {
+  const state = told([
+    call('t1', 'TodoWrite', { todos: TWO }),
+    result('t1', OK),
+  ]);
+  assert.deepEqual(list(state), [
+    ['Write the tests', 'in_progress'],
+    ['Ship', 'pending'],
+  ]);
+  // The next call, not answered yet: the list before it shows meanwhile.
+  apply(
+    state,
+    line(
+      call('t2', 'TodoWrite', {
+        todos: [
+          { content: { toString: 1 }, status: 'in_progress' },
+          { content: 'Ship', status: 'completed' },
+        ],
+      })
+    )
+  );
+  assert.equal(state.tools.get('t2').state, 'pending');
+  assert.deepEqual(list(state), [
+    ['Write the tests', 'in_progress'],
+    ['Ship', 'pending'],
+  ]);
+  // Refused: the list stays the one Claude Code has.
+  apply(
+    state,
+    line(
+      result(
+        't2',
+        'InputValidationError: TodoWrite failed: todos[0].content expected string',
+        { error: true }
+      )
+    )
+  );
+  assert.equal(state.tools.get('t2').state, 'error');
+  assert.deepEqual(list(state), [
+    ['Write the tests', 'in_progress'],
+    ['Ship', 'pending'],
+  ]);
+  // A good one after it is taken at its answer.
+  apply(
+    state,
+    line(
+      call('t3', 'TodoWrite', {
+        todos: [{ ...TWO[0], status: 'completed' }, TWO[1]],
+      })
+    )
+  );
+  assert.deepEqual(list(state)[0], ['Write the tests', 'in_progress']);
+  apply(
+    state,
+    line(result('t3', OK, { structured: { oldTodos: TWO, newTodos: [] } }))
+  );
+  assert.deepEqual(list(state), [
+    ['Write the tests', 'completed'],
+    ['Ship', 'pending'],
+  ]);
+});
+
+test('24B2: a list the person refused, and one whose call was cut short, are not taken either', () => {
+  const state = told([
+    call('t1', 'TodoWrite', { todos: TWO }),
+    result('t1', OK),
+  ]);
+  apply(state, line(call('t2', 'TodoWrite', { todos: [] })));
+  apply(
+    state,
+    line(
+      result('t2', "The user doesn't want to proceed with this tool use.", {
+        error: true,
+      })
+    )
+  );
+  assert.equal(state.tools.get('t2').state, 'denied');
+  assert.equal(list(state).length, 2);
+  apply(state, line(call('t3', 'TodoWrite', { todos: [] })));
+  apply(
+    state,
+    line(
+      result('t3', '[Request interrupted by user for tool use]', {
+        error: true,
+      })
+    )
+  );
+  assert.equal(state.tools.get('t3').state, 'interrupted');
+  assert.equal(list(state).length, 2);
+});
+
+test("24B2: a conversation read back takes the list at the answer too; an agent's call, answered in words alone, as well", () => {
+  const back = told(
+    [
+      call('t1', 'TodoWrite', { todos: TWO }),
+      result('t1', OK, { structured: { oldTodos: [], newTodos: TWO } }),
+    ],
+    'h'
+  );
+  assert.deepEqual(list(back), [
+    ['Write the tests', 'in_progress'],
+    ['Ship', 'pending'],
+  ]);
+  // Read back with its refusal: nothing.
+  const refused = told(
+    [
+      call('t1', 'TodoWrite', { todos: TWO }),
+      result('t1', 'InputValidationError', { error: true }),
+    ],
+    'h'
+  );
+  assert.equal(refused.todos, null);
+  // Read back with no answer at all (the conversation ended there): nothing.
+  assert.equal(
+    told([call('t1', 'TodoWrite', { todos: TWO })], 'h').todos,
+    null
+  );
+  // Inside an agent the answer has no structured form.
+  const inside = told([
+    call('a1', 'Agent', { description: 'look', prompt: 'do' }),
+    call('t1', 'TodoWrite', { todos: TWO }, 'a1'),
+    result('t1', OK, { parent: 'a1' }),
+  ]);
+  assert.equal(list(inside).length, 2);
 });

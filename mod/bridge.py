@@ -976,12 +976,31 @@ def blob_of(data, media_type, blobs):
             raw = base64.b64decode(data)
             if not raw:
                 return None
-            # (Not through a link in the folder's place, or under the picture's name.)
-            if os.path.islink(blobs):
+            # (Not through a link in the folder's place, nor in the place of one under
+            # the picture's name that names nothing yet.)
+            if os.path.islink(blobs) or os.path.islink(path):
                 return None
             os.makedirs(blobs, exist_ok=True)
-            with opened_own(path, "wb") as f:
-                f.write(raw)
+            # In its place whole, or not at all. Written under its own name, a picture
+            # whose writer went away in the middle (a reader of the session's file
+            # that the daemon's end does not wait for, as the process left; a disk
+            # that filled) left its first part there, and every later line with the
+            # same picture was told that file: it is there, so it is not written
+            # again. (The one writer that may write behind the daemon's last word:
+            # no line names what it wrote then, and the next daemon's reading of the
+            # same file comes to the same name and finds the picture whole. What a
+            # writer left beside it goes with the old pictures: tidy_state.)
+            tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+            try:
+                with opened_new(tmp, "wb") as f:
+                    f.write(raw)
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
         return path
     except Exception:
         return None
@@ -3265,18 +3284,30 @@ def with_denial(args):
     return ["--settings", json.dumps(kept_from_claude())] + args, False
 
 
+# The permission modes: the pane's own list (store.js `PERMISSION_MODES`; held against it
+# in test/test_d25b_gone.py).
+MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk")
+
+
 def mode_given(words):
     """The permission mode that the words of a start name: what stands behind the last
-    `--permission-mode` (also written as one word, `--permission-mode=plan`: of two,
-    Claude Code takes the last), or None. The pane reads a start's line by the same
-    rule (store.js `modeGiven`)."""
+    `--permission-mode` that names one (also written as one word,
+    `--permission-mode=plan`: of two, Claude Code takes the last), or None. The pane
+    reads a start's line by the same rule (store.js `modeGiven`), word for word: a
+    last one of his own that is no mode was said in the `reset` line, the pane took
+    none from it, and the box said "ask" until the start's line, where the pane
+    read the last one that is a mode."""
     given = None
     for n, word in enumerate(words):
-        if word == "--permission-mode" and n + 1 < len(words):
-            given = words[n + 1]
+        if word == "--permission-mode":
+            mode = words[n + 1] if n + 1 < len(words) else None
         elif word.startswith("--permission-mode="):
-            given = word[len("--permission-mode="):]
-    return given or None
+            mode = word[len("--permission-mode="):]
+        else:
+            continue
+        if mode in MODES:
+            given = mode
+    return given
 
 
 def pane_daemon(args):
@@ -8155,8 +8186,14 @@ class Daemon:
         with self.starting:
             self.kill_claude()
             if self.goes_to and not self.handed_off:
-                self.handed_off = self.goes_to
-                self.note("handed_off", to=self.handed_off, session_id=self.session_id)
+                # Held and said in one step with the look at the last word: behind it
+                # the line is not written and the file not saved, and the daemon held
+                # "terminal" all the same (its `status` and the stop's answer said so).
+                with self.last_word:
+                    if self.said_last:
+                        return
+                    self.handed_off = self.goes_to
+                    self.note("handed_off", to=self.handed_off, session_id=self.session_id)
                 self.save()
 
     def end_process(self, proc):
@@ -8911,7 +8948,13 @@ class Daemon:
                 return {"ok": False, "error": error}
             self.save()
             self.since_init.add("dirs")
-            self.note("dirs", dirs=dirs, added=path)
+            # Behind the daemon's last word nothing is written (see save, note): the
+            # folder was in no file and no line, and "ok" was answered with it. Told to
+            # come again, as what would start Claude Code is (GOING): the pane sends it
+            # once more when this daemon is gone. By the line itself, which is written
+            # or not in one step with the look at the last word.
+            if self.note("dirs", dirs=dirs, added=path) is None:
+                return {"ok": False, "error": GOING}
             return {"ok": True, "dirs": dirs, "path": path}
         if op == "detach":
             self.detached_at = time.time()
@@ -8950,6 +8993,12 @@ class Daemon:
             self.put_down()
             reply = {"ok": True, "gone": not self.running(), "session_id": self.session_id}
             if handoff:
+                # Said only where it is in the log and the file (see put_down). A stop
+                # that came behind the daemon's last word is told to come again (GOING):
+                # the pane asks once more when this daemon is gone, hears nobody, and
+                # tells the slot itself (transport.js `handOff`, `handed`).
+                if not self.handed_off:
+                    return {"ok": False, "error": GOING}
                 reply["handed_off"] = handoff
             return reply
         if op == "status":

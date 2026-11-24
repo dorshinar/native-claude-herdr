@@ -466,6 +466,8 @@ for line in sys.stdin:
     m = json.loads(line)
     if m.get('type') == 'control_request':
         print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': m['request_id'], 'response': {}}}), flush=True)
+        if m['request'].get('subtype') == 'interrupt':  # (told to stop, its turn ends, as Claude Code's does)
+            print(json.dumps({'type': 'result', 'subtype': 'error_during_execution', 'is_error': True}), flush=True)
     elif m.get('type') == 'user':
         print(json.dumps({'type': 'system', 'subtype': 'session_state_changed', 'state': 'running'}), flush=True)
         if how == 'holds':
@@ -610,7 +612,9 @@ class ClaudeCodeDiesWhileItsOutputIsHeld(unittest.TestCase):
             return real(msg)
 
         d.on_message = on_message
-        with mock.patch.object(bridge, "LAST_WORDS_S", 1.0):
+        # (Three seconds of taking them, and a look that would say the end within two
+        # and a half of the process's own: LAST_WORDS_S, and two rounds of the loop.)
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.5):
             self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}).get("ok"), True)
             self.assertTrue(tb.until(lambda: self.exits(d), 15))
             time.sleep(2.5)

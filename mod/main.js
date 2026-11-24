@@ -880,7 +880,11 @@ export default class MyClaude extends View {
     // (What it held out is the conversation's to keep from here on, and nothing keeps
     // the closed pane for it: kept.js `sendingOf`.)
     this.composer?.keepSending();
-    if (this.p.fixture) return;
+    // (A fixture's pane stands for nothing in Herdr's list, but its Agent is listed
+    // with the app's from the pane's first moment, agentabsent.js `copies`, and holds
+    // the pane: let go of here too, or a closed pane's rows, views and conversation
+    // stay for as long as the app runs.)
+    if (this.p.fixture) return void this.agent.close(cx);
     // A closed pane says nothing: its word must not stay behind as "working".
     this.published = undefined;
     this.publish(null);
@@ -3034,10 +3038,11 @@ export default class MyClaude extends View {
     // changed (rowviews.js).
     const views = this.rows;
     views.begin(JSON.stringify(theme()));
-    const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
+    const view = recentRows(this, all, {
       limit,
       budget: BUDGET_MS,
       floor,
+      until,
       views,
       calls: frameCalls(this.lean),
     });

@@ -74,7 +74,8 @@ test('the line counts the calls and names their kinds by number, in the order ea
   ]);
   assert.equal(
     lineSays(mixed, 'fold:tool:c1'),
-    '3 tool calls: Grep, notion search ×2'
+    // (fold25, 25S1: a server's tool is said with its server.)
+    '3 tool calls: Grep, notion search (notion) ×2'
   );
 });
 

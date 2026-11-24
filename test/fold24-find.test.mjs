@@ -155,7 +155,7 @@ test('a run that folds and grows under what the person reads moves nothing there
   assert.equal(lineSays(e, 'fold:tool:c1'), '9 tool calls: Bash ×9');
 });
 
-test('the pager counts the rows of a folded run and reaches its line; an unfolded run is paged as any rows', () => {
+test('the pager counts the rows of a folded run and reaches its line; an unfolded run is paged from its line on', () => {
   const rows = [person(0), ...calls(60), ...conversation(50, { tag: 'x' })];
   const d = drive(rows, { rowH: 60 });
   assert.equal(kids(d).includes('fold:tool:c1'), false);
@@ -165,6 +165,16 @@ test('the pager counts the rows of a folded run and reaches its line; an unfolde
   assert.deepEqual(kids(d).slice(0, 2), ['u0', 'fold:tool:c1']);
   assert.equal(d.seen.earlier, 0);
   d.click('fold:tool:c1');
-  assert.ok(d.seen.earlier > 0, 'unfolded, its calls are rows of the window');
-  assert.ok(kids(d).length <= 81);
+  // (fold25, 25B1: the line he clicked and the row over it stay, the run's first calls
+  // come under the line, and the rows a frame has no room for are the newest. It was:
+  // `earlier > 0`, the line and the run's first calls behind "Show earlier".)
+  assert.equal(d.seen.earlier, 0, 'unfolded, the window begins where it did');
+  assert.deepEqual(kids(d).slice(0, 4), [
+    'u0',
+    'fold:tool:c1',
+    'tool:c1',
+    'tool:c2',
+  ]);
+  assert.equal(kids(d).length, 80);
+  assert.equal(d.seen.later, 111 - 79, 'the newer rows are a page away');
 });

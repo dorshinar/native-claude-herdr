@@ -5576,3 +5576,57 @@ things do.
   Told to the JS half of the tests lens (does the stub's undo answer so, and does
   23H8's rule hold with the real range).
 - Not seen: the Mac's paste race (a Mac-only state), a held Enter's repeats.
+
+## 23C: thermo (at 1ccb696; probes in /tmp/p23-thermo/; the second wave)
+
+Not clean: one medium, six lows, no high. Walked: 462 kept names (`fields.tsv`), the
+20 least-read traced (19 cleared or safe when stale); 16 one-line deletions in the
+box under 2,800 fresh walks (the walk flags 5; 11 are held by hand-written tests
+alone); the ledger's rule for the box built directly (50 and 16 flags, 17 box tests
+red: NOT to be built); "every text remembered, always asked" (`m-always/`: 0 flags in
+6,500 walks, 4 box tests red: 23C2); the form's caps; the row budget (16 hostile
+shapes, 2,238 real pages: every drawing under its bound); rules written twice (4
+mutants, 3 lived). Sound: the two ways of charging a row agree; `part` keeps no
+memory; `FORM` is one constant; `wrote` and `lineWas` cannot be read stale; the cut
+sizes agree between the JS and `bridge.py`.
+
+- [ ] **23C1 (medium; ran: `/tmp/p23-thermo/draw/p7.mjs`)**: `askwords.js:292-296`
+  against `:384` and `asks.js:1758`: the 200 choices are one sum over the form, but
+  "can only be declined" asks about FIELDS alone. A 200-choice list followed by a
+  needed 3-choice "Priority": Priority draws no choice, Send is drawn, and Send
+  answers "Priority is needed" for ever; nothing says to decline. Not needed: the
+  answer goes without the "normal" the form starts with. Fix: a field whose list was
+  cut counts in `form.more`; pin the four cells.
+- [ ] **23C2 (low; ran: `probe/test/p23c-retyped.test.mjs`)**: `boxmarks.js:276-281`,
+  `:303-317`: "the same words typed again are his" lives in whether `read`'s short way
+  is taken. "fix foo and bar", "foo" selected, a paste keyed, f-o-o typed:
+  `fix AAfoo and bar` (pinned, 21H3); the same with a second paste keyed at the
+  text's end: `fix AA and barBB`: his typed word is gone. Fix, and what to delete:
+  remember at every edit that goes across the marks, never take the short way to a
+  remembered text: deletes `undone` whole, `into`, composer's 23H9 block; `SPANS` to
+  64; boxmarks 442 to 409 lines. Cost: 21H3's fourth row turns, three pins of the
+  mechanism turn (19S1, 23H1, 23H4's "eight"). 6,500 fresh walks stay clean.
+- [-] **23C3 (judgment; ran)**: the code is not the ledger's one-sentence rule, and
+  the rule as written should not be built (two texts cannot tell a character he
+  deleted from the same character typed elsewhere later: seed 23700263). The
+  edit-by-edit ride plus a memory keyed by the text is the right shape; 23C2 is the
+  honest deletion within it. Declared; the sentence in "Left by box23" is corrected by
+  this entry.
+- [ ] **23C4 (low; ran)**: the walk is not the differential test the ledger calls it:
+  eleven patches are held by their hand-written tests alone (`wrote`, `unwritten`,
+  `SPANS` 1 or 2, `undone`, `remember`, `job.over`, `lineWas`, `limbo`, the short way,
+  `same`). Fix: say so in the walk's head, or add acts that draw them (a key over a
+  selected same letter, an undo two steps back).
+- [ ] **23C5 (low; ran)**: `composer.js:2339` `same` decides one state and no test
+  holds it ("x a y", "a" selected, a paste keyed, "a" typed over it, selected again:
+  `x AA y` with, `x AAa y` without). Pin it or delete the constant and its guard.
+- [ ] **23C6 (low; ran)**: "which todo is current" is written three times
+  (`main.js:2648`, `tools.js:904`, `rowparts.js:277`): a pending todo before an
+  in-progress one with no `activeForm`: the row names one todo, the checklist
+  another. Fix: one `currentTodo` beside `todoText`.
+- [ ] **23C7 (low; ran)**: `clean` has two bodies (`mermaid-layout.js:39`,
+  `mermaid-scenes.js:20`: `#35;` decoded in flowcharts only); `transcript.js:212-229`
+  `Budget.top` tells `take`'s rule a second time (three mutants live); the no-budget
+  branches at `transcript.js:285`, `:297` are unreachable; `v.faults` has three
+  writers that disagree and no reader; `ui.js:204` keeps a failed `fonts()` answer
+  until the app restarts (`proseChoice` stale: ran).

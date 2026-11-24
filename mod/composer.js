@@ -33,7 +33,7 @@ import { promptsWith } from './find.js';
 import { kept, sendingOf } from './kept.js';
 import { types } from './keyboard.js';
 import { bound } from './keymap.js';
-import { baseName, joined, modelName, oneLine, plural, tokens } from './format.js';
+import { baseName, joined, modelName, oneLine, plainLine, plural, tokens } from './format.js';
 import {
   MODES,
   NAME_MARKS,
@@ -3821,7 +3821,8 @@ export class Composer {
             .truncate()
             .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child(`${plugin}: ${text}`)
+            // (A plugin's name and its words: one plain line, format.js `plainLine`.)
+            .child(`${plainLine(plugin, 60)}: ${plainLine(text, 400)}`)
         )
       );
   }

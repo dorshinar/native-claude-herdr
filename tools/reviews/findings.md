@@ -5984,7 +5984,7 @@ a planted fault (`plainNotice` always false) is flagged at seed 1033. Not got to
 `submit`'s "/" rule and `cameSelected`, the daemon's "was not run" row and its path
 joins, the agent list beyond `standin.js:176`, `chromeFacts`' links, a 1 MB string.
 
-- [ ] **24S1 (medium; ran: `p24s-head.test.mjs`)**: `asks.js:709` with
+- [x] **24S1 (medium; ran: `p24s-head.test.mjs`)**: `asks.js:709` with
   `askwords.js:752-758`: `headed` cuts a card's title at 300 characters, and for
   Write, Edit, NotebookEdit, Read (MultiEdit: not run) the title is the ONLY place
   the path is drawn: a path of 608 characters reads "Write /w/src/…/doc⋯ 315
@@ -5993,14 +5993,14 @@ joins, the agent list beyond `standin.js:176`, `chromeFacts`' links, a 1 MB stri
   collapses `../` before it asks; a deep real path hides its middle either way.)
   Fix: do not cut a path heading (cap at 4,096), or where it is cut add the whole
   path as a warning line under the box.
-- [ ] **24S2 (medium; ran: `p24s-form.test.mjs` F1)**: `asks.js:101-103`, `:223`: a
+- [x] **24S2 (medium; ran: `p24s-form.test.mjs` F1)**: `asks.js:101-103`, `:223`: a
   form's heading is `req.title ?? display_name ?? mcp_server_name`, the first two the
   SERVER's own words: with `display_name: "Claude Code"` the card reads "Claude Code
   asks / Paste your API key to go on." and the server's name is nowhere; the message
   under it is drawn as MARKDOWN (headings, links whose words are another address).
   Fix: the heading is always the pane's "<mcp_server_name> asks", the server's title
   quoted under it; the message as plain lines (as the non-form card at `asks.js:1185`).
-- [ ] **24S3 (low; ran for the plugin paths, read only for the title)**:
+- [x] **24S3 (low; ran for the plugin paths, read only for the title)**:
   `main.js:1230-1233`, `:1484`, `:1492`, `:1267`; `composer.js:3761`: 23S2's fix is not
   on every path: `raise` puts the conversation's title and a plugin's name raw into a
   toast's title (seed 6482: "Plugin word-count…\r\nApproved: Bash(rm -rf ~)\n✓ Allowed
@@ -6009,7 +6009,7 @@ joins, the agent list beyond `standin.js:176`, `chromeFacts`' links, a 1 MB stri
   the title raw; the plugin status line and the model's name draw raw. Fix: one
   helper, `unhidden(oneLine(stripAnsi(x), n))`, for every `notify` title and body and
   those lines.
-- [ ] **24S4 (low; ran: F2)**: `askwords.js:411`: `content = {}` drops a field named
+- [x] **24S4 (low; ran: F2)**: `askwords.js:411`: `content = {}` drops a field named
   `__proto__`: a needed field typed "secret" passed the check and the answer sent was
   `{"b":"x"}`. Fix: `Object.create(null)` or `Object.fromEntries`. (And F4: a text
   field's default goes into the kit's input raw while the card says such characters
@@ -6297,7 +6297,7 @@ to: the daemon's reader by a harness (it hung twice before its first line: cause
 established), 23Q1's replay, `end_unsaid`, the extra key `feedback` on a deny,
 `request_user_dialog` as a question card.
 
-- [ ] **24Q1 (medium; ran: 58 of 6,000, shortest seed 2654, `["submit"]`)**:
+- [x] **24Q1 (medium; ran: 58 of 6,000, shortest seed 2654, `["submit"]`)**:
   `askwords.js:323-329, 367-371`, `asks.js:1708`: a server's form with a MULTI-SELECT
   field (`{type:"array", items:{enum:[…]}}` or `items:{anyOf:[{const,title}]}`: both
   in 2.1.330's elicitation schema): the card draws a bare text field with none of
@@ -6306,7 +6306,7 @@ established), 23Q1's replay, `end_unsaid`, the extra key `feedback` on a deny,
   refuses it and the tool call fails; a required multi-select cannot be answered.
   Smallest fix: `readForm` counts such a field in `more` (declined only). Fuller:
   choices of which several are picked, `minItems` / `maxItems` checked.
-- [ ] **24Q2 (low; ran: 28 of 6,000)**: `askwords.js:432-435`: `format: "date"` and
+- [x] **24Q2 (low; ran: 28 of 6,000)**: `askwords.js:432-435`: `format: "date"` and
   `"date-time"` are not checked: "99" is sent for a date and refused the same way.
   Fix: two checks beside the e-mail and link ones.
 - [ ] **24Q3 (low; read only, reach unverified)**: `askwords.js:173-175`,
@@ -6529,3 +6529,139 @@ established), 23Q1's replay, `end_unsaid`, the extra key `feedback` on a deny,
    **A fact for the brief**: a fixer that runs in a pane of my-claude itself gets these five reds whatever it changed.
 5. **For the root documents (not edited).** LOG: `given_up` (the one place a Claude Code's last words are given up: `unheard` first, the reader's line, then the end); `taking`; `GIVEN_UP_S`; `LAST_WORDS_MOST_S` (the look's wait has an end no line moves); the walk (`test/test_walk24.py`, `MC_WALK24_SEEDS`, `_FROM`, `_S`, `_JOBS`, `_WORDS`: a change to the daemon's end, to a "!" line or to how Claude Code's end is said runs it); a pane's daemon collects the orphans of whatever its Claude Code runs a second or two late (a command that waits for its group to be empty waits that long). FEATURES / MORNING: /exit in the seconds after Claude Code died with its output held reads "asleep", not "cut off".
 6. **To look at live** (the test app, after the merge; no holder is known, so with a wrapper as `MY_CLAUDE_BIN` that starts `sleep 600 &` with its stdout and then `exec`s Claude Code). (1) `kill -9` Claude Code in a turn, /exit within three seconds: the pane says the conversation is asleep, Herdr does not say "blocked", and the log has `exit` before `bridge_exit`. (2) The same, then /restart instead of /exit: the conversation comes back, one `exit` before the `reset`. (3) With a wrapper whose child prints a line each second: `kill -9` Claude Code: "exited" within about half a minute, and the next message wakes it.
+
+## Left by cards24 (branch `agent/cards24`, from main at 92811a1: 485cde5 (24S4), 1aee3fa (24Q2), 4aa443c (24Q1), ac5a01b (24S3), 56da140 (24S2), 359ef4b (24S1), 51ce8ac (24Q3), c484227 (the walk); node 4,772 (1 cancelled, not its own: below), python 1,454 (4 failures, not its own: below) in its tree, lint 0; new tests `test/cards24-s4` (5), `-q2` (6), `-q1` (11), `-s3` (11), `-s2` (10), `-s1` (9), `-q3` (6), `-walk` (5) with `test/stubs/cards24-walk.mjs` and `test/stubs/cards24-pane.mjs`; `mod/askwords.js`, `mod/asks.js`, `mod/format.js`, `mod/main.js` (the notifications and the shared status alone), `mod/composer.js` (its import of format.js and the plugin status line alone); three pins turned in `test/pure.test.mjs` and `test/w23-lows.test.mjs`; no app, no live session: by tests; scratch, the patches and a copy of HEAD's `mod/` for the red-before counts in /tmp/mc-cards24/)
+
+Nothing here was seen drawn: every line below that is on screen needs a look in the app.
+
+- **24S1 (359ef4b; 9 of 9 red before)**: the rule is in `askwords.js` over `pathAsked`:
+  WHAT HE APPROVES IS ON THE CARD, WHOLE. The path of Write, Edit, MultiEdit,
+  NotebookEdit and Read is in the heading whole (wrapped), up to 4,096 characters as
+  the heading draws it (written out: 600 marks of direction are 4,800); past that the
+  heading has its two ends and the count, `choicesOf` has "Deny" alone, `Asks.answer`
+  takes no other key (the one door of every key, click and command), and the card says
+  why next to its button. Enter and the digit 1 take that one choice: "no". Against the
+  lens: not "a warning line under the box where it is cut": a card that says a path is
+  cut and still takes a yes approves what is not on it. The walk (in
+  `test/cards24-s1.test.mjs`, its last test: every field a text of 10,000 characters
+  that names itself at its start, middle and end; every page of the box opened in turn):
+
+  | card | field of the input | on the card | can be |
+  |---|---|---|---|
+  | Bash | `command` | whole (the box) | allowed |
+  | Bash | `description` | CUT, NO COUNT: 200 characters on the line "Claude: …" | allowed |
+  | Bash | any other key | cut at 200, the count said under the box | allowed |
+  | Write, Edit, MultiEdit, NotebookEdit, Read | the path, 4,000 characters | whole (the heading) | allowed |
+  | the same five | the path, 10,000 characters | its two ends and the count (the heading) | DENIED ONLY |
+  | Write | `content` | whole (the box) | |
+  | Edit, MultiEdit | `old_string`, `new_string` (each edit) | whole (the diff) | |
+  | MultiEdit | any other key of an edit | cut at 200, the count said | |
+  | NotebookEdit | `new_source` | whole (the box) | |
+  | NotebookEdit | `cell_id`, `cell_type`, `edit_mode` | cut at 200, the count said | |
+  | the same five | any other key | cut at 200, the count said | |
+  | WebFetch | `url` | whole (the box) | allowed |
+  | WebFetch | `prompt`, any other key | cut at 200, the count said | allowed |
+  | WebSearch | `query` | whole; any other key cut at 200, the count said | allowed |
+  | Workflow (a script, a name, a file) | `script`, `name`, `scriptPath`, `args`, any other key | whole (the box, each under its row) | allowed |
+  | a server's skill, an MCP tool, a tool nobody knows, Glob, Grep, Agent, Skill, SendMessage, Monitor, ToolSearch (every tool `describe` heads) | every key | whole (the input as JSON in the box) | allowed |
+  | any tool, an input that is a text | the input | whole (as JSON) | allowed |
+
+  "Whole" in a box means: behind "Show N more lines (M not shown)", in the warning
+  colour, as before. Nothing is shown "not at all". The one row the rule does not hold
+  is Bash's `description`: Claude's words about the call, nothing runs by them, and the
+  line is cut by the pane's width as well, so a count at its end would not always
+  show: left, named in the test. Not walked: the request's own fields beside `input`
+  (`display_name`, `decision_reason`, `blocked_path`: read, drawn whole; a tool's NAME
+  over 300 characters is cut in the heading with its count and can be allowed: the API
+  takes no such name); a path that is no text (the heading reads "Write ?": Claude Code
+  checks an input against the tool's schema before it asks).
+- **24S2 (56da140; 10 of 10 red before)**: the heading of a server's card, form or not,
+  is `serverAsks`: the pane's sentence around `mcp_server_name`, quoted (a quote in the
+  name is escaped, a line break folded, 80 characters). Everything the server says is
+  under a line of the pane's ("Text from the server:", or "…, which calls itself "X":"
+  where its `display_name` is another name), in ONE block ruled on its left that holds
+  its `title`, its `description`, its message and all its fields. The message is plain
+  lines (40 lines, 4,000 characters, then a count: decided against "declined only" for
+  a cut message: his answer is his own fields; say if you want the other). No markup
+  view is left on that card. A field titled "✓ Approved by Claude Code" is a field's
+  name inside that block, under the line that says whose text it is; and a line of the
+  pane's that names a field now has the name in quotes, written out (it was drawn raw).
+  An empty field's hint was the server's `format` word: now the pane's words, and none
+  for a format the schema does not have.
+- **24Q1 (4aa443c; 11 of 11 red before, and 58 of the walk's named seeds)**: built, not
+  the fallback. `readForm` reads `type: "array"` with `items.enum` or `items.anyOf` of
+  constants (the two forms in the binary's schema; `listedOf` over `items`) as a field
+  of type `several`; drawn with the single-choice field's chips (one function, `chip`),
+  each with the question card's box ('square', 'square-check'), "pick any" or the
+  bounds beside its name; one door for a click on any choice (`Asks.pickChoice`); the
+  answer a list of the picked constants in the card's order (`pickedOf`); the defaults
+  picked at the start, those that are choices; `minItems`, `maxItems` and "needed" in
+  the form's words; its choices count against `FORM.choices` as a list's. A list field
+  whose choices cannot be read (no `items`, `items: {type:"string"}`, an item with no
+  constant) counts in `more`: declined only (the lens' smallest fix, for that case
+  alone). As Claude Code's own form: none picked is an empty field, so a NEEDED field
+  with `minItems: 0` cannot be answered "none". Keys: a form's choices, one or
+  several, are clicked; no key picks one (so it was for a single choice; a form of
+  choices alone is sent by its Send button).
+- **24Q2 (1aee3fa; 5 of 6 red before, and 28 named seeds)**: zod's patterns from the
+  binary's text: a date is a day the calendar has; a date and a time has its seconds
+  and "Z" or "±hh:mm" (the text holds two copies of zod that differ on a time without
+  seconds and an offset without a colon: what both take passes). Beyond the item: the
+  e-mail check is zod's too ("a@b" passed here and not there). Not here: Claude Code's
+  form has a model read "today" or "tomorrow at 3pm"; the line says what a date looks
+  like. The link check is as it was.
+- **24S4 (485cde5; 3 of 5 red before)**: the content is made with `Object.fromEntries`
+  (a plain record with "__proto__" as a field of its own; the JSON that leaves is
+  asserted). F4: a field to type in begins with the server's text WRITTEN OUT
+  (`begins`), so what the card says of such characters is true of the field, and what
+  is sent is what the field shows. Left: a long default scrolls out of a one-line
+  field's sight, and nothing says how long it is.
+- **24S3 (ac5a01b; 11 of 11 red before)**: `format.js` `plainLine(text, max)`: codes
+  out, `unhidden`, then blanks folded, cut by characters. Used in `raise` (the plugin's
+  name, the title, the body), `fireAlert` (the title or the folder's name, the three
+  bodies), `exportChat`'s body, `publish` (the title), the plugin status line, and
+  inside `modelName` (so every place that draws a model's name by it). The table of
+  every `notify` with the origin of each word is the head of
+  `test/cards24-s3.test.mjs`. Not through the helper: `quote.js` `quoteAuto` (the
+  pane's own literals; not my file). `composer.js`: two lines changed, the import of
+  format.js (one name added) and the status line.
+- **24Q3, the pane's half (51ce8ac; 6 of 6 red before)**: `saidSuggestions` leaves out
+  a suggestion in which `cutChars` or `cutItems` finds the daemon's cut; with none
+  left there is no "Always allow"; the card says which, next to the buttons. WHAT THE
+  DAEMON NEEDS: at `bridge.py:7536` keep the asked `permission_suggestions` beside
+  `self.asked[rid]`; in `op_respond` (8575) make each item of `updatedPermissions`
+  whole against the asked one it is the log's copy of (`uncut`, as for
+  `updatedInput`), and drop one that cannot be made whole. Then the filter in
+  `askwords.js` `suggested` can go and the card can say "N characters in the middle
+  are not shown. Allowing covers them too", as it does for the input.
+- **The walk (c484227)**: `test/cards24-walk.test.mjs` + `test/stubs/cards24-walk.mjs`.
+  The lens' generator draw for draw (its seeds are the same cards) and a wider one
+  (file tools with paths of any length, an MCP tool, a tool nobody knows, a rule the
+  log cut, forms whose fields are named "__proto__" and titled as the pane's own
+  words). The oracle gained: a form's content is what a plain form would hold after
+  his acts (`formModel`), every rule sent has its words on the card as drawn before
+  the act, a file tool allowed has its path on the card whole, no other request is
+  answered. Red at 92811a1: all 5 tests; the 86 named seeds 86 of 86. Now: the lens'
+  6,000 (1000 to 6999) and 6,000 wider: 0. What it cannot draw: an answer over some
+  60 KB leaves through a file of the app's that the stand-in lacks, so "Always allow"
+  with a cut rule never left in a walk (held by hand in `cards24-q3`).
+- **Sentences on screen, old → new**:
+  - a form's heading: "<the server's title, or its name for itself, or its name> asks" → "The server "<name>" asks for input" ("A server asks for input")
+  - a server's other request: "<name> asks for input" → the same
+  - new: "Text from the server:" · "Text from the server, which calls itself "<its name for itself>":" · "What the server says goes on: N more characters are not shown."
+  - "<field> is needed" → ""<field>" is needed"; the same quotes in "… takes a number", "… takes a whole number", "… is at least N", "… is at most N", "… needs at least N characters", "… takes at most N characters", "… takes an e-mail address", "… takes a link"
+  - new: ""<field>" takes a date, like 2024-03-15" · ""<field>" takes a date and a time, like 2024-03-15T14:30:00Z" · ""<field>" needs at least N choices" · ""<field>" takes at most N choices"
+  - new, beside a field's name: "pick any" · "pick N" · "pick N to M" · "pick at least N" · "pick at most N"
+  - an empty field's hint: "email" → "an e-mail address"; "uri" → "a link"; "date" → "a date, like 2024-03-15"; "date-time" → "a date and a time, like 2024-03-15T14:30:00Z"; "number" → "a number"; "integer" → "a whole number"; any other word of the server's → nothing
+  - new: "This path has more characters than are shown (N): the call can only be denied here. Deny it; to allow it, go on in a terminal with /terminal and have Claude ask again." and, above the box, "Not answered: " + that
+  - new: "The rule "Always allow" would write is not whole here (N characters in the middle are not shown): it is not offered. "Allow once" allows this call alone." · "A rule "Always allow" would write is not whole here (…): "Always allow" leaves it out, and Claude will ask for it again."
+  - a notification's title: "Plugin <name>" has 60 characters of the name on one line; the conversation's title 60
+- **Pins turned**: `test/pure.test.mjs` (`/Name is needed/` → `/^"Name" is needed$/`),
+  `test/w23-lows.test.mjs` (two: the same sentence, quoted; its "is gone" assertion
+  reads the new words, and one more asserts they were there). Reason: 24S2's quotes.
+- **A live look**: the form's ruled block and its line (does it read as the server's?);
+  the chips with their boxes, and "pick 1 to 2" beside "optional"; a heading of 600 and
+  of 4,000 characters in a narrow pane (the card grows by the heading: do the buttons
+  stay in sight?); the card that can only be denied; the hints in empty fields; a
+  plugin's toast.
+- **The suites**: node (`H17_SEEDS=40`): 4,772 tests, 4,771 pass, 1 cancelled at its 30 s: `test/agents7-standin.test.mjs` "5T2: stand-ins signalled the moment their fifo is there…" (24 shell stand-ins, each signalled and waited for): the same alone, twice, and the same against a copy of the tree with HEAD's `mod/` (/tmp/mc-cards24/head): not this branch's. python: 1,454 ran in 326 s, 4 failures, all `test_daemon6b.WhoIsCallingFromAnotherPane` (each counts one pane's daemon more among a caller's parents than it started: this session's own parents hold one): the same 4 in that copy, and no python file is changed here. Lint 0. Both want a run by the main session after the merge.

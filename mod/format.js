@@ -125,11 +125,17 @@ export function stripAnsi(text) {
 
 // A model's id as the person reads it: "claude-haiku-4-5-20251001" is "haiku-4-5". (An id
 // is written "…-20251001" or "…@20251001"; one with the long context window ends "[1m]".)
+// (A name on a control and in a line: as one plain line, `plainLine`. An id is what
+// Claude Code or a settings file says it is.)
+const MODEL = 60;
 export function modelName(id) {
-  return String(id ?? '')
-    .replace(/^claude-/, '')
-    .replace(/\[1m\]$/, '')
-    .replace(/[@-]\d{8}$/, '');
+  return plainLine(
+    String(id ?? '')
+      .replace(/^claude-/, '')
+      .replace(/\[1m\]$/, '')
+      .replace(/[@-]\d{8}$/, ''),
+    MODEL
+  );
 }
 
 // A path's last part ("/a/b/" is "b").
@@ -183,6 +189,28 @@ export function unhidden(text) {
     HIDDEN,
     found => `\\u{${found.codePointAt(0).toString(16).toUpperCase()}}`
   );
+}
+
+// What goes to a single-line place outside a row, whoever wrote it: a notification's
+// title and body, the title in the shared status, a status line under the box, a name
+// in a heading or on a control. As one line of at most `max` characters:
+//   - a terminal's colour and cursor codes are taken out (`stripAnsi`);
+//   - a character that does not show, or that turns the ones after it around, is
+//     written out (`unhidden`): a bell, a lone escape, a carriage return that ends no
+//     line, a mark of text direction;
+//   - every run of blanks and line breaks is one space: a plugin named
+//     "word-count…\r\nApproved: Bash(rm -rf ~)\n✓ Allowed by your settings" is one
+//     line under the pane's own word for who sent it, not three lines of a toast;
+//   - cut by characters, never between the two halves of one, the last an ellipsis.
+// (Written out before the blanks are folded: a space of another kind is not made a
+// blank unseen. `oneLine` alone folded blanks and cut: every other of these went
+// through as it was.)
+export function plainLine(text, max = 160) {
+  const line = unhidden(stripAnsi(text)).replace(/\s+/g, ' ').trim();
+  if (line.length <= max) return line;
+  let end = Math.max(0, max - 1);
+  if ((line.charCodeAt(end) & 0xfc00) === 0xdc00 && (line.charCodeAt(end - 1) & 0xfc00) === 0xd800) end -= 1;
+  return `${line.slice(0, end)}…`;
 }
 
 // The first such character in any string of a value, however deep, written out; null

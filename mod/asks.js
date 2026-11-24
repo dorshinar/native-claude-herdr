@@ -8,10 +8,12 @@ import { checking, window as appWindow } from 'herdr';
 
 // (What a card says and what its answer is, with no drawing in it: askwords.js.)
 import {
+  begins,
   belowSays,
   choicesOf,
   cutChars,
   cutItems,
+  cutRulesSay,
   cutSaid,
   cutSays,
   deepSays,
@@ -20,18 +22,27 @@ import {
   elicitUnshown,
   escSays,
   escVerb,
+  formatSays,
   guarded,
   headed,
   isForm,
   noSays,
   optionsOf,
+  pathAsked,
+  pathSays,
+  pathUnshown,
+  pickSays,
   questionResponse,
   questionsAnswered,
   questionsOf,
   responseFor,
   seen,
+  serverAsks,
+  serverSays,
+  SERVER_SAYS,
   skillAsked,
   skillSays,
+  typedField,
   unseen,
   UNSHOWN_SAYS,
   workflowAsk,
@@ -57,13 +68,17 @@ import {
 } from './ui.js';
 
 
-function chip(v, id, label, picked, onClick) {
+// A choice of a form's field. `mark`: the field takes several of them, and each has the
+// box a question card's "pick any" option has, ticked when picked ('square-check',
+// 'square').
+function chip(v, id, label, picked, onClick, mark = null) {
   const t = v.t;
   return div()
     .id(id)
     .h(26)
     .px(10)
     .flex()
+    .gap(6)
     .items_center()
     .rounded(7)
     .cursor_pointer()
@@ -74,6 +89,7 @@ function chip(v, id, label, picked, onClick) {
     .text_color(picked ? t.foreground : t.muted)
     .hover(st => st.border_color(alpha(t.accent, 0.6)).text_color(t.foreground))
     .on_click(onClick)
+    .when(Boolean(mark), el => el.child(icon(mark, 12, picked ? t.accent : t.dim)))
     .child(label);
 }
 
@@ -98,14 +114,20 @@ function formCard(v, ask) {
   const unshown = elicitUnshown(req);
   const boxId = `${v.key}-ask-${ask.id}`;
   keptOf(v, boxId, ask.request);
-  const heading = kept(v, `${boxId}|heading`, () =>
-    headed(seen(req.title ?? `${req.display_name ?? req.mcp_server_name ?? 'A server'} asks`))
-  );
-  const message = kept(v, `${boxId}|message`, () => (req.message ? seen(req.message) : ''));
+  // The heading is the pane's own, with the server's name as Claude Code gives it; what
+  // the server says (its own heading, its name for itself, its message) is plain lines
+  // under a line that says whose they are, in one ruled block with its fields
+  // (askwords.js `serverAsks`, `serverSays`).
+  const heading = kept(v, `${boxId}|heading`, () => serverAsks(req));
+  const says = kept(v, `${boxId}|message`, () => serverSays(req));
   const rows = fields.map(f => {
     let control;
     if (unshown) control = null;
-    else if (f.type === 'enum' || f.type === 'boolean') {
+    else if (!typedField(f)) {
+      // One drawing for a yes-or-no, one choice of a list and several of one: chips,
+      // clicked. Of several, each has its box (`chip`), and those the server's list of
+      // defaults names are picked at the start.
+      const several = f.type === 'several';
       const options =
         f.type === 'boolean'
           ? [
@@ -113,18 +135,22 @@ function formCard(v, ask) {
               { value: false, label: 'No' },
             ]
           : f.options;
-      if (!st.values.has(f.key) && f.def !== undefined) st.values.set(f.key, f.def);
+      if (!st.values.has(f.key) && f.def !== undefined) st.values.set(f.key, several ? [...f.def] : f.def);
       const now = st.values.get(f.key);
+      const on = o => (several ? Array.isArray(now) && now.includes(o.value) : now === o.value);
       control = h_flex()
         .gap(6)
         .flex_wrap()
         .children(
           options.map((o, i) =>
-            chip(v, `${v.key}-el-${ask.id}-${f.id}-${i}`, seen(o.label), now === o.value, (_e, cx) => {
-              st.values.set(f.key, now === o.value && !f.required ? undefined : o.value);
-              st.error = null;
-              cx.notify();
-            })
+            chip(
+              v,
+              `${v.key}-el-${ask.id}-${f.id}-${i}`,
+              seen(o.label),
+              on(o),
+              (_e, cx) => v.asks.pickChoice(ask, f, o.value, cx),
+              several ? (on(o) ? 'square-check' : 'square') : null
+            )
           )
         );
     } else {
@@ -167,6 +193,10 @@ function formCard(v, ask) {
           .when(!f.required, el =>
             el.child(div().text_size(SIZE.tiny).text_color(t.dim).child('optional'))
           )
+          // (Of several choices: how many, in the question card's words for its own.)
+          .when(f.type === 'several', el =>
+            el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(pickSays(f)))
+          )
       )
       .when(Boolean(f.description), el =>
         el.child(div().text_size(SIZE.tiny).text_color(t.dim).child(seen(f.description)))
@@ -199,11 +229,11 @@ function formCard(v, ask) {
       color: t.accent,
       // (Not the whole request: a form's names and choices have no maximum, and what
       // the card does not draw has nothing written out.)
+      // (Nor the colour codes of the server's lines: those are taken out, not drawn.)
       shows: () => [
-        req.title,
-        req.display_name,
-        req.mcp_server_name,
-        req.message,
+        ...[req.title, req.description, req.display_name, req.mcp_server_name, req.message].map(part =>
+          typeof part === 'string' ? stripAnsi(part) : part
+        ),
         fields.map(f => [f.title, f.description, f.def, (f.options ?? []).map(o => o.label)]),
       ],
     },
@@ -213,17 +243,39 @@ function formCard(v, ask) {
         `${v.key}-ask-${ask.id}`,
         v_flex()
           .w_full()
-          .gap(8)
-          .children(
-            [
-              message
-                ? div()
-                    .text_size(SIZE.small)
-                    .text_color(t.muted)
-                    .child(prose(v, `${v.key}-el-msg-${ask.id}`, message))
-                : null,
-              v_flex().w_full().gap(10).children(rows),
-            ].filter(Boolean)
+          .gap(4)
+          .child(div().text_size(SIZE.tiny).text_color(t.dim).child(says.head))
+          .child(
+            v_flex()
+              .id(`${v.key}-el-says-${ask.id}`)
+              .w_full()
+              .pl(10)
+              .gap(8)
+              .border_l(2)
+              .border_color(t.line)
+              .children(
+                [
+                  says.titles.length || says.lines.length
+                    ? v_flex()
+                        .id(`${v.key}-el-msg-${ask.id}`)
+                        .w_full()
+                        .gap(2)
+                        .text_size(SIZE.small)
+                        .text_color(t.muted)
+                        .children([
+                          ...says.titles.map(line => div().font_medium().child(line)),
+                          ...says.lines.map(line => div().child(line || ' ')),
+                        ])
+                    : null,
+                  says.lacks
+                    ? div()
+                        .text_size(SIZE.tiny)
+                        .text_color(t.warn)
+                        .child(`What the server says goes on: ${notShown(says.lacks, 'more character')}.`)
+                    : null,
+                  v_flex().w_full().gap(10).children(rows),
+                ].filter(Boolean)
+              )
           )
       ),
       v.asks.unshown(`${v.key}-ask-${ask.id}`) ? scrollLine(v, `${v.key}-ask-${ask.id}`) : null,
@@ -705,8 +757,13 @@ function permissionBody(v, ask) {
       },
     ];
   });
+  // The path of a file tool is the heading's alone: drawn whole, over as many lines as
+  // it takes; one longer than any file's is cut there, and the card takes no yes
+  // (askwords.js `pathUnshown`: said under the box, next to its one button).
+  const unwhole = pathUnshown(req);
+  const cutRules = cutRulesSay(req);
   return {
-    title: headed(seen(title)),
+    title: pathAsked(req) !== null && !unwhole ? seen(title) : headed(seen(title)),
     wrap: true,
     glyph: 'shield',
     color: t.blocked ?? t.warn,
@@ -739,6 +796,13 @@ function permissionBody(v, ask) {
             .text_size(SIZE.tiny)
             .text_color(t.dim)
             .child(`${where}: ${seen(req.blocked_path)}`)
+        : null,
+      unwhole
+        ? div().id(`${boxId}-unwhole`).text_size(SIZE.small).text_color(t.warn).child(pathSays(unwhole))
+        : null,
+      // (A rule "Always allow" would write that the log cut: left out, and said.)
+      cutRules && !unwhole
+        ? div().id(`${boxId}-cut-rules`).text_size(SIZE.small).text_color(t.warn).child(cutRules)
         : null,
     ],
   };
@@ -1170,15 +1234,16 @@ export function askCard(v, ask) {
     ].filter(Boolean));
   }
   const req = ask.request ?? {};
+  // (A server's request that is no form: headed as a form is, its message under the
+  // line that says whose words it is. askwords.js `serverAsks`.)
   const title =
-    ask.kind === 'elicitation'
-      ? `${req.mcp_server_name ?? 'A server'} asks for input`
-      : `Claude Code asks: ${req.subtype ?? ask.kind}`;
+    ask.kind === 'elicitation' ? serverAsks(req) : seen(`Claude Code asks: ${req.subtype ?? ask.kind}`);
   return frame(
     v,
     ask,
-    { title: seen(title), glyph: 'plug', color: t.accent },
+    { title, glyph: 'plug', color: t.accent },
     [
+      ask.kind === 'elicitation' ? div().text_size(SIZE.tiny).text_color(t.dim).child(SERVER_SAYS) : null,
       div()
         .text_size(SIZE.small)
         .text_color(t.muted)
@@ -1360,7 +1425,7 @@ export class Asks {
   typedIn(ask, st) {
     return elicitFields(ask.request)
       .map(field => [field, st.inputs.get(field.key)?.value() ?? ''])
-      .filter(([field, text]) => text.trim() && text !== String(field.def ?? ''))
+      .filter(([field, text]) => text.trim() && text !== begins(field))
       .map(([, text]) => text);
   }
 
@@ -1693,8 +1758,7 @@ export class Asks {
       // (None for a form that is not filled in here: `elicitUnshown`. And of any form
       // no more than a card holds: `elicitFields`.)
       if (!isForm(ask) || elicitUnshown(ask.request)) continue;
-      for (const field of elicitFields(ask.request))
-        if (field.type !== 'enum' && field.type !== 'boolean') this.formInput(ask, field, true);
+      for (const field of elicitFields(ask.request)) if (typedField(field)) this.formInput(ask, field, true);
     }
   }
 
@@ -1704,8 +1768,8 @@ export class Asks {
     if (!input && make) {
       st.form = ask; // (whose fields these are, for when the card is gone: `fieldsHome`)
       input = InputState.new({
-        placeholder: field.format ?? (field.type === 'string' ? '' : field.type),
-        value: field.def === undefined || field.def === null ? '' : String(field.def),
+        placeholder: formatSays(field),
+        value: begins(field),
       });
       // Enter in a field sends the form, but not in the form's first moment, and not as
       // the repeat of an Enter that is still down (the one that answered the card before
@@ -1739,6 +1803,21 @@ export class Asks {
       st.inputs.set(field.key, input);
     }
     return input;
+  }
+
+  // A click on a choice of a form's field: of one choice, it is picked (and let go by a
+  // second click, where the field is not needed); of several, it is picked or let go.
+  pickChoice(ask, field, value, cx) {
+    if (this.blind(ask)) return this.unseenSays(ask, cx);
+    const st = this.state(ask);
+    const now = st.values.get(field.key);
+    if (field.type === 'several') {
+      const had = Array.isArray(now) ? now : [];
+      st.values.set(field.key, had.includes(value) ? had.filter(x => x !== value) : [...had, value]);
+    } else st.values.set(field.key, now === value && !field.required ? undefined : value);
+    st.error = null;
+    st.errorKey = null;
+    return cx.notify();
   }
 
   async submitForm(ask, cx) {
@@ -1778,6 +1857,13 @@ export class Asks {
   async answer(ask, key, cx, text) {
     // (Any choice but the "no": of a card that is not drawn, `blind`.)
     if (key !== 'deny' && this.blind(ask)) return this.unseenSays(ask, cx);
+    // (Nor of a file tool whose path the card does not hold whole: askwords.js
+    // `pathUnshown`. The card has no button for it; this is the door every key and
+    // command comes through.)
+    if (key !== 'deny' && ask.kind === 'permission' && pathUnshown(ask.request)) {
+      this.cardSays(ask, `Not answered: ${pathSays(pathUnshown(ask.request))}`);
+      return void cx.notify();
+    }
     // (A shell line or a "/" line in the box is no word of his to Claude: the "no" of a
     // click or of Esc goes without it, and it stays where it is, as Enter there would
     // not have given it to the card. composer.js `forNo`.)

@@ -39,11 +39,38 @@ import {
 
 import { Agent, Caretaker, whichPanes } from './agent.js';
 import { ownPanes } from './agentabsent.js';
-import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
+import {
+  DOC,
+  byAge,
+  daemonsSay,
+  layoutOf,
+  leftLooks,
+  standIns,
+} from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { escSays } from './askwords.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
+import {
+  bringRow,
+  closeFind,
+  findBar,
+  findMark,
+  findProbe,
+} from './findbar.js';
+import {
+  baseName,
+  cost,
+  duration,
+  homeOf,
+  notShown,
+  oneLine,
+  plainLine,
+  shortPath,
+  tokens,
+  unhidden,
+} from './format.js';
+import { startFolder } from './input.js';
 import {
   LEFT_AGAIN_MS,
   keepTabRecord,
@@ -57,19 +84,31 @@ import {
 } from './kept.js';
 import { Keyboard, openPanes, types } from './keyboard.js';
 import { keysLooked, keysWatched } from './keymap.js';
-import {
-  bringRow,
-  closeFind,
-  findBar,
-  findMark,
-  findProbe,
-} from './findbar.js';
-import { baseName, cost, duration, homeOf, notShown, oneLine, shortPath, tokens, unhidden } from './format.js';
-import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
 import { authCard } from './notes.js';
-import { STANDS, awaySays, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
+import { Quote, quoteChip } from './quote.js';
+import { CAPS } from './rowparts.js';
+import { Opens, Rows, pictureSeen } from './rowviews.js';
+import { colorTone } from './screens-text.js';
+import { Scroll, TOP } from './scroll.js';
+import {
+  closeSheet,
+  focusSheet,
+  openSheet,
+  sheetTakes,
+  sheetTick,
+  sheetVeil,
+} from './sheet.js';
+import { bare, machineOf, named } from './standin.js';
+import {
+  STANDS,
+  awaySays,
+  exitHelp,
+  exitedBadly,
+  readToEnd,
+  standsAs,
+} from './states.js';
 import {
   apply,
   applyLines,
@@ -83,13 +122,6 @@ import {
   lastOf,
   tasksShown,
 } from './store.js';
-import { Quote, quoteChip } from './quote.js';
-import { CAPS } from './rowparts.js';
-import { Opens, Rows, pictureSeen } from './rowviews.js';
-import { colorTone } from './screens-text.js';
-import { Scroll, TOP } from './scroll.js';
-import { bare, machineOf, named } from './standin.js';
-import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
 import { currentTodo, todoText, todosShown } from './tools.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
@@ -123,6 +155,8 @@ const BUDGET_MS = 22; // of a frame's time for the transcript's rows
 // How often a sleeping pane in view asks whether its conversation was woken elsewhere:
 // each time is one process started on Claude's machine (two a minute at most).
 const LOOK_AGAIN_MS = 30000;
+// Characters of a name in a notification's title (a plugin's, the conversation's).
+const NAMED = 60;
 const FRAMES = ['✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳'];
 // Under a conversation whose helper and Claude Code were ended from outside in the middle
 // of a turn. "Asleep" would read as if it had come to rest by itself.
@@ -139,7 +173,8 @@ const OWN_APART_MS = 1000;
 // How long after the first of those asks the next is due, `asked` of them made.
 const ownDue = asked => {
   let ms = 0;
-  for (let i = 0; i < asked; i += 1) ms += Math.min(OWN_AGAIN_MS * 2 ** i, OWN_APART_MS);
+  for (let i = 0; i < asked; i += 1)
+    ms += Math.min(OWN_AGAIN_MS * 2 ** i, OWN_APART_MS);
   return ms;
 };
 // A pane opened without props looks for its tab this long after a frame drew it
@@ -201,7 +236,8 @@ export async function sweepCopies(folder, now = Date.now()) {
     const made = Number(/^(?:pic|paste)-(\d{13})-/.exec(name)?.[1] ?? 0);
     const noted = Number(seen?.[name]);
     const since = made || (noted > 0 ? noted : now);
-    if (now - since > KEPT_MS) await fs.unlink(`${folder}/${name}`).catch(() => {});
+    if (now - since > KEPT_MS)
+      await fs.unlink(`${folder}/${name}`).catch(() => {});
     else if (!made) next[name] = since;
   }
   await fs.writeFile(`${folder}/${SEEN}`, JSON.stringify(next));
@@ -301,7 +337,8 @@ export default class MyClaude extends View {
     takeOver(); // what this copy's view of the old storage has (kept.js)
     // A pane opened without props finds out which tab it is in a moment after it is made
     // (the app's own facts still name the tab before it until then).
-    if (given.slot || given.fixture || checking()) this.begin(this.identity(given), cx);
+    if (given.slot || given.fixture || checking())
+      this.begin(this.identity(given), cx);
     else {
       // A pane opened without props is known by its tab, and it can only tell which tab
       // that is while it is on screen: a copy that is not shown (another tab, or every
@@ -310,7 +347,9 @@ export default class MyClaude extends View {
       // While it waits it has a clock all the same, drawn or not: it speaks for the
       // stand-ins of panes that do not run (agent.js `Caretaker`), until it runs itself.
       this.care = new Caretaker();
-      const tend = cx.timer.every(1000, () => (this.care ? this.care.tick() : tend.cancel()));
+      const tend = cx.timer.every(1000, () =>
+        this.care ? this.care.tick() : tend.cancel()
+      );
       // A pane a split key made (`new`) is replaced by one with a slot of its own, and
       // begins nothing, ever: where it cannot be replaced yet it says so (newpane.js).
       if (given.new) this.fresh = new Newcomer(this, given, cx);
@@ -351,7 +390,12 @@ export default class MyClaude extends View {
     if (tab === this.seenTab && tab !== 'none' && !this.early(tab))
       return this.begin(this.identity(this.p), cx);
     // (What held the last look back, for the record of the opening.)
-    marks.held = tab === 'none' ? 'no tab named' : tab !== this.seenTab ? 'another tab' : 'early';
+    marks.held =
+      tab === 'none'
+        ? 'no tab named'
+        : tab !== this.seenTab
+          ? 'another tab'
+          : 'early';
     this.seen = 0;
     this.unnamedAt = tab === 'none' ? this.unnamedAt || Date.now() : 0;
     const unnamed = this.unnamedAt ? Date.now() - this.unnamedAt : 0;
@@ -383,7 +427,11 @@ export default class MyClaude extends View {
     });
     // What no conversation uses any more goes, but not the files of one whose daemon
     // is listed among the app's terminals.
-    if (!p.fixture) cx.timer.after(SWEEP_AFTER_MS, () => void sweepKept(() => daemonsSay().keys()));
+    if (!p.fixture)
+      cx.timer.after(
+        SWEEP_AFTER_MS,
+        () => void sweepKept(() => daemonsSay().keys())
+      );
     // And what calls that never came back left behind: what is old enough now, and
     // later what the copies before this one left (kept.js `sweepLeft`).
     if (!p.fixture) {
@@ -437,7 +485,8 @@ export default class MyClaude extends View {
         this.whoAmI();
         const front = this.keyboard.inFront();
         if (front && this.keyboard.loose(true)) this.handKeyboard(cx, true);
-        if (front || Date.now() - this.marks.started >= YOUNG_MS) young.cancel();
+        if (front || Date.now() - this.marks.started >= YOUNG_MS)
+          young.cancel();
       });
     }
 
@@ -531,10 +580,12 @@ export default class MyClaude extends View {
     const here = this.here();
     for (const toast of this.held) {
       if (toast.untilBack && !here) toast.away = true;
-      else if (toast.untilBack && (toast.away || toast.due <= Date.now())) toast.cancelled = true;
+      else if (toast.untilBack && (toast.away || toast.due <= Date.now()))
+        toast.cancelled = true;
       if (toast.due <= Date.now()) this.raise(toast);
     }
-    if (this.held.length) this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
+    if (this.held.length)
+      this.held = this.held.filter(x => !x.cancelled && x.due > Date.now());
   }
 
   // The daemon of an earlier build stays for something that is no turn (transport.js
@@ -554,7 +605,13 @@ export default class MyClaude extends View {
     // a "!" command now and then said their two lines in turn at every ask.)
     // (Nor while the log is still being read, piece by piece: a later piece's start of
     // Claude Code does the same to a line said after the first.)
-    if (!this.session.snapshotAt || this.session.behind || this.heldTold.has(held) || this.error) return;
+    if (
+      !this.session.snapshotAt ||
+      this.session.behind ||
+      this.heldTold.has(held) ||
+      this.error
+    )
+      return;
     this.heldTold.add(held);
     this.error = heldNotice(held);
     this.failed.news = true;
@@ -583,7 +640,12 @@ export default class MyClaude extends View {
       if (shown && panes().some(x => x.mod === MOD && x.tab === shown)) {
         const guess = this.tabGuess;
         const now = Date.now();
-        if (guess?.tab === shown && this.lastRender >= guess.at && now - guess.at < 1500) this.tabIs(shown);
+        if (
+          guess?.tab === shown &&
+          this.lastRender >= guess.at &&
+          now - guess.at < 1500
+        )
+          this.tabIs(shown);
         else {
           this.tabGuess = { tab: shown, at: now };
           cx.notify();
@@ -628,7 +690,11 @@ export default class MyClaude extends View {
 
   // The tab the app shows now, or null.
   tabShown() {
-    return spaces().find(x => x.active)?.tabs.find(t => t.active)?.id ?? null;
+    return (
+      spaces()
+        .find(x => x.active)
+        ?.tabs.find(t => t.active)?.id ?? null
+    );
   }
 
   // A frame of a pane that guessed its tab and has not taken it yet: drawn while another
@@ -639,7 +705,8 @@ export default class MyClaude extends View {
   // agents has none.)
   drawnWhile() {
     // (Once the tab is taken the guess is let go of, and no frame asks the app again.)
-    if (this.tabGuess && (this.p.tab || this.tabGuess.tab !== this.tabShown())) this.tabGuess = null;
+    if (this.tabGuess && (this.p.tab || this.tabGuess.tab !== this.tabShown()))
+      this.tabGuess = null;
   }
 
   // Looked at again: what finished unseen is not news any more.
@@ -662,7 +729,9 @@ export default class MyClaude extends View {
   // which has no frame. Asked of the app only where something broke off.)
   noteBreak() {
     if (!readToEnd(this.session)) return;
-    const broke = Boolean(STANDS[standsAs(this.session, { link: false })].unseen);
+    const broke = Boolean(
+      STANDS[standsAs(this.session, { link: false })].unseen
+    );
     const here = broke && this.here();
     if (broke && this.wasBroke === false && !here) this.unseenBreak = true;
     this.wasBroke = broke;
@@ -691,7 +760,8 @@ export default class MyClaude extends View {
     kept.look();
     // (The app built its keymap anew, and the mod's keys went with the old one.)
     keysLooked(cx);
-    if (this.session.kick(fewer, cx)) cx.spawn(async cx => this.session.run(cx));
+    if (this.session.kick(fewer, cx))
+      cx.spawn(async cx => this.session.run(cx));
   }
 
   // The working line counts the seconds. While a card waits it is not drawn (a card
@@ -703,7 +773,11 @@ export default class MyClaude extends View {
   countSeconds(cx) {
     const { asks } = this.session.state;
     if (isBusy(this.session.state) && !asks.length) return void cx.notify();
-    if (tasksShown(this.session.state).running.some(task => task.kind === 'local_workflow'))
+    if (
+      tasksShown(this.session.state).running.some(
+        task => task.kind === 'local_workflow'
+      )
+    )
       this.rows.tick(cx);
   }
 
@@ -712,7 +786,13 @@ export default class MyClaude extends View {
   // tab being shown.
   tabNow() {
     const mine = panes().find(x => x.mod === MOD && x.focused) ?? null;
-    return mine?.tab ?? spaces().find(s => s.active)?.tabs.find(t => t.active)?.id ?? 'none';
+    return (
+      mine?.tab ??
+      spaces()
+        .find(s => s.active)
+        ?.tabs.find(t => t.active)?.id ??
+      'none'
+    );
   }
 
   // When a pane that has not started was last drawn (`render` sets it), and with it the
@@ -787,7 +867,10 @@ export default class MyClaude extends View {
     const machine = machineOf(tab);
     if (layoutOf(machine) === 'loading') return true;
     const listed = new Set(terminals().map(t => t.address));
-    return panes().some(x => x.terminal && machineOf(x.pane) === machine && !listed.has(x.terminal));
+    return panes().some(
+      x =>
+        x.terminal && machineOf(x.pane) === machine && !listed.has(x.terminal)
+    );
   }
 
   // What the stand-in of the tab's pane says of its conversation, for a tab nothing is
@@ -804,7 +887,9 @@ export default class MyClaude extends View {
   // none is taken: a conversation is made up before another pane's is shown twice.
   standsFor(tab, space) {
     const all = panes();
-    const native = all.filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
+    const native = all
+      .filter(x => x.mod === MOD && x.tab === tab)
+      .map(x => x.pane);
     const read = this.tabsOwn?.tab === tab ? this.tabsOwn.panes : null;
     const lone = native.length === 1 ? native : [];
     const own = read ? native.filter(pane => read.includes(pane)) : lone;
@@ -840,10 +925,13 @@ export default class MyClaude extends View {
   // last ask came 3.75 s in, and a core that was back after it and before the fifth
   // second was not asked: the tab's pane made up a new conversation, and kept it.)
   awaitsOwn(tab) {
-    const native = panes().filter(x => x.mod === MOD && x.tab === tab).map(x => x.pane);
+    const native = panes()
+      .filter(x => x.mod === MOD && x.tab === tab)
+      .map(x => x.pane);
     if (native.length < 2 || !this.standInsIn(tab, native).length) return false;
     const now = Date.now();
-    if (this.tabsOwn?.tab !== tab) this.tabsOwn = { tab, since: now, out: false, asked: 0, panes: null };
+    if (this.tabsOwn?.tab !== tab)
+      this.tabsOwn = { tab, since: now, out: false, asked: 0, panes: null };
     const ask = this.tabsOwn;
     if (ask.panes || now - ask.since >= LISTS_MS) return false;
     if (ask.out || !this.care) return true;
@@ -854,7 +942,9 @@ export default class MyClaude extends View {
     this.care.core('doc.get', { name: DOC, on: machine }).then(
       doc => {
         ask.out = false;
-        ask.panes = ownPanes(doc.value, null, tab).map(p => named(machine, p.pane));
+        ask.panes = ownPanes(doc.value, null, tab).map(p =>
+          named(machine, p.pane)
+        );
       },
       () => {
         ask.out = false;
@@ -920,7 +1010,9 @@ export default class MyClaude extends View {
     if (!forget || (!pane && !tab)) return null;
     const another = all =>
       this.agent.leftovers().some(s => all.some(x => x.pane === s.pane)) ||
-      (Boolean(tab) && all.filter(x => x.mod === MOD && x.tab === tab).length > this.keyboard.othersIn(tab));
+      (Boolean(tab) &&
+        all.filter(x => x.mod === MOD && x.tab === tab).length >
+          this.keyboard.othersIn(tab));
     // (Found gone at one look, it is gone at the next: removing again removes nothing.)
     let removed = null;
     return leftLooks(cx, () => {
@@ -934,35 +1026,39 @@ export default class MyClaude extends View {
   }
 
   async loadFixture(path, cx) {
-    await this.attempt('fixture', async () => {
-      // readTextFile reaches any folder but stops at 1 MiB; fs reads more, under home only.
-      let text = null;
-      try {
-        text = await readTextFile(path);
-      } catch {
-        text = null;
-      }
-      text ??= await fs.readFile(path, 'utf8');
-      const began = Date.now();
-      const state = createState();
-      const until = this.p.until ?? Infinity;
-      if (until === Infinity) applyLines(state, text);
-      else
-        applyLines(
-          state,
-          text
-            .split('\n')
-            .filter(
-              line =>
-                line && Number(/^\{"s":(\d+)/.exec(line)?.[1] ?? 0) <= until
-            )
-            .join('\n')
-        );
-      this.perf.apply = Date.now() - began;
-      this.session.state = state;
-      this.session.link = 'live';
-      this.changed();
-    }, cx);
+    await this.attempt(
+      'fixture',
+      async () => {
+        // readTextFile reaches any folder but stops at 1 MiB; fs reads more, under home only.
+        let text = null;
+        try {
+          text = await readTextFile(path);
+        } catch {
+          text = null;
+        }
+        text ??= await fs.readFile(path, 'utf8');
+        const began = Date.now();
+        const state = createState();
+        const until = this.p.until ?? Infinity;
+        if (until === Infinity) applyLines(state, text);
+        else
+          applyLines(
+            state,
+            text
+              .split('\n')
+              .filter(
+                line =>
+                  line && Number(/^\{"s":(\d+)/.exec(line)?.[1] ?? 0) <= until
+              )
+              .join('\n')
+          );
+        this.perf.apply = Date.now() - began;
+        this.session.state = state;
+        this.session.link = 'live';
+        this.changed();
+      },
+      cx
+    );
   }
 
   // -- what follows the session ----------------------------------------------------------------
@@ -991,7 +1087,9 @@ export default class MyClaude extends View {
 
   set error(text) {
     const run = this.session?.state.run;
-    this.failed = text ? { text, spawnedAt: run?.spawnedAt, since: run?.since } : null;
+    this.failed = text
+      ? { text, spawnedAt: run?.spawnedAt, since: run?.since }
+      : null;
   }
 
   // The same line, said of something that is still on screen (a message given back to
@@ -1075,7 +1173,11 @@ export default class MyClaude extends View {
     // (`snapshotAt`: when the log's start arrived; `behind`: the log holds more.)
     if (!session.snapshotAt) return null;
     marks.first ??= session.snapshotAt;
-    if (session.behind || (session.link !== 'live' && session.link !== 'stopped')) return null;
+    if (
+      session.behind ||
+      (session.link !== 'live' && session.link !== 'stopped')
+    )
+      return null;
     marks.end = Date.now();
     return this.sayOpening();
   }
@@ -1122,7 +1224,12 @@ export default class MyClaude extends View {
     OPENINGS.set(this.slot, copies);
     const folder = `${appHome()}/data/${MOD}`;
     fs.mkdir(folder, { recursive: true })
-      .then(() => fs.writeFile(`${folder}/opening-${this.slot}.json`, JSON.stringify(copies)))
+      .then(() =>
+        fs.writeFile(
+          `${folder}/opening-${this.slot}.json`,
+          JSON.stringify(copies)
+        )
+      )
       .catch(() => {});
     return said;
   }
@@ -1141,7 +1248,8 @@ export default class MyClaude extends View {
     if (
       failed &&
       !failed.stays &&
-      (s.run.spawnedAt !== failed.spawnedAt || (s.run.since && s.run.since !== failed.since))
+      (s.run.spawnedAt !== failed.spawnedAt ||
+        (s.run.since && s.run.since !== failed.since))
     )
       this.error = null;
     // A message Send now was asked for that waits no more (the turn took it, it was
@@ -1152,7 +1260,11 @@ export default class MyClaude extends View {
         if (!waiting.some(m => m.uuid === id)) this.nowAsked.delete(id);
     }
     const lastRow = s.items[s.items.length - 1];
-    if (lastRow?.kind === 'user' && lastRow.images?.length && lastRow.id !== this.pictured) {
+    if (
+      lastRow?.kind === 'user' &&
+      lastRow.images?.length &&
+      lastRow.id !== this.pictured
+    ) {
       this.pictured = lastRow.id;
       this.refreshSoon();
     }
@@ -1182,10 +1294,18 @@ export default class MyClaude extends View {
     // (`run.since`, as the store tells the two apart), or one ended under a card that
     // still waits (or with a card right behind it, before its "done" was rung), whose
     // "done" is due when the card has gone.
-    const turn = Boolean(s.run.since) || (busy && (this.was.turn || Boolean(this.alert?.turn)));
+    const turn =
+      Boolean(s.run.since) ||
+      (busy && (this.was.turn || Boolean(this.alert?.turn)));
     if (settled && ask && ask !== this.was.ask)
       this.alert = { kind: 'blocked', at: Date.now() };
-    else if (settled && this.was.busy && !busy && !ask && !lastOf(s, 'turn')?.interrupted)
+    else if (
+      settled &&
+      this.was.busy &&
+      !busy &&
+      !ask &&
+      !lastOf(s, 'turn')?.interrupted
+    )
       this.alert = { kind: 'done', at: Date.now(), turn: this.was.turn };
     this.was = { busy, ask, turn };
     if (busy) this.unseenDone = false;
@@ -1196,7 +1316,13 @@ export default class MyClaude extends View {
     // was started: listing a folder runs git there, and before the person trusted the
     // folder nothing of it may run.
     const folder = this.cwd;
-    if (folder && !this.warmed && !this.p.fixture && s.run.spawnedAt && !s.run.untrusted) {
+    if (
+      folder &&
+      !this.warmed &&
+      !this.p.fixture &&
+      s.run.spawnedAt &&
+      !s.run.untrusted
+    ) {
       this.warmed = true;
       this.session.far(['files', '--warm', '--cwd', folder], 60000);
     }
@@ -1205,7 +1331,8 @@ export default class MyClaude extends View {
     // How many of them were dealt with; fewer than that means the conversation started over.
     // Counted from the store's own count of the ones it dropped from the front.
     const cut = s.toastsCut ?? 0;
-    if (!(this.toasted >= cut && this.toasted <= cut + toasts.length)) this.toasted = cut;
+    if (!(this.toasted >= cut && this.toasted <= cut + toasts.length))
+      this.toasted = cut;
     while (this.toasted < cut + toasts.length) {
       const toast = toasts[this.toasted - cut];
       this.toasted += 1;
@@ -1223,15 +1350,19 @@ export default class MyClaude extends View {
   }
 
   // A line of Claude Code or of a plugin, as one of Herdr's notifications.
+  // (Every word of a notification that is not the pane's own is one plain line of a
+  // bounded length, format.js `plainLine`: a plugin's name, the conversation's title
+  // (a model's words), what a plugin or Claude Code says. NAMED: a name in a title.)
   raise(toast) {
     if (!toast?.text || toast.cancelled || checking()) return;
     try {
       notify({
         // A plugin's words go under the pane's own word for who sent them.
         title: toast.plugin
-          ? `Plugin ${toast.plugin}`
-          : (this.session.state.session.title ?? 'Claude Code'),
-        body: oneLine(toast.text, 240),
+          ? `Plugin ${plainLine(toast.plugin, NAMED)}`
+          : plainLine(this.session.state.session.title ?? '', NAMED) ||
+            'Claude Code',
+        body: plainLine(toast.text, 240),
         level: 'info',
         timeout: toast.timeout ?? 6000,
       });
@@ -1257,15 +1388,19 @@ export default class MyClaude extends View {
     const s = this.session.state;
     const all = { ...(shared('my-claude.status') ?? {}) };
     const day = Date.now() - 24 * 60 * 60 * 1000;
-    for (const [slot, entry] of Object.entries(all)) if (!entry || entry.at < day) delete all[slot];
+    for (const [slot, entry] of Object.entries(all))
+      if (!entry || entry.at < day) delete all[slot];
     const tab = this.p.tab ?? null;
     if (status === null) delete all[this.slot];
     else
       all[this.slot] = {
         status,
-        space: tab ? (spaces().find(x => x.tabs.some(t => t.id === tab))?.id ?? null) : null,
+        space: tab
+          ? (spaces().find(x => x.tabs.some(t => t.id === tab))?.id ?? null)
+          : null,
         tab,
-        title: s.session.title ?? null,
+        // (One plain line, as every word of it that leaves the pane: `plainLine`.)
+        title: s.session.title ? plainLine(s.session.title, 200) : null,
         cwd: this.cwd,
         machine: this.p.machine ?? null,
         at: Date.now(),
@@ -1317,7 +1452,9 @@ export default class MyClaude extends View {
   }
 
   inFront(tab) {
-    return Boolean(tab) && appWindow()?.active !== false && this.tabShown() === tab;
+    return (
+      Boolean(tab) && appWindow()?.active !== false && this.tabShown() === tab
+    );
   }
 
   here() {
@@ -1336,7 +1473,9 @@ export default class MyClaude extends View {
     // counts no pane of this mod as another then. (Of two native panes in the tab it
     // cannot tell which fills it: taken as its own, and nothing is raised: he is at the
     // tab, and what he is not certain to miss is not raised over him.)
-    return !panes().some(x => x.tab === tab && x.zoomed && (own ? x.pane !== own : x.mod !== MOD));
+    return !panes().some(
+      x => x.tab === tab && x.zoomed && (own ? x.pane !== own : x.mod !== MOD)
+    );
   }
 
   // What the pane says of itself now, in Herdr's words: by how the conversation stood
@@ -1378,7 +1517,9 @@ export default class MyClaude extends View {
   // its answer. (With the find bar open the box is not free either: the bar is what the
   // person is at.)
   keyboardFree() {
-    return this.keyboard.where() === 'box' && this.composer.empty() && !this.find;
+    return (
+      this.keyboard.where() === 'box' && this.composer.empty() && !this.find
+    );
   }
 
   // How long the text in the box is (see agentkeys.js, typed).
@@ -1454,7 +1595,8 @@ export default class MyClaude extends View {
     // "done" for it. It needs the person (`noteBreak`), and Herdr, which would say so,
     // does not hear this pane: rung and said here as a card is, in its own words.
     const stands = standsAs(this.session, { link: false });
-    const broke = alert.kind === 'done' && STANDS[stands].unseen ? stands : null;
+    const broke =
+      alert.kind === 'done' && STANDS[stands].unseen ? stands : null;
     // What ended was a card with no turn under way (`changed`): nothing finished. (One
     // that broke off under such a card is said as any other.)
     if (alert.kind === 'done' && !broke && !alert.turn) return;
@@ -1463,7 +1605,10 @@ export default class MyClaude extends View {
       this.publish(this.standing());
     }
     const s = this.session.state;
-    const title = unhidden(s.session.title ?? '') || baseName(this.cwd) || 'Claude';
+    const title =
+      plainLine(s.session.title ?? '', NAMED) ||
+      plainLine(baseName(this.cwd), NAMED) ||
+      'Claude';
     try {
       if (broke) {
         const exit = s.run.exit;
@@ -1471,18 +1616,20 @@ export default class MyClaude extends View {
           broke === 'cut'
             ? 'The turn did not finish. Send a message to go on.'
             : (exitHelp(exit)?.title ??
-              (exitedBadly(s.run) ? `Claude Code stopped (exit ${exit?.code})` : `Claude Code did not start: ${exit?.error}`));
+              (exitedBadly(s.run)
+                ? `Claude Code stopped (exit ${exit?.code})`
+                : `Claude Code did not start: ${exit?.error}`));
         playSound('blocked');
         notify({
           title: broke === 'cut' ? `${title} was cut off` : `${title} stopped`,
-          body: oneLine(why, 140),
+          body: plainLine(why, 140),
           level: 'warning',
         });
       } else if (alert.kind === 'blocked') {
         playSound('blocked');
         notify({
           title: `${title} needs you`,
-          body: oneLine(this.askSummary(s.asks[0]), 140),
+          body: plainLine(this.askSummary(s.asks[0]), 140),
           level: 'warning',
         });
       } else {
@@ -1490,7 +1637,7 @@ export default class MyClaude extends View {
         const last = lastOf(s, 'text');
         notify({
           title: `${title} finished`,
-          body: oneLine(last?.text ?? '', 140),
+          body: plainLine(last?.text ?? '', 140),
           level: 'success',
         });
       }
@@ -1572,7 +1719,11 @@ export default class MyClaude extends View {
     const end = e?.bounds;
     if (!box || !end) return null;
     const total = this.pos.total;
-    return { top: box.y + total - (end.y + end.height), total, viewH: box.height };
+    return {
+      top: box.y + total - (end.y + end.height),
+      total,
+      viewH: box.height,
+    };
   }
 
   // A press outside the scroll area's children that is on its scrollbar.
@@ -1683,7 +1834,11 @@ export default class MyClaude extends View {
         mine: this.keyboard.paneId ?? null,
         open: openPanes(),
       },
-      size: { ...this.size, view: this.viewH ?? null, under: this.underH ?? null },
+      size: {
+        ...this.size,
+        view: this.viewH ?? null,
+        under: this.underH ?? null,
+      },
       card: {
         ...this.asks.card,
         body: this.asks.body,
@@ -1722,7 +1877,9 @@ export default class MyClaude extends View {
     // (Every pane that shows a recorded log without a slot of its own is "check": named
     // by the log, two of them no longer write one file, the last over the others.)
     const recorded = this.p.fixture && this.slot === 'check';
-    const name = recorded ? slotName(`fixture-${baseName(this.p.fixture).replace(/\.jsonl$/, '')}`) : this.slot;
+    const name = recorded
+      ? slotName(`fixture-${baseName(this.p.fixture).replace(/\.jsonl$/, '')}`)
+      : this.slot;
     await fs.mkdir(`${appHome()}/data/${MOD}`, { recursive: true });
     await fs.writeFile(
       `${appHome()}/data/${MOD}/stats-${name}.json`,
@@ -1753,7 +1910,9 @@ export default class MyClaude extends View {
   // pane of the mod in the app, and with two open anywhere a command was ignored.)
   aloneOrFocused() {
     const tab = this.p.tab ?? this.tabShown();
-    const copies = panes().filter(x => x.mod === MOD && (!tab || x.tab === tab)).length;
+    const copies = panes().filter(
+      x => x.mod === MOD && (!tab || x.tab === tab)
+    ).length;
     return copies <= 1 || this.hasKeyboard();
   }
 
@@ -1777,45 +1936,63 @@ export default class MyClaude extends View {
     }
     if (isBusy(this.session.state)) {
       // (Said of the turn: it goes when the turn has ended, not when the next begins.)
-      this.errorWhile('Claude is working: /cd when the turn has ended', () => isBusy(this.session.state));
+      this.errorWhile('Claude is working: /cd when the turn has ended', () =>
+        isBusy(this.session.state)
+      );
       return cx.notify();
     }
     // (Closed, not only dropped: after "Trust and move" by Enter the keyboard is on it.)
     if (this.sheet?.what === 'trust') closeSheet(this, cx);
     const asked = Date.now();
-    await this.attempt('Not moved', async () => {
-      const reply = await this.session.send(
-        { op: 'cd', path, trusted: trusted ?? null },
-        45000
-      );
-      const r = reply.result ?? {};
-      if (r.status === 'needs_trust') {
-        // The answer took its time: the question takes the keyboard only while it is
-        // still in this pane (the person may be in a terminal by now).
-        const state = { path, directory: r.directory, root: r.trust_root ?? null };
-        openSheet(this, 'trust', { ...state, keyboard: this.hasKeyboard() }, cx);
-        // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.
-        // Not where it was heard let go while the answer was on its way: said down
-        // anew then, it was down for the question however long ago it went up, and the
-        // person's Enter on the question did nothing.)
-        if (!((this.letGo?.enter ?? -1) >= asked)) this.asks.pressed('enter', false);
-      } else if (r.status !== 'ok' && !reply.recorded)
-        this.error = r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
-      else {
-        // Paths on tool rows are shown relative to the folder. (The keyboard is in the
-        // box since the command's Enter, or since the question closed: after the answer
-        // it is taken from nowhere, as after /resume.)
-        this.cache.clear();
-        this.sticky();
-      }
-    }, cx);
+    await this.attempt(
+      'Not moved',
+      async () => {
+        const reply = await this.session.send(
+          { op: 'cd', path, trusted: trusted ?? null },
+          45000
+        );
+        const r = reply.result ?? {};
+        if (r.status === 'needs_trust') {
+          // The answer took its time: the question takes the keyboard only while it is
+          // still in this pane (the person may be in a terminal by now).
+          const state = {
+            path,
+            directory: r.directory,
+            root: r.trust_root ?? null,
+          };
+          openSheet(
+            this,
+            'trust',
+            { ...state, keyboard: this.hasKeyboard() },
+            cx
+          );
+          // (Asked for with an Enter in the box, which may still be down: as in `askTrust`.
+          // Not where it was heard let go while the answer was on its way: said down
+          // anew then, it was down for the question however long ago it went up, and the
+          // person's Enter on the question did nothing.)
+          if (!((this.letGo?.enter ?? -1) >= asked))
+            this.asks.pressed('enter', false);
+        } else if (r.status !== 'ok' && !reply.recorded)
+          this.error =
+            r.message ?? `Not moved: ${r.reason ?? r.status ?? 'no answer'}`;
+        else {
+          // Paths on tool rows are shown relative to the folder. (The keyboard is in the
+          // box since the command's Enter, or since the question closed: after the answer
+          // it is taken from nowhere, as after /resume.)
+          this.cache.clear();
+          this.sticky();
+        }
+      },
+      cx
+    );
   }
 
   // The question about the folder Claude Code waits to be trusted in, on screen: opened,
   // or the one that is open. `keyboard`: whether it takes the keyboard; when it does, its
   // first moment starts again (it takes no Enter in it).
   trustQuestion(folder, cx, keyboard) {
-    const open = this.sheet?.what === 'trust' && this.sheet.start ? this.sheet : null;
+    const open =
+      this.sheet?.what === 'trust' && this.sheet.start ? this.sheet : null;
     // The repository the daemon named with the folder: the question says that a yes
     // covers it, and the yes is sent for it (`acceptTrust`).
     const root = this.session.state.run.untrustedRoot ?? null;
@@ -1854,7 +2031,11 @@ export default class MyClaude extends View {
     closeSheet(this, cx);
     const sent = await this.attempt(
       'Not started',
-      () => this.session.send({ op: 'trust', cwd: ask.root ?? ask.directory }, 60000),
+      () =>
+        this.session.send(
+          { op: 'trust', cwd: ask.root ?? ask.directory },
+          60000
+        ),
       cx
     );
     // Not answered after all: the question is back, under the line that says why. (With
@@ -1890,13 +2071,17 @@ export default class MyClaude extends View {
   // background and the turn continues.
   async toBackground(toolId, cx) {
     const got = await this.session.ask(
-      toolId ? { subtype: 'background_tasks', tool_use_id: toolId } : { subtype: 'background_tasks' },
+      toolId
+        ? { subtype: 'background_tasks', tool_use_id: toolId }
+        : { subtype: 'background_tasks' },
       { wait: 10 }
     );
-    if (!got.ok) this.error = `Could not move it to the background: ${whyNot(got)}`;
+    if (!got.ok)
+      this.error = `Could not move it to the background: ${whyNot(got)}`;
     // Asked for one call, Claude Code says whether it found it waiting in the foreground.
     else if (toolId && got.data.backgrounded === false)
-      this.error = 'Not moved to the background: it is not running in the foreground any more';
+      this.error =
+        'Not moved to the background: it is not running in the foreground any more';
     cx.notify();
   }
 
@@ -1905,7 +2090,12 @@ export default class MyClaude extends View {
   // Back to before a message of the person. With a row, its choices are shown (and which
   // files would change); without, the messages to pick from.
   openRewind(cx, row) {
-    openSheet(this, 'rewind', row ? { uuid: row.uuid, text: row.text ?? '' } : {}, cx);
+    openSheet(
+      this,
+      'rewind',
+      row ? { uuid: row.uuid, text: row.text ?? '' } : {},
+      cx
+    );
   }
 
   // what: "both" | "conversation" | "code" | "fork"
@@ -1915,62 +2105,72 @@ export default class MyClaude extends View {
     r.busy = what;
     cx.notify();
     const row = this.session.state.byId.get(`user:${r.uuid}`) ?? null;
-    await this.attempt('Could not rewind', async () => {
-      const reply = await this.session.send(
-        {
-          op: 'rewind',
-          uuid: r.uuid,
-          code: what === 'both' || what === 'code',
-          conversation: what !== 'code',
-          fork: what === 'fork',
-        },
-        90000
-      );
-      // What did not go back as asked: [the words, while they are worth saying].
-      const notes = [];
-      // The files: Claude Code leaves one as it is where a link, or anything else that is
-      // no plain file, stands in its place or on its way, and answers how many
-      // (`skippedLinks`, a count; a list of them is named). Said until the next turn
-      // begins: the start that follows a rewound conversation takes any other line away.
-      const left = reply?.files?.skippedLinks;
-      const paths = Array.isArray(left) ? left.map(String) : [];
-      const count = Array.isArray(left) ? left.length : Number(left) || 0;
-      if (count > 0) {
-        const cwd = this.cwd ? `${this.cwd}/` : '';
-        const names = paths.slice(0, 3).map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f));
-        const since = this.session.state.run.since;
-        notes.push([
-          `${count} ${count === 1 ? 'file was' : 'files were'} not restored: ${
-            names.length
-              ? `${names.join(', ')}${paths.length > names.length ? '…' : ''}`
-              : 'Claude Code leaves a file as it is where a link stands in its place or on its way.'
-          }`,
-          () => !this.session.state.run.since || this.session.state.run.since === since,
-        ]);
-      }
-      if (what !== 'code') {
-        // The conversation ends before that message again: its words go back to the box.
-        // Whole, as the daemon read them from the session's file (`text`). The row has the
-        // log's copy, which past a length is cut in its middle: where that is all there
-        // is, the line says so while it is in the box (16,000 characters and the line
-        // "characters cut" stood there as the message, ready to be sent).
-        this.forgetDrawn();
-        const whole = typeof reply?.text === 'string';
-        const back = whole ? reply.text : r.text;
-        if (!this.composer.text().trim()) {
-          // (As a message, whatever it begins with: composer.js `asMessage`. A command
-          // the pane sent for Claude Code to carry out, as it was typed: `asSent`.)
-          this.composer.setText(this.composer.asSent(back, row), cx);
-          const lacks = whole ? 0 : cutOut(back);
-          if (lacks)
-            notes.push([notWhole(lacks), () => this.composer.lacks() > 0]);
+    await this.attempt(
+      'Could not rewind',
+      async () => {
+        const reply = await this.session.send(
+          {
+            op: 'rewind',
+            uuid: r.uuid,
+            code: what === 'both' || what === 'code',
+            conversation: what !== 'code',
+            fork: what === 'fork',
+          },
+          90000
+        );
+        // What did not go back as asked: [the words, while they are worth saying].
+        const notes = [];
+        // The files: Claude Code leaves one as it is where a link, or anything else that is
+        // no plain file, stands in its place or on its way, and answers how many
+        // (`skippedLinks`, a count; a list of them is named). Said until the next turn
+        // begins: the start that follows a rewound conversation takes any other line away.
+        const left = reply?.files?.skippedLinks;
+        const paths = Array.isArray(left) ? left.map(String) : [];
+        const count = Array.isArray(left) ? left.length : Number(left) || 0;
+        if (count > 0) {
+          const cwd = this.cwd ? `${this.cwd}/` : '';
+          const names = paths
+            .slice(0, 3)
+            .map(f => (cwd && f.startsWith(cwd) ? f.slice(cwd.length) : f));
+          const since = this.session.state.run.since;
+          notes.push([
+            `${count} ${count === 1 ? 'file was' : 'files were'} not restored: ${
+              names.length
+                ? `${names.join(', ')}${paths.length > names.length ? '…' : ''}`
+                : 'Claude Code leaves a file as it is where a link stands in its place or on its way.'
+            }`,
+            () =>
+              !this.session.state.run.since ||
+              this.session.state.run.since === since,
+          ]);
         }
-        this.sticky();
-      }
-      closeSheet(this, cx);
-      if (notes.length)
-        this.errorWhile(notes.map(([text]) => text).join(' '), () => notes.some(([, stays]) => stays()));
-    }, cx);
+        if (what !== 'code') {
+          // The conversation ends before that message again: its words go back to the box.
+          // Whole, as the daemon read them from the session's file (`text`). The row has the
+          // log's copy, which past a length is cut in its middle: where that is all there
+          // is, the line says so while it is in the box (16,000 characters and the line
+          // "characters cut" stood there as the message, ready to be sent).
+          this.forgetDrawn();
+          const whole = typeof reply?.text === 'string';
+          const back = whole ? reply.text : r.text;
+          if (!this.composer.text().trim()) {
+            // (As a message, whatever it begins with: composer.js `asMessage`. A command
+            // the pane sent for Claude Code to carry out, as it was typed: `asSent`.)
+            this.composer.setText(this.composer.asSent(back, row), cx);
+            const lacks = whole ? 0 : cutOut(back);
+            if (lacks)
+              notes.push([notWhole(lacks), () => this.composer.lacks() > 0]);
+          }
+          this.sticky();
+        }
+        closeSheet(this, cx);
+        if (notes.length)
+          this.errorWhile(notes.map(([text]) => text).join(' '), () =>
+            notes.some(([, stays]) => stays())
+          );
+      },
+      cx
+    );
     r.busy = null;
     cx.notify();
   }
@@ -1979,34 +2179,42 @@ export default class MyClaude extends View {
   // in the app's folder on this computer. `wanted`: the file's name, when one was typed
   // (of a path only its last part: the pane writes into that one folder).
   async exportConversation(cx, wanted = '') {
-    await this.attempt('Could not export', async () => {
-      // The person asked for the text: a sleeping conversation is woken to give it.
-      const got = await this.session.ask(
-        { subtype: 'export_conversation' },
-        { wait: 30, wake: true }
-      );
-      if (!got.ok) throw new Error(whyNot(got));
-      const text = got.data.text ?? '';
-      if (!text.trim()) throw new Error('the conversation is empty');
-      const named = baseName(wanted.trim());
-      const name = String(
-        named || (got.data.default_filename ?? `conversation-${Date.now()}.txt`)
-      ).replace(/[^\w.-]/g, '-');
-      const folder = `${appHome()}/data/${MOD}/exports`;
-      // (Under the session's deadline: a write the app dropped never answers, and the
-      // command ended with no word.)
-      const written = fs
-        .mkdir(folder, { recursive: true })
-        .then(() => fs.writeFile(`${folder}/${name}`, text));
-      await this.session.guard(written, 10000, 'writing the file');
-      cx.write_to_clipboard(text);
-      notify({
-        title: 'Conversation exported',
-        body: `Copied to the clipboard. Saved ${named ? `as ${name} ` : ''}in ${shortPath(folder)}`,
-        level: 'success',
-        timeout: 8000,
-      });
-    }, cx);
+    await this.attempt(
+      'Could not export',
+      async () => {
+        // The person asked for the text: a sleeping conversation is woken to give it.
+        const got = await this.session.ask(
+          { subtype: 'export_conversation' },
+          { wait: 30, wake: true }
+        );
+        if (!got.ok) throw new Error(whyNot(got));
+        const text = got.data.text ?? '';
+        if (!text.trim()) throw new Error('the conversation is empty');
+        const named = baseName(wanted.trim());
+        const name = String(
+          named ||
+            (got.data.default_filename ?? `conversation-${Date.now()}.txt`)
+        ).replace(/[^\w.-]/g, '-');
+        const folder = `${appHome()}/data/${MOD}/exports`;
+        // (Under the session's deadline: a write the app dropped never answers, and the
+        // command ended with no word.)
+        const written = fs
+          .mkdir(folder, { recursive: true })
+          .then(() => fs.writeFile(`${folder}/${name}`, text));
+        await this.session.guard(written, 10000, 'writing the file');
+        cx.write_to_clipboard(text);
+        notify({
+          title: 'Conversation exported',
+          body: plainLine(
+            `Copied to the clipboard. Saved ${named ? `as ${name} ` : ''}in ${shortPath(folder)}`,
+            240
+          ),
+          level: 'success',
+          timeout: 8000,
+        });
+      },
+      cx
+    );
   }
 
   async resumeSession(id, cx) {
@@ -2022,7 +2230,8 @@ export default class MyClaude extends View {
     if (id === this.session.state.session.id) return void cx.notify();
     // (A conversation the daemon does not find is refused, and this one goes on as it
     // was: nothing of how it is drawn is forgotten before the answer.)
-    const restart = () => this.session.restart({ resume: id, reason: 'resume' });
+    const restart = () =>
+      this.session.restart({ resume: id, reason: 'resume' });
     if (await this.attempt('Could not resume', restart, cx)) this.forgetDrawn();
     this.sticky();
     cx.notify();
@@ -2043,24 +2252,31 @@ export default class MyClaude extends View {
 
   // `response`: { subtype: 'success', response } | { subtype: 'error', error }.
   reply(id, response) {
-    const d = { type: 'control_response', response: { ...response, request_id: id } };
+    const d = {
+      type: 'control_response',
+      response: { ...response, request_id: id },
+    };
     apply(this.session.state, { k: 'c', d });
   }
 
   async stop(cx) {
     const id = this.request({ subtype: 'interrupt' });
     cx.notify();
-    await this.attempt('Could not stop', async () => {
-      try {
-        const reply = await this.session.interrupt(true);
-        // (A conversation that sleeps: nothing ran, nothing is being stopped.)
-        if (reply.dead) this.reply(id, { subtype: 'error', error: 'asleep' });
-      } catch (e) {
-        // It did not get there: the line says why, and nothing is said to be stopping.
-        this.reply(id, { subtype: 'error', error: String(e?.message ?? e) });
-        throw e;
-      }
-    }, cx);
+    await this.attempt(
+      'Could not stop',
+      async () => {
+        try {
+          const reply = await this.session.interrupt(true);
+          // (A conversation that sleeps: nothing ran, nothing is being stopped.)
+          if (reply.dead) this.reply(id, { subtype: 'error', error: 'asleep' });
+        } catch (e) {
+          // It did not get there: the line says why, and nothing is said to be stopping.
+          this.reply(id, { subtype: 'error', error: String(e?.message ?? e) });
+          throw e;
+        }
+      },
+      cx
+    );
   }
 
   // Esc from the box with nothing open: a pending prompt gets its "no", else Claude is stopped.
@@ -2105,8 +2321,13 @@ export default class MyClaude extends View {
   }
 
   async setMode(mode, cx) {
-    const got = await this.choose({ subtype: 'set_permission_mode', mode }, 15, cx);
-    if (!got.ok && !got.recorded) this.error = `Mode not changed: ${whyNot(got)}`;
+    const got = await this.choose(
+      { subtype: 'set_permission_mode', mode },
+      15,
+      cx
+    );
+    if (!got.ok && !got.recorded)
+      this.error = `Mode not changed: ${whyNot(got)}`;
     cx.notify();
   }
 
@@ -2114,7 +2335,10 @@ export default class MyClaude extends View {
   // The level under the box follows the log (store.js reads the command once it ran):
   // one that was not sent leaves it as it was.
   async setEffort(level, cx, { person = false } = {}) {
-    await this.say(`/effort ${level}`, cx, { failed: 'Effort not changed', person });
+    await this.say(`/effort ${level}`, cx, {
+      failed: 'Effort not changed',
+      person,
+    });
   }
 
   async setModel(model, cx) {
@@ -2154,7 +2378,12 @@ export default class MyClaude extends View {
     // keyboard, the card shows no key) "2 things…" is the start of a reply, not "Always
     // allow". (Nor is Option+1 an answer.)
     const ask = this.session.state.asks[0];
-    if (ask && /^[1-9]$/.test(e.key) && !e.modifiers?.alt && this.asks.digits(ask))
+    if (
+      ask &&
+      /^[1-9]$/.test(e.key) &&
+      !e.modifiers?.alt &&
+      this.asks.digits(ask)
+    )
       return this.asks.key(e, cx);
     this.composer.type(e, cx);
   }
@@ -2164,7 +2393,8 @@ export default class MyClaude extends View {
   // form it is not what it is on the card); any other is the card's own (asks.js `key`).
   cardKey(e, cx) {
     const key = keyAt('card', e, appWindow()?.platform);
-    if (!key || !this.keyboard.down('card', key, e, cx)) return this.asks.key(e, cx);
+    if (!key || !this.keyboard.down('card', key, e, cx))
+      return this.asks.key(e, cx);
   }
 
   // -- small services for the rows --------------------------------------------------------------
@@ -2183,7 +2413,8 @@ export default class MyClaude extends View {
   openLink(url, cx) {
     if (/^https?:\/\//.test(url)) return cx.open_url(url);
     const target = fileTarget(url);
-    if (target) cx.spawn(async cx => this.openFile(cx, target.path, target.line));
+    if (target)
+      cx.spawn(async cx => this.openFile(cx, target.path, target.line));
   }
 
   // A file of Claude's machine, to look at: read there and shown over the transcript.
@@ -2193,7 +2424,8 @@ export default class MyClaude extends View {
     if (abs.startsWith('~/')) {
       const home = this.session.state.session.home ?? homeOf(folder);
       if (home) abs = `${home}${abs.slice(1)}`;
-    } else if (!abs.startsWith('/')) abs = `${folder}/${abs.replace(/^\.\//, '')}`;
+    } else if (!abs.startsWith('/'))
+      abs = `${folder}/${abs.replace(/^\.\//, '')}`;
     openSheet(this, 'file', { path: abs, line: line ?? null }, cx);
   }
 
@@ -2207,13 +2439,21 @@ export default class MyClaude extends View {
     if (img.local) return img.local;
     if (!img.path || this.p.fixture) return null;
     let known = this.pictures.get(img.path);
-    if (!known) this.pictures.set(img.path, (known = { local: null, fetching: false, tries: 0, after: 0 }));
+    if (!known)
+      this.pictures.set(
+        img.path,
+        (known = { local: null, fetching: false, tries: 0, after: 0 })
+      );
     // (A row's own view draws again when the copy is there, or a read of it failed.)
     noted(this, 'picture', img.path, pictureSeen(known));
     if (known.local) return known.local;
     if (known.fetching || known.tries >= 3) return null;
     // (After a read that failed: the view draws again when the next one is due.)
-    if (known.after && !noted(this, 'past', known.after, Date.now() > known.after)) return null;
+    if (
+      known.after &&
+      !noted(this, 'past', known.after, Date.now() > known.after)
+    )
+      return null;
     // Never from a row's own view: what its call starts ends with the view. The pane
     // starts the read after a frame (rowviews.js `later`): one asked for now, for a
     // first read; whichever comes, for one that failed (as ever: no frame is asked
@@ -2233,7 +2473,11 @@ export default class MyClaude extends View {
     // twice: three reads of a picture that is gone, however many frames are drawn.
     known.fetching = true;
     this.session
-      .guard(fetchBlob(this.session.machine, img.path), 70000, 'reading a picture')
+      .guard(
+        fetchBlob(this.session.machine, img.path),
+        70000,
+        'reading a picture'
+      )
       .then(
         local => {
           known.local = local;
@@ -2268,7 +2512,8 @@ export default class MyClaude extends View {
     // as the folder question does.)
     const folder = unhidden(shortPath(this.cwd ?? '', null, s.session.home));
     // (The title too: a model's words over what the conversation holds.)
-    const title = unhidden(s.session.title ?? '') || baseName(folder) || folder || 'Claude';
+    const title =
+      unhidden(s.session.title ?? '') || baseName(folder) || folder || 'Claude';
     const background = tasksShown(s).running.length;
     // How the conversation stands (states.js `standsAs`): the dot's colour and the word
     // beside it. Green says "it goes on by itself here": not of one in a terminal, of a
@@ -2276,108 +2521,114 @@ export default class MyClaude extends View {
     const stands = standsAs(this.session);
     const { says: state, tone } = STANDS[stands];
     const dot = t[tone] ?? (tone === 'blocked' ? t.warn : t.accent);
-    return h_flex()
-      .id(`${this.key}-head`)
-      .w_full()
-      .h(34)
-      .flex_none()
-      .px(12)
-      .gap(8)
-      .items_center()
-      .border_b(1)
-      .border_color(t.line)
-      .text_size(SIZE.small)
-      // The colour /color gave the conversation, as the terminal tints its prompt.
-      .child(icon('spark', 14, colorTone(s.session.color, t) ?? t.spark))
-      .child(
-        div()
-          .flex_none()
-          .max_w(320)
-          .truncate()
-          .font_medium()
-          .text_color(t.foreground)
-          .child(title)
-      )
-      .child(
-        div()
-          .flex_1()
-          .min_w(0)
-          .truncate()
-          .text_color(t.dim)
-          .child(
-            [this.p.machine, folder, s.session.branch ? `⎇ ${unhidden(s.session.branch)}` : null]
-              .filter(Boolean)
-              .join(' · ')
-          )
-      )
-      .when(Boolean(state), el =>
-        el.child(
-          div().flex_none().text_size(SIZE.tiny).text_color(dot).child(state)
-        )
-      )
-      .child(
-        div()
-          .size(7)
-          .flex_none()
-          .rounded(4)
-          .bg(dot)
-          .when(stands === 'working', el =>
-            el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
-          )
-      )
-      .when(background > 0, el =>
-        el.child(
-          h_flex()
-            .id(`${this.key}-bg`)
-            .flex_none()
-            .h(20)
-            .px(6)
-            .gap(5)
-            .items_center()
-            .rounded(5)
-            .cursor_pointer()
-            .bg(alpha(t.accent, 0.14))
-            .text_size(SIZE.tiny)
-            .text_color(t.accent)
-            .tooltip('Background work of this conversation')
-            .on_click((_e, cx) => this.openTasks(cx, null))
-            .child(icon('layers', 11))
-            .child(div().child(`${background} running`))
-        )
-      )
-      .when(s.usage.cost > 0, el =>
-        el.child(
+    return (
+      h_flex()
+        .id(`${this.key}-head`)
+        .w_full()
+        .h(34)
+        .flex_none()
+        .px(12)
+        .gap(8)
+        .items_center()
+        .border_b(1)
+        .border_color(t.line)
+        .text_size(SIZE.small)
+        // The colour /color gave the conversation, as the terminal tints its prompt.
+        .child(icon('spark', 14, colorTone(s.session.color, t) ?? t.spark))
+        .child(
           div()
             .flex_none()
-            .pl(4)
-            .text_size(SIZE.tiny)
-            .text_color(t.dim)
-            .child(cost(s.usage.cost))
+            .max_w(320)
+            .truncate()
+            .font_medium()
+            .text_color(t.foreground)
+            .child(title)
         )
-      )
-      .child(
-        iconButton(`${this.key}-btn-new`, 'plus', t, (_e, cx) =>
-          cx.spawn(async cx => this.runLocal('clear', '', cx))
-        ).tooltip('New conversation')
-      )
-      .child(
-        iconButton(
-          `${this.key}-btn-resume`,
-          'history',
-          t,
-          (_e, cx) => cx.spawn(async cx => this.runLocal('resume', '', cx)),
-          { active: this.sheet?.what === 'resume' }
-        ).tooltip('Earlier conversations')
-      )
-      .child(
-        iconButton(
-          `${this.key}-btn-status`,
-          'info',
-          t,
-          (_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)),
-          { active: this.sheet?.what === 'status' }
-        ).tooltip('Conversation')
-      );
+        .child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_color(t.dim)
+            .child(
+              [
+                this.p.machine,
+                folder,
+                s.session.branch ? `⎇ ${unhidden(s.session.branch)}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            )
+        )
+        .when(Boolean(state), el =>
+          el.child(
+            div().flex_none().text_size(SIZE.tiny).text_color(dot).child(state)
+          )
+        )
+        .child(
+          div()
+            .size(7)
+            .flex_none()
+            .rounded(4)
+            .bg(dot)
+            .when(stands === 'working', el =>
+              el.loop('opacity', { from: 0.35, to: 1, period: 1300 })
+            )
+        )
+        .when(background > 0, el =>
+          el.child(
+            h_flex()
+              .id(`${this.key}-bg`)
+              .flex_none()
+              .h(20)
+              .px(6)
+              .gap(5)
+              .items_center()
+              .rounded(5)
+              .cursor_pointer()
+              .bg(alpha(t.accent, 0.14))
+              .text_size(SIZE.tiny)
+              .text_color(t.accent)
+              .tooltip('Background work of this conversation')
+              .on_click((_e, cx) => this.openTasks(cx, null))
+              .child(icon('layers', 11))
+              .child(div().child(`${background} running`))
+          )
+        )
+        .when(s.usage.cost > 0, el =>
+          el.child(
+            div()
+              .flex_none()
+              .pl(4)
+              .text_size(SIZE.tiny)
+              .text_color(t.dim)
+              .child(cost(s.usage.cost))
+          )
+        )
+        .child(
+          iconButton(`${this.key}-btn-new`, 'plus', t, (_e, cx) =>
+            cx.spawn(async cx => this.runLocal('clear', '', cx))
+          ).tooltip('New conversation')
+        )
+        .child(
+          iconButton(
+            `${this.key}-btn-resume`,
+            'history',
+            t,
+            (_e, cx) => cx.spawn(async cx => this.runLocal('resume', '', cx)),
+            { active: this.sheet?.what === 'resume' }
+          ).tooltip('Earlier conversations')
+        )
+        .child(
+          iconButton(
+            `${this.key}-btn-status`,
+            'info',
+            t,
+            (_e, cx) => cx.spawn(async cx => this.runLocal('status', '', cx)),
+            { active: this.sheet?.what === 'status' }
+          ).tooltip('Conversation')
+        )
+    );
   }
 
   working(t) {
@@ -2467,7 +2718,8 @@ export default class MyClaude extends View {
     // One still on its way to Claude's machine is delivered first: Claude Code acts only
     // on a message it has.
     await this.session.delivered();
-    const waits = () => this.session.waiting().filter(m => !uuid || m.uuid === uuid);
+    const waits = () =>
+      this.session.waiting().filter(m => !uuid || m.uuid === uuid);
     const asked = waits().map(m => m.uuid);
     // (Taken in meanwhile, or not sent after all: nothing waits.)
     if (!asked.length) return;
@@ -2491,8 +2743,9 @@ export default class MyClaude extends View {
       const why = COMMAND_NAME.test(command)
         ? `a command waits (${command}): Claude Code would stop the turn for it`
         : 'a message that begins with "/" waits: Claude Code reads it as a command and would stop the turn';
-      this.errorWhile(`No Send now while ${why}. What waits goes when the turn ends.`, () =>
-        Boolean(this.commandWaits())
+      this.errorWhile(
+        `No Send now while ${why}. What waits goes when the turn ends.`,
+        () => Boolean(this.commandWaits())
       );
       return void cx.notify();
     }
@@ -2501,13 +2754,17 @@ export default class MyClaude extends View {
     const got = await this.session.sendNow(uuid);
     const did = got.ok ? (got.data.send_now ?? null) : null;
     // Nothing was done: the rows are as they were, to be pressed again.
-    if (!got.ok || did === 'nothing_waiting') for (const id of asked) this.nowAsked.delete(id);
+    if (!got.ok || did === 'nothing_waiting')
+      for (const id of asked) this.nowAsked.delete(id);
     // What was done takes along everything that waited: the answer lists it.
     else for (const id of got.data.still_queued ?? []) this.nowAsked.add(id);
     if (!got.ok) this.error = `Could not send now: ${whyNot(got)}`;
     // (Said only while a row still looks as if it waited: the log is a moment behind.)
     else if (did === 'nothing_waiting' && waits().length)
-      this.errorWhile('Nothing was waiting: Claude already has it', () => waits().length > 0);
+      this.errorWhile(
+        'Nothing was waiting: Claude already has it',
+        () => waits().length > 0
+      );
     cx.notify();
   }
 
@@ -2542,13 +2799,18 @@ export default class MyClaude extends View {
     const uuid = await this.composer.submit(cx, { person });
     // (None: nothing went to Claude: a command of the pane, an answer to a card, a send
     // that failed. Not waiting: it opened a turn. Nothing to do.)
-    if (uuid && this.session.waiting().some(m => m.uuid === uuid)) await this.sendNow(uuid, cx);
+    if (uuid && this.session.waiting().some(m => m.uuid === uuid))
+      await this.sendNow(uuid, cx);
   }
 
   // Whether Send now is offered: Claude Code says it knows it, and there is one to ask
   // who knows it too (the daemon of an earlier build would stop the turn).
   sendsNow() {
-    return canSendNow(this.session.state) && !this.session.recorded && !this.session.stale;
+    return (
+      canSendNow(this.session.state) &&
+      !this.session.recorded &&
+      !this.session.stale
+    );
   }
 
   // The command that waits behind the turn, by its name ("/rename"), or null: one of the
@@ -2560,7 +2822,9 @@ export default class MyClaude extends View {
   // command there every waiting text that begins with "/", a path too ("/tmp/x is the
   // file": asked for Send now with that waiting, 2.1.328 stopped the turn), so this does.
   commandWaits() {
-    const held = this.session.waiting().find(m => (m.text ?? '').trim().startsWith('/'));
+    const held = this.session
+      .waiting()
+      .find(m => (m.text ?? '').trim().startsWith('/'));
     return held ? held.text.trim().split(/\s/)[0] : null;
   }
 
@@ -2585,8 +2849,8 @@ export default class MyClaude extends View {
             .items_center()
             .rounded(8)
             .bg(t.codeBg)
-      .border_1()
-      .border_color(t.line)
+            .border_1()
+            .border_color(t.line)
             .text_size(SIZE.small)
             .child(icon('clock', 12, t.dim))
             .child(div().flex_none().text_color(t.dim).child('Waiting'))
@@ -2599,7 +2863,13 @@ export default class MyClaude extends View {
                 .child(oneLine(m.text, 200))
             )
             .when(offered && this.nowAsked.has(m.uuid), el =>
-              el.child(div().flex_none().italic().text_color(t.dim).child('Sending now…'))
+              el.child(
+                div()
+                  .flex_none()
+                  .italic()
+                  .text_color(t.dim)
+                  .child('Sending now…')
+              )
             )
             .when(offered && !this.nowAsked.has(m.uuid), el =>
               el.child(
@@ -2617,11 +2887,15 @@ export default class MyClaude extends View {
                   .tooltip(
                     'Claude takes it now: what it waits for goes on in the background, an answer it is writing is cut'
                   )
-                  .on_click((_e, cx) => cx.spawn(async cx => this.sendNow(m.uuid, cx)))
+                  .on_click((_e, cx) =>
+                    cx.spawn(async cx => this.sendNow(m.uuid, cx))
+                  )
                   .child('Send now')
                   // (The key sends all that wait: said once, on the row nearest the box.)
                   .when(index === waiting.length - 1, el =>
-                    el.child(div().text_color(t.dim).child(keySpelled('send_now')))
+                    el.child(
+                      div().text_color(t.dim).child(keySpelled('send_now'))
+                    )
                   )
               )
             )
@@ -2636,7 +2910,9 @@ export default class MyClaude extends View {
                 .cursor_pointer()
                 .text_color(t.dim)
                 .hover(st => st.bg(t.hover).text_color(t.foreground))
-                .on_click((_e, cx) => cx.spawn(async cx => this.cancelQueued(m.uuid, cx)))
+                .on_click((_e, cx) =>
+                  cx.spawn(async cx => this.cancelQueued(m.uuid, cx))
+                )
                 .child(icon('x', 10))
             )
         )
@@ -2692,17 +2968,25 @@ export default class MyClaude extends View {
     if (!open) return div().w_full().pb(6).child(head);
     const { from, to } = todosShown(todos, CAPS.checklist);
     const cut = (n, name) =>
-      div().id(`${id}-${name}`).min_h(22).text_size(SIZE.small).text_color(t.dim).child(`… ${notShown(n, 'more to-do')}`);
+      div()
+        .id(`${id}-${name}`)
+        .min_h(22)
+        .text_size(SIZE.small)
+        .text_color(t.dim)
+        .child(`… ${notShown(n, 'more to-do')}`);
     // (A list that shows whole is drawn with not a call more than its to-dos.)
     const over = el => (from > 0 ? el.child(cut(from, 'above')) : el);
-    const under = el => (to < todos.length ? el.child(cut(todos.length - to, 'below')) : el);
+    const under = el =>
+      to < todos.length ? el.child(cut(todos.length - to, 'below')) : el;
     return v_flex()
       .w_full()
       .pb(6)
       .gap(4)
       .child(
         under(
-          over(v_flex().w_full().px(10).py(6).gap(2).rounded(8).bg(t.codeBg)).children(
+          over(
+            v_flex().w_full().px(10).py(6).gap(2).rounded(8).bg(t.codeBg)
+          ).children(
             todos.slice(from, to).map((todo, at) => {
               const index = from + at;
               const isDone = todo.status === 'completed';
@@ -2750,14 +3034,13 @@ export default class MyClaude extends View {
       : starting
         ? 'Starting Claude Code…'
         : 'What should we build?';
-    const detail =
-      offline
-        ? away.detail
-        : s.history.loading
-          ? 'Reading the conversation…'
-          : this.cwd
-            ? unhidden(shortPath(this.cwd, null, s.session.home))
-            : '';
+    const detail = offline
+      ? away.detail
+      : s.history.loading
+        ? 'Reading the conversation…'
+        : this.cwd
+          ? unhidden(shortPath(this.cwd, null, s.session.home))
+          : '';
     return v_flex()
       .w_full()
       .max_w(COLUMN)
@@ -2886,16 +3169,28 @@ export default class MyClaude extends View {
               .hover(st => st.bg(t.hover))
               .on_click((_e, cx) =>
                 cx.spawn(async cx =>
-                  this.attempt('Could not start', () => this.session.wakeHere(), cx)
+                  this.attempt(
+                    'Could not start',
+                    () => this.session.wakeHere(),
+                    cx
+                  )
                 )
               )
               .child(
-                div().child(failed ? 'Restart' : stands === 'terminal' ? 'Continue here' : 'Wake')
+                div().child(
+                  failed
+                    ? 'Restart'
+                    : stands === 'terminal'
+                      ? 'Continue here'
+                      : 'Wake'
+                )
               )
           )
       )
       .when(Boolean(why), el =>
-        el.child(div().text_size(SIZE.small).text_color(t.muted).child(why.help))
+        el.child(
+          div().text_size(SIZE.small).text_color(t.muted).child(why.help)
+        )
       )
       .when(lines.length > 0, el =>
         el.child(
@@ -2943,7 +3238,8 @@ export default class MyClaude extends View {
     return this.part(
       'box',
       () => this.composer.render(t),
-      why => `The box's controls could not be drawn: ${why}. Typing and Enter still work.`,
+      why =>
+        `The box's controls could not be drawn: ${why}. Typing and Enter still work.`,
       {
         shape: line =>
           v_flex()
@@ -2956,7 +3252,12 @@ export default class MyClaude extends View {
             .border_1()
             .border_color(t.bad)
             .bg(t.codeBg)
-            .child(Textarea.new(this.composer.input).w_full().text_size(SIZE.text).text_color(t.foreground))
+            .child(
+              Textarea.new(this.composer.input)
+                .w_full()
+                .text_size(SIZE.text)
+                .text_color(t.foreground)
+            )
             .child(line),
       }
     );
@@ -2993,7 +3294,10 @@ export default class MyClaude extends View {
     const homeNow = s.session.home ?? null;
     // Rows show paths relative to the folder, and "~/…" under the home on Claude's
     // machine: a new folder or home, a new description of each.
-    if ((folderNow !== this.drawnCwd && this.drawnCwd !== undefined) || homeNow !== (this.home ?? null))
+    if (
+      (folderNow !== this.drawnCwd && this.drawnCwd !== undefined) ||
+      homeNow !== (this.home ?? null)
+    )
       this.cache.clear();
     this.drawnCwd = folderNow;
     this.home = homeNow;
@@ -3007,13 +3311,17 @@ export default class MyClaude extends View {
     // changed (rowviews.js).
     const views = this.rows;
     views.begin(JSON.stringify(theme()));
-    const view = recentRows(this, until < all.length ? all.slice(0, until) : all, {
-      limit,
-      budget: BUDGET_MS,
-      floor,
-      views,
-      calls: frameCalls(this.lean),
-    });
+    const view = recentRows(
+      this,
+      until < all.length ? all.slice(0, until) : all,
+      {
+        limit,
+        budget: BUDGET_MS,
+        floor,
+        views,
+        calls: frameCalls(this.lean),
+      }
+    );
     views.end(cx);
     // Every row it holds is drawn: the next row that comes is drawn with all a frame has.
     if (!view.cut) this.lean = 0;
@@ -3039,12 +3347,14 @@ export default class MyClaude extends View {
     const working = this.part(
       'working',
       () => this.working(t),
-      why => `The line that says what Claude is doing could not be drawn: ${why}.`
+      why =>
+        `The line that says what Claude is doing could not be drawn: ${why}.`
     );
     const stopped = this.part(
       'stopped',
       () => this.stoppedNote(t) ?? authCard(this, t),
-      why => `The note of how the conversation stands could not be drawn: ${why}.`
+      why =>
+        `The note of how the conversation stands could not be drawn: ${why}.`
     );
     const empty = !all.length && !pending.length && !failed.length;
     // The scroll area's own children, one per row: the kit scrolls to a direct child, so
@@ -3057,7 +3367,12 @@ export default class MyClaude extends View {
     const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);
     const kids = [];
     const add = (key, el, row = null) => kids.push({ key, row, el });
-    const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
+    const top = (more = 0) =>
+      div()
+        .id(`${this.key}-top`)
+        .w_full()
+        .h(16 + more)
+        .flex_none();
     add('top', top());
     // The line over the rows that are drawn and the one under them (`way`: 'earlier' or
     // 'later'): a click moves the window of rows a page that way.
@@ -3086,8 +3401,10 @@ export default class MyClaude extends View {
           .child(div().child(words))
       );
     // The conversation's last child: the room under its end.
-    const endLine = height => div().id(`${this.key}-end`).w_full().h(height).flex_none();
-    if (from > 0) add('earlier', pager('earlier', `Show earlier (${from} more)`));
+    const endLine = height =>
+      div().id(`${this.key}-end`).w_full().h(height).flex_none();
+    if (from > 0)
+      add('earlier', pager('earlier', `Show earlier (${from} more)`));
     if (s.history.loading)
       add(
         'loading',
@@ -3119,7 +3436,9 @@ export default class MyClaude extends View {
         .on_mouse_up('left', () => this.quote.over(id));
     rows.forEach((row, index) => {
       const box = over(
-        this.find ? findMark(this, wrap(row), view.ids[index], index === stretch) : wrap(row),
+        this.find
+          ? findMark(this, wrap(row), view.ids[index], index === stretch)
+          : wrap(row),
         view.ids[index]
       );
       // (A folded run's line draws no row; it is a child by the run's own name.)
@@ -3148,7 +3467,12 @@ export default class MyClaude extends View {
             .child(
               this.part(
                 `out-${m.uuid}`,
-                () => userBubble(this, { ...m, id: `out-${m.uuid}` }, { pending: true }),
+                () =>
+                  userBubble(
+                    this,
+                    { ...m, id: `out-${m.uuid}` },
+                    { pending: true }
+                  ),
                 why => `A message on its way could not be drawn: ${why}.`
               )
             )
@@ -3164,13 +3488,19 @@ export default class MyClaude extends View {
             .child(
               this.part(
                 `out-${m.uuid}`,
-                () => userBubble(this, { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' }, {}),
+                () =>
+                  userBubble(
+                    this,
+                    { ...m, id: `out-${m.uuid}`, delivery: 'cancelled' },
+                    {}
+                  ),
                 why => `A message that was not sent could not be drawn: ${why}.`
               )
             )
         )
       );
-    if (pos.skip > 0) add('later', pager('later', `Show later (${pos.skip} newer)`));
+    if (pos.skip > 0)
+      add('later', pager('later', `Show later (${pos.skip} newer)`));
     if (working && !pos.skip) add('working', wrap(working));
     // An element has one place: with nothing said yet the note goes under the greeting.
     if (stopped && !empty) add('stopped', wrap(stopped));
@@ -3196,7 +3526,11 @@ export default class MyClaude extends View {
               .w_full()
               .items_center()
               .child(
-                this.part('empty', () => this.emptyState(t), why => `The greeting could not be drawn: ${why}.`)
+                this.part(
+                  'empty',
+                  () => this.emptyState(t),
+                  why => `The greeting could not be drawn: ${why}.`
+                )
               )
               .when(Boolean(stopped), el => el.child(wrap(stopped))),
           },
@@ -3233,9 +3567,14 @@ export default class MyClaude extends View {
     const queue = this.part(
       'queue',
       () => this.queue(t),
-      why => `The messages that wait could not be drawn: ${why}. They still go in their turn.`
+      why =>
+        `The messages that wait could not be drawn: ${why}. They still go in their turn.`
     );
-    const todos = this.part('todos', () => this.todos(t), why => `The checklist could not be drawn: ${why}.`);
+    const todos = this.part(
+      'todos',
+      () => this.todos(t),
+      why => `The checklist could not be drawn: ${why}.`
+    );
     this.perf.render = Date.now() - began;
     // A frame that came close to the kit's limit: the next ones draw half as much of
     // rows that have no view yet, while there are such rows (`lean`). One that drew none
@@ -3281,10 +3620,16 @@ export default class MyClaude extends View {
       })
       .on_drop((e, cx) => this.composer.dropped(e.paths, cx))
       .child(
-        this.part('head', () => this.header(t), why => `The pane's heading could not be drawn: ${why}.`, {
-          // (As tall as the heading: a card counts with that, asks.js `HEAD`.)
-          shape: el => el.h(34).flex_none().px(12).py(0).flex().items_center(),
-        })
+        this.part(
+          'head',
+          () => this.header(t),
+          why => `The pane's heading could not be drawn: ${why}.`,
+          {
+            // (As tall as the heading: a card counts with that, asks.js `HEAD`.)
+            shape: el =>
+              el.h(34).flex_none().px(12).py(0).flex().items_center(),
+          }
+        )
       )
       .child(
         div()
@@ -3322,11 +3667,12 @@ export default class MyClaude extends View {
               .children(
                 shownKids.map(({ key, el }, i) =>
                   // The first and the last have their ids already.
-                  (i && i < endIndex ? el.id(`${this.key}-kid-${key}`) : el).on_size_change(
-                    (size, cx) => {
-                      if (pos.sized(i, size.height)) this.laidSoon(cx);
-                    }
-                  )
+                  (i && i < endIndex
+                    ? el.id(`${this.key}-kid-${key}`)
+                    : el
+                  ).on_size_change((size, cx) => {
+                    if (pos.sized(i, size.height)) this.laidSoon(cx);
+                  })
                 )
               )
           )
@@ -3369,16 +3715,27 @@ export default class MyClaude extends View {
           )
           .when(Boolean(this.quote.chip), el =>
             el.child(
-              this.part('quote', () => quoteChip(this, t), why => `The Quote button could not be drawn: ${why}.`, {
-                shape: atop,
-              })
+              this.part(
+                'quote',
+                () => quoteChip(this, t),
+                why => `The Quote button could not be drawn: ${why}.`,
+                {
+                  shape: atop,
+                }
+              )
             )
           )
           .when(Boolean(this.find), el =>
             el.child(
-              this.part('find', () => findBar(this, t), why => `The find bar could not be drawn: ${why}. Esc closes it.`, {
-                shape: atop,
-              })
+              this.part(
+                'find',
+                () => findBar(this, t),
+                why =>
+                  `The find bar could not be drawn: ${why}. Esc closes it.`,
+                {
+                  shape: atop,
+                }
+              )
             )
           )
           .when(Boolean(this.sheet), el =>
@@ -3386,7 +3743,8 @@ export default class MyClaude extends View {
               this.part(
                 'sheet',
                 () => sheetVeil(this, t),
-                why => `What is open over the conversation could not be drawn: ${why}. Esc closes it.`,
+                why =>
+                  `What is open over the conversation could not be drawn: ${why}. Esc closes it.`,
                 { shape: atop }
               )
             )
@@ -3457,7 +3815,8 @@ export default class MyClaude extends View {
                           this.asks.drew(ask, true);
                           return card;
                         },
-                        why => `This card could not be drawn: ${why}. ${escSays(ask)}.`,
+                        why =>
+                          `This card could not be drawn: ${why}. ${escSays(ask)}.`,
                         { failed: () => this.asks.drew(ask, false) }
                       )
                     )
@@ -3474,6 +3833,8 @@ export default class MyClaude extends View {
     // message's text (the Quote hint, a card's "Ctrl+G" line) lost what the kit's text
     // held: its selection, and the keyboard, which was nowhere until the next click. Seen
     // in the sandbox with real keys, app 0.1.16.)
-    return this.keyboard.keyed('pane', div().id(`${this.key}-keys`).size_full()).child(root);
+    return this.keyboard
+      .keyed('pane', div().id(`${this.key}-keys`).size_full())
+      .child(root);
   }
 }

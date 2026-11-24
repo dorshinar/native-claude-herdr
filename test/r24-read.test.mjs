@@ -9,7 +9,7 @@
 // What the body weighs against the header, in every kind of read of the REAL tail.py
 // (the first test here runs it and pins each):
 //
-//   kind of read                          | body's bytes   | the header says so
+//   kind of read                          | body's bytes   | the header said so (before `n`)
 //   a live read (plain, --client)         | o - from       | (it is the rule)
 //   nothing new, an empty log             | 0 = o - from   |
 //   "not your turn" (--client)            | 0, no place    | from, o: null
@@ -18,11 +18,12 @@
 //   a line too long for one answer        | one short line | NOTHING (the line itself: "left_out": N,
 //                                         |                |  and N + 1 is o - from)
 //
-// So a log's start and a piece of the past can be held to their length only once the
-// reader says it: a field `n` (the body's bytes) in the header, which `cameWhole`
-// reads where it is a whole number. tail.py does not say it yet (another fixer's
-// file): until it does, such a read is held to its last line being whole, and a cut
-// that falls on a line's end is taken (the cells below say which).
+// So a log's start and a piece of the past could be held to their length only once the
+// reader said it: a field `n` (the body's bytes) in the header, which `cameWhole` reads
+// where it is a whole number. SINCE 24R1b tail.py SAYS IT, in every kind of read (the
+// first test pins each), and a cut that falls on a line's end is refused like any
+// other. A reader without it (an older one still installed on a machine) is held as
+// before: to its last line being whole, and such a cut is taken (the cells say which).
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -237,10 +238,26 @@ test('24R1: what the real reader sends against what its header says, by kind of 
   // whole lines, each time
   for (const got of [start, past, none])
     assert.ok(got.body === '' || got.body.endsWith('\n'));
-  // Where the reader says how many bytes it sent, it is the body's bytes, in every kind
-  // of read. (It does not yet: this is the meaning `cameWhole` gives the field.)
-  for (const got of [start, past, none, read(first, '--wait', 0)])
-    if (got.header.n !== undefined) assert.equal(got.header.n, bytes(got.body));
+  // The reader says how many bytes it sent (`n`), and it is the body's bytes, in every
+  // kind of read (24R1b): the meaning `cameWhole` gives the field.
+  const kinds = {
+    start,
+    past,
+    none,
+    live: read(first, '--wait', 0),
+    client: read(first, '--wait', 0, '--client', 'abd'),
+    raw: read(first, '--wait', 0, '--raw'),
+    'a small piece': read(first, '--wait', 0, '--past', '--max', 300),
+    'another log than the place is in': read(first, '--wait', 0, '--gen', 7),
+    'no log': parted(readReal(log.home, ['nolog', '0', '--wait', '0'])),
+  };
+  for (const [kind, got] of Object.entries(kinds))
+    assert.equal(got.header.n, bytes(got.body), kind);
+  assert.ok(start.header.n < span(start) && past.header.n < span(past));
+  assert.deepEqual(
+    [kinds['no log'].header.n, kinds['another log than the place is in'].header.rewound],
+    [0, true]
+  );
 });
 
 test('24R1: a line too long for one answer, read live: the short line in its place says its length, and the read is taken', async t => {
@@ -262,13 +279,13 @@ test('24R1: a line too long for one answer, read live: the short line in its pla
   await pass(3);
   const left = outs.find(o => /"left_out":\d+/.test(o.body));
   assert.ok(left, 'the reader left the line out');
-  // (The reader's own fact the rule rests on: the line's length and its line break.
-  // Where it says how many bytes it sent, that is the rule instead.)
-  if (left.header.n === undefined)
-    assert.equal(
-      Number(/"left_out":(\d+)/.exec(left.body)[1]) + 1,
-      left.header.o - left.header.from
-    );
+  // (The reader's own fact the rule rested on, which still holds: the line's length
+  // and its line break. It says how many bytes it sent now: that is the rule.)
+  assert.equal(
+    Number(/"left_out":(\d+)/.exec(left.body)[1]) + 1,
+    left.header.o - left.header.from
+  );
+  assert.equal(left.header.n, bytes(left.body));
   assert.ok(bytes(left.body) < 400);
   assert.deepEqual([s.link, s.error], ['live', null]);
   assert.equal(
@@ -346,15 +363,18 @@ test('24R1: a live read cut at every byte: not taken, the place not moved, the l
 });
 
 // The first read of a log, cut at every byte. `told`: whether the reader says how many
-// bytes it sent.
-async function startCut(t, told) {
-  const log = slot([...START(), ...NEWS()]);
+// bytes it sent ('real': the reader's header as it stands). `lines`: the log.
+async function startCut(t, told, lines = [...START(), ...NEWS()]) {
+  const log = slot(lines);
   const out = alive(readReal(log.home, ['t', '0', '--wait', '0']));
   const real = parted(out);
-  // (The real reader's header, with its length or without: whichever tail.py says
-  // today, both readers are walked.)
+  // (The real reader's header, with its length or without: an older reader that is
+  // still installed on a machine has none, and both are walked.)
   const { n: _said, ...bare } = real.header;
-  const head = JSON.stringify(told ? { ...bare, n: bytes(real.body) } : bare);
+  const head =
+    told === 'real'
+      ? real.head
+      : JSON.stringify(told ? { ...bare, n: bytes(real.body) } : bare);
   const whole = `${head}\n${real.body}`;
   const twin = await reading(t, (_args, n) => (n === 1 ? whole : NEVER));
   await twin.pass(1);
@@ -401,7 +421,7 @@ async function startCut(t, told) {
   const ends = [0];
   for (let i = 0; i < raw.length - 1; i += 1)
     if (raw[i] === 10) ends.push(i, i + 1);
-  return { wrong, taken, ends, last: raw.length - 1, cuts: raw.length };
+  return { wrong, taken, ends, last: raw.length - 1, cuts: raw.length, real };
 }
 
 test("24R1: a log's first read cut at every byte, the reader saying its length (`n`): none taken but the one that lacks only its last line break", async t => {
@@ -414,15 +434,102 @@ test("24R1: a log's first read cut at every byte, the reader saying its length (
   assert.deepEqual(taken, [last]);
 });
 
-test("24R1: a log's first read cut at every byte, a reader that does not say its length (tail.py until it has `n`): a cut inside a line is not taken; one on a line's end still is", async t => {
+test("24R1: a log's first read cut at every byte, a reader that does not say its length (tail.py before 24R1b, as an older one still installed): a cut inside a line is not taken; one on a line's end still is", async t => {
   const { wrong, taken, ends, last, cuts } = await startCut(t, false);
   assert.deepEqual(
     wrong.slice(0, 6),
     [],
     `${wrong.length} faults over ${cuts} cuts`
   );
-  // (LEFT OPEN until tail.py says `n`: these cuts lose the lines behind them, as before.)
+  // (What stays open for a reader without `n`: these cuts lose the lines behind them.)
   assert.deepEqual(taken, [...ends, last]);
+});
+
+// A short turn whose pieces a log's start and a piece of the past leave out.
+const SHORT = () => [
+  said('u0', 'a question'),
+  piece({ type: 'message_start' }),
+  piece({
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'text', text: '' },
+  }),
+  piece({
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: 'word ' },
+  }),
+  piece({ type: 'content_block_stop', index: 0 }),
+  piece({ type: 'message_stop' }),
+  answer('word '),
+  line('c', {
+    type: 'system',
+    subtype: 'session_state_changed',
+    state: 'idle',
+  }),
+];
+
+test("24R1b: a log's first read as the reader sends it (its own header, shorter than the places are apart), cut at every byte: none taken but the one that lacks only its last line break", async t => {
+  const { wrong, taken, ends, last, cuts, real } = await startCut(t, 'real', [
+    ...START(),
+    ...SHORT(),
+    ...NEWS(),
+  ]);
+  // (The reader's own word, and the case the count is for: pieces were left out.)
+  assert.equal(real.header.n, bytes(real.body));
+  assert.ok(real.header.n < real.header.o - real.header.from);
+  assert.equal(real.header.snapshot, true);
+  assert.ok(ends.length > 12, 'cuts on line ends among them');
+  assert.deepEqual(
+    wrong.slice(0, 6),
+    [],
+    `${wrong.length} faults over ${cuts} cuts`
+  );
+  assert.deepEqual(taken, [last]);
+});
+
+test("24R1b: a piece of the past as the reader sends it, cut at every byte: `tail` takes the whole one and the one that lacks only its last line break; by an older reader's header a cut on a line's end is still taken", async () => {
+  const log = slot([...START(), ...SHORT(), ...NEWS()]);
+  const file = fs.readFileSync(
+    path.join(log.home, 'my-claude/slots/t/events.jsonl')
+  );
+  const at = file.indexOf(10) + 1;
+  const { header, body, head } = parted(
+    readReal(log.home, ['t', String(at), '--wait', '0', '--past'])
+  );
+  assert.equal(header.n, bytes(body));
+  assert.ok(header.n < header.o - header.from, 'pieces were left out');
+  assert.equal(header.snapshot, undefined);
+  const raw = Buffer.from(body);
+  const { n: _said, ...bare } = header;
+  const ends = [0];
+  for (let i = 0; i < raw.length - 1; i += 1)
+    if (raw[i] === 10) ends.push(i, i + 1);
+  let calls = 0;
+  const takes = async (first, k) => {
+    globalThis.__exec = async () => ({
+      code: 0,
+      stdout: `${first}\n${raw.subarray(0, k).toString()}`,
+      stderr: '',
+    });
+    // (A slot of its own each: what a slot's reads were short by before is the rule's too.)
+    return tail(null, `past${(calls += 1)}`, at, { past: true }).then(
+      () => true,
+      e => (e.unshaped ? false : `threw ${e.message}`)
+    );
+  };
+  const taken = { says: [], older: [] };
+  for (let k = 0; k <= raw.length; k += 1) {
+    const says = await takes(head, k);
+    const older = await takes(JSON.stringify(bare), k);
+    assert.equal(typeof says, 'boolean', `${k}: ${says}`);
+    assert.equal(typeof older, 'boolean', `${k}: ${older}`);
+    if (says) taken.says.push(k);
+    if (older) taken.older.push(k);
+  }
+  assert.deepEqual(taken.says, [raw.length - 1, raw.length]);
+  assert.deepEqual(taken.older, [...ends, raw.length - 1, raw.length]);
+  assert.ok(ends.length > 8);
 });
 
 test('24R1: a letter that is no text in a line (a write that broke in half a letter), read live: the read is taken at once', async t => {

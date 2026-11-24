@@ -7,6 +7,12 @@ file's check, a wait for a group to be empty. Under a terminal's Claude Code it 
 init's and gone at once. The daemon collects it the moment it ends (a signal wakes a
 thread that does), and never a child of its own: those are kept in a registry of what
 the daemon started itself (bridge.Own), so a wait for one still gets what it ended with.
+
+24R1b: the log reader's header named the places it read from and to, and not how many
+bytes it sent: a log's start and a piece of the past are shorter than the places are
+apart, by design and by any count, so the pane could not tell one that was cut on its
+way at a line's end from a whole one (transport.js `cameWhole`; test/r24-read.test.mjs
+cuts the real reader's answers at every byte). The header says it: `n`.
 Run: timeout 300 python3 -m unittest discover -s test -p 'test_d24b.py' -v
 """
 import json
@@ -425,6 +431,155 @@ class TheCollectorsBounds(unittest.TestCase):
         self.assertIn("OWN.let_go(pid)", typed)
         ensure = source[source.index("def cmd_ensure("):]
         self.assertEqual(ensure.count("os.fork("), 2)
+
+
+class TheReaderSaysHowMuchItSent(unittest.TestCase):
+    """`n` in the header of every answer of tail.py: the bytes that follow that line."""
+
+    made = 0
+
+    def line(self, s, d, kind="c"):
+        return (json.dumps({"s": s, "t": 1, "k": kind, "d": d}, separators=(",", ":")) + "\n").encode()
+
+    def piece(self, s, text):
+        return self.line(s, {"type": "stream_event", "parent_tool_use_id": None,
+                             "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}})
+
+    def a_turn(self):
+        """A log with a finished answer: its pieces are what a log's start and a piece
+        of the past leave out."""
+        head = [self.line(1, {"type": "bridge"}, "b"), self.line(2, {"type": "user", "uuid": "u1", "text": "a question"}, "u"),
+                self.line(3, {"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_start"}})]
+        pieces = [self.piece(4 + n, "word " * 8) for n in range(12)]
+        rest = [self.line(16, {"type": "stream_event", "parent_tool_use_id": None, "event": {"type": "message_stop"}}),
+                self.line(17, {"type": "assistant", "message": {"id": "m1", "role": "assistant", "content": [{"type": "text", "text": "word " * 96}]}}),
+                self.line(18, {"type": "system", "subtype": "session_state_changed", "state": "idle"})]
+        return head, pieces, rest
+
+    def slot(self, lines):
+        TheReaderSaysHowMuchItSent.made += 1
+        name = "d24br%d" % self.made
+        return name, tb.a_slot(name, lines)
+
+    def read(self, *argv):
+        head, body, _took = tb.tail_of(*argv)
+        return head, body
+
+    def test_the_headers_shape(self):
+        # The fields in their order, as the pane's stand-ins and the walk's far side write them.
+        name, _d = self.slot([self.line(1, {"type": "x"})])
+        out = subprocess.run([sys.executable, "-I", "-S", os.path.join(tb.MOD, "tail.py"), name, "0"], capture_output=True,
+                             env=dict(os.environ, XDG_STATE_HOME=tb.STATE_HOME), timeout=30).stdout
+        head, _, body = out.partition(b"\n")
+        self.assertEqual(head, b'{"from":0,"o":%d,"n":%d,"alive":false,"g":0,"snapshot":true}' % (len(body), len(body)))
+
+    def test_a_live_read_and_one_with_a_client_say_the_bytes_between_the_places(self):
+        head, pieces, rest = self.a_turn()
+        name, _d = self.slot(head + pieces + rest)
+        at = len(b"".join(head))
+        for flags in ((), ("--client", "abc"), ("--client", "abc", "--reset"), ("--raw",)):
+            said, body = self.read(name, str(at), *flags)
+            self.assertEqual((said["n"], said["n"]), (len(body), said["o"] - said["from"]), flags)
+            self.assertEqual(body, b"".join(pieces + rest), flags)
+
+    def test_a_logs_start_and_a_piece_of_the_past_say_less_than_the_places_are_apart(self):
+        head, pieces, rest = self.a_turn()
+        name, _d = self.slot(head + pieces + rest)
+        whole = len(b"".join(head + pieces + rest))
+        start, body = self.read(name, "0")
+        self.assertEqual((start["snapshot"], start["from"], start["o"]), (True, 0, whole))
+        self.assertEqual(start["n"], len(body))
+        self.assertLess(start["n"], whole)
+        self.assertNotIn(b"content_block_delta", body)
+        at = len(head[0])
+        past, body = self.read(name, str(at), "--past")
+        self.assertEqual((past["from"], past["o"], past["n"]), (at, whole, len(body)))
+        self.assertLess(past["n"], whole - at)
+        self.assertNotIn("snapshot", past)
+        # (Behind a place another log held: read from its start, and said so.)
+        with open(os.path.join(tb.STATE_HOME, "my-claude", "slots", name, "gen"), "w") as f:
+            f.write("3")
+        again, body = self.read(name, str(at), "--gen", "2")
+        self.assertEqual((again["rewound"], again["from"], again["n"]), (True, 0, len(body)))
+        self.assertLess(again["n"], whole)
+
+    def test_a_read_in_pieces_says_each_pieces_bytes(self):
+        head, pieces, rest = self.a_turn()
+        name, _d = self.slot(head + pieces + rest)
+        at, got, reads = 0, b"", 0
+        while True:
+            said, body = self.read(name, str(at), "--max", "400", *(("--past",) if at else ()))
+            self.assertEqual(said["n"], len(body))
+            got, at, reads = got + body, said["o"], reads + 1
+            if not said.get("more"):
+                break
+            self.assertLess(reads, 60)
+        self.assertGreater(reads, 3)
+        # (What he said, the answer and the last line are there; which of the lines
+        # between a short read leaves out is the reader's own matter: test_bridge.py.)
+        for whole in (head[1], rest[1], rest[2]):
+            self.assertIn(whole, got)
+
+    def test_nothing_new_no_log_and_a_log_that_ends_in_half_a_line_say_none(self):
+        name, d = self.slot([self.line(1, {"type": "x"})])
+        size = os.path.getsize(os.path.join(d, "events.jsonl"))
+        self.assertEqual(self.read(name, str(size)), ({"from": size, "o": size, "n": 0, "alive": False, "g": 0}, b""))
+        with open(os.path.join(d, "events.jsonl"), "ab") as f:
+            f.write(b'{"s":2,"t":1,"k":"c","d":{"type":"ha')
+        self.assertEqual(self.read(name, str(size)), ({"from": size, "o": size, "n": 0, "alive": False, "g": 0}, b""))
+        self.assertEqual(self.read("d24brnone", "0"), ({"from": 0, "o": 0, "n": 0, "alive": False, "g": 0}, b""))
+        self.assertEqual(self.read("d24brnone", "0", "--client", "abc"), ({"from": 0, "o": 0, "n": 0, "alive": False, "g": 0, "c": "abc"}, b""))
+
+    def test_a_line_too_long_for_one_answer_says_the_short_lines_bytes(self):
+        long = self.line(2, {"type": "x", "text": "z" * (tb.tail.ANSWER_MOST + 4096)})
+        name, _d = self.slot([self.line(1, {"type": "x"}), long, self.line(3, {"type": "y"})])
+        at = len(self.line(1, {"type": "x"}))
+        said, body = self.read(name, str(at))
+        self.assertEqual((said["from"], said["o"], said["n"]), (at, at + len(long), len(body)))
+        self.assertLess(said["n"], 400)
+        self.assertEqual(json.loads(body)["d"]["left_out"], len(long) - 1)
+        # …and so on the way through a log from its start, and through a piece of the past.
+        for begin, flags in ((0, ()), (at, ("--past",))):
+            place, got = begin, b""
+            for _ in range(8):
+                said, body = self.read(name, str(place), *(flags if place else ()))
+                self.assertEqual(said["n"], len(body), (flags, place))
+                place, got = said["o"], got + body
+                if not said.get("more"):
+                    break
+            self.assertEqual(place, at + len(long) + len(self.line(3, {"type": "y"})))
+            self.assertIn(b'"left_out":%d' % (len(long) - 1), got)
+            self.assertLess(len(got), 2000)
+
+    def test_half_a_letter_is_counted_as_the_bytes_that_were_sent(self):
+        # (As text it weighs two more where it arrives: U+FFFD. The pane allows for that.)
+        broken = b'{"s":2,"t":1,"k":"u","d":{"type":"user","uuid":"u5","text":"caf\xc3"}}\n'
+        name, _d = self.slot([self.line(1, {"type": "x"}), broken])
+        at = len(self.line(1, {"type": "x"}))
+        said, body = self.read(name, str(at))
+        self.assertEqual((said["n"], body), (len(broken), broken))
+        self.assertEqual(len(body.decode("utf-8", "replace").encode("utf-8")), said["n"] + 2)
+
+    def test_the_log_started_over_under_the_read_nothing_goes_out_and_none_is_said(self):
+        name, d = self.slot([self.line(1, {"type": "x"}), self.line(2, {"type": "y"})])
+        with open(os.path.join(d, "gen"), "w") as f:
+            f.write("1")
+        gens = iter([1, 2])
+        out = tb.io.BytesIO()
+
+        class Out:
+            buffer = out
+
+            @staticmethod
+            def write(text):
+                out.write(text.encode())
+
+        with mock.patch.object(tb.tail, "STATE", os.path.join(tb.STATE_HOME, "my-claude")), \
+                mock.patch.object(tb.tail, "generation", lambda d: next(gens, 2)), mock.patch.object(tb.tail.sys, "stdout", Out):
+            tb.tail.fast_tail([name, "0"])
+        head, _, body = out.getvalue().partition(b"\n")
+        said = json.loads(head)
+        self.assertEqual((said["rewound"], said["from"], said["o"], said["n"], body), (True, 0, 0, 0, b""))
 
 
 if __name__ == "__main__":

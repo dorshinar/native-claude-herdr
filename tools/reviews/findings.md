@@ -6104,7 +6104,7 @@ does not name ↑ (the box stays empty, ↑ brings the line back). Not got to: p
 thrown in bang mode, find or a sheet; a reload around a card's answer, a paste, a
 "!" line or /terminal; `renew` beyond `ensure`'s "stale".
 
-- [ ] **24R1 (medium; ran; reach unverified)**: `transport.js:551`, `:1917-1923`,
+- [x] **24R1 (medium; ran; reach unverified)**: `transport.js:551`, `:1917-1923`,
   `:2061-2070`: a read whose header parses but whose BODY IS CUT SHORT is taken
   whole: the offset moves to `header.o`, `applyLines` drops the half line without a
   row: the link "live", his message a pending bubble for good, every row of the cut
@@ -6309,7 +6309,7 @@ established), 23Q1's replay, `end_unsaid`, the extra key `feedback` on a deny,
 - [x] **24Q2 (low; ran: 28 of 6,000)**: `askwords.js:432-435`: `format: "date"` and
   `"date-time"` are not checked: "99" is sent for a date and refused the same way.
   Fix: two checks beside the e-mail and link ones.
-- [ ] **24Q3 (low; read only, reach unverified)**: `askwords.js:173-175`,
+- [x] **24Q3 (low; read only, reach unverified)**: `askwords.js:173-175`,
   `bridge.py:8568-8576`: "Always allow" sends the suggestions from the LOG's copy of
   the request, and `op_respond` puts back only `updatedInput`: a suggested rule over
   60,000 characters would be written to settings with "… [N characters cut] …" in

@@ -33,6 +33,12 @@
 //   polluted          Object.prototype was written to
 // What a recording read whole and plain flags itself is its own, and is not held
 // against a walk of it (`once`).
+// Of a `hostile` walk only threw, rest-lost and polluted are held (`HELD`): its field is
+// any field of the wire, Claude Code's own among them (a piece of an answer whose text
+// is a record, the pane's own list of a message's files), and what a row says of such a
+// value, or that its drawing throws inside the row's own boundary, is no fault of the
+// store's. (The lens' list of them: seven kinds in 1,500 walks.) What a CALL's fields
+// may hold is the other half's, below, where every flag counts.
 //
 // The other half (`fields`, `fieldRun`): EVERY field of every real call of the
 // recordings (its input, its structured result, its result's content) set to each
@@ -81,6 +87,9 @@ for (const f of FIX)
   );
 const parsed = (f, i) => JSON.parse(RAW.get(f)[i]);
 const pick = (rnd, list) => list[Math.floor(rnd() * list.length)];
+
+// What a `hostile` walk is held to.
+const HELD = new Set(['threw', 'rest-lost', 'polluted', 'harness']);
 
 export const BAD = /\bundefined\b|\[object Object\]|\bNaN\b/;
 
@@ -697,9 +706,10 @@ export function walker(store = realStore) {
     const own = new Set(
       (REF.get(r.f)?.flags ?? []).map(x => `${x.flag}|${x.what}`)
     );
+    const held = x => kind !== 'hostile' || HELD.has(x.flag);
     return {
       ...r,
-      flags: r.flags.filter(x => !own.has(`${x.flag}|${x.what}`)),
+      flags: r.flags.filter(x => held(x) && !own.has(`${x.flag}|${x.what}`)),
     };
   }
 
@@ -829,13 +839,14 @@ export function walker(store = realStore) {
     return told(env).filter(x => !PLAIN.get(key).has(`${x.flag}|${x.what}`));
   }
 
-  return { KINDS, once, ref, seen, head, live, fields, fieldRun, around };
+  return { KINDS, once, ref, seen, head, live, apply, fields, fieldRun, around };
 }
 
 // What a pane is given by the real `tail.py` for each seed from `from` up to but not
 // `to` (stubs/rows24-snaps.py, in python): a Map by seed, for the walk's `snap`.
 // `tail`: the helper's source, where it is not the mod's own (a test of the oracle).
-export function snapshots(from, to, tail = null) {
+// `only`: the recordings the seeds draw from, where not all.
+export function snapshots(from, to, tail = null, only = FIX) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-rows24-'));
   try {
     const helper = path.join(tmp, 'tail.py');
@@ -854,7 +865,7 @@ export function snapshots(from, to, tail = null) {
         out,
         String(from),
         String(to),
-        ...FIX.map(f => path.join(ROOT, 'fixtures', f)),
+        ...only.map(f => path.join(ROOT, 'fixtures', f)),
       ],
       { timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'] }
     );

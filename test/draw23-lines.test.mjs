@@ -232,6 +232,8 @@ function blocks(v, row) {
     .map(text => ({ ...text, lines: text.text.split('\n').length }));
 }
 
+const BEFORE = 'as it showed by itself before the calls folded';
+
 // The ways a row is drawn after its first drawing: unfolded by hand, each of its blocks
 // paged once, twice, three times, to its middle and to its end, a find standing in it
 // (on a word inside the long line), and everything open (Ctrl+O).
@@ -239,6 +241,10 @@ function states(row) {
   const probe = drive([...conversation(3), row]);
   const all = blocks(probe.v, row);
   const out = [['as it shows by itself', null]];
+  // (fold24: a Write and an Edit are one line until they are unfolded, so that state is
+  // their line alone. The first drawing of the diff they showed by themselves is still
+  // drawn, and held to the same bound, in the look "/tools open" chooses.)
+  out.push([BEFORE, v => void (v.toolsOpen = true)]);
   const opened = (v, block) => {
     for (const id of block.open ?? []) v.open.set(id, true);
   };
@@ -296,7 +302,7 @@ for (const [what, [unit, make, named]] of Object.entries(ROWS)) {
         say(
           `${what} | ${shape} | ${state}: ${real} calls, said ${said}, ${(performance.now() - began).toFixed(0)} ms`
         );
-        const bound = set ? ANY : FIRST;
+        const bound = set && state !== BEFORE ? ANY : FIRST;
         assert.ok(
           real <= bound,
           `${shape}, ${state}: ${real} calls, over ${bound}`
@@ -339,7 +345,12 @@ test('23P1 (a) (d): the sizes between: 1 to 100 lines of 50 to 4,000 characters,
         const [unit, make] = ROWS[what];
         const row = make(lines(unit, count, length));
         const hand = what.includes('Read');
-        const { real, said } = drawn(row, hand ? v => v.open.set(ids.tool(v.key, row), true) : null);
+        // (fold24: the Write and the Edit as they showed by themselves, which is the look
+        // "/tools open" now: folded they are one line, and that bounds nothing.)
+        const { real, said } = drawn(
+          row,
+          hand ? v => v.open.set(ids.tool(v.key, row), true) : v => void (v.toolsOpen = true)
+        );
         most = Math.max(most, real);
         const bound = hand ? ANY : FIRST;
         assert.ok(real <= bound, `${what}, ${count} x ${length}: ${real} calls, over ${bound}`);
@@ -353,8 +364,11 @@ test('23P1 (c): a line drawn plain is the whole line, one piece, behind its numb
     JSON.stringify({ name: 'a\tb', list: [1, 2, 3], on: true }),
     30000
   );
+  // (fold24: the Write and the Edit are unfolded by hand, as the file that was read
+  // below: neither shows its lines by itself any more.)
+  const byHand = row => drawn(row, v => v.open.set(ids.tool(v.key, row), true));
   // A Write: the sign "+" and the number 1 before the line, tabs as two blanks as ever.
-  const write = drawn(ROWS['a Write of a .json'][1](long));
+  const write = byHand(ROWS['a Write of a .json'][1](long));
   let said = texts(write.calls);
   let at = said.findIndex(([text]) => text === long.replace(/\t/g, '  '));
   assert.ok(at >= 2, 'the line is one piece');
@@ -364,7 +378,7 @@ test('23P1 (c): a line drawn plain is the whole line, one piece, behind its numb
   );
   assert.equal(said[at][1], false, 'in no colour');
   // An Edit: the old line under "−", the new under "+", each whole, each with its number.
-  const edit = drawn(ROWS['an Edit of a .min.js, both sides'][1](long));
+  const edit = byHand(ROWS['an Edit of a .min.js, both sides'][1](long));
   said = texts(edit.calls).map(([text]) => text);
   at = said.indexOf(long.replace(/\t/g, '  '));
   assert.deepEqual(said.slice(at - 2, at + 4), [

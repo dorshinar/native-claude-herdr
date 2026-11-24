@@ -97,7 +97,8 @@ test('7B1 colouring never shifts, whatever a line holds', () => {
 test('7B1 on screen: number, sign and words of every line, the last two as well', () => {
   const row = edit([HUNK]);
   const d = drive([...conversation(4), row]);
-  d.draw();
+  // (fold24: an edit is one line until its head is clicked.)
+  d.clickOn(`${d.v.key}-tool-${row.id}`);
   const drawn = stateOf(d.v.rows.views.get(row).entity).calls.flatMap(
     ([name, args]) =>
       name === 'child' && typeof args[0] === 'string' ? [args[0]] : []
@@ -159,7 +160,8 @@ test('7B3 a patch that lost hunks has one gap where they were, and it is a gap l
 test('7B3 on screen: "⋯" once between the hunks, and no "↪"', () => {
   const row = edit([small(1), '… [596 items cut] …', small(600)]);
   const d = drive([...conversation(4), row]);
-  d.draw();
+  // (fold24: an edit is one line until its head is clicked.)
+  d.clickOn(`${d.v.key}-tool-${row.id}`);
   const drawn = stateOf(d.v.rows.views.get(row).entity).calls.flatMap(([name, args]) =>
     name === 'child' && typeof args[0] === 'string' ? [args[0]] : []
   );

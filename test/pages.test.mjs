@@ -28,8 +28,15 @@ function withLongOutput(words = {}) {
   return rows;
 }
 
+// (fold24: a command is one line until its head is clicked. These are about the pages
+// of an output that shows: the person unfolded the call first.)
+function unfolded(d) {
+  d.clickOn(`${d.v.key}-tool-tool:big`);
+  return d;
+}
+
 test('wired: a find deep in a long output opens it that far; closing the bar folds it back', async () => {
-  const d = drive(withLongOutput({ 1950: 'the needle is here' }));
+  const d = unfolded(drive(withLongOutput({ 1950: 'the needle is here' })));
   const all = `${d.v.key}-tool-tool:big-out:all`;
   assert.equal(said(d).includes('line 9 of it'), true);
   assert.equal(said(d).includes('line 10 of it'), false);
@@ -45,7 +52,7 @@ test('wired: a find deep in a long output opens it that far; closing the bar fol
 });
 
 test('wired: what the person paged open further than the find needs stays theirs', async () => {
-  const d = drive(withLongOutput({ 50: 'the needle is here' }));
+  const d = unfolded(drive(withLongOutput({ 50: 'the needle is here' })));
   const all = `${d.v.key}-tool-tool:big-out:all`;
   d.click('tool-tool:big-out:all:more');
   d.click('tool-tool:big-out:all:more');
@@ -77,7 +84,7 @@ test('wired: more of the same words, found further down the same block, opens it
 });
 
 test('wired: a find in lines that folded away above brings them back, then puts the block as it was', async () => {
-  const d = drive(withLongOutput({ 5: 'the needle is here' }));
+  const d = unfolded(drive(withLongOutput({ 5: 'the needle is here' })));
   const all = `${d.v.key}-tool-tool:big-out:all`;
   // Paged to the end: ten pages are drawn at once, the first thousand lines have folded away.
   d.v.open.set(all, 20);

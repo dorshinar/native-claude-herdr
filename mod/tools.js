@@ -93,6 +93,20 @@ export function mcpName(name) {
     : null;
 }
 
+// The calls that are no plain tool call: an agent with its steps, a workflow's run, and
+// what Claude asks of the person in a call's clothes (a question, a plan to approve). The
+// conversation shows these as it always did. Every other call is one line until it is
+// unfolded (transcript.js `toolRow`), and a run of them folds into one line (`foldRuns`).
+// Told by the call's name, which never changes, and by its steps: a row is of a run or
+// not for as long as it is there.
+const APART = new Set(['Task', 'Agent', 'Workflow', 'AskUserQuestion', 'ExitPlanMode']);
+export const plainCall = row =>
+  row.kind === 'tool' && !APART.has(row.name) && !row.children?.length;
+
+// What a kind of call is called in the line of such a run: the tool's name, an MCP
+// server's tool as its row calls it.
+export const callKind = name => mcpName(name)?.tool.replace(/[_-]+/g, ' ') ?? String(name ?? '');
+
 // What stands in a long list where the log cut its middle out (bridge.py `lists_cut`: a
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
 export const ITEMS_CUT = /^… \[(\d+) items cut\] …$/;

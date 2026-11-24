@@ -34,7 +34,7 @@ import {
 import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
 import { FAULT_LISTED, STOPPED_FOR_MESSAGE, drawSays, faultNoted, isBusy, looseChanges, notSent, plainWord, waiting } from './store.js';
-import { AND_MORE, describe, diffOf, errorText, lineNumbers, todoText } from './tools.js';
+import { AND_MORE, describe, diffOf, errorText, lineNumbers, plainCall, todoText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -1334,8 +1334,16 @@ export function toolRow(v, row, depth = 0) {
   // only while the row has something left to draw its steps with: fifteen agents of
   // fifteen steps each were 32,000 calls. Closed that way, one click opens it.
   const paid = !(depth > 0 && d.body === 'agent' && spent(v));
+  // A plain tool call of the conversation is one line until it is unfolded: what it
+  // printed, changed or read shows at a click on that line, or with everything open
+  // (Ctrl+O). (Each opened by itself where it had something to show: hundreds of calls
+  // in a turn, most of them of no interest, and the words between them were screens
+  // apart.) What failed keeps its one line of why under it. An agent's steps show as
+  // they did, in its row and in "Background work": what the agent does is what its row
+  // is opened for. Nor in the look "/tools open" chooses, the one before.
+  const shows = d.open && (Boolean(v.toolsOpen) || depth > 0 || !plainCall(row));
   const autoOpen =
-    paid && (v.allOpen || (row.state !== 'asking' && (d.open || (d.body === 'agent' && busy))));
+    paid && (v.allOpen || (row.state !== 'asking' && (shows || (d.body === 'agent' && busy))));
   const open = isOpen(v, id, autoOpen);
   const failed = row.state === 'error';
   const began = row.startedAt ?? row.at;

@@ -240,6 +240,7 @@ export default class MyClaude extends View {
     this.perf = { apply: 0, render: 0, worst: 0, frames: 0 }; // ms the last change and the last frame took; the slowest frame; frames
     this.open = new Opens(); // what is unfolded or folded by hand, and how far a block is paged, by its id
     this.allOpen = false; // every call and thought unfolded (Ctrl+O)
+    this.toolsOpen = false; // the look before: a call shows what it did by itself ("/tools open")
     this.rows = new Rows(this, BUDGET_MS); // the rows' own views
     this.cache = new Map(); // what a row worked out to draw itself, until the folder or the home changes
     this.tall = new Map(); // how tall the layout made a page of a long block (transcript.js `inPages`)

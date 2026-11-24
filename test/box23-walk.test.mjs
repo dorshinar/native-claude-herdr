@@ -48,6 +48,8 @@ const NAMED = {
   // key by what went):
   race60: [9600617, 9602260, 9611857, 9630380],
 };
+// (23H10, a paste written in front of his command, has no seed: no walk drew it. Its
+// walk is written by hand in test/box23-h10.test.mjs, and the oracle has its flag.)
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.BOX23_SEEDS) || 0;
 const FROM = Number(process.env.BOX23_FROM) || 1000000;

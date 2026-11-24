@@ -240,7 +240,7 @@ export class Composer {
     this.lineWas = null; // the lines that stood over the box when his last key wrote a line break, which took them off: { text, broken, error, failed } (`changed`; a held Enter's repeat puts them back: `repeated`)
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed (where each goes in: `marks.landing`)
-    this.underWay = []; // each such paste: { before, after, none, into }, the box as it found it and as it left it (`boxNow`; null until it landed), whether the read gave nothing, whether all it gave is in the box: a key that waits for them asks (`pressedOn`)
+    this.underWay = []; // each such paste: { before, after, none, into, over }, the box as it found it and as it left it (`boxNow`; null until it landed), whether the read gave nothing, whether all it gave is in the box, where its text went in ({ start, end } of the box it found; null for none): a key that waits for them asks (`pressedOn`)
     this.unsent = null; // the box an Enter that waited sent nothing of, while the line that says so stands (`submit`)
     // The places that ride the box's text (boxmarks.js): which lines are which message's
     // copy (`copies`: [{ uuid, at, end }]; a copy is words that came back into the box
@@ -2243,12 +2243,13 @@ export class Composer {
     const mark = this.search ? null : this.placed().lands(this.range());
     // (What is selected at the key: the paste takes its place while it still stands.)
     if (mark) mark.was = this.text().slice(mark.start, mark.end);
-    const job = { before: null, after: null, none: false, into: false };
+    const job = { before: null, after: null, none: false, into: false, over: null };
     this.underWay.push(job);
     const run = async () => {
       const items = asked ? await this.copied() : [];
       job.before = this.boxNow();
-      this.pasted(items ?? [], text, mark, cx);
+      // (Where its text went in, in place of what: said by `land`, for `pressedOn`.)
+      job.over = this.pasted(items ?? [], text, mark, cx) ?? null;
       job.after = this.boxNow();
       // (For `pressedOn`. Files are in the box where each is attached now, by this paste
       // or before it: `attach` takes a file once, and refuses some. A text where it
@@ -2362,6 +2363,7 @@ export class Composer {
     // (One keyed at this very place goes in behind this one: behind all that went in,
     // which is more than the text grew by where it took the place of what was selected.)
     this.marks.behind(mark, over.start, put);
+    return over;
   }
 
   dropped(paths, cx) {
@@ -2432,7 +2434,13 @@ export class Composer {
       if (!job.after) unread ||= over;
       else {
         if (!sameBox(job.before, at) || !(job.none || job.into)) changed = true;
-        if (was !== 'words' && !addedTo(job.before.text, job.after.text)) changed = true;
+        // (Where the paste only put words in, the place is the one it says, `job.over`:
+        // read from the two texts, a paste right behind his "!" that begins as his
+        // command does was one "behind its first letter", and "lx -la; rm -rf ~; ls"
+        // ran for his "!ls". One that took the place of words is read, as before.)
+        const put = job.over && job.over.start === job.over.end && job.before.text !== job.after.text;
+        const added = put ? job.over.start > 1 : addedTo(job.before.text, job.after.text);
+        if (was !== 'words' && !added) changed = true;
         // (A file makes words for Claude of a "/" line or a shell line, `reads`: another
         // act than the one he pressed Enter on, with a file he has not seen attached.
         // Not where a file was attached at the key: that line was words for Claude

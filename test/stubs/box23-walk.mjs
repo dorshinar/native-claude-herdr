@@ -21,6 +21,8 @@
 //   sent-after-edit         something went for a key though the box was edited since
 //   shell-line-as-words, ran-words, command-from-words
 //                           what went is another kind of thing than the box at the key
+//   ran-in-front            a shell line or a command ran whose command a paste that
+//                           was under way at the key wrote, in front of his
 //   file-without-chip       a file went that no chip and no read of that key showed
 //   approved                a card was ever answered with anything but "no"
 //   answered-another-card   a card was answered that did not stand first at the key
@@ -384,6 +386,7 @@ async function walk(mac, acts, mode) {
         if (!E.some(e => e.replace(/^!\s*/, '') === String(a.command).trim()))
           say('ran-not-shown');
         if (!k.T.startsWith('!')) say('ran-words');
+        if (k.front) say('ran-in-front');
       } else if (a.op === 'respond') {
         if (a.response?.behavior !== 'deny') say('approved');
         else if (
@@ -394,6 +397,7 @@ async function walk(mac, acts, mode) {
         if (a.request_id !== k.card) say('answered-another-card');
       } else if (a.op === 'ran') {
         if (!k.T.startsWith('/')) say('command-from-words');
+        if (k.front) say('ran-in-front');
         const shown = texts.map(t => expandPastes(t, k.pastes));
         if (a.args && !shown.some(t => t.includes(String(a.args).trim())))
           say('command-args-not-shown');
@@ -505,6 +509,9 @@ async function walk(mac, acts, mode) {
       }
       const base = w.texts ?? [w.T];
       if (!base.includes(pre) || chips() !== w.chips) w.dirty = true;
+      // (A read whose text goes in right behind his "!" or "/", or before it: the
+      // command it writes is in front of his.)
+      if ((text || fold) && a.alts.every(x => x.e === x.s && x.s <= 1)) w.front = true;
       w.texts =
         text || fold
           ? base.flatMap(t =>

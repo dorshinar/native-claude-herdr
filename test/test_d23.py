@@ -15,8 +15,18 @@ MY_CLAUDE_BIN could) said no end: the state stayed `running` and no `exit` line 
 for as long as the pipe was held. The daemon's own loop looks once a second: a Claude
 Code that is over, whose reader still stands at the pipe and has taken no line for
 LAST_WORDS_S, has its end said there, once, as the reader says it.
+
+23D3: the log's reader (tail.py) took a line for a piece of an answer, or for the count
+of the thinking's tokens, by those bytes ANYWHERE in it. A tool call whose input holds
+the object {"type":"stream_event"}, a structured result that holds
+{"subtype":"thinking_tokens"}: the line was left out of a snapshot and of `--past` as a
+piece of a finished message is, and was there in a live read: the call's row showed
+live and was gone when the pane opened again. A line is asked how it BEGINS, as `init`
+is: the daemon writes what a line is first.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d23.py' -v
 """
+import io
+import json
 import os
 import signal
 import subprocess
@@ -25,12 +35,14 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 import test_bridge as tb
 import test_d21 as d21
 
 bridge = tb.bridge
+tail = tb.tail
 
 
 class AStopAsALineBegins(d21.Jobs):
@@ -385,6 +397,123 @@ class ClaudeCodeDiesWhileItsOutputIsHeld(unittest.TestCase):
         self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
         thread.join(20)
         self.assertFalse(thread.is_alive())
+
+
+def read(*argv):
+    """What tail.py answers to these arguments: its header, and the lines it gives."""
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="utf-8", write_through=True)
+    with redirect_stdout(out):
+        tail.fast_tail(list(argv))
+    head, _, body = raw.getvalue().partition(b"\n")
+    return json.loads(head), [json.loads(line) for line in body.split(b"\n") if line]
+
+
+PIECE = {"type": "stream_event"}
+COUNT = {"type": "system", "subtype": "thinking_tokens"}
+
+
+class ALineThatHoldsAPiecesWords(unittest.TestCase):
+    """23D3: a log as the daemon writes it (bridge.Log), read the three ways a pane
+    reads one: live (a plain read from a place), a snapshot (from the log's start),
+    and `--past` (a snapshot from a place: a pane still on its way through a long
+    log)."""
+
+    def log(self, slot):
+        """A finished message with its pieces and a count of its thinking; then calls
+        and results that hold the two objects, and a text that holds their words;
+        then one more finished message (a line is left out only before a message's
+        end). The slot, and where its first line ends."""
+        folder = bridge.slot_dir(slot)
+        os.makedirs(folder, exist_ok=True)
+        log = bridge.Log(os.path.join(folder, "events.jsonl"), os.path.join(folder, "blobs"))
+        self.addCleanup(log.f.close)
+        said = lambda d: log.append("c", dict(d, parent_tool_use_id=None))  # noqa: E731
+        piece = lambda event: said({"type": "stream_event", "event": event})  # noqa: E731
+
+        def message(text):
+            piece({"type": "message_start", "message": {"id": "msg-" + text}})
+            piece({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}})
+            piece({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}})
+            log.append("c", {"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 7})
+            piece({"type": "content_block_stop", "index": 0})
+            piece({"type": "message_stop"})
+
+        def call(name, given):
+            said({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t-" + name, "name": name, "input": given}]}})
+
+        def result(name, structured):
+            said({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t-" + name, "content": "ok"}]},
+                  "tool_use_result": structured})
+
+        log.append("b", {"type": "bridge"})
+        message("first")
+        call("call-piece", PIECE)  # (the object itself: `"input":{"type":"stream_event"}`)
+        call("call-piece-inside", {"event": PIECE, "n": 1})
+        call("call-count", COUNT)
+        call("call-count-inside", {"kind": COUNT})
+        result("result-piece", PIECE)
+        result("result-piece-inside", {"event": PIECE, "marker": "x"})
+        result("result-count", COUNT)
+        result("result-count-inside", {"kind": COUNT})
+        said({"type": "assistant", "message": {"content": [{"type": "text", "text": 'the words "type":"stream_event" and "subtype":"thinking_tokens"'}]}})
+        message("second")
+        log.f.flush()
+        with open(log.path, "rb") as f:
+            return slot, len(f.readline())
+
+    def three_ways(self, slot, first):
+        (_, live), (snap_head, snap), (_, past) = (read(slot, str(first), "--wait", "0"), read(slot, "0", "--wait", "0"),
+                                                   read(slot, str(first), "--wait", "0", "--past"))
+        self.assertEqual(snap_head.get("snapshot"), True)
+        self.assertEqual(snap[0]["d"], {"type": "bridge"})
+        return live, snap[1:], past
+
+    def test_calls_and_results_that_hold_the_two_objects_read_the_same_three_ways(self):
+        live, snap, past = self.three_ways(*self.log("d23d3a"))
+        named = lambda lines: [(d["message"]["content"][0].get("name") or d["message"]["content"][0].get("tool_use_id") or "text")  # noqa: E731
+                               for d in (line["d"] for line in lines) if d["type"] in ("assistant", "user")]
+        every = ["call-piece", "call-piece-inside", "call-count", "call-count-inside",
+                 "t-result-piece", "t-result-piece-inside", "t-result-count", "t-result-count-inside", "text"]
+        self.assertEqual(named(live), every)
+        self.assertEqual(named(snap), every, "left out of a snapshot: the row is gone when the pane opens again")
+        self.assertEqual(named(past), every, "left out of --past")
+        # Line for line the same, but for what IS a piece or a count.
+        whole = lambda lines: [line for line in lines if line["d"]["type"] not in ("stream_event", "system")]  # noqa: E731
+        self.assertEqual(whole(snap), whole(live))
+        self.assertEqual(whole(past), whole(live))
+        self.assertEqual(past, snap)
+
+    def test_what_is_a_piece_or_a_count_is_still_left_out(self):
+        # The other half: a finished message's pieces, the ends of its blocks and the
+        # counts under it are in a live read alone, as before.
+        live, snap, past = self.three_ways(*self.log("d23d3b"))
+        events = lambda lines: [line["d"]["event"]["type"] for line in lines if line["d"]["type"] == "stream_event"]  # noqa: E731
+        counts = lambda lines: len([line for line in lines if line["d"].get("subtype") == "thinking_tokens"])  # noqa: E731
+        self.assertEqual(events(live), ["message_start", "content_block_start", "content_block_delta", "content_block_stop", "message_stop"] * 2)
+        self.assertEqual(counts(live), 2)
+        for lines in (snap, past):
+            self.assertEqual(events(lines), ["message_start", "content_block_start"] * 2)
+            self.assertEqual(counts(lines), 0)
+
+    def test_every_recorded_piece_and_count_begins_as_one(self):
+        # What the rule stands on: in every recording here, a line that holds either
+        # mark is a piece or a count and begins as the daemon writes one, within the
+        # bytes the reader looks at. (A recording of another shape would keep all
+        # its pieces in a snapshot: nothing lost, and nothing left out.)
+        fixtures = os.path.join(tb.HERE, "..", "fixtures")
+        found = {"piece": 0, "count": 0}
+        for name in sorted(os.listdir(fixtures)):
+            if not name.endswith(".jsonl"):
+                continue
+            with open(os.path.join(fixtures, name), "rb") as f:
+                for n, line in enumerate(f, 1):
+                    for what, mark, head in (("piece", b'"type":"stream_event"', tail.PIECE), ("count", b'"subtype":"thinking_tokens"', tail.COUNT)):
+                        if mark in line:
+                            self.assertIn(head, line[:tail.HEAD], "%s:%d" % (name, n))
+                            found[what] += 1
+        self.assertGreater(found["piece"], 1000)
+        self.assertGreater(found["count"], 500)
 
 
 if __name__ == "__main__":

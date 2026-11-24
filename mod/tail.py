@@ -217,6 +217,20 @@ def lists_once(lines, at):
     return lean
 
 
+# What a line is, it says first: the daemon writes its number, its time, whose it is and
+# then what Claude Code said, the type before all else (bridge.py `Log.written_as`). So a
+# line is asked for how it BEGINS, within HEAD bytes (a number of 16 digits still fits).
+# Asked for the same bytes anywhere in it, a tool call whose input holds the object
+# {"type":"stream_event"}, or a structured result that holds {"subtype":"thinking_tokens"},
+# was a piece of an answer or a count of the thinking: left out of a snapshot behind a
+# message's end, and there in a live read, so the call's row was gone when the pane
+# opened again.
+HEAD = 96
+PIECE = b'"k":"c","d":{"type":"stream_event"'  # a piece of an answer, or what begins or ends one
+COUNT = b'"k":"c","d":{"type":"system","subtype":"thinking_tokens"'  # the count of the thinking's tokens so far
+INIT = b'"k":"c","d":{"type":"system","subtype":"init"'  # what a turn begins with
+
+
 def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     """The whole log without what is only needed live: output for a pane that opens, up to
     `most` bytes of it (the line that takes it over that size is the last one).
@@ -291,8 +305,9 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     same = set()  # the `init` lines that say what the one before said
     lists = []  # the lines that may hold a workflow's list
     for i, line in enumerate(lines):
-        if b'"type":"stream_event"' not in line:
-            if b'"k":"c","d":{"type":"system","subtype":"init"' in line[:96]:
+        head = line[:HEAD]
+        if PIECE not in head:
+            if INIT in head:
                 says = of_the_turn.sub(b"", line[line.index(b'"d":'):])
                 if says == said:
                     same.add(i)
@@ -324,14 +339,14 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
     for i, line in enumerate(lines):
         if i in lean:
             line = lean[i]
-        elif b'"type":"stream_event"' in line:
+        elif PIECE in line[:HEAD]:
             m = parent.search(line)
             began = b'"type":"message_start"' in line or b'"type":"content_block_start"' in line
             if i <= last_stop.get(m.group(1) if m else b"null", -1) and not began and i not in says_so and (
                     i not in block or ((block[i] in ended or block[i][:2] in ended)
                                        and int(block[i][2] or 0) < given_up.get(block[i][:2], 1 << 62))):
                 continue
-        elif b'"subtype":"thinking_tokens"' in line and last_stop and i <= max(last_stop.values()):
+        elif COUNT in line[:HEAD] and last_stop and i <= max(last_stop.values()):
             continue
         elif i in same and i != last_init:
             continue

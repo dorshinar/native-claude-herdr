@@ -37,6 +37,10 @@ import bridge  # noqa: E402
 # life (MC_WALK24_WORDS: another): a walk whose Claude Code died holding its output
 # stands that long at every end.
 bridge.LAST_WORDS_S = float(os.environ.get("MC_WALK24_WORDS") or 1.0)
+# …and what whoever holds a dead Claude Code's output says is taken for thirty seconds
+# (the look's bound, LAST_WORDS_MOST_S): a walk by hand that waits for the look to say
+# such an end names a shorter one (MC_WALK24_MOST). No other walk lasts so long.
+bridge.LAST_WORDS_MOST_S = float(os.environ.get("MC_WALK24_MOST") or bridge.LAST_WORDS_MOST_S)
 HERE = os.path.dirname(os.path.abspath(__file__))
 cwd, P = os.path.join(run, "cwd"), os.path.join(run, "pids")
 os.chdir(cwd)

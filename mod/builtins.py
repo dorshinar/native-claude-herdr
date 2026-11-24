@@ -27,8 +27,10 @@ userFacingName:()=>…"ship",menuDescription:"…",description:"…",argumentHin
   - A name that is no string (a variable) is the string in `userFacingName`, else the
     first of `aliases`; with neither the command is left out (`left_out` counts them).
 Bounded: MARKS marks walked (and no more held), OPENERS braces tried for each, LITERAL
-bytes a literal, SECONDS in all; a FIFO or a device where a file is expected is not opened. What it found is kept beside the pane's other state (`builtins.json`,
-by the program's path, size and time of change; written whole and moved into place).
+bytes a literal, SECONDS in all; what stands where a file is expected and is none (a
+FIFO, a device) is not opened. What it found is kept beside the pane's other state
+(`builtins.json`, by the program's path, size and time of change; written whole and
+moved into place).
 """
 import json
 import os

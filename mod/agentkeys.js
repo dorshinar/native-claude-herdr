@@ -164,7 +164,14 @@ export class Handover {
     }
     const { pane, slot } = labelled(terminal);
     if (!pane || !slot || slot !== agent.view.slot || !agent.wanted) return null;
-    if (own) return pane === own ? pane : null;
+    // A name the app lists no pane by is no name to go by here: that pane closed. (A
+    // second pane of a conversation that read the document before its own block was in
+    // it took the first pane's name, and the first was closed: the copy finds out at
+    // its next look, which a failure puts off by seconds (agent.js `locate`), and all
+    // that time nobody handed the keyboard on from its own pane's stand-in. Asked of
+    // the app's list only here, with a stand-in of this conversation in front.)
+    if (own && (pane === own || panes().some(p => p.pane === own)))
+      return pane === own ? pane : null;
     // (One that knows no name and holds a pane: that pane's alone. The other pane's
     // stand-in is its own copy's to answer for.)
     if (held && pane !== agent.paneId) return null;
@@ -215,8 +222,13 @@ export class Handover {
     // second at most (a command that went nowhere: the app did not have the pane yet;
     // not without end at every frame, should the pane ever fail to take the focus),
     // and the pane is drawn again for it.
+    // (A press of his in the pane since the last one was asked for: the stand-in is in
+    // front after that, so he has come again, and this is a coming of its own.)
     const out =
-      this.came && !this.came.over && this.came.terminal === terminal
+      this.came &&
+      !this.came.over &&
+      this.came.terminal === terminal &&
+      (this.agent.view.keyboard?.pressedAt ?? 0) <= this.came.at
         ? this.came
         : null;
     if (out && now < out.againAt)

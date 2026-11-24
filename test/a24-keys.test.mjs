@@ -192,3 +192,44 @@ test('he goes on to another pane while the keyboard is on its way: nothing is ta
   assert.equal(world.focus?.pane, p.pane, 'the test: the command landed');
   assert.ok(p.takes.includes(p.pane));
 });
+
+test('a copy that goes by the name of a pane that closed hands the keyboard on from the stand-in of its own pane at once, not seconds later', async () => {
+  const [p] = await panesOf(1);
+  // (A second pane of a conversation that read the document before its own block was
+  // in it knows itself by the first pane's name; the first was closed since.)
+  p.view.keyboard = { paneId: 'p00000000000000000000000000000077', sure: true, unsure() {} };
+  await world.advance(1000, 250);
+  assert.equal(p.agent.address, null, 'the test: it let go, and has not looked again');
+  jump(p);
+  await pass([p], 500);
+  assert.equal(world.focus?.pane, p.pane);
+  assert.ok(p.takes.includes(p.pane));
+});
+
+test('a copy that knows its own pane by a name the app lists leaves the stand-in of another pane of its conversation alone, as before', async () => {
+  const [p, other] = await panesOf(2);
+  // Both of one conversation; the copy of `other` knows itself by its own name.
+  other.view.slot = p.view.slot;
+  other.view.keyboard = { paneId: other.pane, sure: true, unsure() {} };
+  const from = world.ran.length;
+  jump(p);
+  other.agent.keys.frame(other.cx);
+  assert.equal(focuses(from).length, 0, 'not its own pane: not handed on by it');
+});
+
+test('he goes to the agent, presses in the pane and goes to the agent again, all within a moment: the second coming is asked for at once and taken into the box', async () => {
+  const [p] = await panesOf(1);
+  jump(p);
+  await pass([p], 10);
+  // (No frame saw the first command land: he pressed, and went to the agent again.)
+  world.focus = { pane: p.pane, terminal: null };
+  p.view.keyboard = { pressedAt: world.now };
+  jump(p);
+  const from = world.ran.length;
+  const took = p.takes.length;
+  p.agent.keys.frame(p.cx);
+  assert.equal(focuses(from).length, 1, 'asked at once');
+  await pass([p], 500);
+  assert.equal(world.focus?.pane, p.pane);
+  assert.ok(p.takes.length > took, 'and taken: the press was before he came');
+});

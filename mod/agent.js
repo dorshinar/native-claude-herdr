@@ -317,6 +317,8 @@ export class Agent {
     this.seenAt = 0; // since when, without a break
     this.told = null; // what the stand-in was last told: its lines
     this.toldStatus = null; // and the state among them
+    this.toldTo = null; // and which terminal that was (see attach)
+    this.shared = 0; // looks in a row that found more than one stand-in for the pane (see sweep)
     this.hid = false; // a state other than idle was kept from Herdr (see say), and Herdr has heard none since
     this.unheard = false; // a turn ended that Herdr never heard of, away from the person (see ended)
     this.written = null; // a block just written, while the app's reading of it is watched
@@ -513,9 +515,10 @@ export class Agent {
     };
   }
 
-  heard(said) {
+  heard(said, address = this.address) {
     this.told = said.lines.join('\n');
     this.toldStatus = said.status;
+    this.toldTo = address;
     if (said.status !== 'idle') this.hid = this.unheard = false;
   }
 
@@ -1152,7 +1155,7 @@ export class Agent {
           : (doc.value.spaces?.find(s => s.id === this.at.space)?.folder ??
             null);
       address = await this.start(said.lines, folder);
-      this.heard(said);
+      this.heard(said, address);
       if (this.closed) return this.leave(address);
       if (!this.wanted) return this.unwanted(address);
     }
@@ -1207,6 +1210,15 @@ export class Agent {
     if (this.closed) return this.leave(address);
     // (Its block was being written as the switch went off: not left for the next tick.)
     if (!this.wanted) return this.unwanted(address);
+    // What was told was told to one terminal. Another one found in its place (the one
+    // this copy told ended, and a pane that runs, or another screen's app, made one for
+    // this pane meanwhile) has heard none of it: it says what its maker told it, and
+    // with nothing new to say this copy told it nothing, for good (a stand-in that
+    // said "idle" through a card that waited).
+    if (this.toldTo !== address) {
+      this.told = null;
+      this.toldStatus = null;
+    }
     this.address = address;
     this.order = null;
     this.remadeNow();
@@ -1379,6 +1391,21 @@ export class Agent {
       this.told = null;
       this.toldStatus = null;
       this.order = null;
+    }
+    // The stand-ins of one pane share its fifo's name: what is told while more than
+    // one lives is heard by one of them, and that may be one that ends here. So once
+    // the oldest is alone again it is told anew, whatever was told meanwhile: it said
+    // what it was started with for good, where the pane had nothing new to say (a
+    // card that waited, told to a stand-in that ended a moment later). Looked at
+    // again soon while they are more than one (their ends land within seconds), ever
+    // more rarely, and as often as any sweep at most.
+    if (own.length > 1) {
+      this.sweepAt = Math.min(this.sweepAt, backoff(2000, this.shared));
+      this.shared += 1;
+    } else if (this.shared) {
+      this.shared = 0;
+      this.told = null;
+      this.toldStatus = null;
     }
     const mine = all
       .filter(p => p.mod === MOD && machineOf(p.pane) === machine)
@@ -1608,10 +1635,10 @@ export class Agent {
           });
         } catch (error) {
           // Another writer came first: read again at the next tick, a few times in a
-          // row, as below (and those looks are one look, by the count).
+          // row, as below. (The pane is still found so: an order that changes under
+          // this is looked into for that alone, see astray.)
           if (!readAgain(error, met)) throw error;
           this.met = met + 1;
-          this.cramped -= 1;
           this.settleAt = Date.now();
         }
         return;

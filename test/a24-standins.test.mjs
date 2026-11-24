@@ -211,3 +211,77 @@ test('at rest nothing is asked for a pane that does not run and has its one stan
   await world.advance(600000);
   assert.equal(world.log.length, before);
 });
+
+test('the stand-in a pane told ends, and another is found in its place that somebody else made: it is told how the pane stands, not left saying what its maker said', async () => {
+  const p = pane(null, 1);
+  p.view.status = 'blocked';
+  await world.advance(10000);
+  const [first] = standIns(p);
+  assert.equal(first.heard.findLast(l => l.startsWith('s ')), 's state=blocked:app=claude-code');
+  // It ends, and in the same moment another one for this pane is there, with its
+  // block: one that says "idle" (made for the pane by a pane that runs, by what the
+  // conversation's daemon said then).
+  first.state = 'gone';
+  world.terms.set('t90', {
+    address: 't90',
+    machine: null,
+    state: 'live',
+    labels: { ...first.labels },
+    created_ms: world.now,
+    heard: ['s state=idle:app=claude-code', 't Claude Code'],
+    fifo: true,
+  });
+  world.children(p.tab).push({
+    type: 'block',
+    id: ids.pane(990),
+    content: { terminal: 't90' },
+    size: { px: 0 },
+    max: 0,
+  });
+  world.changed(world.machine(null), true);
+  await world.advance(30000);
+  assert.deepEqual(standIns(p).map(t => t.address), ['t90']);
+  assert.equal(p.agent.address, 't90');
+  assert.equal(
+    world.terms.get('t90').heard.findLast(l => l.startsWith('s ')),
+    's state=blocked:app=claude-code'
+  );
+});
+
+test('two stand-ins for a pane that runs share its fifo: what was told while both lived may have reached the one that ended, and the one that is left is told anew', async () => {
+  const p = pane(null, 1);
+  p.view.status = 'blocked';
+  await world.advance(10000);
+  const [mine] = standIns(p);
+  // An older one for this pane that the app lists now (an `hc run` that answered
+  // late): it says what it was started with. The oldest stays, for everyone.
+  world.terms.set('t90', {
+    address: 't90',
+    machine: null,
+    state: 'live',
+    labels: { ...mine.labels },
+    created_ms: mine.created_ms - 60000,
+    heard: ['s state=idle:app=claude-code', 't Claude Code'],
+    fifo: true,
+  });
+  // (Its machine is slow to end the younger one: what is told meanwhile it hears.)
+  const free = world.hold('hc kill');
+  await world.advance(30000, 250);
+  assert.equal(standIns(p).length, 2, 'the test: both live still');
+  assert.equal(
+    world.terms.get('t90').heard.findLast(l => l.startsWith('s ')),
+    's state=idle:app=claude-code',
+    'the test: what was told went to the other one'
+  );
+  free();
+  await world.advance(60000, 250);
+  assert.deepEqual(standIns(p).map(t => t.address), ['t90']);
+  assert.equal(
+    world.terms.get('t90').heard.findLast(l => l.startsWith('s ')),
+    's state=blocked:app=claude-code',
+    'the one left says how the pane stands'
+  );
+  const before = world.log.length;
+  await world.advance(600000);
+  assert.equal(world.log.length, before, 'and nothing is asked at rest');
+});

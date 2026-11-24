@@ -944,27 +944,17 @@ const HAS_LOGIN = {
   'console-profile': a => !a.subscriptionType && !a.tokenSource && !(a.apiProvider && a.apiProvider !== 'firstParty'),
 };
 
-// The row builtins.js `named` answered last, for `needsLogin` to read the command's
-// `availability` from: Enter asks `named` whether the line is a command of the
-// terminal's and then `needsLogin` of the same name, in one step (composer.js
-// `submitText`), and hands on the name alone. Taken once, and only for that name.
-let answered = null;
-export function namedAs(name, row) {
-  answered = row ? { name, row } : null;
-}
-
 // What the pane says where a command of the terminal's needs a login this conversation
 // has not; null where nothing lacks. `account`: what Claude Code said of the login when
 // it started (`state.session.account`); null when it never did. `row`: the command's
-// row (builtins.js `named`); left out, the one `named` just answered for this name.
+// row, as builtins.js `named` found it for this Enter (composer.js `submitText` hands
+// it over: it was left in this module between the two calls, for whoever asked next
+// by the same name, whichever pane had asked `named` last); none: the table of before.
 // By the row's `availability` where the reading of the program said one (a list: a
 // login that has ONE of them; null: every login); by the table of before where the row
 // says nothing of it (no reading is known). Asked before anything else of Enter on a
 // terminal's command.
-export function needsLogin(name, account, row) {
-  const last = answered;
-  answered = null;
-  if (row === undefined) row = last?.name === name ? last.row : null;
+export function needsLogin(name, account, row = null) {
   const said = row?.availability;
   const needs = said !== undefined ? said : Object.hasOwn(NEEDS_LOGIN, name) ? LOGINS_OF[NEEDS_LOGIN[name]] : null;
   // (No list, an empty one, a word the pane does not know: the terminal's Claude Code

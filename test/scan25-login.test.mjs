@@ -309,20 +309,22 @@ test('while no reading is known the table of before decides, as it did', async t
   assert.deepEqual(access.asked(), ['user /access']);
 });
 
-test('what `named` answered for one name is not taken for another, and only once', async t => {
+// (25C3: it was "what `named` answered for one name is not taken for another, and only
+// once": the row waited in commands.js for the next asker by that name. It is handed
+// over now, and `named` leaves nothing behind: test/term25b-named.test.mjs.)
+test('what `named` answered is handed to `needsLogin`: by the name alone it is the table, whatever was named before', async t => {
   const m = await terminalPane(t, { known: REAL });
   const state = m.v.session.state;
   // Enter's two steps, by hand: the row of /access, then the question for it.
+  const access = m.of.named('access', state);
+  assert.equal(access.name, 'access');
+  assert.equal(needsLogin('access', VERTEX, access), NONE('access'));
+  // By the name alone: the table, which has no /access, right after `named` too.
   assert.equal(m.of.named('access', state).name, 'access');
-  assert.equal(needsLogin('access', VERTEX), NONE('access'));
-  // Asked again with nothing named in between: the table, which has no /access.
   assert.equal(needsLogin('access', VERTEX), null);
   // Named one, asked of another: the other is not judged by the first one's row.
   assert.equal(m.of.named('access', state).name, 'access');
   assert.equal(needsLogin('theme', VERTEX), null);
-  assert.equal(needsLogin('access', VERTEX), null);
-  // A name that is nobody's row leaves nothing behind.
-  assert.equal(m.of.named('access', state).name, 'access');
   assert.equal(m.of.named('nonesuch', state), null);
-  assert.equal(needsLogin('access', VERTEX), null);
+  assert.equal(needsLogin('access', VERTEX, m.of.named('access', state)), NONE('access'));
 });

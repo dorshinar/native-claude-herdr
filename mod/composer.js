@@ -2897,8 +2897,9 @@ export class Composer {
     // place says which those are: `terminalFor`.) Not one the terminal has only with a
     // login this conversation lacks: nothing ends here for it, and the pane says what
     // is missing.
-    if (person && this.terminalFor(read)) {
-      const lacks = needsLogin(read.name, this.session.state.session.account);
+    const row = person ? this.terminalFor(read) : null;
+    if (row) {
+      const lacks = needsLogin(read.name, this.session.state.session.account, row);
       if (!lacks) return this.inTerminal(read, typed, cx, stood !== undefined);
       this.clear(cx);
       this.error = lacks;

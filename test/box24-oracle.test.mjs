@@ -9,7 +9,10 @@ import { test } from 'node:test';
 //   - the text Enter's line break makes for a moment, where the box held that text
 //     before, has the places of then (`flashed`; `recall` asked only the last time the
 //     box held a text, and that was the break's own moment).
-// Red before: 5 of 5.
+//   - a long text that makes the text the box held before his last change again
+//     stands as it stood there (23T2's rule, held for a landing too): the last two,
+//     which the widest bag found (seeds 81002161, 81201484).
+// Red before: 7 of 7 (the last two: the bag's act was not there).
 import { clean } from './stubs/box23-walk.mjs';
 
 for (const [seed, mode, walk] of [
@@ -38,6 +41,8 @@ for (const [seed, mode, walk] of [
     'twin',
     'failNext(0.87,0.57) selLine(0.23,0.36) pasteLong(0.97,0.32) enter(0.94,0.08) selAll(0.82,0.47) pasteLong(0.41,0.04)',
   ],
+  [81002161, 'race', 'gaveBack(0.88,0.67) selAll(0.78,0.07) delete(0.98,0.09) pasteLong(0.01,0.53)'],
+  [81201484, 'race', 'gaveBack(0.98,0.82) letter(0.30,0.53) selAll(0.75,0.77) pasteLong(0.81,0.30)'],
 ])
   test(`pass 24, the oracle's: the ${mode} walk of seed ${seed} is clean`, async () => {
     await clean(walk, mode);

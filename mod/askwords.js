@@ -29,13 +29,46 @@ import { ITEMS_CUT, cutMarks } from './tools.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
 // card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
-export function saidSuggestions(suggestions) {
-  return (suggestions ?? []).filter(
-    s =>
-      (s.type === 'addRules' && s.behavior === 'allow') ||
-      s.type === 'setMode' ||
-      s.type === 'addDirectories'
-  );
+// Nor one that is not whole here: what the pane has is the LOG's copy of the request,
+// and the daemon cuts a string over 60,000 characters in its middle and a long list to
+// its ends (bridge.py `shrink`, `lists_cut`). For the call's input it puts back what
+// was cut when the answer goes (`op_respond`: `updatedInput`); for a suggestion it
+// does not, so a rule sent from here would be written to his settings with
+// "… [N characters cut] …" in its middle: another rule than Claude Code offered. Such
+// a suggestion is left out of "Always allow" (with none left, there is no "Always
+// allow"), and the card says so (`cutRulesSay`); "Allow once" stays.
+// (Asked at every frame and key: worked out once for the list.)
+const sayable = new WeakMap();
+function suggested(suggestions) {
+  if (!Array.isArray(suggestions)) return { said: [], chars: 0, items: 0 };
+  const had = sayable.get(suggestions);
+  if (had) return had;
+  const out = { said: [], chars: 0, items: 0 };
+  for (const s of suggestions) {
+    if (!record(s)) continue;
+    if (!((s.type === 'addRules' && s.behavior === 'allow') || s.type === 'setMode' || s.type === 'addDirectories')) continue;
+    const [chars, items] = [cutChars(s), cutItems(s)];
+    if (chars || items) {
+      out.chars += chars;
+      out.items += items;
+    } else out.said.push(s);
+  }
+  sayable.set(suggestions, out);
+  return out;
+}
+export const saidSuggestions = suggestions => suggested(suggestions).said;
+
+// What the card says where a rule "Always allow" would write is left out because the
+// log cut it: null where none is. In the words of what a card does not show whole
+// (`cutSays`), next to its buttons.
+export function cutRulesSay(req) {
+  if (!record(req) || req.suppress_always_allow_rule) return null;
+  const { said, chars, items } = suggested(req.permission_suggestions);
+  const lacks = lacking(chars, items);
+  if (!lacks) return null;
+  return said.length
+    ? `A rule "Always allow" would write is not whole here (${lacks.text} ${lacks.one ? 'is' : 'are'} not shown): "Always allow" leaves it out, and Claude will ask for it again.`
+    : `The rule "Always allow" would write is not whole here (${lacks.text} ${lacks.one ? 'is' : 'are'} not shown): it is not offered. "Allow once" allows this call alone.`;
 }
 
 // Where a part of "don't ask again" goes, in words, the widest place first.
@@ -652,15 +685,20 @@ export function deepSays(input) {
     : null;
 }
 
-// What a card says of what the log left out of its request, null for nothing.
-export function cutSays(chars, items) {
+// What the log left out, in words: { text, one } (`one`: it is one thing), null for nothing.
+function lacking(chars, items) {
   const lacks = [
     chars ? `${grouped(chars)} characters in the middle` : null,
     items ? `${grouped(items)} ${items === 1 ? 'item' : 'items'} in the middle of a list` : null,
   ].filter(Boolean);
-  if (!lacks.length) return null;
-  const one = !chars && items === 1;
-  return `${lacks.join(' and ')} ${one ? 'is' : 'are'} not shown. Allowing covers ${one ? 'it' : 'them'} too.`;
+  return lacks.length ? { text: lacks.join(' and '), one: !chars && items === 1 } : null;
+}
+
+// What a card says of what the log left out of its request, null for nothing.
+export function cutSays(chars, items) {
+  const lacks = lacking(chars, items);
+  if (!lacks) return null;
+  return `${lacks.text} ${lacks.one ? 'is' : 'are'} not shown. Allowing covers ${lacks.one ? 'it' : 'them'} too.`;
 }
 
 // The place of a cut said as what it is, not drawn as if it were a line of the text.

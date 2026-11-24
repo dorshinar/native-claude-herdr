@@ -13,6 +13,7 @@ import {
   choicesOf,
   cutChars,
   cutItems,
+  cutRulesSay,
   cutSaid,
   cutSays,
   deepSays,
@@ -760,6 +761,7 @@ function permissionBody(v, ask) {
   // it takes; one longer than any file's is cut there, and the card takes no yes
   // (askwords.js `pathUnshown`: said under the box, next to its one button).
   const unwhole = pathUnshown(req);
+  const cutRules = cutRulesSay(req);
   return {
     title: pathAsked(req) !== null && !unwhole ? seen(title) : headed(seen(title)),
     wrap: true,
@@ -797,6 +799,10 @@ function permissionBody(v, ask) {
         : null,
       unwhole
         ? div().id(`${boxId}-unwhole`).text_size(SIZE.small).text_color(t.warn).child(pathSays(unwhole))
+        : null,
+      // (A rule "Always allow" would write that the log cut: left out, and said.)
+      cutRules && !unwhole
+        ? div().id(`${boxId}-cut-rules`).text_size(SIZE.small).text_color(t.warn).child(cutRules)
         : null,
     ],
   };

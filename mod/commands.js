@@ -163,6 +163,7 @@ export async function openInTerminal(v, cx, line = null) {
     }
     v.sticky();
   }
+  const listed = new Set(terminals().map(t => t.address));
   const opened = runApp('terminal.open', {
     argv,
     folder: v.cwd ?? undefined,
@@ -175,7 +176,7 @@ export async function openInTerminal(v, cx, line = null) {
     v.error =
       "In the terminal Claude Code runs under your own --settings alone: my-claude's rule that it may not write in my-claude's own folder does not go along.";
   // (Not waited for: the prompt there takes seconds to come up.)
-  if (line !== null) cx.spawn(async cx => void (await typeThere(v, cx, opened, id, line, unruled ? v.error : null)));
+  if (line !== null) cx.spawn(async cx => void (await typeThere(v, cx, opened, id, line, unruled ? v.error : null, { listed, argv })));
   return true;
 }
 

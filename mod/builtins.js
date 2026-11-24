@@ -37,8 +37,12 @@ const MOST = 300; // rows taken of one answer
 const SCAN_MS = 20000; // what the reading is given there (it takes two seconds, and none where it is kept)
 const AGAIN_MS = 60000; // an asking that got no answer: how soon it is asked again
 const TRIES = 3; // …and how often in all, for one version
-const PROMPT_MS = 20000; // how long the terminal's Claude Code has to show its prompt
+// How long the terminal's Claude Code has to show its prompt. It asks first where it has
+// a question of its own (whether he trusts a folder, each time for an added one), and
+// says no status until he answered: the terminal stays over the tab meanwhile.
+const PROMPT_MS = 120000;
 const KEYS_MS = 10000; // what herdr-core is given to press the keys
+const LISTED_MS = 5000; // how long the app has to list the terminal it was asked to open
 const SAID_MS = 60000; // how long his "/" line waits for Claude Code's word that it does not start here
 const GONE_LOOKS = 2; // looks in a row without the terminal before the conversation is taken back
 const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
@@ -146,7 +150,7 @@ export async function typeInto(v, address, text) {
     if (there && there.state && there.state !== 'live')
       return 'Claude Code ended there';
     if (Date.now() >= until)
-      return `Claude Code's prompt did not come up there within ${PROMPT_MS / 1000} seconds`;
+      return `Claude Code's prompt did not come up there within ${PROMPT_MS / 60000} minutes`;
     await v.session.nap(500);
   }
   let done;
@@ -172,19 +176,38 @@ export async function typeInto(v, address, text) {
 //     that pane, the zoom ends, and the native pane is back whole with the keyboard.
 //   - Then the line is typed (`typeInto`). Where it could not be, both panes are shown
 //     again, and the pane says the line for him to type, with it on the clipboard.
-export async function typeThere(v, cx, opened, id, line, said = null) {
+// The terminal the app opened at the pane's ask, where no conversation names it (none
+// yet): the live one that was not listed before the ask and runs what was asked.
+const askedFor = asked =>
+  asked
+    ? (terminals().find(
+        t =>
+          t.state === 'live' &&
+          !asked.listed.has(t.address) &&
+          Array.isArray(t.argv) &&
+          t.argv.length === asked.argv.length &&
+          t.argv.every((word, i) => word === asked.argv[i])
+      ) ?? null)
+    : null;
+
+export async function typeThere(v, cx, opened, id, line, said = null, asked = null) {
   let address = typeof opened?.terminal === 'string' ? opened.terminal : null;
   let pane = typeof opened?.pane === 'string' ? opened.pane : null;
-  address ??= resumedIn(id)?.address ?? null;
+  // (The app answers a mod's `run` nothing: the terminal is the one that picks the
+  // conversation up, listed a moment after the ask; its pane by the panes' list.)
+  for (let until = Date.now() + LISTED_MS; !address && Date.now() < until; ) {
+    address = (resumedIn(id) ?? askedFor(asked))?.address ?? null;
+    if (!address) await v.session.nap(100);
+  }
   pane ??= address
-    ? (panes().find(p => p.terminal === address)?.id ?? null)
+    ? (panes().find(p => p.terminal === address)?.pane ?? null)
     : null;
   if (pane) runApp('pane.zoom', { pane });
   const why = address
     ? await typeInto(v, address, line)
     : 'the app did not say which terminal it opened';
   if (!why) return true;
-  if (pane && panes().find(p => p.id === pane)?.zoomed)
+  if (pane && panes().find(p => p.pane === pane)?.zoomed)
     runApp('pane.zoom', { pane });
   v.copy(`typed:${address ?? ''}`, line, cx);
   const text = `${said ? `${said} ` : ''}Not typed in the terminal: ${why}. Type it there yourself (it is on the clipboard): ${line}`;

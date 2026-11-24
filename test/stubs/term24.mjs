@@ -72,7 +72,8 @@ export const PROGRAM = {
 // The pane. `far`: what its far side answers (far.mjs); `pane`: what `realPane` takes;
 // `id`: its conversation (null: none yet); `known`: the program's commands as if they
 // had been read (null: not read). `app`: what the app answers to `terminal.open`
-// (undefined: nothing, as an app before 0.1.17).
+// (null, the default: nothing, as the app answers a mod: `run` is null in herdr.d.ts and
+// was seen so in the app; an object: as `herdr-app do` answers a script).
 export async function terminalPane(
   t,
   {
@@ -80,7 +81,7 @@ export async function terminalPane(
     pane = {},
     id = 'S',
     known = PROGRAM,
-    app = { pane: 'p9', terminal: 't9' },
+    app = null,
     start = { cwd: '/w' },
   } = {}
 ) {
@@ -116,11 +117,11 @@ export async function terminalPane(
         argv: args.argv,
         status: 'working',
       });
-      m.panes.push({ id: 'p9', terminal: 't9', zoomed: false });
+      m.panes.push({ pane: 'p9', terminal: 't9', zoomed: false });
       return app;
     }
     if (name === 'pane.zoom')
-      for (const p of m.panes) if (p.id === args.pane) p.zoomed = !p.zoomed;
+      for (const p of m.panes) if (p.pane === args.pane) p.zoomed = !p.zoomed;
     return undefined;
   };
   t.after(() => {

@@ -353,19 +353,21 @@ test('a character herdr-core cannot press: nothing is typed, both panes are show
   assert.ok(m.line().startsWith('Not typed in the terminal'));
 });
 
-test('the prompt does not come up in twenty seconds: nothing is typed, and the pane says so', async t => {
+test('the prompt does not come up in two minutes: nothing is typed, and the pane says so', async t => {
   const m = await terminalPane(t);
   m.type('/ship high');
   await m.enter();
   await m.over();
-  await m.seconds(19);
+  await m.seconds(118);
   assert.equal(m.line(), null);
-  await m.seconds(3);
+  assert.equal(m.panes[0].zoomed, true);
+  await m.seconds(4);
   await m.over();
   assert.deepEqual(m.hc(), []);
+  assert.equal(m.panes[0].zoomed, false);
   assert.equal(
     m.line(),
-    "Not typed in the terminal: Claude Code's prompt did not come up there within 20 seconds. Type it there yourself (it is on the clipboard): /ship high"
+    "Not typed in the terminal: Claude Code's prompt did not come up there within 2 minutes. Type it there yourself (it is on the clipboard): /ship high"
   );
   // …and not typed later either, when it does come up.
   m.idle();

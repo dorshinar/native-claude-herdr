@@ -86,6 +86,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf, named } from './standin.js';
 import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
+import { currentTodo, todoText } from './tools.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
@@ -2645,9 +2646,7 @@ export default class MyClaude extends View {
     if (done === todos.length && !isBusy(this.session.state)) return null;
     const id = `${this.key}-todos`;
     const open = this.open.get(id) ?? false;
-    const current =
-      todos.find(x => x.status === 'in_progress') ??
-      todos.find(x => x.status !== 'completed');
+    const current = currentTodo(todos);
     const head = h_flex()
       .id(id)
       .w_full()
@@ -2676,13 +2675,7 @@ export default class MyClaude extends View {
           .min_w(0)
           .truncate()
           .text_color(t.foreground)
-          .child(
-            !current
-              ? 'All done'
-              : current.status === 'in_progress'
-                ? (current.activeForm ?? current.content ?? '')
-                : (current.content ?? '')
-          )
+          .child(current ? todoText(current) : 'All done')
       )
       .child(icon(open ? 'chevron-down' : 'chevron-up', 10, t.dim));
     if (!open) return div().w_full().pb(6).child(head);

@@ -7,6 +7,14 @@ import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './wor
 // The objects of what should be a list of them (a tool's input is drawn half typed).
 const objects = value => (Array.isArray(value) ? value.filter(x => x && typeof x === 'object') : []);
 
+// The to-do a list is at: the one being done, else the first that is not done.
+export const currentTodo = todos =>
+  todos.find(t => t.status === 'in_progress') ?? todos.find(t => t.status !== 'completed');
+
+// What a to-do line says: what is being done while it is, else what is to do.
+export const todoText = todo =>
+  todo.status === 'in_progress' && todo.activeForm ? todo.activeForm : (todo.content ?? '');
+
 // A value of any kind as text to show: nothing for none, JSON for a list or an object.
 const asText = value =>
   value === null || value === undefined ? '' : typeof value === 'object' ? asJson(value) : String(value);
@@ -897,15 +905,11 @@ function describeCall(row, cwd, home) {
     case 'TodoWrite': {
       const todos = objects(input.todos ?? s?.newTodos);
       const done = todos.filter(t => t.status === 'completed').length;
+      const current = currentTodo(todos);
       return {
         ...base,
         title: 'Todos',
-        detail: oneLine(
-          todos.find(t => t.status === 'in_progress')?.activeForm ??
-            todos.find(t => t.status !== 'completed')?.content ??
-            '',
-          120
-        ),
+        detail: oneLine(current ? todoText(current) : '', 120),
         meta: `${done}/${todos.length}`,
         body: 'todos',
         todos,

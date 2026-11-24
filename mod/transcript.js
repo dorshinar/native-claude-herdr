@@ -27,14 +27,13 @@ import {
   textParts,
   textShows,
   thinkingShows,
-  todoText,
   turnShows,
   userLines,
 } from './rowparts.js';
 import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
 import { STOPPED_FOR_MESSAGE, faultSays, isBusy, looseChanges, notSent, plainWord, waiting } from './store.js';
-import { AND_MORE, describe, diffLines, errorText, lineNumbers } from './tools.js';
+import { AND_MORE, describe, diffLines, errorText, lineNumbers, todoText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';

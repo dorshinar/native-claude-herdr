@@ -5503,3 +5503,37 @@ answer of a real `tail.py` is newly taken for a failed read), d22's `lines_say`,
   `{"subtype":"thinking_tokens"}`: the line is left out of a snapshot and of `--past`
   and is there in a live read: the call's row shows live and is gone when the pane
   opens again. Fix: ask it of the line's head (`line[:96]`), as `init` is asked.
+
+## 23T, the daemon half (at b227376; tables in /tmp/p23-testsd/: `table.tsv` 305 rows, `lived.tsv`; the tests in `probe/test_p23t.py`, `probe/test_p23x.py`)
+
+Not clean: one defect of the daemon (low to medium) and six gaps of the tests (low).
+THE GROUND: 273 mutants by program over `bridge.py` (255), `tail.py` (13), `send.py`
+(5): 223 killed, 6 killed by a hang, 44 lived; every one of the 265 functions with
+logic ticked (225 mutated, 12 left to 21T / 22T, 28 not mutated: they choose which
+process is signalled or start the person's shell). Of the 44: 11 reached by a person
+(below), 6 not reached, 27 equivalent or speed only. Second half sound: t22 red
+before, real-time files 20 of 20 green under load, the stand-ins answer as the real
+things do.
+
+- [ ] **23T20 (low to medium; ran: `probe/test_p23x.py`, three shapes)**: `bridge.py`
+  `end_shells` waits for and kills a running "!" line only while its SHELL lives
+  (`proc.poll() is None`). /exit, a signal or an install's end under
+  `!sh -c 'trap "" TERM; sleep 300'; echo over` or `(job &) ; wait`: the shell dies at
+  TERM, a job in its group does not: the row says "exit -15", the job runs on, the
+  file says `shells: 1, shells_ended: true`, the next start says nothing. 20D2's
+  sibling. Fix: `… if proc.poll() is None or group_there(proc.pid)`; and the file
+  should not say `shells: 1` afterwards (a `tend_left()` before the rows; not run).
+- [ ] **23T21 (low)**: `claude_pid` in the slot's file can be inverted with 59 files
+  green. Test: `TheFileNamesClaudeCodesProcess`.
+- [ ] **23T22 (low)**: `cut_refused`'s wait can lose its time bound. Test:
+  `AnErrorExitWithNoCut`.
+- [ ] **23T23 (low)**: the `save()` before `put_down()` in `run` can go. Test:
+  `TheFileSaysStoppingBeforeClaudeCodeIsPutDown`.
+- [ ] **23T24 (low)**: `SHELL_SAYS_S = 0.05` lives. Test: `TheBoundsLength`.
+- [ ] **23T25 (low)**: no test runs `plugin_about` or the `plugin details` branch.
+  Test: `WhatAPluginsFolderSays`.
+- [ ] **23T26 (low)**: the small ones: the state told to Herdr at Claude Code's exit
+  (`ClaudeCodesExitIsToldToHerdr`), a message's `local`
+  (`WhatAMessageKeepsOfThePanesOwn`), `cmd_dirs`' forty (`FoldersForAPathBeingTyped`),
+  a shell that cannot be started (`AShellThatCannotBeStarted`), `/stats`' `at` in
+  milliseconds (not written: `at == int(getmtime * 1000)`).

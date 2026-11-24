@@ -13,6 +13,7 @@ import { callsOf, words } from './stubs/heavy.mjs';
 
 await import('../mod/main.js');
 const { CAPS, noticeLines, rowTexts } = await import('../mod/rowparts.js');
+const { grouped } = await import('../mod/format.js');
 
 // The rule as it was written: the test's own copy, plain.
 function plainly(text) {
@@ -21,7 +22,7 @@ function plainly(text) {
   return more > 0
     ? [
         ...all.slice(0, CAPS.notice),
-        `… ${more} more ${more === 1 ? 'line' : 'lines'}`,
+        `… ${grouped(more)} more ${more === 1 ? 'line is' : 'lines are'} not shown`,
       ]
     : all;
 }
@@ -80,9 +81,11 @@ test('23P4: the lines of a note are what the plain rule says, for every count of
     noticeLines({ text: Array.from({ length: n }, () => 'x').join('\n') }).at(
       -1
     );
-  assert.equal(said(CAPS.notice + 1), '… 1 more line');
-  assert.equal(said(CAPS.notice + 20), '… 20 more lines');
-  assert.equal(said(100000), `… ${100000 - CAPS.notice} more lines`);
+  assert.equal(said(CAPS.notice + 1), '… 1 more line is not shown');
+  assert.equal(said(CAPS.notice + 20), '… 20 more lines are not shown');
+  // (23W7: the number grouped as every other count is, and what it says of the lines.)
+  assert.equal(said(100000), '… 99,960 more lines are not shown');
+  assert.equal(100000 - CAPS.notice, 99960);
 });
 
 test('23P4: a note of 100,000 lines: no text is split, and no more lines are cut out of it than show', () => {
@@ -116,7 +119,7 @@ test('23P4: the row of such a note shows its first lines and says how many more 
   );
   assert.deepEqual(shown, [
     ...Array.from({ length: CAPS.notice }, (_, i) => `seen ${i}`),
-    `… ${100000 - CAPS.notice} more lines`,
+    '… 99,960 more lines are not shown',
   ]);
   assert.equal(rowTexts(row, { key: d.v.key }).texts[0].text, shown.join('\n'));
 });

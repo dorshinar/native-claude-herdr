@@ -12,7 +12,7 @@
 // lines from `after` on show only once `id` is open, `page` more of them for each time
 // "show more" was asked (the pane keeps that count under `id`: see `pagesOpen`), and at
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
-import { asJson, baseName, joined, plural, stripAnsi } from './format.js';
+import { asJson, baseName, joined, notShown, plural, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
 import { diagram, diagramCost, sound, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
@@ -697,7 +697,7 @@ export const noticeLines = row => {
   }
   let more = 1;
   for (let at = text.indexOf('\n', from); at >= 0; at = text.indexOf('\n', at + 1)) more += 1;
-  return [...lines, `… ${more} more ${more === 1 ? 'line' : 'lines'}`];
+  return [...lines, `… ${notShown(more, 'more line')}`];
 };
 
 // What a `!` command printed.

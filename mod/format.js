@@ -76,6 +76,13 @@ export function plural(n, word, many) {
   return `${n} ${n === 1 ? word : (many ?? `${word}s`)}`;
 }
 
+// What stands where a text was cut: how much of it there is besides, and that it is not
+// shown ("1,234 more lines are not shown", "1 more field is not shown"). The one wording
+// of a cut, for whatever is counted.
+export function notShown(n, word, many) {
+  return `${grouped(n)} ${n === 1 ? `${word} is` : `${many ?? `${word}s`} are`} not shown`;
+}
+
 // At most `max` characters, the last one an ellipsis when something was left out.
 export function cut(text, max) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;

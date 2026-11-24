@@ -675,6 +675,8 @@ export const failureWords = row =>
 // (Said the other way round since pass 23: markup only for the notes whose words are
 // Claude Code's own, Claude's, or the daemon's. Named one by one the plain kinds left
 // out a hook's name and output, a failed plugin install, a note with no plugin named.)
+// (What a command PRINTED is among them; what it said as its error is not, and has a
+// kind of its own, `command_error`: store.js.)
 const MARKED = new Set(['command_output', 'away', 'tool_summary', 'scheduled', 'bridge']);
 export const plainNotice = row => Boolean(row.plugin) || !MARKED.has(row.subtype);
 // Such a note's lines, the first of them.

@@ -1357,10 +1357,14 @@ function user(state, d, at, historical) {
     if (said) note(state, at, 'info', said, 'command_output');
     return;
   }
+  // What a command said as its error is a note of its own kind (`command_error`), drawn
+  // as plain lines and never as markup (rowparts.js `plainNotice`): an error carries a
+  // server's or a file's words (an MCP error, a path), where what a command printed is
+  // Claude Code's own.
   const stderr = wrapped(trimmed, 'local-command-stderr');
   if (stderr !== null) {
     if (stderr.trim())
-      note(state, at, 'error', unescaped(stderr.trim()), 'command_output');
+      note(state, at, 'error', unescaped(stderr.trim()), 'command_error');
     return;
   }
   const command = COMMAND.test(trimmed) ? tag(text, 'command-name') : null;
@@ -1809,7 +1813,7 @@ function system(state, d, at) {
         (threw === null ? content : unescaped(threw))
       ).trim();
       if (text && !COMMAND.test(text))
-        note(state, at, 'info', text, 'command_output');
+        note(state, at, 'info', text, threw === null ? 'command_output' : 'command_error');
       return;
     }
     case 'informational':

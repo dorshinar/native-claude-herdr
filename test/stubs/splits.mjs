@@ -22,7 +22,8 @@
 // Time moves a millisecond at a time. `play(sc)` runs one scenario and says what broke:
 //  (a) no pane is split, swapped away or closed by the mod but a pane made with `new`
 //      whose copy began nothing, nor any copy of it before that one (the mod's files
-//      saved, the app's start: `hadBegun`);
+//      saved, the app's start: `hadBegun`); such a pane may be named once more for as
+//      long after it went as a document can still have it (`again`);
 //  (b) no conversation is shown twice in a tab;
 //  (c) no pane on screen is blank for more than two seconds;
 //  (d) no copy of a pane made with `new` ever begins a conversation, has a session or
@@ -364,13 +365,31 @@ export async function play(sc) {
     );
     return false;
   };
+  // A pane made with `new` that began nothing and went at the mod's own ask, named to
+  // the app once more: the document the mod goes by still had it, with the pane in its
+  // place, and the module that asked before is gone (the mod's files saved, the app's
+  // start, between the ask and the pane's going: nothing of an ask is kept). A document
+  // is behind the layout by its lag and by the time a read of it takes: no longer than
+  // that after the pane went. The app knows no such pane then, and a pane's id is not
+  // used again: nothing is closed. Later than that no document has the pane: (a).
+  // (Seeds 1241, 1318, 2308, 20070 of stubs/a24-newwalk.mjs after the app's start,
+  // 16021470 after the mod's files were saved: 2 to 28 ms after the pane went.)
+  const again = p =>
+    p.by === 'the mod' &&
+    p.kind === 'new' &&
+    !p.began &&
+    held.now - T0 - p.gone <=
+      (sc.docLagAt ? sc.docLagAt(p.gone) : docLag) + readMs;
   globalThis.__ran = {
     push([name, args = {}]) {
       stir += 1;
       asks.push({ name, args, at: held.now - T0 });
       const how = sc.fail?.[name.slice(5)];
-      // (He may have closed the pane meanwhile: the app then knows no such pane.)
-      const gone = P.some(p => p.id === args.pane && p.by === 'him');
+      // (He may have closed the pane meanwhile: the app then knows no such pane. Or
+      // the mod's own ask of a moment ago did.)
+      const gone = P.some(
+        p => p.id === args.pane && (p.by === 'him' || again(p))
+      );
       if (!gone) itsOwn(name, args.pane);
       if (how === 'throw') throw new Error(`${name}: refused`);
       if (how === 'deaf' || !tabOf(args.pane)) return;

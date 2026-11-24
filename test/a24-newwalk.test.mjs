@@ -41,10 +41,17 @@ const NAMED = {
   // word of a key pressed in a pane to replace is a word; the pane before a key's pane
   // comes first, however near the one behind it is).
   tried: [236, 359, 440],
+  // 24A44: a module loaded anew asks the app once more to close a pane that went a
+  // moment before, at the ask of the module before it: the document it goes by is
+  // behind and still has the pane. The stand-in app held it against the mod (16021470,
+  // a fresh seed's in a whole run: the mod's files saved), where the walk did not
+  // excuse it wholesale (the lens' four: the app's start). The mod is right, and the
+  // stand-in app says so by the time since the pane went: test/a24b-twice.test.mjs.
+  twice: [16021470, 1241, 1318, 2308, 20070],
   // Not held against the mod (the engine's `known`), and nothing else is wrong in them.
   // (10719554, a fresh seed's: a key's pane the stand-in app put behind the pane of
   // the key before, which the app had not named yet.)
-  known: [1241, 1318, 2308, 1096, 3003, 17050, 10719554, 11162350, 30169],
+  known: [1096, 3003, 17050, 10719554, 11162350, 30169],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.A24_SEEDS) || 0;
@@ -101,6 +108,14 @@ test(
   async t => {
     const { checked } = await walked(t, [...NAMED.where, ...NAMED.tried]);
     assert.ok(checked >= 15, `the oracle looked at ${checked} keys’ folders`);
+  }
+);
+
+test(
+  'a split key’s pane: the seeds in which a pane that had just gone was named to the app once more (24A44)',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, NAMED.twice);
   }
 );
 

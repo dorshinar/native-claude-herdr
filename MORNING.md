@@ -13,12 +13,14 @@ install no longer waits for it: the main session makes it, while your conversati
 rest. The questions that are kept for you are under "Questions kept for you"; none
 needs an answer now.
 
-**The fifteenth install: (the main session writes this line when it is made)**
+**The fifteenth install: made 2026-11-24 at 12:10 UTC (14:10 by the Mac's clock), commit 3348834.** The main session made it without asking, at your word ("when you get a chance, install the latest build on my mac"), while your four other conversations were idle and no agent of its own ran. Before it the installed build was saved on the Mac (`~/.cache/my-claude-backups/before-install-1124a.tgz`). `herdr-app check` passed, the app's `errors` stayed empty, and each of the 112 installed files equals the repo's `mod/`. The helper behind a conversation is replaced when that conversation next rests: until then it runs the fourteenth install's.
 
-- **Which build your panes have: STILL the fourteenth install** (commit 234e0e5, made
-  2026-11-23 at 14:46 UTC). It has all of review pass 18, nothing of the fixes of
-  passes 19 to 24, and nothing of what you asked for on 2026-11-24 (the folded tool
-  calls, Claude Code's own commands in the "/" list: both below). Nothing in the pane
+- **Which build your panes have: the fifteenth install** (commit 3348834, see the line
+  above). It has the fixes of passes 19 to 24 as far as they are merged, and what you
+  asked for on 2026-11-24 (the folded tool calls, Claude Code's own commands in the
+  "/" list: both below). **Where this document below still says "the fourteenth
+  install" has something, or that something "waits for the fifteenth install": it was
+  written before the install, and what it lists as waiting is in your panes now.** Nothing in the pane
   names its build: `/status` names the helper
   and Claude Code's version, not the mod's. To tell, on the Mac:
 

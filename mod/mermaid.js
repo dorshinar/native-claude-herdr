@@ -3,7 +3,7 @@ import { h_flex, v_flex } from 'gpui-base';
 // The geometry comes from mermaid-layout.js; a diagram it cannot lay out is shown as source.
 import { div, PathBuilder } from 'gpui-kit';
 
-import { diagram, diagramCost, kindOf, leastCost, sourceSize } from './mermaid-layout.js';
+import { diagram, diagramCost, kindOf, leastCost, sound, sourceSize } from './mermaid-layout.js';
 import { scene, sceneKind } from './mermaid-scenes.js';
 import { CAPS } from './rowparts.js';
 import { codeBlock, heldWhole, leftFor, paysFor } from './transcript.js';
@@ -841,7 +841,9 @@ function known(v, id, text) {
 }
 function laid(d) {
   if (d.value === undefined) {
-    d.value = d.kind ? (diagram(d.text) ?? scene(d.text)) : null;
+    const value = d.kind ? (diagram(d.text) ?? scene(d.text)) : null;
+    // (A layout with a number that is none is no layout: mermaid-layout.js `sound`.)
+    d.value = value && sound(value) ? value : null;
     d.cost = d.value ? diagramCost(d.value) : 0;
   }
   return d.value;

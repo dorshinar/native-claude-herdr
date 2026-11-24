@@ -14,7 +14,7 @@
 // most `window` of them at once: paging further folds the first ones away (`shownRange`).
 import { asJson, baseName, joined, plural, stripAnsi } from './format.js';
 import { segments } from './markdown.js';
-import { diagram, diagramCost, sourceSize } from './mermaid-layout.js';
+import { diagram, diagramCost, sound, sourceSize } from './mermaid-layout.js';
 import { scene } from './mermaid-scenes.js';
 import { errorHelp } from './states.js';
 import {
@@ -57,6 +57,23 @@ export const CAPS = {
   codeLine: 45,
   numberedLine: 55,
   diffLine: 60,
+  // A coloured line is an element for each of its pieces, so what it costs grows with its
+  // length: the sums above pay `linePieces` calls of a line's pieces (ten pieces, half of
+  // them coloured, at `piece` calls each: a plain one is one less), and what the lines of
+  // a block cost over that is paid from the row's budget too, all of it or nothing: a
+  // block whose pieces the row cannot pay draws its lines plain, one piece a line. (A
+  // line was 45 to 60 calls whatever its length: a Write of a `.json` with one line of
+  // 30 KB was 42,733 calls, forty lines of 2,000 characters in a fence 103,793, and no
+  // frame of a pane with such a row came to its end.) `overLines`: the most the lines
+  // of one block may cost over their charge, whatever the row has (a card's 750 pieces:
+  // one line of 2,000 characters of minified code has its colours, one of 8 KB has not).
+  piece: 4,
+  linePieces: 35,
+  overLines: 3000,
+  // And the characters one drawing gives the colourer, all its blocks together (it reads
+  // a text letter by letter, about 1 ms for 1,000: a line of 500 KB took 400 ms, and a
+  // view has 50): a block past that draws its lines plain, unread.
+  colourChars: 16000,
   figureLine: 28, // one of a text figure: a few coloured runs
   // A diagram that takes more calls than this to draw (mermaid-layout.js `diagramCost`:
   // some fifty nodes of a flowchart) shows as its source until it is asked for.
@@ -670,11 +687,22 @@ export const plainNotice = row => Boolean(row.plugin) || !MARKED.has(row.subtype
 // Such a note's lines, the first of them.
 // (Cut after so many, and the cut is said: what a watch saw and a peer's message were
 // whole before they were plain lines.)
+// (Asked at every frame that draws the row: the first lines are cut out of the text,
+// the rest are counted where they end and never made. The whole text was split: a note
+// of 100,000 lines was 6 to 7 ms a frame.)
 export const noticeLines = row => {
-  const all = String(row.text).split('\n');
-  return all.length > CAPS.notice
-    ? [...all.slice(0, CAPS.notice), `… ${all.length - CAPS.notice} more ${all.length - CAPS.notice === 1 ? 'line' : 'lines'}`]
-    : all;
+  const text = String(row.text);
+  const lines = [];
+  let from = 0;
+  while (lines.length < CAPS.notice) {
+    const end = text.indexOf('\n', from);
+    if (end < 0) return [...lines, text.slice(from)];
+    lines.push(text.slice(from, end));
+    from = end + 1;
+  }
+  let more = 1;
+  for (let at = text.indexOf('\n', from); at >= 0; at = text.indexOf('\n', at + 1)) more += 1;
+  return [...lines, `… ${more} more ${more === 1 ? 'line' : 'lines'}`];
 };
 
 // What a `!` command printed.
@@ -706,7 +734,7 @@ function diagramWords(source) {
   // even laid out: mermaid.js.)
   if (sourceSize(source).large) return null;
   const d = diagram(source) ?? scene(source);
-  if (!d || diagramCost(d) > CAPS.diagram) return null;
+  if (!d || !sound(d) || diagramCost(d) > CAPS.diagram) return null;
   const words = [];
   const walk = (value, key) => {
     if (typeof value === 'string') {

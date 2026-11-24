@@ -4,7 +4,7 @@ import { h_flex, v_flex } from 'gpui-base';
 import { div, image } from 'gpui-kit';
 
 import { baseName, cost, duration, endTrimmed, grouped, oneLine, plural, tokens, unhidden } from './format.js';
-import { highlight, languageOf, tokenColor } from './highlight.js';
+import { highlight, languageOf, scanned, tokenColor } from './highlight.js';
 import { figureRuns } from './markdown.js';
 import { mermaidBlock } from './mermaid.js';
 import {
@@ -145,6 +145,11 @@ function paged(
 //   (`held`).
 // `all`: what both may take together, where one drawing is not all there is to pay: the
 // rows a frame of the pane draws itself share what that frame has (`recentRows`).
+// A line is paid as a line of a dozen words (`take`), and what the lines of a block cost
+// over that, by their pieces, is paid on top or not at all (`top`): the charge grows with
+// a line's length, and a drawing costs what its budget says. `chars`: the characters
+// the colourer is given (`colours`), and `shared`, where the rows of one frame share
+// that too.
 // A policy says how much, and what differs between a row and the sheet (`ROW`, `SHEET`):
 //   own, asked  the two sums
 //   finds       the block a find stands in shows as it would alone: what was found is in it
@@ -154,11 +159,14 @@ function paged(
 //   whole       and what a thing that shows whole or not at all says then (`paysFor`)
 //   steps       how an agent's steps are drawn
 class Budget {
-  constructor(policy, all = Infinity) {
+  constructor(policy, all = Infinity, shared = Infinity) {
     this.policy = policy;
     this.own = policy.own;
     this.asked = policy.asked;
     this.all = all;
+    this.chars = CAPS.colourChars;
+    this.shared = shared;
+    this.read = 0; // characters the colourer was given
     this.hand = false; // what is drawn now is inside a call the person unfolded
     this.capped = false; // `all` held something back that the sums would have paid
   }
@@ -196,6 +204,41 @@ class Budget {
     const own = asked ? 0 : this.take('own', want, cost, free);
     return asked || this.hand ? own + this.take('asked', want - own, cost, free) : own;
   }
+
+  // What the lines of a block cost over what they were paid as lines (`cost` calls: the
+  // pieces of long lines), paid if all of it is there: from the sum its lines came from
+  // and then from the other (`asked`: a block the person paged), never past them. Nothing
+  // is free here: a block a find stands in shows its lines, plain where this says no.
+  top(cost, asked = false) {
+    const sums = asked ? ['asked', 'own'] : this.hand ? ['own', 'asked'] : ['own'];
+    let have = 0;
+    for (const from of sums) have += Math.max(0, this[from]);
+    if (have < cost) return false;
+    if (this.all < cost) {
+      this.capped = true;
+      return false;
+    }
+    let left = cost;
+    for (const from of sums) {
+      const part = Math.min(left, Math.max(0, this[from]));
+      this[from] -= part;
+      left -= part;
+    }
+    this.all -= cost;
+    return true;
+  }
+
+  // Whether so many characters more go to the colourer in this drawing.
+  colours(chars) {
+    if (chars > this.chars) return false;
+    if (chars > this.shared - this.read) {
+      this.capped = true;
+      return false;
+    }
+    this.chars -= chars;
+    this.read += chars;
+    return true;
+  }
 }
 
 // How many of the `want` lines of the block `name` show, by the budget of what is being
@@ -214,6 +257,45 @@ function afforded(v, name, want, cost, { bare = false, asked = false, folded = f
 }
 const spend = (v, cost) => v.budget?.pay(cost);
 const spent = v => Boolean(v.budget?.spent);
+
+// What `codeLines` makes of the pieces of those lines, in calls of the kit: an element
+// for each, and its colour. (An empty line: its one blank.)
+function piecesCost(lines) {
+  let calls = 0;
+  for (const runs of lines) {
+    if (!runs.length) calls += 2;
+    else for (const run of runs) calls += run[1] ? CAPS.piece : CAPS.piece - 1;
+  }
+  return calls;
+}
+
+// A line of text as one plain piece.
+const plainRun = line => (line ? [[line, null]] : []);
+
+// The lines of a block's page as `codeLines` takes them: coloured (`colour()`: their
+// runs) where the drawing pays for that, else plain (`plain()`: one piece a line, the
+// whole text in its place, with the line's number and sign as ever). `chars`: how long
+// the text is that the colourer would read; `over`: what a line's own charge pays of its
+// pieces. Paid: the reading, where the language is read letter by letter (`colours`),
+// and what the pieces cost over the lines' charge (`paysPieces`). (Where nothing is
+// drawn to a budget, the characters one drawing may give the colourer are a block's.)
+function pageRuns(v, page, lang, chars, colour, plain) {
+  const budget = v.budget;
+  const reads = scanned(lang) ? chars : 0;
+  if (budget ? !budget.colours(reads) : reads > CAPS.colourChars) return plain();
+  const lines = colour();
+  return paysPieces(v, page, piecesCost(lines), CAPS.linePieces) ? lines : plain();
+}
+
+// Whether the drawing pays for the pieces of a page's lines, which cost `calls` in all:
+// `over` of each line is in the line's own charge, the rest is paid here (`top`), up to
+// what one block may cost so.
+function paysPieces(v, page, calls, over) {
+  const more = calls - (page.shown - page.start) * over;
+  if (!(more > 0)) return true;
+  if (more > CAPS.overLines) return false;
+  return v.budget ? v.budget.top(more, page.pages > 0) : true;
+}
 
 // Whether what is being drawn pays for one thing of `cost` calls that shows whole or not
 // at all (a diagram), and it is paid then: from what shows by itself, or, `asked`, from
@@ -491,7 +573,14 @@ export function codeBlock(v, id, code, lang, { open, bare = false } = {}) {
         count > page.shown || page.start ? lineRange(code, page.start, page.shown) : code;
       const lines =
         page.shown > page.start
-          ? cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang))
+          ? pageRuns(
+              v,
+              page,
+              lang,
+              shown.length,
+              () => cachedText(v, `${id}|lines`, shown, () => highlight(shown, lang)),
+              () => cachedText(v, `${id}|plain`, shown, () => shown.split('\n').map(plainRun))
+            )
           : [];
       // Without a language it may be a table: its columns are kept.
       const keep = !lang && cachedText(v, `${id}|columns`, code, () => inColumns(code));
@@ -743,7 +832,9 @@ function more(
 
 // A text figure: its lines page as a fenced block's do, and are paid from the row's
 // budget. (It was drawn whole, outside every count: a line of a few coloured runs is over
-// twenty calls, a figure of 1,000 lines was 21,000.)
+// twenty calls, a figure of 1,000 lines was 21,000.) A line of many runs costs more than
+// its charge, as a line of code does (`paysPieces`): lines the row cannot pay so are
+// drawn as their words, plain.
 function figure(v, id, text, { bare = false } = {}) {
   const t = v.t;
   const tone = {
@@ -755,6 +846,15 @@ function figure(v, id, text, { bare = false } = {}) {
     strong: t.foreground,
   };
   const lines = cachedText(v, `${id}|figure`, text, () => text.split('\n'));
+  // Each line's runs and its words, made once for a text, as far as it was shown.
+  const made = cachedText(v, `${id}|runs`, text, () => []);
+  const runsAt = i => {
+    if (!made[i]) {
+      const runs = figureRuns(lines[i]);
+      made[i] = { runs, words: runs.map(([run]) => run).join('') };
+    }
+    return made[i];
+  };
   return pagedBlock(
     v,
     id,
@@ -763,13 +863,22 @@ function figure(v, id, text, { bare = false } = {}) {
     {
       bare,
       cost: CAPS.figureLine,
-      plain: (from, to) =>
-        lines.slice(from, to).map(line => figureRuns(line).map(([run]) => run).join('')),
+      plain: (from, to) => lines.slice(from, to).map((_, i) => runsAt(from + i).words),
       box: () =>
         v_flex().w_full().my(4).rounded(8).border_1().border_color(t.line).bg(t.codeBg),
     },
-    (page, group) =>
-      div()
+    (page, group) => {
+      const shown = [];
+      let calls = 0;
+      for (let i = page.start; i < page.shown; i += 1) {
+        const line = runsAt(i);
+        shown.push(line);
+        for (const run of line.runs)
+          calls += run[1] ? CAPS.piece + (run[1] === 'strong' ? 1 : 0) : CAPS.piece - 1;
+      }
+      // (Three calls of a line's charge are the line's own.)
+      const coloured = paysPieces(v, page, calls, CAPS.figureLine - 3);
+      return div()
         .w_full()
         .px(12)
         .py(10)
@@ -780,9 +889,9 @@ function figure(v, id, text, { bare = false } = {}) {
             .line_height("18px")
             .children(
               group(
-                lines.slice(page.start, page.shown).map(line => {
-                  const runs = figureRuns(line);
+                shown.map(({ runs, words }) => {
                   if (!runs.length) return div().min_h(18).child(' ');
+                  if (!coloured) return div().min_h(18).whitespace_nowrap().child(words || ' ');
                   return h_flex()
                     .min_h(18)
                     .children(
@@ -796,7 +905,8 @@ function figure(v, id, text, { bare = false } = {}) {
                 })
               )
             )
-        )
+        );
+    }
   );
 }
 
@@ -1693,7 +1803,22 @@ function diffBody(v, row, d, id) {
     (page, group) => {
       const shown =
         lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
-      const runs = sliceOf(kept, page, () => diffRuns(shown, lang));
+      const part = sliceOf(kept, page, () => ({
+        chars: shown.reduce((sum, l) => sum + l.text.length, 0),
+        runs: null,
+        plain: null,
+      }));
+      const runs = pageRuns(
+        v,
+        page,
+        lang,
+        part.chars,
+        () => (part.runs ??= diffRuns(shown, lang)),
+        () =>
+          (part.plain ??= shown.map(l =>
+            l.type === 'gap' ? [[l.text || '⋯', 'comment']] : plainRun(l.text.replace(/\n/g, ' '))
+          ))
+      );
       return div().w_full().py(4).child(diffView(v, shown, runs, { group }));
     }
   );
@@ -1832,9 +1957,23 @@ function codeBody(v, row, part) {
           .map((line, i) => `${kept.number(from + i) ?? ''}  ${line}`),
     },
     (page, group) => {
-      const shown = sliceOf(kept, page, (from, to) =>
-        to > from ? highlight(lineRange(part.code, from, to), languageOf(part.path)) : []
-      );
+      const lang = languageOf(part.path);
+      const slice = sliceOf(kept, page, (from, to) => ({
+        text: to > from ? lineRange(part.code, from, to) : null,
+        runs: null,
+        plain: null,
+      }));
+      const shown =
+        slice.text === null
+          ? []
+          : pageRuns(
+              v,
+              page,
+              lang,
+              slice.text.length,
+              () => (slice.runs ??= highlight(slice.text, lang)),
+              () => (slice.plain ??= slice.text.split('\n').map(plainRun))
+            );
       return div()
         .w_full()
         .py(6)
@@ -2220,8 +2359,9 @@ export function holdSteps(v, row, on = null) {
   return v.open.has(name);
 }
 
-// A row's budget. `all`: what it may take at most, where that is less (`Budget`).
-export const rowBudget = (all = Infinity) => new Budget(ROW, all);
+// A row's budget. `all`: what it may take at most, where that is less (`Budget`), and
+// `shared`: the characters it may give the colourer.
+export const rowBudget = (all = Infinity, shared = Infinity) => new Budget(ROW, all, shared);
 
 // What "Background work" shows of an agent: what unfolding its row shows (its prompt, its
 // steps, what failed, its report), the steps a page at a time, all of it held to the
@@ -2818,6 +2958,9 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
   let from = rows.length;
   let cut = false;
   let left = calls;
+  // And the characters they give the colourer, all together: what one row may. (A row
+  // this holds back is the next frame's first, as one that `calls` cut short.)
+  let chars = CAPS.colourChars;
   let anew = 0; // rows this frame drew that have their own view from the next on
   // The rows whose view was lost (rowviews.js `plain`), which the pane draws at every
   // frame: how many of them are still to come (counted at the first), and what they have
@@ -2851,8 +2994,9 @@ export function recentRows(v, rows, { limit, budget, floor = 0, views = null, ca
           else if (views.plain(rows[j])) lost += 1;
         }
       }
-      const paid = rowBudget(Math.max(plain ? Math.floor(theirs / lost) : left, LEAST));
+      const paid = rowBudget(Math.max(plain ? Math.floor(theirs / lost) : left, LEAST), chars);
       el = rowOrError(v, rows[i], paid);
+      chars -= paid.read;
       // What is left of the frame's sum cut the row short: it is not shown so. It is the
       // first row of the next frame, with all a row has.
       if (paid.capped && anew > 0) {

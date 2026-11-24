@@ -26,6 +26,9 @@ const budgetOf = left => ({
     left -= lines;
     return lines;
   },
+  // (What a block's lines cost by their pieces, and what the colourer reads: all paid.)
+  top: () => true,
+  colours: () => true,
 });
 const pane = left => fakePane({ t: theme, budget: budgetOf(left) });
 

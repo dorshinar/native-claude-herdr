@@ -146,12 +146,40 @@ export const FEED = [
   'exit 3',
 ].join('\n');
 
+// A text cut to `max` characters (UTF-16 units, as a text's length counts them), never
+// between the two halves of one character: half a character is no text, and whoever
+// reads the line (a shell, the app's list) is given a lone surrogate.
+const cutWhole = (text, max) => {
+  if (text.length <= max) return text;
+  const last = text.charCodeAt(max - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
+};
 const plainLine = (text, max) =>
-  String(text ?? '')
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
-    .trim()
-    .slice(0, max);
+  cutWhole(
+    String(text ?? '')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f\s]+/g, ' ')
+      .trim(),
+    max
+  );
+// A folder as the stand-in is told it, or null. The stand-in's `cd` takes the line's
+// text as the folder's name (the script quotes it, and the feed writes each line as it
+// is), so the name is told to the character: folded like a title (two blanks, a
+// no-break space, U+3000, a tab, a blank at its end: one space each, or none) it
+// named a folder that is not there, the `cd` failed with nothing said, and Herdr went
+// on showing the folder before. What cannot be told whole is not told: a name with a
+// line break in it (a line ends there, and the rest would be read as a line of its
+// own), one over a thousand characters (cut, it names another folder), one that is
+// no path from the root, or no text at all.
+const FOLDER_MOST = 1000;
+const folderLine = cwd =>
+  typeof cwd === 'string' &&
+  cwd.startsWith('/') &&
+  cwd.length <= FOLDER_MOST &&
+  // eslint-disable-next-line no-control-regex
+  !/[\n\u0000]/.test(cwd)
+    ? cwd
+    : null;
 
 // What a stand-in is told about its pane. `status` is the pane's own word (Herdr's four);
 // "done" is said as "idle": Herdr itself knows whether the person saw a turn end.
@@ -175,8 +203,8 @@ export function linesFor({ status, kind, title, cwd }) {
     // the app's list of agents shows this line.)
     `t ${unhidden(plainLine(title, 80)) || 'Claude Code'}`,
   ];
-  const folder = plainLine(cwd, 1000);
-  if (folder.startsWith('/')) lines.push(`d ${folder}`);
+  const folder = folderLine(cwd);
+  if (folder) lines.push(`d ${folder}`);
   return lines;
 }
 

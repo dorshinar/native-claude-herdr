@@ -41,6 +41,10 @@ const NAMED = {
   // word of a key pressed in a pane to replace is a word; the pane before a key's pane
   // comes first, however near the one behind it is).
   tried: [236, 359, 440],
+  // 25A4: a copy that had not learned its tab spoke for a pane of another tab (a fresh
+  // seed's, met in a whole run of the suite: a key in a pane 33 ms old, right after he
+  // came to its tab, started in the folder of the conversation he had left).
+  untold: [24069240],
   // 24A44: a module loaded anew asks the app once more to close a pane that went a
   // moment before, at the ask of the module before it: the document it goes by is
   // behind and still has the pane. The stand-in app held it against the mod (16021470,
@@ -110,7 +114,11 @@ test(
   'a split key’s pane: the seeds that started in another folder than the key’s (24A20, 24A21), and what the first tries broke',
   { timeout: LIMIT },
   async t => {
-    const { checked } = await walked(t, [...NAMED.where, ...NAMED.tried]);
+    const { checked } = await walked(t, [
+      ...NAMED.where,
+      ...NAMED.tried,
+      ...NAMED.untold,
+    ]);
     assert.ok(checked >= 15, `the oracle looked at ${checked} keys’ folders`);
   }
 );

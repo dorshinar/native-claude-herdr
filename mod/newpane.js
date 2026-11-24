@@ -380,15 +380,19 @@ export function bornAnew() {
 // The copy of the mod that stands for a native pane, where that is certain, or null. A
 // copy is not told its pane: it knows its name by its machine's document, or once the
 // mouse was pressed in it (keyboard.js `known`, `pressed`). Else it is the one copy
-// with the keyboard in a place of its own (its box, a card: `held`), that is in the
-// pane's tab or has not learned its tab yet; else the copy of the tab's only native
-// pane.
+// with the keyboard in a place of its own (its box, a card: `held`) that knows itself
+// in the pane's tab; else the copy of the tab's only native pane.
+// (A copy that had not learned its tab yet spoke as well: one in ANOTHER tab, its box
+// last to hold the keyboard there, spoke for a pane he had just made in this one, and
+// the key pressed in that pane started its conversation in the other tab's folder.
+// With no copy that is certain the key goes by the tab, and by the props the pane was
+// made with: `carryOn`.)
 function copyOf(pane, all) {
   const copies = openViews().filter(v => v.ready);
   const named = copies.filter(v => v.keyboard.paneId === pane.pane);
   if (named.length === 1) return named[0];
   const holding = copies.filter(
-    v => (!v.p.tab || v.p.tab === pane.tab) && v.keyboard.held()
+    v => v.p.tab === pane.tab && v.keyboard.held()
   );
   if (holding.length === 1) return holding[0];
   const here = copies.filter(v => v.p.tab === pane.tab);

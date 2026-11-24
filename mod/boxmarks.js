@@ -72,10 +72,16 @@ export const applied = (text, e) =>
 // Where a place of the text before an edit is in the text after it: before the edit as
 // it was, behind it as much further on as the text grew, inside what went at the edit's
 // start. (The cursor, what is selected, a paste's landing: `Composer.above`, `cutCopy`.)
-export const moved = (e, place) =>
-  place > e.at || (e.pushes && place === e.at)
-    ? Math.max(e.at, place + e.ins.length - e.del)
-    : place;
+// (Inside what went: at the start, as said. It was as far from the edit's end as before,
+// which for a long text put in place of a selection is a place inside that text: a
+// paste keyed over the last word of what an earlier paste then took the place of went
+// into the earlier one's token, and that paste was gone. Not where the words are the
+// same under another token, `keeps`: a place inside them is as far into them.)
+export const moved = (e, place) => {
+  if (!(place > e.at || (e.pushes && place === e.at))) return place;
+  if (place < e.at + e.del && !e.keeps) return e.at;
+  return Math.max(e.at, place + e.ins.length - e.del);
+};
 
 // A copy's mark after an edit, null where the edit reached into its lines. (Whether
 // they are still lines of their own in the text after it is asked there: `across`.)
@@ -87,6 +93,9 @@ function carried(m, e) {
   if (e.keeps && m.at <= e.at && rest <= m.end) return { ...m, end: m.end + by };
   return null;
 }
+
+// How many texts the places of the pastes under way are remembered for (`spans`).
+const SPANS = 8;
 
 export class BoxMarks {
   // `text`: the box's text; `copies`: the marks a pane before this one kept of it.
@@ -101,7 +110,8 @@ export class BoxMarks {
     this.copies = copies;
     this.landing = []; // where each paste that is under way goes in: { start, end } (`lands`); composer.js `paste` notes on it the words selected there at the key (`was`)
     this.were = null; // the text and the marks before the person's change took one: that text again has them ({ text, copies })
-    this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there: that text again has them ({ text, marks: [{ mark, start, end }] })
+    this.wrote = null; // the marks whose `was` his last key took, a key that wrote what stood there: [{ mark, was }] (`rewritten`; where that key was Enter, they have it again: `unwritten`)
+    this.spans = null; // the text and where each paste lands, before an edit reached into what was selected there, or took the words a bare cursor stood in: that text again has them ({ text, marks: [{ mark, start, end }], older }: the last such text, with the one before it, SPANS at most: `spanned`)
   }
 
   // Nothing rides the text: a change of it moves nothing (every plain key).
@@ -168,6 +178,7 @@ export class BoxMarks {
   // taken out again), it has the marks it had. Answers the marks that came back so.
   across(e, { own = false, read = false, now = applied(this.text, e) } = {}) {
     const before = this.text;
+    this.wrote = null;
     const back = read && this.were?.text === now ? this.were.copies : null;
     const stood =
       back ??
@@ -188,15 +199,23 @@ export class BoxMarks {
     // the two texts, does not always give it back (a line break Enter wrote over
     // "⏎two", taken out again: the texts cannot say which of two breaks it was). The
     // same text has the same places: they are remembered, as a copy's lines are (`were`).
-    const again = this.spans?.text === now ? this.spans.marks : null;
-    const into = m => m.start < m.end && e.at < m.end && e.at + e.del > m.start;
-    if (!again && this.landing.some(into))
-      this.spans ??= {
-        text: before,
-        marks: this.landing.map(mark => ({ mark, start: mark.start, end: mark.end })),
-      };
+    // (A bare cursor a paste was keyed at, too, where the edit took the words it stood
+    // in or behind: it is at the edit's start from then on, and the words that come
+    // back come back behind it. "rm -rf  build", a paste keyed before "build", all of it
+    // typed over and undone: the paste landed after "rm ", and no line said so.)
+    // (Each such text, not the first alone: two Backspaces and one undo are back at the
+    // text between, which had no places of its own, and the paste landed before the
+    // letter that came back; and a text remembered for nothing, the selection a paste
+    // itself took the place of, kept the next one from being remembered at all: Enter's
+    // own line break over what a second paste was keyed over, taken out again.)
+    const again = this.spanned(now);
+    const into = m =>
+      m.start < m.end
+        ? e.at < m.end && e.at + e.del > m.start
+        : e.at < m.start && e.at + e.del >= m.start;
+    if (!again && this.landing.some(into)) this.remember();
     for (const mark of this.landing) {
-      const was = again?.find(m => m.mark === mark);
+      const was = again?.marks.find(m => m.mark === mark);
       // (Words put in right in front of what was selected there are no part of it: the
       // span was "xfoo", not the "foo" the paste was keyed over, and the paste went in
       // before the letter while "foo" stayed.)
@@ -206,9 +225,38 @@ export class BoxMarks {
         end: was ? was.end : moved(e, mark.end),
       });
     }
-    if (again) this.spans = null;
+    // (That text is the box's again: what was remembered after it is of texts that
+    // came after it.)
+    if (again) this.spans = again.older;
     this.text = now;
     return back ?? [];
+  }
+
+  // The places of the pastes under way, remembered for the text as it is (`spans`),
+  // whatever the next edit makes of them. Asked here where an edit reaches into one
+  // (`across`), and by the box before a line break of his goes into the text while a
+  // paste is under way (composer.js `changed`): where that break is Enter's, the box
+  // takes it out again, and the places are those before it. (Read from the two texts
+  // going in and said coming out, `unbroken`, the two disagreed about which break it
+  // was: a paste keyed right behind the first line break, all selected and Enter, went
+  // in behind everything, and a card was answered with the words in another order.)
+  remember() {
+    if (!this.landing.length || this.spans?.text === this.text) return;
+    this.spans = {
+      text: this.text,
+      marks: this.landing.map(mark => ({ mark, start: mark.start, end: mark.end })),
+      older: this.spans,
+    };
+    // (No more than SPANS of them: the oldest goes.)
+    let last = this.spans;
+    for (let n = 1; n < SPANS && last; n += 1) last = last.older;
+    if (last) last.older = null;
+  }
+
+  // The places remembered for a text (`spans`), null where there are none.
+  spanned(text) {
+    for (let s = this.spans, n = 0; s && n < SPANS; s = s.older, n += 1) if (s.text === text) return s;
+    return null;
   }
 
   // The box holds `now`, and nobody says what changed (the person's keys: `own`; a
@@ -243,10 +291,29 @@ export class BoxMarks {
   // typed again key by key. (Asked before the short way above: an undo whose words
   // begin as what follows them was a change "behind every place", the remembered spans
   // were never asked, and the paste landed in front of "--force " instead of over it.)
+  // (Words that only came back can be read as put in at more than one place where they
+  // begin or end as what stands beside them does: at any of those the two texts allow.
+  // Read at the last of them alone, a selection that began with the blank its
+  // neighbour begins with was "not put back", the short way was taken, and the paste
+  // went in before what it was keyed over.)
+  // (All of what the edit took: the whole selection, or the part of it that is missing
+  // now. His key over "aL1⏎" wrote an "a": read from the two texts it took "L1⏎", the
+  // undo put "L1⏎" back, which is not the whole selection, and the paste went in
+  // before it.)
   undone(now, caret) {
-    if (this.spans?.text !== now) return false;
+    const was = this.spanned(now);
+    if (!was) return false;
     const e = editAt(this.text, now, caret);
-    return this.spans.marks.every(m => m.start === m.end || (e.at <= m.start && e.at + e.ins.length >= m.end));
+    const [first, last] = e.del ? [e.at, e.at] : [changedSpan(this.text, now, true).head, edit(this.text, now).at];
+    return was.marks.every(m => {
+      if (m.start === m.end || !this.landing.includes(m.mark)) return true;
+      const at = Math.min(last, m.start);
+      if (at >= first && at + e.ins.length >= m.end) return true;
+      const missing = m.end - m.start - (m.mark.end - m.mark.start);
+      return (
+        missing > 0 && e.ins.length - e.del >= missing && first <= m.end && last + e.ins.length >= m.start
+      );
+    });
   }
 
   // A key of his wrote what stood there (the text is as it was: a line break over a
@@ -254,7 +321,21 @@ export class BoxMarks {
   // inside it (the cursor stands behind what he wrote), holds his new key now, not
   // only the words the paste takes the place of (`was`: composer.js `land`).
   rewritten(caret) {
-    for (const mark of this.landing) if (mark.start < caret && caret <= mark.end) mark.was = null;
+    this.wrote = [];
+    for (const mark of this.landing)
+      if (mark.start < caret && caret <= mark.end) {
+        this.wrote.push({ mark, was: mark.was });
+        mark.was = null;
+      }
+  }
+
+  // …and that key was Enter, whose line break is nobody's words where the box takes it
+  // out again (composer.js `unbroken`: over a selected line break, which is selected
+  // again): what the paste was keyed over is that line break, as it was. (The paste
+  // went in before it, and it went out with the message.)
+  unwritten() {
+    for (const { mark, was } of this.wrote ?? []) if (mark.was === null) mark.was = was;
+    this.wrote = null;
   }
 
   // Lines the pane puts above what the text holds, each on lines of its own:

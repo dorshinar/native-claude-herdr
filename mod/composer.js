@@ -28,7 +28,7 @@ import {
   saidHere,
   terminalOnly,
 } from './commands.js';
-import { BoxMarks, edit, moved, ownLines } from './boxmarks.js';
+import { BoxMarks, applied, edit, moved, ownLines } from './boxmarks.js';
 import { promptsWith } from './find.js';
 import { kept, sendingOf } from './kept.js';
 import { types } from './keyboard.js';
@@ -110,6 +110,13 @@ function addedTo(before, after) {
   if (before === after) return true;
   const e = edit(before, after);
   return e.del === 0 && e.at > 1;
+}
+// The one splice that makes `next` ({ text, cursor }: input.js `applyMention`) of `text`,
+// where a list's pick took the place of what was typed from `at` on: all up to the
+// cursor is the pick, all behind it stayed. (Whether it does make it: `marksBy`.)
+function picked(text, at, next) {
+  const del = text.length - at - (next.text.length - next.cursor);
+  return del >= 0 ? { at, del, ins: next.text.slice(at, next.cursor) } : null;
 }
 // Two answers of `boxNow` say the same box.
 const sameBox = (a, b) => a.text === b.text && a.bang === b.bang && a.files === b.files;
@@ -229,10 +236,11 @@ export class Composer {
     this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the text without Enter's line break (`submitText`)
     this.fresh = new Set(); // the numbers the pane itself just folded or put back: their tokens come with the box's next text
     this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
-    this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
+    this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it (while the line that says so stands: `submitText`)
+    this.lineWas = null; // the lines that stood over the box when his last key wrote a line break, which took them off: { text, broken, error, failed } (`changed`; a held Enter's repeat puts them back: `repeated`)
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed (where each goes in: `marks.landing`)
-    this.underWay = []; // each such paste: { before, after, none, into }, the box as it found it and as it left it (`boxNow`; null until it landed), whether the read gave nothing, whether all it gave is in the box: a key that waits for them asks (`pressedOn`)
+    this.underWay = []; // each such paste: { before, after, none, into, over }, the box as it found it and as it left it (`boxNow`; null until it landed), whether the read gave nothing, whether all it gave is in the box, where its text went in ({ start, end } of the box it found; null for none): a key that waits for them asks (`pressedOn`)
     this.unsent = null; // the box an Enter that waited sent nothing of, while the line that says so stands (`submit`)
     // The places that ride the box's text (boxmarks.js): which lines are which message's
     // copy (`copies`: [{ uuid, at, end }]; a copy is words that came back into the box
@@ -355,7 +363,7 @@ export class Composer {
       // The pane hears no other word of the box's Enter going down. It may still be down
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there. With Shift too.
-      if (!this.v.asks.goesDown('enter', { sure: false, chord })) return e?.shift ? undefined : this.unbroken(cx);
+      if (!this.v.asks.goesDown('enter', { sure: false, chord })) return e?.shift ? undefined : this.repeated(cx);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true, enter: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt
@@ -463,14 +471,33 @@ export class Composer {
   // as it was before his change took it (his undo) is in the box again.
   // (Not one whose message is over: boxmarks.js `lapse`.)
   marksTo(now, own) {
-    this.marks.lapse(uuid => {
-      const out = this.session.sent.get(uuid);
-      return !out || (Boolean(out.log) && out.box !== true);
-    });
+    this.lapseMarks();
     // (The cursor, where the box holds this text and the change was his: it says where
     // his key ended.)
     const caret = own && now === this.text() ? (this.range()?.start ?? null) : null;
     for (const m of this.marks.read(now, own, caret)) this.session.inBox(m);
+  }
+
+  lapseMarks() {
+    this.marks.lapse(uuid => {
+      const out = this.session.sent.get(uuid);
+      return !out || (Boolean(out.log) && out.box !== true);
+    });
+  }
+
+  // …and across a change whose maker says it (`e`: one splice of the text the marks are
+  // of, boxmarks.js): who makes the change says the change, and nothing is read from the
+  // two texts. Read so, a paste that begins as the text at its place does (a log that
+  // begins with "!" keyed into the empty box, and a "!" typed before the read answered)
+  // was a change behind the characters the two share: the paste was folded without
+  // them, and they stood in front of its token as typed (a shell line). Answers `e` for
+  // the count of the pastes (`pastesNow`); null where there is none, or it does not make
+  // `now` of the marks' text: that change is read, as one nobody said.
+  marksBy(e, now, own) {
+    if (!e || applied(this.marks.text, e) !== now) return null;
+    this.lapseMarks();
+    for (const m of this.marks.across(e, { own, read: true, now })) this.session.inBox(m);
+    return e;
   }
 
   // Whether the box has a message: its words stand in the box as the marks say it
@@ -855,11 +882,12 @@ export class Composer {
     if (!types(e)) return false;
     cx.stop_propagation();
     this.focus();
+    const at = this.search ? null : this.range();
     (this.search?.input ?? this.input).replace(e.key_char);
     // (His own key, as the field's word of a change is: `person`. The field says its
     // change after this call, of a text that is read already: said without it here,
     // nothing told the cards that he typed, asks.js `typed`.)
-    this.changed(cx, { person: true });
+    this.changed(cx, { person: true, said: at && { at: at.start, del: at.end - at.start, ins: e.key_char } });
     // (The search's field need not say that a call put a text there: its list is drawn
     // again for it from here.)
     if (this.search) cx.notify();
@@ -955,7 +983,7 @@ export class Composer {
   unbang(cx) {
     if (!this.bang || this.input.value()) return false;
     this.bang = false;
-    this.changed(cx, { person: true });
+    this.changed(cx, { person: true, said: { at: 0, del: 1, ins: '' } });
     cx.notify();
     return true;
   }
@@ -976,7 +1004,8 @@ export class Composer {
     }
     this.input.set_selected_range({ start, end: at.end });
     this.input.replace('');
-    this.changed(cx, { person: true });
+    // (In the text's places: one further on than the field's, behind the mark.)
+    this.changed(cx, { person: true, said: { at: start + 1, del: at.end - start, ins: '' } });
   }
 
   // The words in the box as they go out: what was folded away when it was pasted, in full.
@@ -1121,8 +1150,15 @@ export class Composer {
     // (No paste and no token: every plain key.)
     if (!this.pastes.size && !tokens.length) return now;
     const told = e !== null;
+    // (A splice says what it took out and put in, too: the person's own, for an undo
+    // of it, `limbo`.)
     const front = told
-      ? { head: e.at, tail: now.length - e.at - e.ins.length }
+      ? {
+          head: e.at,
+          tail: now.length - e.at - e.ins.length,
+          removed: own ? before.slice(e.at, e.at + e.del) : undefined,
+          inserted: e.ins,
+        }
       : changedSpan(before, now);
     const { removed, inserted } = front;
     // Whether a token stands wholly in what the change left as it was. The change is read
@@ -1188,15 +1224,27 @@ export class Composer {
 
   // -- what follows the text ------------------------------------------------------------------
 
-  changed(cx, { person = false } = {}) {
+  // `said`: the change, where the pane made it itself: one splice of the text the box
+  // held ({ at, del, ins }: `marksBy`). What it put in is its `ins`, whole: not what the
+  // two texts differ by (`land`, `pasted`, `type`, `newline`, `unbang`, `backBang`).
+  changed(cx, { person = false, said = null } = {}) {
     this.swallow();
     const text = this.text();
+    const was = this.typed[1];
+    this.lineWas = null;
     const rewritten = person && text === this.typed[1];
     if (text !== this.typed[1]) {
       this.rewrote = false;
+      // (A line break of his while a paste is under way may be Enter's, which the box
+      // takes out again, `unbroken`: the places as they are before it are remembered,
+      // boxmarks.js `remember`. Asked only then: every other key reads nothing here.)
+      if (person && this.marks.landing.length && this.marks.text === was) {
+        if (enterSpan(text, was, this.range()?.start ?? null)) this.marks.remember();
+      }
+      const told = said && applied(this.typed[1], said) === text ? said : null;
       // The repeat of a digit that is still down since it answered a card writes nothing
       // (asks.js `heldDigit`): the box is as it was before it.
-      const one = insertedChunk(this.typed[1], text);
+      const one = !told ? insertedChunk(this.typed[1], text) : told.ins ? { at: told.at, text: told.ins } : null;
       // (His own change, and no line break of Enter's: asks.js `typed`. Asked of the
       // one reading of the change: the text is read against the last once per key.)
       if (person && one?.text !== '\n') this.v.asks.typed();
@@ -1205,20 +1253,27 @@ export class Composer {
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.
+      // (Not what his last change took out of the box with a paste in it, coming back:
+      // his undo of that, or the same words pasted back. They stand as they stood, and
+      // the paste is behind its token again, `pastesNow`. Folded, they were one new
+      // paste whose words held the old one's token and nothing behind it: twelve lines
+      // typed by hand and a pasted log, all deleted and undone, and Claude was sent
+      // "[Pasted text #1 +15 lines]" for the log.)
       const chunk = one;
-      const lines = chunk ? foldable(chunk.text) : 0;
+      const back = chunk !== null && this.limbo !== null && chunk.text === this.limbo.removed;
+      const lines = chunk && !back ? foldable(chunk.text) : 0;
       if (lines) {
         const token = this.fold(chunk.text, lines);
         const next =
           text.slice(0, chunk.at) + token + text.slice(chunk.at + chunk.text.length);
         const at = chunk.at + token.length;
         // (One change of the person's for the count of pastes: the paste, as its token.)
-        const held = this.pastesNow(next, true);
+        const held = this.pastesNow(next, true, this.marksBy(told && { ...told, ins: token }, next, true));
         return this.place(held, cx, shifted(next, held, at));
       }
       // What the change did to the box's pastes: a token that went takes its paste
       // along, one that came is words (`pastesNow`).
-      const held = this.pastesNow(text, true);
+      const held = this.pastesNow(text, true, this.marksBy(told, text, true));
       if (held !== text)
         return this.place(held, cx, shifted(text, held, this.range()?.start));
       this.typed = [this.typed[1], text];
@@ -1241,6 +1296,14 @@ export class Composer {
         this.takeAside(cx);
         cx.notify();
       });
+    // (His key wrote a line break under a line that stands: it may be a held Enter's
+    // repeat, and that one leaves the line, `repeated`. Asked only where a line stands:
+    // every other key reads nothing here.)
+    if (person && (this.error || this.v.failed)) {
+      const caret = this.range()?.start ?? null;
+      const broke = rewritten ? text[caret - 1] === '\n' : Boolean(enterSpan(text, was, caret));
+      if (broke) this.lineWas = { text: was, broken: text, error: this.error, failed: this.v.failed };
+    }
     const hadError = Boolean(this.error);
     this.error = null;
     // A line over the box that spoke of a text no longer in it: asked now, since a key
@@ -1303,8 +1366,12 @@ export class Composer {
   // A text the pane puts in the box, whatever it is from (the person's own words coming
   // back, an earlier prompt, a suggestion, a quote): the box's pastes are counted for
   // it, and a "[Pasted text #N …]" it brings is words (`pastesNow`).
-  setText(text, cx, cursor) {
-    const held = this.pastesNow(text, false);
+  // `e`: the one splice that makes it of the box's text, where whoever puts it there
+  // knows it (a list's pick: `picked`; `marksBy`).
+  setText(text, cx, cursor, e = null) {
+    // (The marks are of the text the box holds now, reported or not.)
+    if (e) this.marksTo(this.text(), true);
+    const held = this.pastesNow(text, false, this.marksBy(e, text, false));
     this.place(held, cx, shifted(text, held, cursor));
   }
 
@@ -1516,13 +1583,22 @@ export class Composer {
     if (!span) {
       // The break was written over a line break, the one thing selected (`rewrote`: the
       // text is as it was): that break is selected again.
-      if (this.rewrote && now[caret - 1] === '\n') this.setRange({ start: caret - 1, end: caret });
+      if (this.rewrote && now[caret - 1] === '\n') {
+        this.setRange({ start: caret - 1, end: caret });
+        // (…and a paste keyed over it still takes its place: boxmarks.js `unwritten`.)
+        this.marks.unwritten();
+      }
       return;
     }
     // (The break is no deletion: a token it fell inside, or stood in place of, is whole
     // again with its paste, as where Enter sends: `submitText`. Counted as a text put in
     // the box's place, the paste was dropped: the token read the same and was "only
     // these words" at the next Enter.)
+    // (And the marks across this splice as it is, `marksBy`: the break out, what it
+    // stood in place of back. Read from the two texts, a break that went in right in
+    // front of a selected line break came out as that one: what two pastes were keyed
+    // over was a bare cursor behind it, and they landed there.)
+    this.marksBy({ at: span.at, del: 1, ins: before.slice(span.at, span.at + span.over) }, before, true);
     const held = this.pastesNow(before, true);
     this.place(held, cx, shifted(before, held, span.at));
     if (span.over)
@@ -1532,15 +1608,36 @@ export class Composer {
       });
   }
 
+  // A held Enter's repeat is nobody's Enter: the box is as it was before its line break
+  // (`unbroken`), and so is the line over the box. The break's own "change" took the
+  // line off, as every change of the text does: the line that says a token "is only
+  // these words" was gone at the key's first repeat while `deadSaid` stayed, and the
+  // next Enter sent the words with no line standing. (Any line: the one an Enter that
+  // waited for a paste said went the same way.)
+  repeated(cx) {
+    const line = this.lineWas?.broken === this.text() ? this.lineWas : null;
+    this.unbroken(cx);
+    if (!line || this.text() !== line.text) return;
+    this.error = line.error;
+    // (The pane's own line, where the break's text took it off: it is asked again
+    // whether it holds by whoever reads it, main.js `lineNow`.)
+    if (line.failed && !this.v.failed) this.v.failed = line.failed;
+    cx.notify();
+  }
+
   // A text the pane itself puts in place of `range`, as one step of the box's own undo
   // (`set_value` is none: the person could not take it back). It is no paste: nothing
   // of it is folded.
   put(range, text, cx) {
     const now = this.text();
     const next = now.slice(0, range.start) + text + now.slice(range.end);
+    // (The marks are of the text the box holds now, reported or not; then across this
+    // splice as it is, `marksBy`.)
+    this.marksTo(now, true);
+    const e = this.marksBy({ at: range.start, del: range.end - range.start, ins: text }, next, false);
     // (A token in it that is the same as one of the box's own: that one is renumbered,
     // which is no single step of the undo. Seldom enough to go without one.)
-    const held = this.pastesNow(next, false);
+    const held = this.pastesNow(next, false, e);
     if (held !== next) return this.place(held, cx, shifted(next, held, range.start + text.length));
     this.typed = [next, next];
     this.insert(range, text);
@@ -1727,14 +1824,15 @@ export class Composer {
       this.setText(
         text.slice(0, folder.start) + path + text.slice(cursor),
         cx,
-        folder.start + path.length
+        folder.start + path.length,
+        { at: folder.start, del: cursor - folder.start, ins: path }
       );
       return this.input.focus();
     }
     const token = mentionAt(text, cursor);
     if (!token) return;
     const next = applyMention(text, token, cursor, path, this.agentRows());
-    this.setText(next.text, cx, next.cursor);
+    this.setText(next.text, cx, next.cursor, picked(text, token.start, next));
     this.input.focus();
   }
 
@@ -1749,7 +1847,10 @@ export class Composer {
   }
 
   complete(command, cx) {
-    this.setText(`/${command.name} `, cx);
+    // (In place of all that is typed: a paste under way that was keyed behind the name's
+    // first letters lands behind the name, not inside it.)
+    const name = `/${command.name} `;
+    this.setText(name, cx, undefined, { at: 0, del: this.text().length, ins: name });
     this.input.focus();
   }
 
@@ -1773,8 +1874,9 @@ export class Composer {
   // none is written into it.
   newline(cx) {
     if (this.search) return;
+    const at = this.range();
     this.input.replace('\n');
-    this.changed(cx);
+    this.changed(cx, { said: at && { at: at.start, del: at.end - at.start, ins: '\n' } });
   }
 
   // Esc: closes what is open; else gives a pending prompt its "no"; else stops Claude.
@@ -1903,7 +2005,12 @@ export class Composer {
     const paste = this.pasteSeq > folded ? this.pasteSeq : null;
     this.past = at === null ? null : { at, text, paste };
     // (An earlier prompt's own "[Pasted text #N …]" is words: `pastesNow`.)
-    this.pastesNow(text, false);
+    // (It stands in place of ALL the box held, and the pane says so, `marksBy`: read
+    // from the two texts, a prompt that begins as the one before it does was "put in
+    // behind" those letters, and a paste keyed at that one's end landed inside this one.)
+    const had = this.text();
+    this.marksTo(had, true);
+    this.pastesNow(text, false, this.marksBy({ at: 0, del: had.length, ins: text }, text, false));
     this.typed = [text, text];
     this.setValue(text);
     this.setRange({ start: text.length, end: text.length });
@@ -1985,7 +2092,9 @@ export class Composer {
     // a "[Pasted text #1 …]" of its own, which must not be filled with this pane's.
     this.pastes = new Map();
     this.savePastes();
-    this.setText(this.recalled(picked), cx);
+    // (In place of all the draft: said, as where ↑ walks them. `walkHistory`.)
+    const prompt = this.recalled(picked);
+    this.setText(prompt, cx, undefined, { at: 0, del: this.text().length, ins: prompt });
   }
 
   // The model in use, as the store works it out (`modelInUse`): its row of the model list
@@ -2134,12 +2243,13 @@ export class Composer {
     const mark = this.search ? null : this.placed().lands(this.range());
     // (What is selected at the key: the paste takes its place while it still stands.)
     if (mark) mark.was = this.text().slice(mark.start, mark.end);
-    const job = { before: null, after: null, none: false, into: false };
+    const job = { before: null, after: null, none: false, into: false, over: null };
     this.underWay.push(job);
     const run = async () => {
       const items = asked ? await this.copied() : [];
       job.before = this.boxNow();
-      this.pasted(items ?? [], text, mark, cx);
+      // (Where its text went in, in place of what: said by `land`, for `pressedOn`.)
+      job.over = this.pasted(items ?? [], text, mark, cx) ?? null;
       job.after = this.boxNow();
       // (For `pressedOn`. Files are in the box where each is attached now, by this paste
       // or before it: `attach` takes a file once, and refuses some. A text where it
@@ -2197,8 +2307,10 @@ export class Composer {
       // (The search's field while it is open: one line.)
       if (this.search) this.search.input.replace(joined(text));
       else if (mark) return this.land(text, mark, cx);
-      else this.input.replace(text);
-      this.changed(cx);
+      // (At the field's cursor, in place of what is selected there: said, as `land` says its own.)
+      const at = this.search ? null : this.range();
+      if (!this.search) this.input.replace(text);
+      this.changed(cx, { said: at && { at: at.start, del: at.end - at.start, ins: text } });
       if (this.search) cx.notify(); // (as in `type`)
     }
   }
@@ -2218,6 +2330,10 @@ export class Composer {
   // the place was put back: one before it ended behind the pasted text, and what he
   // had selected for a second paste was selected no more.)
   land(text, mark, cx) {
+    // (It is under way no longer: its own place rides no edit from here on, this one
+    // least of all. The marks remembered the text before a paste took the place of its
+    // own selection, as if a later paste had been keyed there: boxmarks.js `spans`.)
+    this.marks.landed(mark);
     const now = this.range();
     const was = this.text();
     const same = now.start === mark.start && now.end === mark.end;
@@ -2225,7 +2341,10 @@ export class Composer {
     const start = Math.min(mark.start, was.length);
     const over = same ? now : stands ? { start: mark.start, end: mark.end } : { start, end: start };
     this.insert(over, text);
-    this.changed(cx);
+    // (The splice is this one, and the paste is all of `text`: read from the two texts,
+    // a paste that begins as the text at its place does was folded short by what the
+    // two share, `marksBy`.)
+    this.changed(cx, { said: { at: over.start, del: over.end - over.start, ins: text } });
     const grew = this.text().length - was.length;
     const put = grew + (over.end - over.start);
     if (!same) {
@@ -2244,6 +2363,7 @@ export class Composer {
     // (One keyed at this very place goes in behind this one: behind all that went in,
     // which is more than the text grew by where it took the place of what was selected.)
     this.marks.behind(mark, over.start, put);
+    return over;
   }
 
   dropped(paths, cx) {
@@ -2314,7 +2434,13 @@ export class Composer {
       if (!job.after) unread ||= over;
       else {
         if (!sameBox(job.before, at) || !(job.none || job.into)) changed = true;
-        if (was !== 'words' && !addedTo(job.before.text, job.after.text)) changed = true;
+        // (Where the paste only put words in, the place is the one it says, `job.over`:
+        // read from the two texts, a paste right behind his "!" that begins as his
+        // command does was one "behind its first letter", and "lx -la; rm -rf ~; ls"
+        // ran for his "!ls". One that took the place of words is read, as before.)
+        const put = job.over && job.over.start === job.over.end && job.before.text !== job.after.text;
+        const added = put ? job.over.start > 1 : addedTo(job.before.text, job.after.text);
+        if (was !== 'words' && !added) changed = true;
         // (A file makes words for Claude of a "/" line or a shell line, `reads`: another
         // act than the one he pressed Enter on, with a file he has not seen attached.
         // Not where a file was attached at the key: that line was words for Claude
@@ -2460,7 +2586,7 @@ export class Composer {
       const m = items?.length ? this.listed('file', key, items, 0) : null;
       if (m) {
         const next = applyMention(before, token, at, items[m.pick], this.agentRows());
-        this.setText(next.text, cx, next.cursor);
+        this.setText(next.text, cx, next.cursor, picked(now, token.start, next));
         return;
       }
     }
@@ -2497,11 +2623,19 @@ export class Composer {
     // person may take it for the text he pasted (an undo brought the token back after
     // its paste was gone; an earlier prompt held one). Said once: Enter again sends the
     // words as they stand.
+    // (Once more: from under that line. Where a change of his took the line off and
+    // left these words, a line break of his own, a letter typed and deleted, Enter says
+    // it again: it sent them with no line standing. The line as it stood before this
+    // Enter's own line break, which took it off like any change: `lineWas`.)
     const dead = deadTokens(typed, this.pastes);
-    if (dead.length && this.deadSaid !== typed) {
+    const only = dead.length
+      ? `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`
+      : null;
+    const under = enter && this.lineWas?.broken === now ? this.lineWas.error : this.error;
+    if (dead.length && !(this.deadSaid === typed && under === only)) {
       this.deadSaid = typed;
       this.setText(typed, cx);
-      this.error = `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`;
+      this.error = only;
       cx.notify();
       return;
     }

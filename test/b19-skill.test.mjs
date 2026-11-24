@@ -67,7 +67,8 @@ test("19B1: a changed skill says so under an organization's reason too", async (
   const { said: drawn } = await card({ ...ASK, description: `Skill changed. ${SAID}`, decision_reason: reason });
   assert.equal(drawn.filter(text => text === 'This skill changed since it was allowed.').length, 1);
   assert.ok(drawn.includes(SAID));
-  assert.ok(drawn.includes(reason));
+  // (25S3: the reason is what the request says: in quotation marks, behind who says it.)
+  assert.ok(drawn.includes(`"${reason}"`));
 });
 
 test('19B1, 19S3: "Skill changed." is a warning of its own, from the description or the reason, and nothing is said twice', () => {

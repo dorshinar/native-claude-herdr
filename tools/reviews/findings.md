@@ -6267,3 +6267,51 @@ two windows, `keyboard.js` `pressed` on the real class.
   surrogate pair.
 - [ ] **24A22 (low; ran)**: `newpane.js:364`: after a reload a waiting `new` pane is
   blank up to 4 s.
+
+## 24Q: protocol (at 39badf1; everything in /tmp/p24-proto/: `store-table.txt` (Table A), `walk-6000.txt`, `src/test/p24-walk.mjs`)
+
+Not clean: one medium, two lows. Table A: the `StdoutMessage` union of 2.1.330's
+text resolves to 78 leaves; lines made for 77 kinds: 11,378 lines (bare, required
+only, full, every enum value, ten hostile values per field and one level down), each
+on a state primed with a real open card and a started task: nothing escaped `apply`,
+no schema-valid line got a fault row (18 fault rows, all on values the schema
+refuses). 18 kinds add a row, 47 are read with no new row, 11 are NOT KNOWN and
+counted for /status "Not understood" with no row (`system/worker_shutting_down`,
+`inherited_asks_settled`, `late_allow_not_run`, `mirror_error`, `shell_cwd`,
+`cloud_session_delta`, `task_list_statuses`, `turn_handoff_available`,
+`file_attachments_missing`, `transcript_mirror`, `autocompact_state`). Eight control
+requests 2.1.330 can originate beyond the four known (`request_user_dialog`,
+`host_auth_token_refresh`, `oauth_token_refresh`, `register_device_hooks`,
+`upload_device_hook_template`, `remote_control_work_secret`, `remote_tool_call`,
+`remote_tools_probe`): `store.js:2630-2649` makes a card of any, answered allow or
+deny: a guess at the answer's shape; whether a local `-p` sends any: unverified.
+Table B: every write of the daemon's against the schema: sound; Esc as really sent
+matches `escVerb`. THE WALK over card answers: 6,000 sequences (seeds 1000 to 6999),
+3,628 answers checked: every request answered at most once; 86 failures, all forms
+(24Q1, 24Q2); two planted faults found. "/cl": the sentence seen live was Claude's
+own; the binary sends an unknown "/" line to the model with a note that the command
+did not run and that it should ask before running the closest one (edit distance 2
+among model-invocable commands: a suggestion only; no prefix match seen). 23D3
+sound (all 21 emit sites write `type` first; the longest head is 95 bytes). Not got
+to: the daemon's reader by a harness (it hung twice before its first line: cause not
+established), 23Q1's replay, `end_unsaid`, the extra key `feedback` on a deny,
+`request_user_dialog` as a question card.
+
+- [ ] **24Q1 (medium; ran: 58 of 6,000, shortest seed 2654, `["submit"]`)**:
+  `askwords.js:323-329, 367-371`, `asks.js:1708`: a server's form with a MULTI-SELECT
+  field (`{type:"array", items:{enum:[…]}}` or `items:{anyOf:[{const,title}]}`: both
+  in 2.1.330's elicitation schema): the card draws a bare text field with none of
+  the choices; a default `["alpha"]` shows as "alpha" and Enter sends
+  `{"f1":"alpha"}`, a string where the server wants an array: the server's SDK
+  refuses it and the tool call fails; a required multi-select cannot be answered.
+  Smallest fix: `readForm` counts such a field in `more` (declined only). Fuller:
+  choices of which several are picked, `minItems` / `maxItems` checked.
+- [ ] **24Q2 (low; ran: 28 of 6,000)**: `askwords.js:432-435`: `format: "date"` and
+  `"date-time"` are not checked: "99" is sent for a date and refused the same way.
+  Fix: two checks beside the e-mail and link ones.
+- [ ] **24Q3 (low; read only, reach unverified)**: `askwords.js:173-175`,
+  `bridge.py:8568-8576`: "Always allow" sends the suggestions from the LOG's copy of
+  the request, and `op_respond` puts back only `updatedInput`: a suggested rule over
+  60,000 characters would be written to settings with "… [N characters cut] …" in
+  its middle. Fix: keep the asked `permission_suggestions` and `uncut`
+  `updatedPermissions` against them.

@@ -17,7 +17,9 @@ import {
   grouped,
   notShown,
   oneLine,
+  plainCounted,
   plainLine,
+  plainName,
   plural,
   quotedLine,
   shortPath,
@@ -414,6 +416,28 @@ export const noSays = ask => ask?.kind !== 'elicitation';
 const records = list => (Array.isArray(list) ? list.filter(item => record(item)) : []);
 export const questionsOf = ask => records(ask?.request?.input?.questions);
 export const optionsOf = q => records(q?.options);
+
+// A QUESTION CARD'S WORDS ARE NOT THE PANE'S: the header, the question, each option's
+// label and what it means are Claude's (or a plugin's), written for this card. As the
+// card draws them: one plain line each (format.js `plainName`, `plainCounted`: a line
+// break in a label drew "Skip" over "Send", two things to click that were one; a
+// character that does not show is written out), so many characters of each, and where a
+// question or what an option means is longer, the card says how much it does not show
+// (an option's meaning of 10,000 characters was drawn whole at every frame). A value
+// that is no text is written out as what it is.
+// What a pick ANSWERS is the request's own label, whole (`questionResponse` reads the
+// request, never these): a label cut here is answered as it was asked.
+export const ASKED = { header: 40, question: 600, label: 80, description: 600 };
+export function questionSays(q) {
+  return {
+    header: plainName(asText(q?.header), ASKED.header),
+    question: plainCounted(asText(q?.question), ASKED.question),
+    options: optionsOf(q).map(option => ({
+      label: plainName(asText(option.label), ASKED.label),
+      description: plainCounted(asText(option.description), ASKED.description),
+    })),
+  };
+}
 
 // The answers of a question card, as AskUserQuestion wants them.
 export function questionResponse(ask, picked, other) {

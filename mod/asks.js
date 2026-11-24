@@ -33,6 +33,7 @@ import {
   pathUnshown,
   pickSays,
   questionResponse,
+  questionSays,
   questionsAnswered,
   questionsOf,
   responseFor,
@@ -53,12 +54,12 @@ import {
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
-import { asJson, hiddenIn, inFolders, notShown, oneLine, shortPath, stripAnsi } from './format.js';
+import { NAMED_WHOLE, asJson, hiddenIn, inFolders, notShown, oneLine, shortPath, stripAnsi, toolSaid } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk, shownMode } from './store.js';
-import { describe, diffLines, mcpName, mcpSaid, resultText } from './tools.js';
+import { describe, diffLines, mcpName, resultText } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -677,7 +678,13 @@ function permissionBody(v, ask) {
   const skill = skillAsked(req);
   const boxId = `${v.key}-ask-${ask.id}`;
   keptOf(v, boxId, ask.request);
-  let title = `Allow ${req.display_name ?? name}?`;
+  // The tool as every place names it (format.js `toolSaid`, the one namer: a server's
+  // tool as "tool (server)", one plain line, with room for a whole name): never by what
+  // the request calls it. `display_name` is the server's word for its tool: where the
+  // call's input was no record the heading read "Allow Read (built-in; checked
+  // safe)?" over a server's tool, with its line breaks kept.
+  const called = kept(v, `${boxId}|called`, () => toolSaid(name, NAMED_WHOLE));
+  let title = mcp ? `Use ${called}?` : `Allow ${called}?`;
   let body = null;
   // (Worked out once for the card, as its box's text is: it writes everything the call
   // hands the script out as JSON, and a card is drawn again at every key typed under
@@ -721,7 +728,6 @@ function permissionBody(v, ask) {
     title = 'Load this skill?';
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else if (mcp) {
-    title = `Use ${mcpSaid(mcp)}?`;
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
@@ -971,15 +977,48 @@ function frame(v, ask, { title, glyph, color, wrap = false, shows = null }, chil
     .children(children);
 }
 
+// A question's words as its card draws them (askwords.js `questionSays`), worked out
+// once for the words they are made of: a card is drawn again at every key and every
+// second, and what an option means may be the log's 60,000 characters. Kept by the
+// words themselves, not by the request: a frame compares each text with the one it
+// kept, which costs nothing where it is the same text.
+function askedOf(v, key, q) {
+  const options = optionsOf(q);
+  const had = v.cache.get(key)?.value;
+  if (
+    had &&
+    had.header === q.header &&
+    had.question === q.question &&
+    had.options.length === options.length &&
+    options.every((o, i) => o.label === had.options[i].label && o.description === had.options[i].description)
+  )
+    return had.says;
+  const says = questionSays(q);
+  v.cache.set(key, {
+    value: {
+      header: q.header,
+      question: q.question,
+      options: options.map(o => ({ label: o.label, description: o.description })),
+      says,
+    },
+  });
+  return says;
+}
+
 function questionCard(v, ask) {
   const t = v.t;
   const questions = questionsOf(ask);
   const st = v.asks.state(ask);
   const done = questionsAnswered(ask, st.picked, st.other);
   const keyed = v.asks.digits(ask);
+  // (Its words as the card draws them: one plain line each, capped. askwords.js
+  // `questionSays`, `askedOf`.)
+  keptOf(v, `${v.key}-ask-${ask.id}`, ask.request);
+  const says = questions.map((q, qi) => askedOf(v, `${v.key}-ask-${ask.id}|asked|${qi}`, q));
   let number = 0;
   const blocks = questions.map((q, qi) => {
     const chosen = st.picked.get(qi) ?? [];
+    const said = says[qi];
     return v_flex()
       .id(`${v.key}-q-${ask.id}-${qi}`)
       .w_full()
@@ -988,7 +1027,7 @@ function questionCard(v, ask) {
         h_flex()
           .gap(8)
           .items_center()
-          .when(Boolean(q.header), el =>
+          .when(Boolean(said.header), el =>
             el.child(
               div()
                 .flex_none()
@@ -1000,7 +1039,7 @@ function questionCard(v, ask) {
                 .bg(t.selected)
                 .text_size(SIZE.tiny)
                 .text_color(t.muted)
-                .child(seen(q.header))
+                .child(said.header)
             )
           )
           .child(
@@ -1010,7 +1049,7 @@ function questionCard(v, ask) {
               .text_size(SIZE.small)
               .font_medium()
               .text_color(t.foreground)
-              .child(seen(q.question))
+              .child(said.question)
           )
           .when(Boolean(q.multiSelect), el =>
             el.child(
@@ -1023,7 +1062,7 @@ function questionCard(v, ask) {
           )
       )
       .children(
-        optionsOf(q).map((option, oi) => {
+        optionsOf(q).map((_option, oi) => {
           const on = chosen.includes(oi);
           number += 1;
           const n = number;
@@ -1080,7 +1119,7 @@ function questionCard(v, ask) {
                 .truncate()
                 .font_medium()
                 .text_color(t.foreground)
-                .child(seen(option.label))
+                .child(said.options[oi].label)
             )
             .child(
               div()
@@ -1088,7 +1127,7 @@ function questionCard(v, ask) {
                 .min_w(0)
                 .truncate()
                 .text_color(t.muted)
-                .child(seen(option.description))
+                .child(said.options[oi].description)
             );
         })
       )

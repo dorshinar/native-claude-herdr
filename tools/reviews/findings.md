@@ -6124,3 +6124,41 @@ thrown in bang mode, find or a sheet; a reload around a card's answer, a paste, 
 - [ ] **24R4 (low; ran)**: `main.js:2927` with `store.js:234`: once forty fault names
   are kept the forty-first is not noted, yet its line still ends "/status lists the
   fault.". Fix: `faultNoted` answers whether it kept the fault; the phrase only then.
+
+## 24P: performance (at 39badf1; probes in /tmp/p24-ends/: `rows.mjs`, `parts.mjs`, `counts.mjs`, `box.mjs`, `micro.mjs`, `tail-probe.py`, `long.mjs`, `stream.mjs`, `textrow.mjs`, `diffrow.mjs`)
+
+Not clean: one medium, one low to medium, one low; no high. Ran in node with the
+tests' stand-in kit; nothing seen in the app. Walked: (A) 173 kinds of row (29 kinds
+× 5 sizes up to 10 MB, 24 markdown shapes, diffs, pictures) folded, unfolded, paged,
+with find: about 1,500 drawings, each case a process: first drawings at most 4,500
+calls (the bound: 6,500) but for lists with no cap by count (24P1); a planted fault
+(the two caps lifted) caught (934 → 90,698 calls); the parts (title, checklist,
+faults, sheets); (B) the box's sixty-four remembered texts (1.6 ms a key at 100,000
+characters, 6.4 MB held, freed when the paste lands), the new helpers (all linear),
+`tail.py` over 2 GB (follow 0.04 s, from 0 4.6 s, 45 MB); (C) 2,000 against 20,000
+rows: a piece, a wheel step, a key, a frame cost the same: nothing linear in the
+conversation. draw23's fix holds for every tool and markdown shape. The daemon cuts
+strings at 60,000 and messages at 500,000, so rows of megabytes are not reachable.
+Not got to: the daemon under 200,000 events a second, cards at their caps, the "/"
+list with 2,000 skills, how long the KIT takes to lay out one plain text of 500 KB
+(unverified live).
+
+- [ ] **24P1 (medium; ran: `counts.mjs`)**: lists with no cap by count, charged
+  nothing to the row: the checklist over the box, open (`main.js:2699`: 17 calls a
+  todo, in the pane's own frame at every frame: over 12,000 at 648 todos, over
+  37,000 at 2,119); a ReportFindings row, open by itself (`tools.js:1248`,
+  `transcript.js:1859`: 48 a finding: over 6,500 at 135); a TodoWrite / TaskList row
+  unfolded (`transcript.js:1812`: 20 an item: 317); pictures in one message
+  (`transcript.js:1059`: 26 a picture: 247). Reach: TaskCreate adds to `state.todos`
+  for the whole conversation and only `deleted` takes one out; a review with every
+  finding can pass 135. Fix: page them like every other block (`pagedBlock`, a cost
+  per item, `spend`); the checklist a window around the current todo with "… N more".
+- [ ] **24P2 (low to medium; ran: `diffrow.mjs`)**: `tools.js:195` `diffLines` makes an
+  object for every line of the patch before the first 28 show: 20,000 lines 57 ms,
+  50,000 lines 140 ms of JS inside the pane's frame at the first drawing (later 2 to
+  7 ms); find's reading of such a row 32 to 71 ms. Reach: a Write over a long file of
+  short lines, a `replace_all` across one (the daemon cuts lists only past 1 MB).
+  Unverified: whether the app ends such a frame. Fix (the lens': cut by count in the
+  daemon; or in the pane: make only the lines that show).
+- [ ] **24P3 (low; ran)**: WebSearch says less than it costs: paged to its last page,
+  5,000 links: 14,404 calls, said 6,120 (`transcript.js:1989`, `window: Infinity`).

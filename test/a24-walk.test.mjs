@@ -53,6 +53,9 @@ const NAMED = {
   ],
   // A stand-in's block left in a closed pane's place (standin.js `atItsEnd`).
   stranded: [1095],
+  // The walk's own fault, pass 25: a jump to an agent noted its tab as shown and began
+  // no pane of it ("every pane closed and a stand-in lives").
+  jumped: [5063, 5128],
   // …of 22 acts: no room, two stand-ins; 100228 (a write for the pane's room met
   // another writer's change as the order changed: found after 24A1's first fix);
   // 100620 (a copy went by the name of a pane that had closed: agentkeys.js
@@ -87,6 +90,7 @@ const howOf = (seed, how) => ({
   drop: seed % 2 === 0,
   lag: how.lag ?? null,
   plant: how.plant ?? null,
+  late: how.late ?? 0,
 });
 async function walked(
   t,
@@ -133,7 +137,12 @@ test(
   "a pane's life: the seeds the lens named (no room, two stand-ins, a block stranded), 14 and 22 acts",
   { timeout: LIMIT },
   async t => {
-    await walked(t, [...NAMED.room, ...NAMED.twice, ...NAMED.stranded]);
+    await walked(t, [
+      ...NAMED.room,
+      ...NAMED.twice,
+      ...NAMED.stranded,
+      ...NAMED.jumped,
+    ]);
     await walked(t, NAMED.long, { acts: 22 });
   }
 );
@@ -189,6 +198,32 @@ test(
         );
         assert.deepEqual(clean, [], `seed ${seed} without the plant`);
       }
+  }
+);
+
+// 25A7: what a copy writes and trades goes by a document it read, and a read may be
+// late: it answers with the document as it was. A write by it is one on an older
+// version (the core refuses it), a trade by it is held back where another copy
+// traded for that document: at rest all is as with reads on time. (Not walked so: two
+// panes of one conversation. There a copy learns which pane is its own by two reads,
+// and with reads 1,500 ms late a jump to its agent leaves the keyboard in the
+// stand-in for more than the three seconds the walk gives it: twins seed 193.)
+test(
+  "a pane's life: every read of a machine's document 400, 1,500 and 5,000 ms late on its way back; and a planted fault is flagged with late reads too",
+  { timeout: LIMIT },
+  async t => {
+    for (const late of [400, 1500, 5000])
+      await walked(t, range(1, 40), { late }, 2500, 6);
+    for (const seed of [85, 134]) {
+      const fails = await once(
+        plan(seed, 14),
+        howOf(seed, { plant: 'extras', late: 1500 })
+      );
+      assert.ok(
+        fails.some(f => kindOf(f) === 'agents'),
+        `extras, seed ${seed}, late reads: ${fails.join(' ;; ') || 'no flag'}`
+      );
+    }
   }
 );
 

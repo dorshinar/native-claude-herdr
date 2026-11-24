@@ -89,6 +89,7 @@ class World {
     this.daemons = new Map(); // "<machine>|<slot>" → what `bridge.py status <slot>` answers there
     this.feedFails = false; // a stand-in's machine is there and its shell cannot write the lines
     this.appLag = 1000; // from a change of a document (or a link coming back) to the app's reading
+    this.readLate = 0; // ms a read of a document is late on its way back: it answers with the document as it was
     this.version = '0.0.0-test';
     this.keyList = [];
     this.paneProps = null; // what `props()` answers a copy as it is made (a pane made without props: null)
@@ -509,6 +510,16 @@ class World {
       const asked = JSON.parse(request);
       await this.wait(asked.method);
       const reply = this.rpc(asked);
+      // (Late on its way back: what the core read is old when it is heard, and a
+      // write by it is one on an older version.)
+      if (asked.method === 'doc.get' && this.readLate)
+        await new Promise(resolve => {
+          this.timers.push({
+            at: this.now + this.readLate,
+            fn: () => resolve(),
+            cx: null,
+          });
+        });
       return {
         code: 0,
         stdout: `${JSON.stringify({ jsonrpc: '2.0', id: 1, ...reply })}\n`,

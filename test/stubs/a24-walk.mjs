@@ -9,8 +9,10 @@
 // walks it and answers what the oracle holds against the mod, in words (none: clean).
 // `how`: { drop: the calls of a pane that closed never answer (the app drops them);
 // lag: how long after `hc run` answered the app lists the terminal, in ms (null: as the
-// walk's own `listLag` acts say); plant: a fault put into the real class for this walk
-// (PLANTS), for the tests of the oracle itself }.
+// walk's own `listLag` acts say); late: how late every read of a machine's document is on
+// its way back, in ms: it answers with the document as it was (25A7: what is written
+// or traded by it is by an old document); plant: a fault put into the real class for
+// this walk (PLANTS), for the tests of the oracle itself }.
 //
 // The oracle, once everything is at rest (every backoff has had its time):
 // - Herdr's list names each pane he has ONCE: one stand-in that lives, with one block,
@@ -439,8 +441,13 @@ function scene(drop, lag) {
         term && world.panes().find(x => x.terminal === term.address);
       if (!block || !world.panes().some(x => x.pane === p.pane)) return;
       world.focus = { pane: block.pane, terminal: term.address };
-      S.shown = p.tab;
-      world.shown = p.tab;
+      // (The app shows that tab, and a pane known by its tab begins, as at any showing.
+      // The walk only noted the tab as shown: a pane of it that waited for its tab
+      // never began, was closed at the walk's end with no copy and "its tab shown",
+      // and what another copy had started for it outlived every pane: a state no app
+      // has. Seeds 5063 and 5128, two of 2,400 fresh ones: the suite's own fresh-seed
+      // test met them by itself.)
+      show(S.tabs.find(x => x.tab === p.tab));
       await world.advance(3000, 250);
       S.jumps += 1;
       // (Still the same pane's stand-in, and its copy runs: the keyboard is in that pane.)
@@ -641,11 +648,12 @@ function ended(S) {
 }
 
 // `tell`: given what the walk ended with (`ended`), in words, before it is judged.
-export async function once(list, { drop = false, lag = null, plant = null, tell = null } = {}) {
+export async function once(list, { drop = false, lag = null, plant = null, tell = null, late = 0 } = {}) {
   // (Several at once, "told+other": each undone after the walk, the last first.)
   const undo = (plant ? plant.split('+') : []).map(name => PLANTS[name]());
   const unplant = () => undo.reverse().forEach(back => back());
   const { S, acts } = scene(drop, lag);
+  world.readLate = late;
   try {
     for (const [name, seed] of list) {
       await acts[name](rng(seed));

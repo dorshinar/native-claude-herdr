@@ -946,10 +946,13 @@ class ACommandThatWouldStartClaudeCode(unittest.TestCase):
             self.assertTrue(lock.waiters(1))
             d.stopping = True  # a stop arrived meanwhile
         self.assertEqual(waiting(), [{"ok": False, "error": bridge.GOING}])
-        # Nothing was started; the yes itself is kept, and the question still stands for
-        # the daemon that comes next.
+        # Nothing was started, and the question still stands for the daemon that comes
+        # next. (The pin that turned with 26D1: "the yes itself is kept". A command
+        # that is told to come again has written nothing: the yes is written under
+        # the lock every start takes, behind its look at the stop, and the pane's
+        # second sending writes it. test_d26_table holds a `trust` at every line.)
         self.assertEqual((d.started, d.wants_trust), ([], self.session("d4h6g2")))
-        self.assertTrue(bridge.folder_trusted(d.cwd))
+        self.assertFalse(bridge.folder_trusted(d.cwd))
 
     def test_a_restart_that_is_told_to_come_again_changed_nothing(self):
         d = self.a_conversation("d4h6g3", model="haiku")

@@ -454,8 +454,10 @@ def between(op, target):
     asker = threading.Thread(target=asks)
     asker.start()
     where = "held %s %s %s (%d)" % (target[0], "before" if target[2] == "in" else "behind", target[1], target[3])
-    deadline = time.time() + 20
-    while not hold.held.wait(0.01) and asker.is_alive() and time.time() < deadline:
+    # (A place of the command's own thread is reached before its answer or never; one
+    # of the reader's or the line's own thread may come behind the answer: waited for.)
+    began = time.time()
+    while not hold.held.wait(0.01) and time.time() < began + 20 and (asker.is_alive() or (target[0] != "op" and time.time() < began + 5)):
         pass
     if not hold.held.is_set():
         # (The command never came there this time: it is over, and the daemon ends as before it.)
@@ -466,6 +468,8 @@ def between(op, target):
     lock = has_a_lock(w.d) if hold.held.is_set() else None
     w.end()
     returned = ended(w, 0.15 if lock else 20)
+    if not returned and not lock:
+        lock = has_a_lock(w.d)  # (a place that was reached behind the look above)
     if not returned and not lock:
         hold.go.set()
         w.over()
@@ -500,8 +504,9 @@ class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
         # The test's daemons run side by side in one process and share its state folder:
         # `trusted.json` is read and written again in two steps, one writer at a time
         # here. And a Claude Code's last words, and a "!" line's own, are waited for a
-        # third of a second, not three and one (the stand-ins say none): a held reader
-        # and a held line hold each end that long.
+        # third of a second, not three and one (the stand-ins say none), and so is the
+        # line a reader is in the middle of (a second): a held reader and a held line
+        # hold each end that long.
         writing, real = threading.Lock(), bridge.trust_folder
 
         def trust_folder(cwd):
@@ -509,7 +514,7 @@ class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
                 return real(cwd)
 
         cls.patches = [mock.patch.object(bridge, "trust_folder", trust_folder), mock.patch.object(bridge, "LAST_WORDS_S", 0.3),
-                       mock.patch.object(bridge, "SHELL_SAYS_S", 0.3)]
+                       mock.patch.object(bridge, "SHELL_SAYS_S", 0.3), mock.patch.object(bridge, "GIVEN_UP_S", 0.3)]
         for one in cls.patches:
             one.start()
 
@@ -541,7 +546,7 @@ class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
         # (Every command that keeps something passes the lines that keep it.)
         for name in ("user", "bash", "adddir", "cd", "mode", "model", "trust", "restart", "stop --handoff", "interrupt", "respond"):  # (26D1's first)
             self.assertGreaterEqual(len([1 for op, _target in places if op.name == name]), 4, name)
-        with ThreadPoolExecutor(12) as pool:
+        with ThreadPoolExecutor(16) as pool:
             bad = [one for some in pool.map(lambda place: between(*place), places) for one in some]
         self.assertEqual(bad, [], "%d of %d places" % (len(set(one.split(":")[0] for one in bad)), len(places)))
 

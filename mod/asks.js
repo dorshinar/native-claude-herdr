@@ -103,7 +103,9 @@ function chip(v, id, label, picked, onClick, mark = null) {
 // where the last rows of the conversation were, and the next card where the one before
 // stood: the click was aimed at a fold there, or is the second click of two. (A card's
 // "no" is always taken: its handler is not wrapped in this.)
-const yes = (v, ask, then) => (e, cx) => (v.asks.fresh(ask) ? undefined : then(e, cx));
+// (Of a card that waits, asked first: the first-moment guard keeps a state for the card
+// it is asked of, and made one for a card that was gone.)
+const yes = (v, ask, then) => (e, cx) => (!v.asks.waits(ask) || v.asks.fresh(ask) ? undefined : then(e, cx));
 
 // A form a server asks for. What it costs to draw does not grow with the form: so many
 // of its fields, choices and characters are a card's (askwords.js `FORM`), and its own
@@ -1385,6 +1387,7 @@ export class Asks {
         other: new Map(),
         inputs: new Map(), // a form's text fields: key → InputState
         values: new Map(), // a form's picked values
+        sending: false, // a question card: the pick that answers it is on its way
         error: null,
         errorKey: null,
       };
@@ -1827,6 +1830,8 @@ export class Asks {
   // A click on a choice of a form's field: of one choice, it is picked (and let go by a
   // second click, where the field is not needed); of several, it is picked or let go.
   pickChoice(ask, field, value, cx) {
+    // (Of a card that waits, asked before anything changes: `waits`.)
+    if (!this.waits(ask)) return undefined;
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
     const now = st.values.get(field.key);
@@ -1842,7 +1847,9 @@ export class Asks {
   // Whether a card still waits for an answer from here: it is among the asks, the very
   // one (a request that came under the id of one taken back is another card's), and no
   // answer of it is on its way (`out`). Every door an answer goes through asks it first
-  // (`answer`, `submitForm`, `submitQuestions`, `respond`), and one asked for a card
+  // (`answer`, `submitForm`, `submitQuestions`, `respond`), and every door that changes
+  // what a card holds (`pickOption`, `pickChoice`, `answerWithText`, the arrows of
+  // `key`), BEFORE it changes anything; one asked for a card
   // that waits no more answers nothing and says nothing. The second click of two lands
   // on the drawing of before the first (the frame after an answer has no card), two
   // presses of a key are both spawned before the first runs, another pane's answer
@@ -2194,9 +2201,17 @@ export class Asks {
     return sent;
   }
 
+  // A click on an option of a question card, or its digit. Of a card that waits
+  // (`waits`: asked first, as at every other door), and not while the answer this very
+  // pick sends is on its way (`sending`): the pick was toggled before anything was
+  // asked, so the second click of two on a single question's option took the pick back
+  // (the card then said "Pick an answer for every question first" over the answer he
+  // had clicked), or picked on a card that was gone.
   pickOption(ask, qi, oi, cx) {
+    if (!this.waits(ask)) return undefined;
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
+    if (st.sending) return undefined;
     const q = questionsOf(ask)[qi];
     const had = st.picked.get(qi) ?? [];
     if (q?.multiSelect)
@@ -2208,15 +2223,24 @@ export class Asks {
     cx.notify();
     // One question with one choice needs no second step.
     const questions = questionsOf(ask);
-    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length)
-      cx.spawn(async cx => this.submitQuestions(ask, cx));
+    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length) {
+      st.sending = true;
+      cx.spawn(async cx => {
+        try {
+          await this.submitQuestions(ask, cx);
+        } finally {
+          st.sending = false;
+        }
+      });
+    }
+    return undefined;
   }
 
   // The digit of a choice, pressed on the card (no command answers one). Not in the
   // card's first moment, not on a form (its fields are its answer), and no approval where
   // Claude Code asked that a single key does not give one.
   digit(ask, n, cx) {
-    if (this.fresh(ask) || isForm(ask)) return undefined;
+    if (!this.waits(ask) || this.fresh(ask) || isForm(ask)) return undefined;
     if (ask.kind === 'question') return this.pickNumber(ask, n, cx);
     const choice = guarded(ask) ? null : choicesOf(ask)[n - 1];
     return choice ? this.answer(ask, choice.key, cx) : undefined;
@@ -2262,7 +2286,8 @@ export class Asks {
   // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
   async answerWithText(text, cx) {
     const ask = this.session.state.asks[0];
-    if (!ask) return;
+    // (Of a card that waits, asked before the words leave the box: `waits`.)
+    if (!ask || !this.waits(ask)) return;
     // Under a card that is not drawn (`blind`) words are an answer only as the words
     // of a "no": for a question nobody read, or a card that takes no words, they stay
     // in the box.
@@ -2369,7 +2394,7 @@ export class Asks {
     if (key === 'right' || key === 'down' || key === 'left' || key === 'up') {
       stopIt();
       const by = key === 'right' || key === 'down' ? 1 : -1;
-      if (choices.length)
+      if (choices.length && this.waits(ask))
         st.cursor = (st.cursor + by + choices.length) % choices.length;
       return cx.notify();
     }

@@ -118,3 +118,27 @@ for (const [text, sel, want] of [
       want ? [want] : []
     );
   });
+
+// 22W6: a file pasted into a "/" line or a shell line, Enter, the read slower than the
+// wait: the line that stood said to press Enter again once it is in the box, and that
+// Enter sent the line to Claude as words with the file.
+for (const text of ['!cat ', '/clear'])
+  test(`22W6: a file into ${JSON.stringify(text)}, Enter, a read of two seconds: the line names the file`, async t => {
+    const mac = await onMac(t, { far: { ops: { user: { ok: true }, bash: { ok: true }, control: { ok: true } } } });
+    const { c, cx, v, side } = mac;
+    cx.elapse(3000);
+    mac.put(text);
+    const from = side.asked.length;
+    await mac.paste('name.txt');
+    await mac.enter();
+    for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
+    cx.elapse(1600);
+    for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
+    assert.match(v.error ?? '', /still being read|Press Enter again/);
+    await mac.lands('file\t/w/name.txt\n');
+    for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
+    await cx.settle();
+    assert.equal(c.files.length, 1);
+    assert.match(v.error ?? '', /attached a file/);
+    assert.deepEqual(side.asked.slice(from).filter(a => ['user', 'bash', 'control'].includes(a.op)), []);
+  });

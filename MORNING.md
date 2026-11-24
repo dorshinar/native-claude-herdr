@@ -1,7 +1,7 @@
 # Where it stands
 
-Last written in the night of 2026-11-23 to 24, a little after midnight UTC, with the
-repo at commit 9f3c47d.
+Last written 2026-11-24 about 01:00 UTC, in the middle of review pass 22 (the first
+screen; the rest is as of midnight, commit 9f3c47d).
 
 **Do you need to do anything? No.** Your panes work as they did, and you can go on
 working in them. Until an install, the session's work stays in the repo and in its own
@@ -22,7 +22,7 @@ ways to get it are under this list.
   open. Pass 22 began right after it and is running: its first six lenses are back
   with one high (the chart below, old code no pass had walked), three medium and
   lows, all fixed in the repo but three low items of the helper that are being fixed;
-  five more lenses are out. The ledger has every finding: `tools/reviews/findings.md`,
+  four more lenses are out. The ledger has every finding: `tools/reviews/findings.md`,
   from the line `# Pass 21` on.
 - **What the installed build still does.** The first three can meet you any day. All
   of it is mended in the repo.
@@ -39,12 +39,15 @@ ways to get it are under this list.
     that conversation is opened. Nobody has met it; a reviewer made it on purpose. If a
     pane of yours freezes right after Claude writes a chart: that conversation's pane
     stays frozen until the newer build is installed (open the conversation in a
-    terminal with `claude --resume` meanwhile).
+    terminal meanwhile: `claude --resume` on Claude's machine, in that conversation's
+    folder).
   - Rare, found by pass 21, also true of the installed build: a short flowchart whose
     lines join many nodes at once (`a & b & … --> c & d & …`) is laid out while its row
     is drawn (thirteen such lines make 47,040 edges: 1.4 s in the reviewer's run). And
     a message of your own that begins "Base directory for this skill: " has no row when
-    the conversation is read back.
+    the conversation is read back. And, found by pass 22: a command Claude runs in the
+    background that stops to ask for input reads "finished" in its row while it still
+    waits, and its real end gets no row.
 - **What the fifteenth install will do, once, that you should know before it.** It
   replaces the helper behind each pane whose conversation rests. A command that a `!… &` line left running
   under such a helper ends with it, and nothing says so: the fourteenth's helper counts
@@ -52,8 +55,9 @@ ways to get it are under this list.
   also with no word.) If such a command runs in one of your conversations
   and must not end, tell the session to wait with the install.
 - **Is the session still at work?** On the cloudtop:
-  `git -C ~/Code/herdr-my-claude log -1 --format='%h %ci'`. Through this night it
-  committed several times an hour.
+  `git -C ~/Code/herdr-my-claude log -1 --all --format='%h %ci'`. Through this night it
+  committed several times an hour; a last commit over an hour old means it has stopped
+  or stands still.
 
 Under the two ways to install, the first section is the state in one screen.
 Everything under it is reference.
@@ -94,7 +98,8 @@ The other files: PLAN.md (how it works, the files, the passes, what is next), FE
 about the app's UI kit and about Claude Code), `tools/reviews/findings.md` (the ledger:
 every review finding and what was done about it).
 
-Words used here. The **pane** is the native Claude view in a Herdr tab. The **mod** is
+Words used here. The **session** is the Claude Code conversation on the cloudtop that
+does this work and wrote this page. The **pane** is the native Claude view in a Herdr tab. The **mod** is
 the code the Herdr app runs to draw it. The **helper** (in the code: the daemon) is a
 small program on Claude's machine that runs Claude Code for one conversation and
 writes all it says to a **log**, from which the pane is drawn. A **card**
@@ -203,7 +208,7 @@ after passes 20 and 21, then what those two added.
   - Since pass 21: that stopped Enter has a line of its own: "Not sent: the paste attached a file, and with a file this line goes to Claude as words. Take the file off to run it." (It said "…press Enter again", and that Enter sent the line to Claude as words, with the file.) A line that had a file attached at the key already takes one more and is sent. And a paste takes the place of what was selected at its key for as long as those words still stand there, wherever the cursor went meanwhile; where you typed over them, nothing gives way; the cursor, or what you selected meanwhile, stays with its words (a word selected for a second paste was selected no more, and the second paste went in before it).
   - By tests only: these states exist on a Mac alone. Yours to try: "Only you can do or see".
 - **Enter over a selected line break no longer sends what your last edit took out.** Found by pass 20 in pass 19's fix, and seen live in the test app: "!echo x y z" with "y" selected, Shift+Enter over it, the new line break selected, Enter: `echo x y z` ran, with the "y" you had just taken out. Seen mended there: the word taken out stays out.
-- **A permission card of its own for a skill an MCP server serves.** Claude Code 2.1.330 asks before it loads such a skill. The card's heading is "Load this skill?", the skill's name stands in the card's box, and a skill whose files are not the ones you allowed before gets "This skill changed since it was allowed." as a warning line of its own. Under it, each only where it has something to say: "Another skill loads than the one named above: "…"." as a second warning, where the skill that loads is not the one the call asked for; "From the server "…", version …." (or "Its version …." where only the version is left to say), where Claude Code's own sentence does not hold them already; what Claude Code says of the skill; "Text from the server: "…"" for what the server itself says of it. Before, the card read "Allow Skill?" and drew nothing of what Claude Code says of the skill, so a changed skill could be asked with no word of the change. By tests only: no such ask was seen (it needs an MCP server that serves skills).
+- **A permission card of its own for a skill an MCP server serves.** Claude Code 2.1.330 asks before it loads such a skill. The card's heading is "Load this skill?", the skill's name stands in the card's box, and a skill whose files are not the ones you allowed before gets "This skill changed since it was allowed." as a warning line of its own. Under it, each only where it has something to say: "The skill that loads is not the one named above: "…"." as a second warning, where the skill that loads is not the one the call asked for; "From the server "…", version …." (or "Its version …." where only the version is left to say), where Claude Code's own sentence does not hold them already; what Claude Code says of the skill; "Text from the server: "…"" for what the server itself says of it. Before, the card read "Allow Skill?" and drew nothing of what Claude Code says of the skill, so a changed skill could be asked with no word of the change. By tests only: no such ask was seen (it needs an MCP server that serves skills).
 - **A recurring schedule is held for the age its answer names.** Claude Code 2.1.330 names an age for each schedule that comes again (30 days as it comes); the helper held every one 7 days. From day 7 the helper took itself for one that wakes for nothing: it could end itself half an hour after its tab was last shown, and the schedule's turns were missed until the tab was shown again. Now exactly: the age its answer names, a year at most; seven days where the answer names none (as Claude Code does); thirty days for a job that never ages and for one first heard of in a list.
 - **A job a "!" line left running counts as work.** After `!npm run dev &` the helper does not rest while the job lives: it is not replaced at an install and not put to sleep for being unread (up to a day with nobody looking). Before, such a job ended with the helper and nothing said so: at every install's reload, half an hour after its tab was last shown, five minutes after the pane closed. Where the helper ends all the same (`/exit`, a move to a terminal, the day), a line says which job ended: "What `!npm run dev &` left running ended with Claude Code." Seen in the test app: the helper counts `!sleep 90 &` until the job is over. The line itself: by tests.
   - The fifteenth install itself still ends such a job, unsaid: the helpers behind your panes are the fourteenth install's, which do not count it.
@@ -225,7 +230,7 @@ after passes 20 and 21, then what those two added.
   - A message of your own that begins as a skill's words do ("Base directory for this skill: …") has its row when the conversation is read back (it had none, or stood under a Skill call).
   - A Skill call that brought no words does not take the words of a later skill.
   - A start over a very long conversation is faster: 12,000 short turns took 2.4 s, now 0.17.
-  - The card of a served skill reads "Its version …." where the server is named already (it read "From version ….").
+  - The card of a served skill reads "Its version is …." where the server is named already (it read "From version ….").
 
 ### What the thirteenth and the fourteenth install brought
 

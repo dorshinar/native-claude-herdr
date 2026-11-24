@@ -1403,7 +1403,7 @@ function user(state, d, at, historical) {
         at,
         `${id}#word`,
         words,
-        word === null ? 'A background task has news' : unescaped(word),
+        word === null ? 'A background task said something and still runs.' : unescaped(word),
         'event'
       );
     }
@@ -3052,7 +3052,9 @@ function fromBridge(state, d, at) {
     case 'stdout':
       return;
     case 'error':
-      return void note(state, at, 'error', d.text, 'bridge');
+      // (What a "!" line left running ended with Claude Code, as the line over the box
+      // had said /exit would: a warning, no failure. One that could not be ended is.)
+      return void note(state, at, d.left && !d.stayed ? 'warning' : 'error', d.text, 'bridge');
     case 'settings':
       state.settings = {
         spinnerVerbs: d.spinnerVerbs ?? null,
@@ -3177,7 +3179,7 @@ function fromBridge(state, d, at) {
       for (const row of state.items) {
         if (row.kind !== 'bash' || !row.running) continue;
         row.running = false;
-        row.stderr = "The pane's helper stopped before this command ended: what it printed is not known.";
+        row.stderr = "The pane's helper stopped before this command ended: what it printed is not known. The command ended with the helper, or runs on if the helper was killed.";
         touch(row);
       }
       run.state = 'stopped';

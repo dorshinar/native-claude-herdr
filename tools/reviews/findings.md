@@ -4447,7 +4447,7 @@ No high; two mediums, six lows.
 - [x] **21W5 (low; ran the card)**: "Skill changed." stood alone and "Loads "…"." had
   no subject: "This skill changed since it was allowed."; "Another skill loads than
   the one named above: "…"."
-- [ ] **21W6, 21W7, 21W8 (low; the documents)**: MORNING says the pane is in Herdr's
+- [x] **21W6, 21W7, 21W8 (low; the documents; mended by docs22)**: MORNING says the pane is in Herdr's
   list "with … the conversation's title" (the app's list names it by space and tab);
   "Draw it" for a large diagram's "Draw it anyway"; "each pane makes its own second
   binding" (each keeps its own timer, the binding is made once); the Mac's silence
@@ -4839,3 +4839,34 @@ start's row names each line); `ensure --replace` over a holding daemon touches n
 - For MORNING (ran, the fourteenth helper under the new helper's `ensure`): a job that
   ignores TERM runs on with no word at the fifteenth install (the old end sends TERM
   only): "ends what a `!… &` left" is not true of every job.
+
+## 22W: words-and-docs (at e411047; probes in /tmp/p22-words/)
+
+No high, one medium (the documents), lows.
+
+- [x] **22W1 (medium; ran)**: MORNING's "what the installed build still does" lacked
+  22S1 (the chart that stops a pane: it holds at 234e0e5) and 22B1 (a background
+  command that waits for input reads "finished"). Both are on the first screen now.
+- [x] **22W2 (low)**: MORNING's first screen: when it was written, how to tell the
+  session works (`--all`, and what an old commit means), "the session" among the
+  words, where `claude --resume` runs, "four more lenses".
+- [ ] **22W3, 22W4 (low)**: PLAN (where the loop stands, row 22, the grep that prints
+  nothing for pass 21) and FEATURES (A2, C7, F6, B10, the header). → docs23, at the
+  pass's close.
+- [x] **22W5**: 21W6 to 21W8 ticked.
+- [x] **22W6 (low to medium; ran)**: `STILL_READ` through the slow door: a file pasted
+  into "!cat " or "/clear", Enter, the read slower than the wait: "Press Enter again
+  once it is in the box", and that Enter sent the line to Claude as words with the
+  file (21W2's state). Fixed: where the read that landed attached a file to such a
+  line, the line that stands is `WITH_FILE`. `test/s22-pane.test.mjs` (two).
+- [x] **22W7 (low)**: the skill card: "Its version is …."; "The skill that loads is
+  not the one named above: "…"."
+- [~] **22W8 (low)**: what a "!" line left running "ended with Claude Code" is a
+  warning now, no failure (`mod/store.js`, by the note's `left` without `stayed`).
+  [-] The fence stays: a line named last with nothing behind it reads better for one
+  line with backticks and worse for five lines (a row names up to five).
+- [x] **22W9 (low)**: "…what it printed is not known. The command ended with the
+  helper, or runs on if the helper was killed."; "A background task said something
+  and still runs."
+- Not got to: LOG's new entry; MORNING below line 120; whether /exit ends a schedule
+  that Claude Code keeps on disk (the held line's third sentence says it does).

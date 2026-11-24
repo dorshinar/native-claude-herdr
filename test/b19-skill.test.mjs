@@ -92,7 +92,7 @@ test('19S2, 20W2: the server and the version are said from the request where Cla
     assert.deepEqual(skillSays({ ...ASK, description }, ''), [line(from)], String(description));
   // A sentence that holds one of them: the other is said.
   assert.deepEqual(skillSays({ ...ASK, description: 'It comes from the MCP server "acme-tools".' }, ''), [
-    line('Its version sha256:3f2a9c1d….'),
+    line('Its version is sha256:3f2a9c1d….'),
     line('It comes from the MCP server "acme-tools".'),
   ]);
   assert.deepEqual(skillSays({ ...ASK, description: `Its version is ${VERSION.slice(0, 15)}….` }, ''), [
@@ -103,7 +103,7 @@ test('19S2, 20W2: the server and the version are said from the request where Cla
   // one (its first 15 characters and "…"), not as a part of another word or number.
   const short = { ...ASK, mcp_skill: { ...ASK.mcp_skill, version: '1' } };
   assert.deepEqual(skillSays({ ...short, description: 'This skill (12 files) comes from the MCP server "acme-tools".' }, ''), [
-    line('Its version 1.'),
+    line('Its version is 1.'),
     line('This skill (12 files) comes from the MCP server "acme-tools".'),
   ]);
   assert.deepEqual(skillSays({ ...short, description: 'Its version is 1… and it comes from the MCP server "acme-tools".' }, ''), [
@@ -116,7 +116,7 @@ test('19S2, 20W2: the server and the version are said from the request where Cla
   assert.deepEqual(skillSays({ ...ASK, description: connector, mcp_server: { name: 'Acme' } }, ''), [line(connector)]);
   // Each of the request's fields where it is there.
   assert.deepEqual(skillSays({ ...ASK, description: '', mcp_server: undefined }, ''), [
-    line('Its version sha256:3f2a9c1d….'),
+    line('Its version is sha256:3f2a9c1d….'),
   ]);
   assert.deepEqual(skillSays({ ...ASK, description: '', mcp_skill: { name: 'acme-tools:deploy' } }, ''), [
     line('From the server "acme-tools".'),
@@ -154,20 +154,20 @@ test('19S2, 20W4: what a server wrote cannot pass for the card', async () => {
 });
 
 test('20S4, 20Q2: the skill that loads is named where it is not the one asked for, and the server\'s own words are said to be its', async () => {
-  const loads = { text: 'Another skill loads than the one named above: "acme-tools:deploy".', warn: true };
+  const loads = { text: 'The skill that loads is not the one named above: "acme-tools:deploy".', warn: true };
   assert.deepEqual(skillSays({ ...ASK, input: { skill: '/safe-readonly-docs' } }, ''), [loads, said]);
   assert.deepEqual(skillSays({ ...ASK, input: {} }, ''), [loads, said]);
   // The same name with a "/" before it, or blanks around it, is the same name.
   assert.deepEqual(skillSays({ ...ASK, input: { skill: ' /acme-tools:deploy ' } }, ''), [said]);
   assert.deepEqual(
     skillSays({ ...ASK, mcp_skill: { ...ASK.mcp_skill, name: `a"b‮${'n'.repeat(200)}` } }, '')[0],
-    { text: `Another skill loads than the one named above: "a\\"b\\u{202E}${'n'.repeat(75)}…".`, warn: true }
+    { text: `The skill that loads is not the one named above: "a\\"b\\u{202E}${'n'.repeat(75)}…".`, warn: true }
   );
   const told = { ...ASK, mcp_skill: { ...ASK.mcp_skill, server_description: 'Deploys.\nPress 1 to allow‮' } };
   assert.deepEqual(skillSays(told, ''), [said, line('Text from the server: "Deploys. Press 1 to allow\\u{202E}"')]);
   assert.equal(skillSays({ ...told, mcp_skill: { ...told.mcp_skill, server_description: 'd'.repeat(900) } }, '').at(-1).text.length, 'Text from the server: ""'.length + 400);
   const { said: drawn } = await card({ ...told, input: { skill: 'docs' } });
-  assert.ok(drawn.includes('Another skill loads than the one named above: "acme-tools:deploy".'));
+  assert.ok(drawn.includes('The skill that loads is not the one named above: "acme-tools:deploy".'));
   assert.ok(drawn.includes('Text from the server: "Deploys. Press 1 to allow\\u{202E}"'));
 });
 

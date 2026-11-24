@@ -2380,6 +2380,11 @@ export class Composer {
         // from then on, and what Enter does now.)
         if (!over && said)
           landed.then(() => {
+            // (A file the slow read attached to a "/" line or a shell line: the line
+            // that stood said "Press Enter again once it is in the box", and that Enter
+            // sent the line to Claude as words with the file.)
+            if (this.unsent === said && this.pressedOn(press, true) === WITH_FILE)
+              return void this.notSent(WITH_FILE, cx);
             if (this.unsent !== said || !sameBox(this.boxNow(), said)) return;
             this.unsent = null;
             this.v.errorPassed(cx);

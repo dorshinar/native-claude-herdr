@@ -6210,3 +6210,60 @@ kept draft as acts; find and prompt search; `kept.js`, `newpane.js`, `sheets.js`
   back: the box is "fix the bug⏎!make test", the shell mark gone, NO LINE said, and
   Enter sends his command to Claude as words (the same under a drawn "/cl" list). The
   reverse case says a line. Fix: say a line while it holds (`errorWhile`).
+
+## 24A: agent (at 39badf1; everything under /tmp/p24-agent/: `walk/` (`walk.mjs`, `noroom.mjs`, `head-{a,b,c}.out`, `fix2.out`, `plant{1,2}.out`), `fix/`, `lines/`, `newpane/`)
+
+Not clean: two mediums that rest on an app timing no live fact holds, seven lows.
+These files had not been walked as a ground since they were written. THE WALKS:
+`agent.js`, `agentabsent.js`, `agentlists.js` on the real modules: 3,200 sequences of
+17 kinds of act (a reload, a restart, calls held, calls the app drops at a close, a
+block and a list arriving late): the state told, calls at rest, what a close leaves:
+0 failures; 24A1 in 62 seeds, 24A2 in 22. `newpane.js`: 10,235 sequences: never two
+conversations for one key. `agentkeys.js` `Handover`: 550. `standin.js` `linesFor`
+and its scripts under dash, `bash --posix`, busybox: 43 hostile titles, folders,
+kinds: always one OSC 7501 and one OSC 2, nothing injected; 4,000 random documents:
+0 failures. Four planted faults seen; one lived (`letGo` keeping `told`: the walk is
+thin on two panes of one conversation). Sound: the state told is the conversation's
+after every reload and restart; no call at rest; a closed pane leaves no timer; the
+layout's native blocks are never changed by a write; one conversation per split key.
+Not reached: far machines, the switch (`/agent off`), `Caretaker` inside the walk,
+two windows, `keyboard.js` `pressed` on the real class.
+
+- [ ] **24A2 (medium if the app's list is that late; ran in the stubs)**:
+  `agentabsent.js:452`, `:503`, `:511`: a pane whose tab is not shown gets two or
+  three stand-ins, each with a block: Herdr's agent list names it two or three times
+  until that tab is shown. `standFor` finds a stand-in it started only through
+  `terminals()`; on success the `tried` entry is deleted, on a write conflict reset
+  to "now"; another copy's next look, up to a second later, starts another. Needs a
+  terminal listed more than about a second after `hc run` answered (lag 1100 fails,
+  800 passes): unverified in the app. Fix (in `/tmp/p24-agent/fix/mod/agentabsent.js`):
+  keep the started address in `tried` and take it at `:452`; carry it over a
+  conflict; keep the entry 15 s after success: seeds 1 to 1200 go from 10 failures to
+  1 (seed 225: an `hc run` out across a reload leaves a stand-in with no block, on no
+  list: another thing).
+- [ ] **24A40 (medium; stub only)**: `agentkeys.js:205-216`: `frame` runs `pane.focus`
+  again at every frame while the first is on its way: he jumps to agent 1 and 40 ms
+  later to agent 2 (a held `agent.next`): the late commands land after the second
+  jump and the keyboard ends in pane 1 (seed 1062). Unverified: how long
+  `pane.focus` takes to land. Fix: before `:205`, return `later()` while `this.came`
+  is this terminal's and under `MOMENT` old: the 9 failures go; one of 139 hand-over
+  tests turns (the one pinning five a second).
+- [ ] **24A1 (low, narrow; ran)**: `agent.js:1473-1498`, `:1520`: a native pane left in
+  a stand-in's place (`size {px:0}`) when that stand-in ends stays with no room for
+  good (`[newTab, wait, swap, kill]`; by hand: close B, then swap A toward the edge
+  while B's stand-in still has its block). Fix, not run: in `settle`, where the
+  pane's own block is sized in px, trade it with a stand-in's block that is not.
+- [ ] **24A20 (low; ran)**: `newpane.js:180-186`: a new conversation starts by the
+  tab's eldest free copy's word, not its own: two keys seen by one document swap
+  folders and machines.
+- [ ] **24A21 (low; ran)**: `newpane.js:288-305`: a reload between the key and the ask
+  loses where he was: the conversation starts in the terminal's folder on the
+  space's machine.
+- [ ] **24A43 (low; ran)**: `agentkeys.js:220-229`: the 40 and 160 ms timers take the
+  keyboard with no look at a press made in the pane meanwhile.
+- [ ] **24A41 (low; ran)**: `standin.js:152, 178`: a folder with two spaces, a no-break
+  space or U+3000 is written with one space: `cd` fails silently.
+- [ ] **24A42 (low; ran in node)**: `standin.js:154`: the cut at 80 or 1000 splits a
+  surrogate pair.
+- [ ] **24A22 (low; ran)**: `newpane.js:364`: after a reload a waiting `new` pane is
+  blank up to 4 s.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Everything that must pass before a change goes anywhere: the lint, the node tests (a
 # test that hangs is ended after 30 s instead of staying for ever) and the python tests
-# (a run that hangs ends itself after eight minutes, or MC_TEST_LIMIT_S seconds, and says
+# (a run that hangs ends itself after fifteen minutes, or MC_TEST_LIMIT_S seconds, and says
 # where each thread stood: see the top of test/test_bridge.py).
 #
 #   tools/test.sh            all three

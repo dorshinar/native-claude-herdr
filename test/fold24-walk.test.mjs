@@ -381,16 +381,16 @@ const FAULTS = [
     'a run’s line is drawn only by the page that reaches the run’s first row',
     4000,
     ['long=1'],
-    32,
-    { O7: 32 },
+    33,
+    { O7: 33 },
   ],
   [
     'stay',
     'a click on a run’s line leaves the window the conversation’s last rows: the line he clicked goes, or the rows over it',
     4000,
     ['long=1'],
-    43,
-    { O6: 43 },
+    47,
+    { O6: 47 },
   ],
   // (24C3b as it was: one walk of the sixty, seed 3000, the one that was excused.)
   [

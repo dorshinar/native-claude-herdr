@@ -69,16 +69,16 @@ const FAULTS = [
     'a click on "Show later" turns no page',
     4000,
     ['long=1'],
-    42,
-    { P1: 42 },
+    43,
+    { P1: 43 },
   ],
   [
     'inside',
     'a run folded from a later page of it: the window stays inside the folded run, and rows come over the line he clicked',
     4000,
     ['long=1'],
-    26,
-    { O6: 26 },
+    25,
+    { O6: 25 },
   ],
   // What "Show later" counts, not held to what the frame holds.
   [

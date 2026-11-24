@@ -135,8 +135,8 @@ export const PLANTS = {
   // children: "Show earlier", "Show later", what the two count, the rows that come.
   byrows: [
     [
-      '        const { n, until } = this.held(this.first, MAX_ROWS, count);\n        this.limit = Math.max(this.limit, n);\n        this.skip = count - until;',
-      '        const drawn = Math.min(came, MAX_ROWS - this.limit);\n        this.limit += Math.max(0, drawn);\n        this.skip += came - Math.max(0, drawn);',
+      '      const { n, until } = this.held(this.first, MAX_ROWS, count);\n      if (!this.whole) this.limit = Math.max(this.limit, n);\n      else if (came > 0 || n < this.limit) this.limit = Math.max(1, n);\n      if (came > 0) this.skip = count - until;',
+      '      const drawn = Math.min(came, MAX_ROWS - this.limit);\n      this.limit += Math.max(0, drawn);\n      this.skip += came - Math.max(0, drawn);',
       'scroll.js',
     ],
     [

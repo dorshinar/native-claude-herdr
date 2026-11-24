@@ -343,7 +343,7 @@ test('/resume of a conversation that is not there: said, and nothing of the pane
   // One that is there: what was drawn of the conversation before is forgotten.
   await v.runLocal('resume', 'yes', cx);
   assert.equal(v.error, null);
-  assert.deepEqual(kept(), [0, 0, v.pos.base]);
+  assert.deepEqual(kept(), [0, 0, v.pos.tail]); // (scroll26: `base` is `tail`)
   assert.notEqual(v.pos.limit, 321);
   assert.equal(far.sent().length, 2);
 });

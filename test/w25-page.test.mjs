@@ -145,62 +145,64 @@ test('left by fold25b: "Show earlier" after calls ran still brings a page (the w
 // -- scroll.js alone -------------------------------------------------------------------------
 const { MAX_ROWS, Scroll } = await import('../mod/scroll.js');
 
-// A view that does not follow, a hundred rows, the last frame's children `drew` from row
-// 70 on; `kids`: what the rows from there on are as children now.
+// A hundred rows, the view at the end, the last frame's children `drew` from row 70 on;
+// `kids`: what the rows from there on are as children now. (scroll26: the window is held
+// by the row it begins at, `start`, from the moment the view leaves the end. It was held
+// by a count of what the last frame drew, `whole`: 26B1, 26B2, 26B4, 26H1, 26P1.)
 function stood(cut, drew = 30) {
   const pos = new Scroll();
   const world = { kids: drew };
   const held = (top, most, upTo) => ({ n: Math.min(most, world.kids), until: upTo });
-  pos.leave();
   pos.window(100);
   pos.keyRow({ users: [], ids: Array.from({ length: drew }, (_, i) => `r${i}`), from: 70, until: 100, held, cut });
   return { pos, world };
 }
 
 test('left by fold25b: a frame its time cut short does not hold the window to where it stopped', () => {
-  // The frame drew thirty of its forty and was ended: the next one has all forty.
+  // The frame drew thirty of its forty and was ended; he leaves the end: the window
+  // begins where its forty begin, not where the frame stopped.
   const cut = stood(true);
-  assert.equal(cut.pos.whole, false);
-  assert.equal(cut.pos.window(100).limit, 40);
-  // (The same frame, whole: the rows from its first on are thirty children, and stay.)
+  cut.pos.leave();
+  assert.equal(cut.pos.start, 60);
+  // (The same frame, whole: it began at row 70, and the window stays there.)
   const whole = stood(false);
-  assert.equal(whole.pos.whole, true);
-  assert.equal(whole.pos.window(100).limit, 30);
+  whole.pos.leave();
+  assert.equal(whole.pos.start, 70);
+  assert.equal(whole.pos.window(100).floor, 70);
 });
 
-test('left by fold25b: the window is held only while nothing moved it: a page turned, a run clicked, a find, the end followed', () => {
-  for (const [what, move] of [
-    ['turn', pos => pos.turn('earlier')],
-    ['span', pos => pos.span(most => ({ n: Math.min(most, 30), until: 100 }))],
-    ['holdAt', pos => pos.holdAt(50, 10)],
-    ['follow', pos => pos.follow()],
-    ['rows', pos => pos.rows(40)],
+test('left by fold25b: the window stays where it begins until an act moves it: a page turned, a run clicked, a find, the end followed', () => {
+  for (const [what, move, start, limit] of [
+    ['turn', pos => pos.turn('earlier'), 30, MAX_ROWS],
+    ['put', pos => pos.put(50), 50, MAX_ROWS],
+    ['holdAt', pos => pos.holdAt(50, 10), 50, 12],
+    ['follow', pos => pos.follow(), null, 40],
+    ['rows', pos => pos.rows(40), null, 40],
   ]) {
     const { pos } = stood(false);
+    pos.leave();
     move(pos);
-    assert.equal(pos.whole, false, what);
+    assert.deepEqual([pos.start, pos.limit], [start, limit], what);
   }
-  // Following again, the window is forty from the end whatever it had shrunk to.
+  // Following again, the window is forty from the end.
   const { pos } = stood(false);
-  assert.equal(pos.window(100).limit, 30);
+  pos.leave();
+  assert.equal(pos.window(100).limit, MAX_ROWS);
   pos.follow();
   assert.equal(pos.window(100).limit, 40);
 });
 
-test('left by fold25b: what the frame drew and what the count says must agree, and no count is over what a frame draws', () => {
-  // The count of children says 31 where the frame drew 30: not held.
-  const { pos, world } = stood(false);
-  world.kids = 31;
-  pos.keyRow({ users: [], ids: Array.from({ length: 30 }, (_, i) => `r${i}`), from: 70, until: 100, held: pos.asDrawn, cut: false });
-  assert.equal(pos.whole, false);
-  // Rows come under a held window: it grows to what a frame can draw and no further.
+test('left by fold25b: no window is over what a frame draws, and none is one row', () => {
+  // Rows come under a window that stays: it holds what a frame can draw and no more.
   const grown = stood(false);
+  grown.pos.leave();
   grown.world.kids = 500;
   const next = grown.pos.window(600);
-  assert.equal(next.limit, MAX_ROWS);
-  // Rows taken away (another conversation): the hold ends, the window is not one row.
+  assert.deepEqual([next.limit, next.floor], [MAX_ROWS, 70]);
+  // Rows taken away (another conversation, a rewind): the window is the last rows of
+  // what is left, not one row.
   const less = stood(false);
+  less.pos.leave();
   less.world.kids = 0;
-  assert.equal(less.pos.window(50).limit, 40);
-  assert.equal(less.pos.whole, false);
+  assert.equal(less.pos.window(50).floor, 10);
 });

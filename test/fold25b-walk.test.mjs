@@ -69,16 +69,16 @@ const FAULTS = [
     'a click on "Show later" turns no page',
     4000,
     ['long=1'],
-    43,
-    { P1: 43 },
+    41,
+    { P1: 41 },
   ],
   [
     'inside',
-    'a run folded from a later page of it: the window stays inside the folded run, and rows come over the line he clicked',
+    'a run folded from a later page of it: nothing keeps the window at its line, and the end’s rows come over the line he clicked',
     4000,
     ['long=1'],
-    24,
-    { O6: 24 },
+    1,
+    { O6: 1 },
   ],
   // (25W3: the plant `newer`, "Show later (N newer)" counts calls that stand behind the
   // line the page draws, was 5 of 60 by P2 and is none: the two lines count lines now,
@@ -96,9 +96,12 @@ const FAULTS = [
     '25W3 as it was: the pager’s two lines count rows',
     4000,
     ['long=1'],
-    29,
-    { P2: 29 },
+    26,
+    { P2: 26 },
   ],
+  // (scroll26: the plants are written in the window as it is now, `start` and a
+  // count of children: the same faults, other walks. `later` 43 to 41, `rowcount` 29
+  // to 26, `byrows` 1 to 34 and, by the click alone, 1 to 23.)
   // 25C1 as it was (the window counted by rows): by every sentence, and by the click's
   // alone ("after `page later` the rows drawn end later": the clause that would have
   // found 25C1. On the tree before the fix, 8 of the suite's hundred long walks: the
@@ -108,16 +111,16 @@ const FAULTS = [
     '25C1 as it was: the window is counted by rows',
     4000,
     ['long=1'],
-    1,
-    { P1: 1 },
+    34,
+    { O6: 21, P1: 13 },
   ],
   [
     'byrows',
     '25C1 as it was, by what a click on the pager’s line brings alone',
     4000,
     ['long=1', 'only=P1'],
-    1,
-    { P1: 1 },
+    23,
+    { P1: 23 },
   ],
 ];
 

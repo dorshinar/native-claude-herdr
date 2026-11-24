@@ -1830,7 +1830,13 @@ export class Agent {
       throw error;
     }
     const theirs = standIns({ machine }).map(s => bare(s.address));
-    const back = traded(doc.value, tab, bare(this.address), theirs);
+    const back = traded(
+      doc.value,
+      tab,
+      bare(this.address),
+      theirs,
+      this.at.pane
+    );
     this.settles += 1;
     // The pane itself in a stand-in's place, another pane's (standin.js `roomless`):
     // traded back from here too, as that stand-in's own copy does it (`back`, in that

@@ -470,8 +470,15 @@ export function withoutBlock(doc, id) {
 // (block ids), or null: the stand-in is in a place sized in px (its own), or it is not
 // clear who has that place instead.
 // `standIns`: the terminals of that machine that are stand-ins, as it names them.
+// `pane`: the stand-in's own native pane. Where more than one pane sits in a place
+// sized in px (two panes were traded into two stand-ins' places in one moment, before
+// either was traded back) and this one is among them, the stand-in trades with its
+// own pane: whoever had whose place, the pane gets a place with room and the block one
+// with none, and the other pair is traded back by its own copy the same way. (Nobody
+// traded there: "not clear who has that place", for each of the two copies, and both
+// panes had no room for good.)
 const inPx = block => typeof block.size?.px === 'number';
-export function traded(doc, tab, terminal, standIns = []) {
+export function traded(doc, tab, terminal, standIns = [], pane = null) {
   const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
   if (!at) return null;
   const blocks = [...blocksOf(at.tab.root)];
@@ -484,8 +491,12 @@ export function traded(doc, tab, terminal, standIns = []) {
       b.max !== 0 &&
       !standIns.includes(b.content?.terminal)
   );
-  return others.length === 1 && typeof others[0].id === 'string'
-    ? { standIn: own.id, other: others[0].id }
+  const other =
+    others.length === 1
+      ? others[0]
+      : others.find(b => pane !== null && b.id === bare(pane));
+  return other && typeof other.id === 'string'
+    ? { standIn: own.id, other: other.id }
     : null;
 }
 

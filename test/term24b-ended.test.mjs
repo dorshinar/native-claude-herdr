@@ -147,7 +147,8 @@ test('listed as anything but live: no terminal to type into, by the same count',
   assert.deepEqual(m.hc(), []);
 });
 
-test('"/terminal /doctor now": the words that were to be typed are the line that comes back', async t => {
+// (25C2: the box was "/doctor now": what comes back is the box as he pressed Enter on it.)
+test('"/terminal /doctor now": the line that comes back is the one he typed, and the sentence names the words that were to be typed', async t => {
   const m = await terminalPane(t);
   m.type('/terminal /doctor now');
   await m.enter();
@@ -160,7 +161,7 @@ test('"/terminal /doctor now": the words that were to be typed are the line that
     m.line(),
     'Not typed: Claude Code ended in the terminal before its prompt came up. Your line: /doctor now'
   );
-  assert.equal(m.c.text(), '/doctor now');
+  assert.equal(m.c.text(), '/terminal /doctor now');
 });
 
 test('the prompt that never comes is still said at two minutes, with the line on the clipboard: that terminal is there', async t => {

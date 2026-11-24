@@ -1803,21 +1803,38 @@ export class Composer {
       cx.notify();
       return null;
     }
+    return this.toTerminal(read.text, typed, read.text, false, cx);
+  }
+
+  // His line leaves the box for a terminal: THE ONE WAY, for both doors. Enter on a
+  // command of the terminal's (`inTerminal`: the line is the box's own), and /terminal
+  // with words behind it (`submitText`: the line is those words, "/terminal /ship
+  // high"; the pane's own hint sends him to that door, builtins.js `hint`).
+  //   line   what is typed into the terminal's prompt (commands.js `openInTerminal`)
+  //   typed  the box as he pressed Enter on it; `said`: the same, its pastes written out
+  //   own    he typed /terminal himself (a sentence names the command only then)
+  // The box is kept as it stands, a paste behind its token, and comes back whole where
+  // the door refuses and where the line fails later (`lineBack`): with its "/terminal "
+  // where he typed that. (By /terminal the box was cleared as for any command of the
+  // pane's and the line handed on alone: every refusal lost it, "/terminal /bug " with
+  // a pasted log was always refused and the paste was gone, and what failed later came
+  // back without the command he had typed.)
+  async toTerminal(line, typed, said, own, cx) {
     // (The box as it stands, a paste behind its token: `clear` empties the pastes.)
     const box = { text: typed, pastes: new Map(this.pastes) };
     this.clear(cx);
     // (His line, for ↑: as he typed it, to run again by his own Enter. With a paste
     // folded in it, written out: ↑ keeps no paste, and the line may not come back
     // into a box he typed in meanwhile.)
-    this.wentAs(box.pastes.size ? read.text : typed, false);
+    this.wentAs(box.pastes.size ? said : typed, false);
     this.v.error = null;
     // (Refused: his line is his again, under the pane's line that says why.)
-    if (!(await openInTerminal(this.v, cx, read.text, false, box))) this.lineBack(box, this.v.error, cx);
+    if (!(await openInTerminal(this.v, cx, line, own, box))) this.lineBack(box, this.v.error, cx);
     cx.notify();
     return null;
   }
 
-  // His line was taken out of the box for a terminal (`inTerminal`) and did not get
+  // His line was taken out of the box for a terminal (`toTerminal`) and did not get
   // there: it is his again. The one way back, for a refusal and for what fails later
   // (builtins.js `typeThere`). `box`: as he pressed Enter on it ({ text, pastes },
   // above); `why`: what the pane's line says of it.
@@ -2901,6 +2918,11 @@ export class Composer {
     }
     if (read.kind === 'shell') return this.shellLine(read.line, cx);
     if (read.kind === 'pane') {
+      // "/terminal LINE": his line goes to a terminal, by the way Enter on a command of
+      // the terminal's takes (`toTerminal`: the box kept, and his again where it does
+      // not get there). Plain /terminal is a command of the pane's as any other.
+      const there = read.command.name === 'terminal' ? read.args.trim() : '';
+      if (there) return this.toTerminal(there, typed, said, true, cx);
       // /plan, /fork, /background keep what is behind their name, to be sent next: only
       // the name goes, and the rest of the box stays as it stands, a paste behind its
       // token (put back written out, one that began with "!" made the box a shell line,

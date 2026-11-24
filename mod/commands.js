@@ -166,7 +166,7 @@ async function besideThis(v, from) {
 }
 
 // /terminal, and Enter on a command only the terminal's Claude Code has (composer.js
-// `inTerminal`): the conversation goes on in a terminal. True when one was asked for;
+// `toTerminal`): the conversation goes on in a terminal. True when one was asked for;
 // else the pane's line says why not.
 // One process per conversation: this pane's is gone before the terminal's starts
 // (transport.js `handOff`). With no conversation yet (nobody logged in, say) the
@@ -184,8 +184,8 @@ async function besideThis(v, from) {
 // pane. A line that cannot stand in a prompt as one line of his is refused before
 // anything ends here.
 // `own`: he typed /terminal himself (a sentence names the command only then).
-// `box`: the box as he pressed Enter on it ({ text, pastes }, composer.js `inTerminal`),
-// for where the line comes back later (`lineBack`).
+// `box`: the box as he pressed Enter on it ({ text, pastes }, composer.js `toTerminal`:
+// both doors with a line), for where the line comes back later (`lineBack`).
 // Where it is refused after Claude Code has ended here (the keyboard did not come back
 // to this pane; a terminal took the conversation meanwhile), the record says that the
 // conversation left, and the pane takes it back when nothing has it (builtins.js `back`).
@@ -449,7 +449,9 @@ export const COMMANDS = [
     description: 'Continue in a terminal beside the pane; with words: over the pane, typed there, not sent',
     hint: '[what to type there]',
     // With words behind it, those are typed into that Claude Code's prompt, for him to
-    // press Enter on there: "/terminal /doctor" (`openInTerminal`).
+    // press Enter on there: "/terminal /doctor" (`openInTerminal`). From the box that
+    // is composer.js `toTerminal`'s, which keeps the box for where the line comes
+    // back: only plain /terminal is run from here.
     run: (v, args, cx) => openInTerminal(v, cx, args.trim() || null, true),
   },
   {

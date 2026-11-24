@@ -5902,3 +5902,11 @@ files I did not touch: `new18-reads` "the reads end" at the 30 s limit, `rows5-r
    - The key table (MORNING, /help): unchanged; `test/keys.test.mjs` green after every item.
 9. **To look at live** (the test app, after the merge): (1) a card that cannot be drawn is not reachable by hand; what can be judged is `/status` on a healthy pane (no "Faults"), and the look of "Not understood". (2) /terminal under a form of 201 choices: the terminal opens, the card goes, and Claude there can be told to ask again. (3) A note of 60 lines from a watch: "… 20 more lines are not shown". (4) A Bash permission with a command over 300 characters in the heading: "⋯ N characters are not shown ⋯". (5) `/continue` in a folder with one conversation: "No earlier conversation in this folder.". (6) The link pulled (the machine's network off): "Not connected: …" as before.
 10. **The suites.** Lint 0. Node: 4,663 of 4,663 (146 s, `H17_SEEDS=40`, alone, at load 1 to 8), green at its second whole run: the first, taken after item 4 and before its last pins were turned, had 6 red, each a sentence this branch changed (`card23-throws` a question card's "Esc skips it", `sec6-quote` the quote's line, `struct8a-one` a parameter named `who`, and three of this branch's own tests of the section's words). Python: 1,454 OK (281 s, alone). No node file timed out at load. Not run: the app, a live Claude Code.
+
+## Live look after c23 and w23 (the main session, the test app 0.1.17, main at 73b6fdf: node 4663, python 1454 in w23's tree, lint 0)
+
+- Synced, `errors []`; the conversation woke with a message ("C1"); `/status` on a
+  healthy pane: the sheet as before, no "Faults" section.
+- Not seen: a part or a row that cannot be drawn (not reachable by hand), a form of
+  more than forty fields or 200 choices (no such server at hand), the "Not reading
+  the conversation" lines.

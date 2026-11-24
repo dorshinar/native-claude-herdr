@@ -5950,3 +5950,20 @@ files I did not touch: `new18-reads` "the reads end" at the 30 s limit, `rows5-r
   command" in the box's five sentences (the tests that quote them turned).
 - Not seen: a paste in the app on this machine (`xclip` would set the person's own
   clipboard), the Mac's paste race, Claude Code's answer to other unknown names.
+
+## Pass 23 closed (the main session, 2026-11-24 about 07:00 UTC; main at dd09641: node 4709, python 1454, lint 0)
+
+NOT clean. Eleven lens reports (security, rows, the pane, robustness, performance,
+protocol; then the daemon, the tests' two halves, thermo, words) under the rule "the
+ground, not the diff": three findings at the weight of a high (23P1 a long coloured
+line, 23T1 "/cl " and Enter, 23R1 a form of thousands of fields), a dozen mediums,
+lows in every lens; the box's fixer found seven more faults with a random walk
+(23H4 to 23H10) and the main session one with fresh seeds after the last fix. All
+fixed and merged: the main session (2487a1d and the documents' three), card23,
+draw23, box23, d23, c23, w23, box23b. Open on purpose: 23B4, 23C3 (declared), 23C7
+(c); what the "Left by" sections of pass 23 list. Seen live: 23P1, 23T20, 23T1, the
+field's undo (four facts), /status. The fixes made after a lens reported were seen
+by no reviewer: pass 24 (`tools/reviews/pass24.md`: the ground again, and a walk
+with an oracle wherever a lens has a state machine).
+
+# Pass 24 (2026-11-24; the brief: `tools/reviews/pass24.md`; main at dd09641 and after: node 4709, python 1454, lint 0)

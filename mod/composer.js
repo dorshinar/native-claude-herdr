@@ -1252,14 +1252,17 @@ export class Composer {
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote.typing(this.typed[1], text, cx)) return;
       // A long text that arrived in one step (a paste) is folded into a token.
-      // (Not what his last change took out of the box with a paste in it, coming back:
-      // his undo of that, or the same words pasted back. They stand as they stood, and
-      // the paste is behind its token again, `pastesNow`. Folded, they were one new
-      // paste whose words held the old one's token and nothing behind it: twelve lines
-      // typed by hand and a pasted log, all deleted and undone, and Claude was sent
-      // "[Pasted text #1 +15 lines]" for the log.)
+      // (Not the text the box held before his last change, coming back: his undo of
+      // that change, or the same words pasted back. They stand as they stood, and a
+      // paste among them is behind its token again, `pastesNow`. Folded, fourteen lines
+      // he had typed by hand, all deleted and undone, were a token he could not read or
+      // edit; and with a pasted log among them, one new paste whose words held the old
+      // one's token and nothing behind it: Claude was sent "[Pasted text #1 +15 lines]"
+      // for the log. And what a change took out with a paste in it, put in again at
+      // another place, `limbo`: lines cut and pasted further up.)
       const chunk = one;
-      const back = chunk !== null && this.limbo !== null && chunk.text === this.limbo.removed;
+      const back =
+        chunk !== null && (text === this.typed[0] || (this.limbo !== null && chunk.text === this.limbo.removed));
       const lines = chunk && !back ? foldable(chunk.text) : 0;
       if (lines) {
         const token = this.fold(chunk.text, lines);

@@ -65,8 +65,10 @@
 //     places behind it move (the lens' oracle left them).
 //   - Tab, ↑ and ↓ put another text in the box's place: the places move as for one
 //     replacement of all of it.
-//   - An undo that brings back 14 lines in one step is a long text that arrived in one
-//     step: folded, by design (the words are whole behind the token).
+//   - (Held against the box since 23T2, `field`: what his last change took out,
+//     coming back in one step, is his undo and stands as it stood, fourteen lines too.
+//     This oracle had called the token it was folded into "by design".) An undo
+//     further back that brings twelve lines in one step is folded still: OPEN.
 //   - An undo brings a deleted token's paste back only where it is the very next change
 //     (composer.js `limbo`); any later one brings back words, and Enter says so.
 //   - A change of his is read from the two texts and the cursor (boxmarks.js `editAt`:
@@ -856,6 +858,7 @@ async function walk(mac, acts, mode) {
       // change as the pane reads it (the cursor: where the kit leaves it after an undo
       // is not known, and the walk tries three places).
       seen.push({ text: now, anchors: places() });
+      const next = h.n === changes; // the undo of his very last change
       const e = { at: h.at, del: h.ins.length, ins: back };
       for (const b of pending) {
         const snap = h.anchors.find(x => x.a === b);
@@ -867,15 +870,18 @@ async function walk(mac, acts, mode) {
         else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
         else across(b, readings(e, now, h.before, at));
       }
-      const next = h.n === changes; // the undo of his very last change
       changes += 1;
       c.input.set_value(c.bang ? h.before.slice(1) : h.before);
       c.setRange({ start: at, end: at });
       c.input.say('change', {});
       if (T() !== h.before) {
-        // (A long text that came back in one step is folded, as one that arrived so: the
-        // words are whole behind its token. Where it stands is not followed further.)
+        // (OPEN, the ledger's "Left by box23b": the box knows the text before his last
+        // change, and no text before that. Twelve lines that an undo further back brings
+        // in one step, a letter typed since and taken off first, are folded as a long
+        // text that arrived so: the words are whole behind the token. Where it stands
+        // is not followed further.)
         const folded =
+          !next &&
           foldable(back) &&
           expandPastes(T(), c.pastes) === expandPastes(h.before, c.pastes);
         if (!folded) flag('field', { undo: true, want: h.before, got: T() });

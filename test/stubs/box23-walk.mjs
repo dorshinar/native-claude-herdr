@@ -246,8 +246,11 @@ async function walk(mac, acts, mode) {
   const moveAnchor = (a, e) => {
     const by = e.ins.length - e.del;
     if (!e.del) {
-      if (e.at < a.s || (e.at === a.s && a.e > a.s)) ((a.s += by), (a.e += by));
-      else if (e.at > a.s && e.at < a.e) ((a.e += by), (a.touched = true));
+      // (Words put in right in front of what was selected are no part of it. In front of
+      // a stretch that only says "somewhere in here", they may be: a bare cursor at
+      // its start stays before them.)
+      if (e.at < a.s || (e.at === a.s && a.e > a.s && !a.touched)) ((a.s += by), (a.e += by));
+      else if (e.at >= a.s && e.at < a.e) ((a.e += by), (a.touched = true));
       return;
     }
     const end = e.at + e.del;

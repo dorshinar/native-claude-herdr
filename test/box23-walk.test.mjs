@@ -6,18 +6,21 @@ import { test } from 'node:test';
 // what the oracle does not hold against the box, each with its reason): pass 23's
 // bugs-pane lens wrote it, and it runs here from now on. A CHANGE TO THE BOX RUNS THIS.
 // Every flag is a failure: a walk that fails is shrunk and written out in the message,
-// and `walkOf` reads that line back for a test of its own (test/box23-items.test.mjs).
+// and `walkOf` reads that line back for a test of its own (test/box23-h*.test.mjs).
 //
 // More walks than the suite's: BOX23_SEEDS=5000 tools/test.sh node test/box23-walk.test.mjs
 // (fresh seeds from BOX23_FROM on, 1000000 where none is given; a quarter as many twins).
 //
-// Red before pass 23's three fixes (23H1 a bare cursor's place, 23H2 a landing read from
-// the two texts, 23H3 a held Enter's repeat and the line), on main at 2487a1d:
-//   the named seeds   21 of 49 race walks, 1 of 4 twins
-//   race 1 to 600     5 (178, 181, 511, 521, 586)
+// Red on main at 2487a1d, before pass 23's fixes of the box (23H1 a bare cursor's place,
+// 23H2 a landing read from the two texts, 23H3 a held Enter's repeat and the line, and
+// 23H4 to 23H9, which this walk found once those were in):
+//   the named seeds   31 of 73 race walks, 1 of 4 twins, 1 of 4 of 60 acts
+//   race 1 to 600     6 (178, 181, 242, 511, 521, 586)
 //   twin 1 to 200     3 (156, 178, 181)
-// (the kinds: landing-fold 15, token-without-paste 5, sent-not-shown 5, landing 4, and
-// one each of ran-not-shown, answer-not-shown, command-args-not-shown, silent).
+//   60 acts, 1 to 100 1 (12)
+// (At the first three alone, of the lens' own 49 and 4 seeds: 21 and 1; the kinds:
+// landing-fold, token-without-paste, sent-not-shown, landing, ran-not-shown,
+// answer-not-shown, command-args-not-shown, silent, dead-token-unsaid.)
 import { once, plan, show, shrunk } from './stubs/box23-walk.mjs';
 
 // The seeds the lens named in the ledger (23H) and its brief, then the shortest walk of
@@ -46,7 +49,7 @@ const NAMED = {
   // before a line break of his; the oracle: the text before a read went in is
   // remembered as one before an edit is, and a later read's text is held against a
   // key by what went):
-  race60: [9600617, 9602260, 9611857, 9630380],
+  race60: [9600617, 9602260, 9611857, 9630380, 17000338],
 };
 // (23H10, a paste written in front of his command, has no seed: no walk drew it. Its
 // walk is written by hand in test/box23-h10.test.mjs, and the oracle has its flag.)

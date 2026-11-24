@@ -234,9 +234,10 @@ class WhatAStartIsGiven(unittest.TestCase):
 
     def test_a_slot_that_keeps_nothing_starts_with_what_the_pane_was_opened_with(self):
         given = {"model": "haiku", "env": {"CLAUDE_CONFIG_DIR": "/tmp/own"}}
-        # (And beside it, asked as the pane's /terminal asks: what a terminal is given on top, 11S1.)
+        # (And beside it, asked as the pane's /terminal asks: what a terminal is given on top, 11S1,
+        # and which of a Claude Code session's markers the environment here holds, 24Q4.)
         self.assertEqual(status_of("d11d2d", given), {"alive": False, "meta": None, "log": False, "start": given,
-                                                      "terminal": bridge.for_terminal(given)})
+                                                      "terminal": dict(bridge.for_terminal(given), drop_env=bridge.markers_in(os.environ))})
         self.assertEqual(status_of("d11d2d")["start"], {})
         # A state file whose options are no options (cut off, written by hand): the same, and `ensure` starts all the same.
         for n, kept in enumerate((None, "haiku", ["x"], 7)):

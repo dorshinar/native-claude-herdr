@@ -47,7 +47,15 @@ const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 // was said there), and that it is a copy which has not begun (`fork`: a terminal went
 // on in the original, and a copy made there has a name the pane never learns). A turn
 // here ends both. (A cut is said only while it still holds: bridge.py `started_with`.)
+// What the terminal must NOT inherit (`drop_env`): the names of a Claude Code session's
+// own markers that herdr-core's environment holds there, by the slot's word (bridge.py
+// `markers_in`; the daemon takes the same names out for its own Claude Code). With
+// them a terminal's Claude Code says "Transcript saving is off — inherited
+// CLAUDE_CODE_CHILD_SESSION marker" and saves nothing said there. Taken out by `env -u
+// NAME`, ahead of what is set (the one order GNU's and BSD's `env` both take). Only a
+// plain name is put there, each once, DROP_MOST at most, and none the pane sets itself.
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DROP_MOST = 32;
 export function terminalArgv(opts, id) {
   const o = opts ?? {};
   // (A copy first: "Fork from here" keeps both, and that person never went back.)
@@ -76,8 +84,16 @@ export function terminalArgv(opts, id) {
     if (o[key]) argv.push(flag, String(o[key]));
   for (const folder of o.add_dirs ?? []) argv.push('--add-dir', String(folder));
   argv.push(...(o.args ?? []).map(String));
-  // (With nothing to add the shell itself finds `claude`, a function of the person's too.)
-  return env.length ? ['env', ...env.map(([name, value]) => `${name}=${value}`), ...argv] : argv;
+  const set = new Set(env.map(([name]) => name));
+  const drop = [];
+  for (const name of Array.isArray(o.drop_env) ? o.drop_env.slice(0, 4 * DROP_MOST) : []) {
+    if (drop.length >= DROP_MOST) break;
+    if (typeof name === 'string' && ENV_NAME.test(name) && !set.has(name) && !drop.includes(name)) drop.push(name);
+  }
+  const words = [...drop.flatMap(name => ['-u', name]), ...env.map(([name, value]) => `${name}=${value}`)];
+  // (With nothing to drop and nothing to add the shell itself finds `claude`, a function
+  // of the person's too.)
+  return words.length ? ['env', ...words, ...argv] : argv;
 }
 
 // The terminal of the app that has a conversation open now, or null: one whose program

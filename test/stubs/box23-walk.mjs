@@ -89,9 +89,10 @@
 //     very place of a bare cursor that a paste was keyed at since (before or behind
 //     them: where the kit leaves the cursor after an undo is not known, not got to);
 //     a word typed in one step over a selection that begins as the word does.
-//   - The same text again has the places it had (boxmarks.js `spans`), also where he
-//     typed it again rather than undid: those places, or where his edits left them
-//     (`recall`). An undo itself is held to the places the text had, strictly.
+//   - The same text again has the places it had (boxmarks.js `spans`: the text before
+//     every edit, since 23C2), also where he typed it again rather than undid: those
+//     places, or where his edits left them (`recall`). An undo is held to the places
+//     the text had before the change it undoes, or had when the box last held it.
 //   - A paste of the same words over the same words changes no text, and one keyed
 //     over that selection after it still goes in behind it.
 //   - A key of his that wrote what stood there (a blank over a selected blank), undone:
@@ -884,6 +885,12 @@ async function walk(mac, acts, mode) {
         else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
         else across(b, readings(e, now, h.before, range.end));
       }
+      // (A read keyed after the change that is undone here, where the box has held
+      // this very text since: the places it had then, or where the undo leaves them.
+      // The marks remember the text before every edit since 23C2: " ", a paste keyed
+      // at its end, an undo that brings a blank back behind the cursor, an undo that
+      // takes the first away: the text of the key again, and the paste at its end.)
+      recall(h.before);
       changes += 1;
       c.input.set_value(c.bang ? h.before.slice(1) : h.before);
       c.setRange(range);

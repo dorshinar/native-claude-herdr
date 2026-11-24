@@ -302,8 +302,12 @@ test('21H3: a paste keyed over a selection takes its place while the words still
     [c => c.setRange({ start: 12, end: 15 }), 'fix AA and bar'],
     // He typed over what was selected: the paste goes in at the place, before it.
     [(c, mac) => mac.type('x'), 'fix AAx and bar'],
-    // …also where he typed the same words again: they are his typing now.
-    [(c, mac) => (mac.type('f'), mac.type('o'), mac.type('o')), 'fix AAfoo and bar'],
+    // …but where he typed the same words again, the box is the box of the key: the
+    // same text has the same places, and the paste takes the place it was keyed over.
+    // (Turned by 23C2. It was "fix AAfoo and bar", his typing kept, by a short way the
+    // reading took, and only while no second paste waited: with one keyed at the
+    // text's end it was "fix AA and barBB". test/box23b-c2.test.mjs.)
+    [(c, mac) => (mac.type('f'), mac.type('o'), mac.type('o')), 'fix AA and bar'],
   ]) {
     const mac = await onMac(t);
     const { c } = mac;

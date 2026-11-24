@@ -83,10 +83,15 @@ test('23H1: the marks remember a bare cursor inside or at the end of what an edi
     assert.deepEqual([mark.start, mark.end], [3, 3]);
     assert.equal(marks.spans, null);
   }
-  // (Words taken from the cursor on leave it where it is: nothing to remember.)
+  // (Words taken from the cursor on leave it where it is, and the text before them is
+  // remembered all the same. Turned by 23C2: nothing was, and a character deleted right
+  // behind a bare cursor and undone, the cursor before it, moved the paste behind it:
+  // the walk's seed 36000605.)
   const marks = new BoxMarks('ab cd');
   const mark = marks.lands({ start: 3, end: 3 });
   marks.across({ at: 3, del: 2, ins: '' }, { own: true });
+  assert.deepEqual([mark.start, marks.spans?.text], [3, 'ab cd']);
+  marks.read('ab cd', true, 3);
   assert.deepEqual([mark.start, marks.spans], [3, null]);
 });
 

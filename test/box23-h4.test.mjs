@@ -32,21 +32,28 @@ test('23H4: "dist", ⌘V behind it, Backspace twice, one undo: the paste lands b
   assert.equal(m.c.text(), 'disP1 ');
 });
 
-test("23H4: the marks remember each text an edit took a place of, the last eight, and a text that is the box's again lets go of those after it", () => {
-  const marks = new BoxMarks('abcdefghij');
-  const mark = marks.lands({ start: 10, end: 10 });
-  for (let n = 9; n >= 0; n -= 1)
+// (Turned by 23C2: the last eight were remembered, of the edits that reached into a
+// place; now of every edit across the marks, and sixty-four, a bound on what is kept.)
+test("23H4: the marks remember the text before each edit, the last sixty-four, and a text that is the box's again lets go of those after it", () => {
+  const T = 'a'.repeat(70);
+  const marks = new BoxMarks(T);
+  const mark = marks.lands({ start: 70, end: 70 });
+  for (let n = 69; n >= 0; n -= 1)
     marks.across({ at: n, del: 1, ins: '' }, { own: true });
   assert.equal(mark.start, 0);
   let held = 0;
   for (let s = marks.spans; s; s = s.older) held += 1;
-  assert.equal(held, 8, 'no more than eight');
+  assert.equal(held, 64, 'no more than sixty-four');
   // (Back through them: each text has its place again.)
-  for (let n = 1; n <= 8; n += 1) {
-    marks.read('abcdefghij'.slice(0, n), true, n);
-    assert.equal(mark.start, n, `"${'abcdefghij'.slice(0, n)}"`);
+  for (let n = 1; n <= 64; n += 1) {
+    marks.read(T.slice(0, n), true, n);
+    assert.equal(mark.start, n, `${n} characters`);
   }
   assert.equal(marks.spans, null);
+  // (The sixty-fifth back is not remembered: the place is read from the two texts, a
+  // letter put in behind the cursor, where the text of that length had it at its end.)
+  marks.read(T.slice(0, 65), true, 65);
+  assert.equal(mark.start, 64);
 });
 
 test("23H4: a paste that took the place of its own selection leaves nothing remembered: Enter's line break over what a second paste was keyed over, taken out again, and the second lands over it", async t => {

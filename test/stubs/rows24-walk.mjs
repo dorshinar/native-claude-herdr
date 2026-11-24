@@ -12,6 +12,8 @@
 //            is gone, then a new start (another recording from its first line)
 //   mixed    another recording's task lines between a recording's own lines
 //   hostile  one field of one real line set to a value of the wrong kind (`HOW`)
+//   scenes   a recording read whole, then five short scenes of the walk's own lines in
+//            an order of the seed's (`SCENES`), each with what a person expects of it
 // Not here: a line delivered twice (the lens' `twice`: a second row in about 7% of its
 // walks, and nothing sends a line twice: transport.js applies a chunk only at its own
 // offset).
@@ -31,6 +33,8 @@
 //   runs-dead         something runs for a daemon that is gone
 //   same-tasks        the tasks known are not both recordings'
 //   polluted          Object.prototype was written to
+//   scene-<name>      a scene of the walk's own lines did not end as a person expects
+//                     (`SCENES`: read from the lines the walk wrote, not from the store)
 // What a recording read whole and plain flags itself is its own, and is not held
 // against a walk of it (`once`).
 // Of a `hostile` walk only threw, rest-lost and polluted are held (`HELD`): its field is
@@ -451,6 +455,232 @@ export function walker(store = realStore) {
     store.ownBackground(s);
   }
 
+  // -- what the walk tells the store itself: scenes a person knows the end of ----------
+  // Five short scenes of lines the walk writes behind a recording (`KINDS.scenes`). What
+  // each must end in is read from the lines the walk wrote, never from the store: the
+  // rest of this oracle holds a walk against the store's own reading of the whole
+  // recording (`same`), and a fault that reads every line wrongly in the same way is the
+  // same on both sides (pass 24's tests lens: five such faults lived, each in ground no
+  // recording holds: a list that was refused, an error a command wrote, a record or
+  // nothing where a word stands).
+  //   refused   a list Claude Code took, then one that was refused (by Claude Code, or
+  //             by him): the checklist's count and its to-do are the first list's
+  //   kept      a task made, then updated with no new words (null where they stand): the
+  //             checklist still says the task by its words
+  //   error     what a command wrote as its error has a row that says it as it was
+  //             written, plain lines: no heading of its "#", no link of its brackets
+  //   agent     an agent's call whose answer names its agent by nothing that is a word:
+  //             it is among the tasks, once, and no task says "[object Object]"
+  //   record    a call that holds a record where a word stands: its row says no
+  //             "[object Object]", and says the record's own word
+  // Each: { name, make(rnd, id) → { how, lines, before(state), expects(state) } };
+  // `expects` answers null, or what is wrong.
+  const called = (id, name, input) => ({
+    type: 'assistant',
+    message: {
+      id: `msg_${id}`,
+      type: 'message',
+      role: 'assistant',
+      content: [{ type: 'tool_use', id, name, input }],
+    },
+    parent_tool_use_id: null,
+  });
+  const answered = (id, content, { error = false, structured } = {}) => ({
+    type: 'user',
+    message: {
+      role: 'user',
+      content: [
+        {
+          tool_use_id: id,
+          type: 'tool_result',
+          content,
+          ...(error ? { is_error: true } : {}),
+        },
+      ],
+    },
+    parent_tool_use_id: null,
+    ...(structured === undefined ? {} : { tool_use_result: structured }),
+  });
+  const SCENES = [
+    {
+      name: 'refused',
+      make(rnd, id) {
+        const list = tag =>
+          Array.from({ length: 2 + Math.floor(rnd() * 3) }, (_, i) => ({
+            content: `${tag} to-do ${i} of ${id}`,
+            status: pick(rnd, ['pending', 'in_progress', 'completed']),
+            activeForm: `Doing the ${tag} ${i} of ${id}`,
+          }));
+        const [took, not] = [list('first'), list('second')];
+        const how = pick(rnd, ['by Claude Code', 'by him']);
+        // (As a person reads a list: how many are done of how many, and the one it is
+        // at: the one being done, by what is being done; else the first not done.)
+        const done = took.filter(t => t.status === 'completed').length;
+        const cur =
+          took.find(t => t.status === 'in_progress') ??
+          took.find(t => t.status !== 'completed');
+        const at = cur ? (cur.status === 'in_progress' ? cur.activeForm : cur.content) : '';
+        const want = `${done}/${took.length} ${at}`;
+        return {
+          how,
+          lines: [
+            called(`${id}a`, 'TodoWrite', { todos: took }),
+            answered(`${id}a`, 'Todos have been modified successfully.', {
+              structured: { oldTodos: [], newTodos: took },
+            }),
+            called(`${id}b`, 'TodoWrite', { todos: not }),
+            answered(
+              `${id}b`,
+              how === 'by him'
+                ? "The user doesn't want to proceed with this tool use."
+                : 'InputValidationError: TodoWrite failed',
+              { error: true }
+            ),
+          ],
+          expects(s) {
+            const got = head(s, []).todo;
+            return got === want
+              ? null
+              : `the checklist says "${got}" after a list that was refused; the list that was taken says "${want}"`;
+          },
+        };
+      },
+    },
+    {
+      name: 'kept',
+      make(rnd, id) {
+        const words = `Paint the fence ${id}`;
+        const task = String(9000 + Math.floor(rnd() * 900));
+        const how = pick(rnd, ['words', 'what is being done', 'either']);
+        const input = { taskId: task, status: 'in_progress' };
+        if (how !== 'what is being done') input.subject = null;
+        if (how !== 'words') input.activeForm = null;
+        return {
+          how: `null for ${how}`,
+          lines: [
+            called(`${id}a`, 'TaskCreate', { subject: words, description: 'one line' }),
+            answered(`${id}a`, `Task #${task} created successfully: ${words}`, {
+              structured: { task: { id: task, subject: words, description: 'one line' } },
+            }),
+            called(`${id}b`, 'TaskUpdate', input),
+            answered(`${id}b`, `Updated task #${task} status`, {
+              structured: {
+                success: true,
+                taskId: task,
+                updatedFields: ['status'],
+                statusChange: { from: 'pending', to: 'in_progress' },
+              },
+            }),
+          ],
+          expects(s) {
+            // (Each to-do as the checklist says it: tools.js `todoText`.)
+            const said = (s.todos ?? []).map(t => `${t.status}: ${tools.todoText(t)}`);
+            return said.includes(`in_progress: ${words}`)
+              ? null
+              : `a task updated with no new words lost its own: the checklist ends ${JSON.stringify(said.slice(-2))}`;
+          },
+        };
+      },
+    },
+    {
+      name: 'error',
+      make(rnd, id) {
+        const words = `# no such thing ${id} [see](http://x.invalid)\nits second line`;
+        const subtype = pick(rnd, ['local_command', 'local_command_output']);
+        return {
+          how: subtype,
+          lines: [
+            {
+              type: 'system',
+              subtype,
+              content: `<local-command-stderr>${words}</local-command-stderr>`,
+            },
+          ],
+          expects(s) {
+            const row = s.items.findLast(
+              r => r.kind === 'notice' && String(r.text).includes(`no such thing ${id}`)
+            );
+            if (!row) return 'what a command wrote as its error has no row';
+            if (String(row.text) !== words)
+              return `what a command wrote as its error reads ${JSON.stringify(String(row.text).slice(0, 80))}`;
+            return rp.plainNotice(row)
+              ? null
+              : 'what a command wrote as its error is drawn as markup: its "#" a heading, its brackets a link';
+          },
+        };
+      },
+    },
+    {
+      name: 'agent',
+      make(rnd, id) {
+        const how = pick(rnd, ['a record', 'an empty text', 'a number', 'no word of it']);
+        const named = { 'a record': { id: 'x' }, 'an empty text': '', 'a number': 7 }[how];
+        let known = 0;
+        return {
+          how: `its agent named by ${how}`,
+          before(s) {
+            known = head(s, []).known;
+          },
+          lines: [
+            called(id, 'Agent', {
+              description: `look around ${id}`,
+              prompt: 'look',
+              subagent_type: 'Explore',
+            }),
+            answered(id, 'done', {
+              structured: {
+                status: 'completed',
+                prompt: 'look',
+                content: [{ type: 'text', text: 'done' }],
+                totalDurationMs: 5,
+                ...(how === 'no word of it' ? {} : { agentId: named }),
+              },
+            }),
+          ],
+          expects(s) {
+            const top = head(s, []);
+            if (top.known !== known + 1)
+              return `an agent's call that ended is not among the tasks: ${known} known before it, ${top.known} after`;
+            return BAD.test(top.tasks) ? `the tasks say ${top.tasks.slice(-80)}` : null;
+          },
+        };
+      },
+    },
+    {
+      name: 'record',
+      make(rnd, id) {
+        const word = `word${id}`;
+        const record = { text: word };
+        // (Not a Read's path: its row says "Read" and the error, nothing of a path
+        // that is a record. Seen by this scene; tools.js draws it so.)
+        const [name, input, field] = pick(rnd, [
+          ['Bash', { command: record, description: 'run it' }, 'command'],
+          ['Bash', { command: 'ls', description: record }, 'description'],
+          ['Grep', { pattern: record, path: '/w' }, 'pattern'],
+          ['WebSearch', { query: record }, 'query'],
+          ['TodoWrite', { todos: [{ content: record, status: 'pending' }] }, 'a to-do'],
+        ]);
+        return {
+          how: `${name}'s ${field}`,
+          lines: [
+            called(id, name, input),
+            answered(id, `InputValidationError: ${name} failed`, { error: true }),
+          ],
+          expects(s) {
+            const out = [];
+            const row = s.tools.get(id);
+            if (row) rowSays(row, 0, out, []);
+            const said = out.join('\n');
+            if (BAD.test(said)) return `the row says ${said.slice(0, 160)}`;
+            return said.includes(word)
+              ? null
+              : `the row of a call that holds a record where a word stands says nothing of it: ${said.slice(0, 160)}`;
+          },
+        };
+      },
+    },
+  ];
+
   const KINDS = {
     pieces(seed) {
       const rnd = mulberry32(seed);
@@ -686,6 +916,54 @@ export function walker(store = realStore) {
           });
       }
       return { f, flags, says: `${f} line ${i}: ${where}` };
+    },
+
+    // A recording read whole, then the walk's own scenes (`SCENES`), in an order of the
+    // seed's: each is held to what a person expects of it as soon as its lines are read,
+    // and at the end nothing the scenes brought says "[object Object]" and the like.
+    scenes(seed) {
+      const rnd = mulberry32(seed);
+      const f = pick(rnd, FIX);
+      const flags = [];
+      const s = createState();
+      const w = new Watch(s, flags);
+      let at = 0;
+      let last = { s: 0, t: 0 };
+      const feed = env => {
+        try {
+          apply(s, env);
+        } catch (e) {
+          threw(flags, e, at);
+        }
+        w.after(env, at);
+        at += 1;
+      };
+      for (const raw of RAW.get(f)) {
+        last = JSON.parse(raw);
+        feed(last);
+      }
+      // (What the recording says itself is its own.)
+      const own = new Set(saidBy(s).map(x => `${x.flag}|${x.what}`));
+      const order = [...SCENES];
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(rnd() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      const told = [];
+      let n = 0;
+      for (const scene of order) {
+        const made = scene.make(rnd, `sc${seed}n${told.length}`);
+        made.before?.(s);
+        for (const d of made.lines) {
+          n += 1;
+          feed({ s: (last.s ?? 0) + n, t: (last.t ?? 0) + 10 * n, k: 'c', d });
+        }
+        told.push(`${scene.name} (${made.how})`);
+        const off = made.expects(s);
+        if (off) flags.push({ flag: `scene-${scene.name}`, what: off });
+      }
+      for (const x of saidBy(s)) if (!own.has(`${x.flag}|${x.what}`)) flags.push(x);
+      return { f, flags, says: `${f}, then ${told.join(', ')}` };
     },
   };
 

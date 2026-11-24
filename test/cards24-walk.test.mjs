@@ -34,6 +34,17 @@ const NAMED = {
   dateTime: [
     2320, 2441, 3295, 3832, 4005, 4993, 5093, 5569, 6096, 6134, 6743, 6836,
   ],
+  // 24T5 (pass 24's tests lens): of the wider cards 1 to 6000, those of a file tool
+  // whose path is longer than a card holds (4,096) AND whose walk asks the door for a
+  // yes. A card that offers a yes there (askwords.js `choicesOf` without its first
+  // line) is flagged in each, before any act, and in 99 of the 6,000; a door that
+  // takes the yes (asks.js `answer` without its refusal) in each, and in no other of
+  // them. Of the suite's own 600 wider seeds: 9 and 1. (Counted with each fault
+  // planted in a copy of the tree: /tmp/mc-t24.)
+  unshown: [
+    53, 781, 873, 910, 1181, 1466, 1535, 1618, 1934, 2041, 2174, 2243, 2403,
+    2514, 2637, 3086, 3197, 3434, 4995, 5494, 5695, 5893,
+  ],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.CARDS24_SEEDS) || 0;
@@ -76,6 +87,14 @@ test(
   async () => {
     clean(await walked(range(1000, 600)), 'walks');
     clean(await walked(range(1, 600), { wide: true }), 'wider walks');
+  }
+);
+
+test(
+  'the walk: the 22 wider seeds of a file tool whose path the card does not hold whole, the door asked for a yes in each: no yes is offered, none is taken',
+  { timeout: LIMIT },
+  async () => {
+    clean(await walked(NAMED.unshown, { wide: true }), 'named wider walks');
   }
 );
 

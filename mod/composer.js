@@ -1319,8 +1319,12 @@ export class Composer {
         return this.place(this.typed[1], cx, one.at);
       // While the Quote button is offered, the first text typed comes after the quote.
       if (this.v.quote.typing(this.typed[1], text, cx)) return;
-      // (What his cut left: `cameSelected`. A key takes one character at most.)
-      if (person && text.length < was.length - 1) this.cutFrom = was;
+      // (What his cut left: `cameSelected`. A key takes one character at most. By any
+      // door: a paste the pane lands over what he selected, `pasted` and `land`, says
+      // its change and is no change of the field's, and is his cut all the same. Kept
+      // for the field's own changes alone, a word pasted over all his lines, a key and
+      // two undos left them a paste's token.)
+      if (text.length < was.length - 1) this.cutFrom = was;
       // A long text that arrived in one step (a paste) is folded into a token.
       // (Not the text the box held before his last change, coming back: his undo of
       // that change, or the same words pasted back. They stand as they stood, and a
@@ -2045,8 +2049,8 @@ export class Composer {
   get suggestion() {
     const text = this.session.state.suggestion;
     if (!text || runsHere(text) || keyword(text)) return null;
-    // (Nor a command of the terminal's Claude Code: Enter on it opens a terminal.)
-    if (this.terminalFor(reads(text.trimStart()))) return null;
+    // (Nor any other "/" line, a command of the terminal's Claude Code among them: Enter
+    // on that one opens a terminal. NAMES_FILE's first half: a "/" behind any blanks.)
     if (NAMES_FILE.test(text)) return null;
     return namesSkill(text, skillNames(this.session.state)) ? null : text;
   }

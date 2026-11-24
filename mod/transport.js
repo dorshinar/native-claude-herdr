@@ -583,7 +583,7 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
 // drops, another byte each time, and seldom at a line's end): the next is taken as it
 // came. `where`: the slot the count is kept for.
 const SHORT_MOST = 3;
-const short = new Map();
+const lacking = new Map();
 const LEFT_OUT = /"left_out":(\d+)\}\}\n?$/;
 function cameWhole(where, header, body, past) {
   // (An answer that names no place is the loop's to judge: `inLog`.)
@@ -599,7 +599,7 @@ function cameWhole(where, header, body, past) {
       last = null;
     }
     if (!last || typeof last !== 'object') {
-      short.delete(where);
+      lacking.delete(where);
       return false;
     }
   }
@@ -609,16 +609,16 @@ function cameWhole(where, header, body, past) {
   if (by < 0 && -by <= 2 * (body.split('\uFFFD').length - 1)) by = 0;
   if (by && !told && body.indexOf('\n') >= body.length - 1 && Number(LEFT_OUT.exec(body)?.[1]) + 1 === said) by = 0;
   if (!by) {
-    short.delete(where);
+    lacking.delete(where);
     return true;
   }
-  const before = short.get(where);
+  const before = lacking.get(where);
   const times = before && before.from === header.from && before.by === by ? before.times + 1 : 1;
   if (times > SHORT_MOST) {
-    short.delete(where);
+    lacking.delete(where);
     return true;
   }
-  short.set(where, { from: header.from, by, times });
+  lacking.set(where, { from: header.from, by, times });
   return false;
 }
 
@@ -1147,6 +1147,7 @@ export class Session extends Deadlines {
     this.starting = null; // a start that is under way (`ensure`): a Flight, asked `as` one of ASKINGS' words
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
     this.quick = 0; // reads in a row that brought nothing and came back at once (`breathe`)
+    this.failures = 0; // tries of the loop that failed in a row, since something of the log was last read (`run`)
     this.met = false; // …and it has been seen since: a read found it holding the slot (`meets`, `unmet`)
     this.frozen = null; // the daemon's process was found stopped: { pid }
     this.stale = false; // the daemon is of an earlier build of the pane, left running (`renew`)

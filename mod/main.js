@@ -98,6 +98,7 @@ import {
   MOD,
   Session,
   fetchBlob,
+  going,
   heldNotice,
   newUuid,
   sendNowLater,
@@ -1912,7 +1913,12 @@ export default class MyClaude extends View {
       this.error = 'Usage: /add-dir <folder>';
       return cx.notify();
     }
-    const sent = () => this.session.send({ op: 'adddir', path }, 30000);
+    // (A daemon on its last word for longer than the send waits: its own sentence
+    // ends "send that again", and nothing was sent.)
+    const sent = () =>
+      this.session.send({ op: 'adddir', path }, 30000).catch(e => {
+        throw going(e) ? new Error('this conversation is being put to sleep: run /add-dir again.') : e;
+      });
     if (await this.attempt('Not added', sent, cx)) this.sticky();
     cx.notify();
   }

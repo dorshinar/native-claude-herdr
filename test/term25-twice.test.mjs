@@ -114,7 +114,8 @@ test('with no conversation yet: a second Enter while the first line waits for it
   await w.line('/theme', '/theme');
   assert.equal(
     w.said(),
-    'Not opened in a terminal: one is being opened from this pane.'
+    // (25W6: "one is being opened": that terminal is in the list and stands open.)
+    'Not opened in a terminal: one was opened from this pane and waits for its prompt.'
   );
   assert.equal(opened(w), 1);
   await w.seconds(7);
@@ -139,7 +140,7 @@ test('a hand-over that was refused is over: the next Enter is taken', async t =>
   await w.line('/ship high', '/ship high');
   assert.equal(
     w.said(),
-    'Not opened in a terminal: Claude Code is still running here. Try again in a moment.'
+    'Not opened in a terminal: Claude Code is still running here. Press Enter again in a moment.'
   );
   assert.equal(opened(w), 0);
   w.here = false;

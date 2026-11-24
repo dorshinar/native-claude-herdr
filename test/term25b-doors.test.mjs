@@ -81,18 +81,19 @@ test('"/terminal /ship high" twice at once (Claude Code still ending here): the 
   assert.deepEqual(w.flags, []);
 });
 
-test('"/terminal /ship high" while Claude Code is still running here: /terminal\'s sentence, and the line back with its "/terminal "', async t => {
+test('"/terminal /ship high" while Claude Code is still running here: the sentence, and the line back with its "/terminal "', async t => {
   const w = await made(t, {
     far: { ops: { stop: { ok: true, gone: false } } },
   });
   await w.line('/terminal /ship high', '/ship high');
   assert.equal(
     w.said(),
-    'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.'
+    // (25W6: "Try /terminal again": a bare /terminal would type nothing.)
+    'Not opened in a terminal: Claude Code is still running here. Press Enter again in a moment.'
   );
   assert.equal(w.box(), '/terminal /ship high');
   assert.equal(w.m.ran('terminal.open').length, 0);
-  // The other door, the same state: its own line, its own sentence.
+  // The other door, the same state: its own line, the same sentence.
   const other = await made(t, {
     far: { ops: { stop: { ok: true, gone: false } } },
   });
@@ -100,7 +101,7 @@ test('"/terminal /ship high" while Claude Code is still running here: /terminal\
   await other.line('/ship high', '/ship high');
   assert.equal(
     other.said(),
-    'Not opened in a terminal: Claude Code is still running here. Try again in a moment.'
+    'Not opened in a terminal: Claude Code is still running here. Press Enter again in a moment.'
   );
   assert.equal(other.box(), '/ship high');
 });

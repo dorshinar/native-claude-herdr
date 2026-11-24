@@ -12,8 +12,13 @@ import { test } from 'node:test';
 
 import { terminalPane } from './stubs/term24.mjs';
 
+// (25W6: it ended "Try again in a moment.")
 const STILL =
-  'Not opened in a terminal: Claude Code is still running here. Try again in a moment.';
+  'Not opened in a terminal: Claude Code is still running here. Press Enter again in a moment.';
+// (25W6: where he typed something else meanwhile, "Press Enter" would be over other
+// words: the sentence says where his line is.)
+const KEPT =
+  'Not opened in a terminal: Claude Code is still running here. Your line is kept: ↑ in an empty box brings it back.';
 
 // A pane whose far side answers the hand-over when the test lets it.
 async function asked(t) {
@@ -46,7 +51,7 @@ test('24T6: he typed something while the far side was asked, and the refusal com
   refuse();
   await m.over();
   assert.equal(m.c.text(), 'and then the tests');
-  assert.equal(m.line(), STILL);
+  assert.equal(m.line(), KEPT);
   assert.deepEqual(m.app, []);
   assert.deepEqual(m.hc(), []);
   // (The refused line is not lost: it is the newest of what ↑ walks.)

@@ -39,6 +39,7 @@ import {
 } from './agentabsent.js';
 import { Handover, forgetListed } from './agentkeys.js';
 import {
+  BACK_MS,
   DOC,
   MOD,
   SLOT,
@@ -104,6 +105,11 @@ let remakeAt = 0; // when the next one may be ended (see remake)
 let remaking = null; // the Agent whose stand-in was ended and whose new one has no block yet
 const SWEEP_EVERY = 20000; // how often stand-ins whose native pane is gone are looked for
 const END_OUT = 20000; // an end asked for a switch this long ago with no answer gets none: its asker closed (see retireAgain)
+const AWAY_SOON = 2000; // while its conversation is in a terminal: how soon what still stands for the pane is ended again, at first (see keepAway)
+const AWAY_HELD = 3000; // …and how long a stand-in that has the keyboard is left to hand it to the pane first
+// Why the pane is not among Herdr's agents while its conversation is in a terminal, for /status.
+const AWAY_WORDS =
+  "not listed while the conversation is in a terminal: Herdr lists that terminal's Claude Code";
 let othersAt = 0; // when those of machines no copy of this app holds a pane on are next looked for (see sweepOthers)
 // Such a machine, while the lists have an orphan of it → { n: how often in a row it was asked in vain, at: not again before, ended: the stand-ins whose end was last asked for there }
 const others = new Map();
@@ -288,6 +294,14 @@ export class Caretaker extends Deadlines {
     return feed((p, ms, what) => this.guard(p, ms, what), machine, pane, lines);
   }
 
+  // Ends a stand-in whose conversation is in a terminal (agentabsent.js
+  // `speakForAbsent`), as an Agent does. Never fails.
+  end(address) {
+    return this.guard(hc(['kill', '--json', address]), 15000, 'hc kill').catch(
+      () => null
+    );
+  }
+
   // The copy's clock, once a second: its calls' deadlines, and the others' stand-ins
   // (one round a minute for all the copies there are, as for the panes that run).
   tick() {
@@ -339,6 +353,12 @@ export class Agent {
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
     this.retired = false; // not wanted, and what stood for it was ended
+    this.away = false; // its conversation is in a terminal's Claude Code, which Herdr lists: nothing stands for the pane (see elsewhere)
+    this.awaySince = 0; // since when it is away
+    this.goingAt = 0; // since when this copy knows its conversation as handed to a terminal with no such agent in the app's list (see elsewhere, attach)
+    this.awayAt = 0; // while away: when what still stands for the pane is next looked for (see keepAway)
+    this.awayTries = 0; // …and how often in a row something did
+    this.heldMove = false; // its block belongs at the tab's other end, and was left where it is while the conversation is on its way to a terminal (see settle)
     this.remade = new Set(); // the panes whose stand-in this copy ended to make it anew: once each (see outdated)
     this.notOwn = null; // a name the pane took for its own that no layout has as a pane of its conversation, or that a copy of another conversation holds (see own, disowns)
     this.awaited = null; // such a name that was in no layout at one look: looked for once more (see locate)
@@ -366,16 +386,23 @@ export class Agent {
 
   // `agent: false` in a pane's props leaves it out of Herdr's agents; so does the switch,
   // the app's own or its machine's.
-  get wanted() {
+  get on() {
     if (this.view.p.fixture || checking() || this.view.p.agent === false)
       return false;
     return !agentSwitch(this.machine);
   }
 
+  // Whether something is to stand for the pane now: it is one of Herdr's agents (`on`),
+  // and its conversation is not in a terminal's Claude Code (`away`: see elsewhere).
+  get wanted() {
+    return this.on && !this.away;
+  }
+
   // Why the pane is not among Herdr's agents, for /status.
   get offWords() {
     const off = agentSwitch(this.machine);
-    return off ? offWords(off) : 'off (agent: false in the props of this pane)';
+    if (off) return offWords(off);
+    return this.on ? AWAY_WORDS : 'off (agent: false in the props of this pane)';
   }
 
   // `/agent on` and `/agent off` (agentswitch.js): what there is to say about it, or null.
@@ -425,7 +452,7 @@ export class Agent {
     const now = Date.now();
     // A block that was written is watched before all else, and whatever the switch says.
     if (this.written && this.watch(now)) return;
-    if (!this.wanted) return this.retire();
+    if (!this.on) return this.retire();
     this.retired = false;
     speakForAbsent(this, now);
     // What the pane has learned of itself since says the pane this copy took is
@@ -445,6 +472,18 @@ export class Agent {
     // Until its log was read to its end, a pane does not know how its conversation
     // stands: what a piece of a long log ends on is the past (states.js `readToEnd`).
     if (!readToEnd(v.session)) return;
+    // Its conversation is in a terminal's Claude Code: nothing stands for the pane
+    // (see elsewhere), and what it does for others goes on (keepAway). Asked once the
+    // log is read: where the conversation is, is the log's word.
+    const report = v.report();
+    this.goingAt = report.away === 'going' ? this.goingAt || now : 0;
+    if (this.elsewhere(report.away, now)) return this.keepAway(now, clock);
+    // (A move of its block that was left while the conversation was on its way there:
+    // looked into again, see settle.)
+    if (this.heldMove && !report.away) {
+      this.heldMove = false;
+      this.order = null;
+    }
     if (now < this.retryAt) return;
     // The app's own word: the stand-in's block is among the panes while its terminal
     // lives. Not there (never made, ended, its machine started again, its block taken
@@ -469,7 +508,7 @@ export class Agent {
     if (!this.address) return;
     // (With the list this tick read: asked of the app again here, it was a third
     // reading of all the panes each second for every pane at rest.)
-    const said = this.say(all);
+    const said = this.say(all, report);
     // After a failure it is told again even with nothing new to say: the telling that
     // works is what shows the way to it is open again (see speaks).
     if (said.lines.join('\n') !== this.told || this.failures)
@@ -481,10 +520,10 @@ export class Agent {
   }
 
   // What the stand-in is to be told now: { status, lines }. `all`: the app's list of
-  // panes, where whoever asks has just read it (`tick`).
-  say(all = null) {
+  // panes, and `report`: what the pane says of itself, where whoever asks has just read
+  // them (`tick`).
+  say(all = null, report = this.view.report()) {
     const v = this.view;
-    const report = v.report();
     // Its folder means something only where Claude's folders are.
     const here = (v.p.machine ?? null) === (this.at?.machine ?? null);
     // Herdr takes an agent as looked at while its block is drawn, and a zoomed pane
@@ -570,6 +609,128 @@ export class Agent {
       .then(() => {
         this.busy = false;
       });
+  }
+
+  // While a conversation is in a terminal (/terminal, or Enter on a command only the
+  // terminal's Claude Code has), Herdr listed TWO agents for it: the pane's stand-in
+  // ("idle", with the title: true of the pane, where nothing runs) and the terminal's
+  // own Claude Code; a jump to the first landed in a pane that says "in a terminal".
+  // Herdr's protocol has no word for "not here" (OSC 7501: working, blocked, idle,
+  // done), so the true thing to say is nothing: the stand-in is retired while the
+  // terminal's Claude Code is one of Herdr's agents (`there`: the pane's word, main.js
+  // `report`, agentlists.js `awayIn`), and made again when it no longer is, by the
+  // path that makes one at a pane's start (attach). One agent for one conversation.
+  // Not before the terminal's Claude Code is listed (its prompt is up): from his Enter
+  // until then, and where no terminal ever comes, the stand-in is the conversation's
+  // only agent, and stays. (Seen in the test app, 2026-11-24: the end of the stand-in
+  // and the app's write that takes its block out leave the zoom and the keyboard on
+  // the terminal he types in.)
+  // Back here once the app's list has had no such agent for BACK_MS (`goingAt`: a
+  // list that misses a terminal at one look is no end, and would cost a stand-in
+  // started and ended, with two writes of the layout), or at once where the slot no
+  // longer says that the conversation was handed off. `where`: the pane's word
+  // ("there", "going", null). True while nothing is to stand for the pane.
+  elsewhere(where, now) {
+    if (where === 'there') {
+      if (!this.away) {
+        this.away = true;
+        this.awaySince = now;
+        this.awayAt = 0;
+        this.awayTries = 0;
+      }
+      return true;
+    }
+    if (!this.away) return false;
+    if (where === 'going' && now - this.goingAt < BACK_MS) return true;
+    this.away = false;
+    // (Looked for at once, and from the start: as a pane that begins.)
+    this.lookAt = 0;
+    this.looks = 0;
+    return false;
+  }
+
+  // The stand-ins that are to end while this pane's conversation is in a terminal, by
+  // the app's list: the pane's own, and those of the conversation whose pane no other
+  // copy holds (a pane of it whose tab is not shown: nobody else knows that its
+  // conversation is away without asking its daemon; a copy that holds its pane ends
+  // its own, when its log says so). And the one this copy remembers, where the list
+  // does not have it (yet): not where that address is another terminal's by now.
+  awayStandIns() {
+    const mine = this.at
+      ? standIns({ machine: this.at.machine, pane: this.at.pane }).map(s => s.address)
+      : [];
+    const kin = this.leftovers()
+      .filter(s => s.pane === this.paneId || !this.holder(s.pane))
+      .map(s => s.address);
+    const listed = [...new Set([...mine, ...kin])];
+    if (this.address && !listed.includes(this.address) && !this.anothers(this.address))
+      listed.push(this.address);
+    return listed;
+  }
+
+  // What a copy does while its conversation is in a terminal (see elsewhere).
+  // What stands for the pane ends: no write of the layout (the app takes a dead
+  // terminal's block out itself). Looked for again, by the app's list alone: one whose
+  // end did not land (its machine was away), one another screen's app made; soon at
+  // first, then ever more rarely (five minutes in the end) while something is found,
+  // and as often as a sweep while nothing is.
+  // And what the copy does for others goes on, as far as it needs no stand-in of its
+  // own: the stand-ins of panes that are gone end (sweep), a pane left in a stand-in's
+  // place with no room gets its room (astray, settle: its own, with no stand-in of
+  // its own to trade back), and a pane that does not run gets a stand-in, where this
+  // app has shown a block of this copy's before (standForAbsent: only a copy whose
+  // own block the app shows makes one for another).
+  keepAway(now, clock) {
+    const theirs = now >= this.awayAt ? this.awayStandIns() : null;
+    // Not one that has the keyboard at this moment (an agent key pressed in the pane
+    // put its stand-in in front, agentkeys.js `from`, as the terminal's prompt came
+    // up): the keyboard is handed to the pane first, as after any such key (`frame`:
+    // this copy still answers for the stand-in it holds). Looked at again in a
+    // moment, for AWAY_HELD at most.
+    const front = theirs ? (focused()?.terminal ?? null) : null;
+    if (front && theirs.includes(front) && now - this.awaySince < AWAY_HELD)
+      this.awayAt = now + 250;
+    else if (theirs) {
+      for (const address of theirs) void this.end(address);
+      this.address = null;
+      this.seen = false;
+      this.told = null;
+      this.toldStatus = null;
+      this.awayTries = theirs.length ? this.awayTries + 1 : 0;
+      this.awayAt = theirs.length
+        ? backoff(AWAY_SOON, this.awayTries - 1)
+        : now + SWEEP_EVERY;
+    }
+    if (now < this.retryAt) return;
+    // Its pane, where this copy began while the conversation was away (the mod's
+    // files were saved, the app started): found as at any start, and nothing is
+    // started for it. A copy that holds its pane is its pane's own to every other
+    // copy (agentabsent.js `ownCopy`), and sweeps as one.
+    if (!this.at) {
+      if (now >= this.lookAt) {
+        this.lookAt = backoff(3000, this.looks);
+        this.looks += 1;
+        return this.work(() => this.place());
+      }
+      return;
+    }
+    const all = panes();
+    if (now >= this.sweepAt && this.sweep(all))
+      return this.work(() => this.left());
+    if (all.some(p => p.pane === this.paneId) && this.astray(all))
+      return this.work(() => this.settle());
+    if (clock && this.seenAt) standForAbsent(this, now);
+  }
+
+  // Which pane this copy is, and nothing else (see keepAway). (And the pane's own
+  // place, while its document is at hand, as attach has it: one that sits in a
+  // stand-in's place came there before this copy began.)
+  async place() {
+    const found = await this.locate();
+    if (this.closed) return;
+    if (!found) throw new Error('the pane is not in a layout document');
+    this.at = found.at;
+    if (roomless(found.doc.value, this.at.tab, this.at.pane)) this.cramped ||= 1;
   }
 
   // Not wanted (any more): the switch went off, or `agent: false` came into the pane's
@@ -1122,6 +1283,15 @@ export class Agent {
     if (address) await this.end(address);
   }
 
+  // Whether a stand-in is still due at such a wait: the switch is on, and the pane's
+  // conversation is not in a terminal's Claude Code by now (the pane's word at this
+  // moment: `away` is the tick's, and no tick runs while a look is out. A look that
+  // waited through the terminal's start, its calls held or slow, went on to start a
+  // stand-in beside the terminal's agent, for the next tick to end).
+  due() {
+    return this.wanted && this.view.report().away !== 'there';
+  }
+
   async attach() {
     const found = await this.locate();
     if (this.closed) return;
@@ -1137,7 +1307,7 @@ export class Agent {
     const listed = await this.standIn(doc.value);
     let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
-    if (!this.wanted) return this.unwanted(address);
+    if (!this.due()) return this.unwanted(address);
     // What stands for the pane says that a turn runs or waits, and this copy has told
     // it nothing yet: it has said so since before this copy (the app was closed, the
     // mod's files were saved). The pane hears of it: a conversation that broke off
@@ -1172,13 +1342,22 @@ export class Agent {
     if (!address || placeOf(doc.value, bare(address))?.tab !== tab) {
       if (await this.switchedOff(machine)) return;
       if (this.closed) return this.leave(address);
-      if (!this.wanted) return this.unwanted(address);
+      if (!this.due()) return this.unwanted(address);
     }
     if (!address) {
       // The log is being read anew since this look began: what the pane would say of
       // itself now is the past (see tick). Looked into again when it has been read.
       if (!readToEnd(this.view.session)) {
         this.lookAt = Date.now() + 2000;
+        return;
+      }
+      // The conversation was handed to a terminal, and this copy has known the app's
+      // list without that terminal's agent for less than BACK_MS (a copy that begins
+      // while the list misses the terminal at one look; the same clock as for one
+      // that was away, see elsewhere): none is started yet. Looked into again when
+      // that time is over.
+      if (this.goingAt && Date.now() - this.goingAt < BACK_MS) {
+        this.lookAt = this.goingAt + BACK_MS;
         return;
       }
       const said = this.say();
@@ -1192,7 +1371,7 @@ export class Agent {
       address = await this.start(said.lines, folder);
       this.heard(said, address);
       if (this.closed) return this.leave(address);
-      if (!this.wanted) return this.unwanted(address);
+      if (!this.due()) return this.unwanted(address);
     }
     // Its block, written into the tab unless it is there. Another writer (the app, at
     // any change of a space or tab) makes the version stale: read again, then, a few
@@ -1209,7 +1388,7 @@ export class Agent {
         if (met) {
           if (this.closed) return gone(this.leave(address));
           // (Before the next write, where another writer came first.)
-          if (!this.wanted) return gone(this.unwanted(address));
+          if (!this.due()) return gone(this.unwanted(address));
         }
         const place = placeOf(doc.value, terminal);
         if (place?.tab === tab) {
@@ -1238,7 +1417,7 @@ export class Agent {
         } catch (error) {
           if (this.closed) return gone(this.leave(address));
           // (Not written, and the switch is off: there is no next look to place it.)
-          if (!this.wanted) return gone(this.unwanted(address));
+          if (!this.due()) return gone(this.unwanted(address));
           // The other writer may be tools/standin-clean.py, which sets the machine's
           // switch before it takes blocks out: then this one is not put back.
           if (readAgain(error, met) && (await this.switchedOff(machine)))
@@ -1251,7 +1430,7 @@ export class Agent {
     if (!placed) return;
     if (this.closed) return this.leave(address);
     // (Its block was being written as the switch went off: not left for the next tick.)
-    if (!this.wanted) return this.unwanted(address);
+    if (!this.due()) return this.unwanted(address);
     // What was told was told to one terminal. Another one found in its place (the one
     // this copy told ended, and a pane that runs, or another screen's app, made one for
     // this pane meanwhile) has heard none of it: it says what its maker told it, and
@@ -1426,7 +1605,8 @@ export class Agent {
     }
     // Two stand-ins for this pane (two copies of it attached in the same moment, each
     // past the look for one): the oldest stays, and is this copy's from now on.
-    const own = this.keepOldest();
+    // (Not while its conversation is in a terminal: none stays, see keepAway.)
+    const own = this.away ? [] : this.keepOldest();
     if (own.length > 1 && this.address !== own[0].address) {
       // (One to make anew is not taken up here: the next look finds it, see attach.)
       this.address = this.outdated(own[0]) ? null : own[0].address;
@@ -1612,6 +1792,9 @@ export class Agent {
     this.order = order;
     this.settles = 0;
     this.settleAt = 0;
+    // (No stand-in of its own, while its conversation is in a terminal: no block to
+    // have at an end of the tab. The pane's own room is looked into as ever.)
+    if (!this.address) return unplaced;
     const theirs = new Set(
       standIns({ machine: this.at.machine }).map(s => s.address)
     );
@@ -1690,6 +1873,16 @@ export class Agent {
       ? null
       : atItsEnd(doc.value, tab, bare(this.address), this.at.pane);
     if (moved) {
+      // Not while the conversation is on its way to a terminal: the terminal's pane
+      // beside this one is what made the block belong at the tab's other end, and the
+      // stand-in ends as soon as that terminal's Claude Code is listed (elsewhere), a
+      // second or a few later. Moved there first, each hand-over cost a write of the
+      // whole layout, and a second one when the terminal had ended. Looked into again
+      // when the conversation is here again (tick).
+      if (this.view.report().away) {
+        this.heldMove = true;
+        return;
+      }
       const wait = this.movedAt + MOVE_EVERY - Date.now();
       // Not now: looked into again when it may be (and only into a layout the app reads).
       if (wait > 0 || layoutOf(machine) !== 'ready') {

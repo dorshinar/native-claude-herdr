@@ -27,6 +27,9 @@ import {
   isForm,
   noSays,
   optionsOf,
+  pathAsked,
+  pathSays,
+  pathUnshown,
   pickSays,
   questionResponse,
   questionsAnswered,
@@ -753,8 +756,12 @@ function permissionBody(v, ask) {
       },
     ];
   });
+  // The path of a file tool is the heading's alone: drawn whole, over as many lines as
+  // it takes; one longer than any file's is cut there, and the card takes no yes
+  // (askwords.js `pathUnshown`: said under the box, next to its one button).
+  const unwhole = pathUnshown(req);
   return {
-    title: headed(seen(title)),
+    title: pathAsked(req) !== null && !unwhole ? seen(title) : headed(seen(title)),
     wrap: true,
     glyph: 'shield',
     color: t.blocked ?? t.warn,
@@ -787,6 +794,9 @@ function permissionBody(v, ask) {
             .text_size(SIZE.tiny)
             .text_color(t.dim)
             .child(`${where}: ${seen(req.blocked_path)}`)
+        : null,
+      unwhole
+        ? div().id(`${boxId}-unwhole`).text_size(SIZE.small).text_color(t.warn).child(pathSays(unwhole))
         : null,
     ],
   };
@@ -1841,6 +1851,13 @@ export class Asks {
   async answer(ask, key, cx, text) {
     // (Any choice but the "no": of a card that is not drawn, `blind`.)
     if (key !== 'deny' && this.blind(ask)) return this.unseenSays(ask, cx);
+    // (Nor of a file tool whose path the card does not hold whole: askwords.js
+    // `pathUnshown`. The card has no button for it; this is the door every key and
+    // command comes through.)
+    if (key !== 'deny' && ask.kind === 'permission' && pathUnshown(ask.request)) {
+      this.cardSays(ask, `Not answered: ${pathSays(pathUnshown(ask.request))}`);
+      return void cx.notify();
+    }
     // (A shell line or a "/" line in the box is no word of his to Claude: the "no" of a
     // click or of Esc goes without it, and it stays where it is, as Enter there would
     // not have given it to the card. composer.js `forNo`.)

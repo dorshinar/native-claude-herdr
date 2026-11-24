@@ -99,6 +99,8 @@ export const guarded = ask => Boolean(ask?.request?.default_to_no);
 export function choicesOf(ask) {
   const req = ask.request ?? {};
   if (ask.kind === 'permission') {
+    // (A file tool whose path the card does not hold whole takes no yes: `pathUnshown`.)
+    if (pathUnshown(req)) return [{ key: 'deny', label: 'Deny', detail: 'esc', tone: 'bad' }];
     const out = [{ key: 'allow', label: 'Allow once', tone: 'ok' }];
     // Claude Code can ask that a call gets no standing rule (one auto mode's check held
     // back, say): then there is no "always".
@@ -912,8 +914,47 @@ export function unseen(name, input) {
   return out;
 }
 
-// A card's heading names what it asks about whole (a file, however deep its folder), up
-// to a length no path has: past that, its two ends and how much is between them.
+// WHAT HE APPROVES IS ON THE CARD, WHOLE. A file tool (Write, Edit, MultiEdit,
+// NotebookEdit, Read) names its file in the card's heading and nowhere else: so the
+// path is never cut where the card can be approved. The heading was cut at HEADING
+// characters whatever it held: a path of 608 read "Write /w/src/…/doc⋯ 315 characters
+// are not shown ⋯ssh/./././…/authorized_keys?", neither ".ssh" nor "../" on the card,
+// and "Allow once" answered allow.
+//   - `pathAsked`: the path such a call names, null for any other call;
+//   - up to PATH characters (written out, `seen`: what the heading draws) it is drawn
+//     whole, over as many lines as it takes. PATH is the longest path a system takes
+//     (4,096 on Linux, 1,024 on a Mac): no file has a longer one;
+//   - past that the heading has its two ends and the count, and the card can only be
+//     denied (`pathUnshown`: how many characters the path has then, else 0; `choicesOf`
+//     has "Deny" alone, asks.js `answer` takes no other key), as a form that is not
+//     drawn whole can only be declined; `pathSays` is what the card says of it, next
+//     to its button.
+const FILED = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path', Read: 'file_path' };
+export const PATH = 4096;
+export function pathAsked(req) {
+  if (!Object.hasOwn(FILED, req?.tool_name) || !record(req.input)) return null;
+  // (As the card reads it: asks.js `permissionBody`.)
+  const path = req.tool_name === 'Read' ? req.input.file_path : (req.input.file_path ?? req.input.notebook_path);
+  return typeof path === 'string' ? path : null;
+}
+// (Asked at every frame and key: worked out once for the request.)
+const paths = new WeakMap();
+export function pathUnshown(req) {
+  if (!record(req)) return 0;
+  const had = paths.get(req);
+  if (had && had.input === req.input && had.tool === req.tool_name) return had.count;
+  const path = pathAsked(req);
+  // (Not written out where its length alone says it: a megabyte of a path.)
+  const length = path === null ? 0 : path.length > PATH ? path.length : seen(path).length;
+  const count = length > PATH ? length : 0;
+  paths.set(req, { input: req.input, tool: req.tool_name, count });
+  return count;
+}
+export const pathSays = count =>
+  `This path has more characters than are shown (${grouped(count)}): the call can only be denied here. Deny it; to allow it, go on in a terminal with /terminal and have Claude ask again.`;
+
+// Any other heading names what it asks about up to HEADING characters: past that, its
+// two ends and how much is between them.
 const HEADING = 300;
 export function headed(text, most = HEADING) {
   if (text.length <= most) return text;

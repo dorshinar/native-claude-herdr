@@ -144,7 +144,8 @@ export const NOT_ONE_LINE =
 // submitted (builtins.js `typeThere`); null: nothing, the terminal stays beside the
 // pane. A line that cannot stand in a prompt as one line of his is refused before
 // anything ends here.
-export async function openInTerminal(v, cx, line = null) {
+// `own`: he typed /terminal himself (a sentence names the command only then).
+export async function openInTerminal(v, cx, line = null, own = false) {
   const id = v.session.state.session.id;
   if (resumedIn(id)) {
     v.error =
@@ -173,8 +174,7 @@ export async function openInTerminal(v, cx, line = null) {
       return false;
     }
     if (!gone) {
-      v.error =
-        'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.';
+      v.error = `Not opened in a terminal: Claude Code is still running here. Try ${own ? '/terminal ' : ''}again in a moment.`;
       return false;
     }
     v.sticky();
@@ -362,11 +362,14 @@ export const COMMANDS = [
   },
   {
     name: 'terminal',
-    description: 'Continue this conversation in a terminal beside the pane; words after it are typed there',
+    // (Under ninety characters, as every row of the list. Alone: beside the pane. With
+    // words: the terminal takes the pane's place, the words stand in its prompt, and
+    // nothing is sent: the row said "words after it are typed there", and neither.)
+    description: 'Continue in a terminal beside the pane; with words: over the pane, typed there, not sent',
     hint: '[what to type there]',
     // With words behind it, those are typed into that Claude Code's prompt, for him to
     // press Enter on there: "/terminal /doctor" (`openInTerminal`).
-    run: (v, args, cx) => openInTerminal(v, cx, args.trim() || null),
+    run: (v, args, cx) => openInTerminal(v, cx, args.trim() || null, true),
   },
   {
     name: 'rewind',

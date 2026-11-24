@@ -42,7 +42,8 @@ const TRIES = 3; // …and how often in all, for one version
 // says no status until he answered: the terminal stays over the tab meanwhile.
 const PROMPT_MS = 120000;
 const KEYS_MS = 10000; // what herdr-core is given to press the keys
-const LISTED_MS = 5000; // how long the app has to list the terminal it was asked to open
+const LISTED_MS = 5000; // how long the app has to list the terminal it was asked to open, and its pane
+const LIST_NAP_MS = 100; // …between two looks at its lists
 const SAID_MS = 60000; // how long his "/" line waits for Claude Code's word that it does not start here
 const GONE_LOOKS = 2; // looks in a row without the terminal before the conversation is taken back
 const NAP_MS = 500; // between two looks for the prompt of the terminal's Claude Code (twice a look of the clock's)
@@ -204,7 +205,13 @@ export async function typeInto(v, address, text, seen = false) {
 //   - Then the line is typed (`typeInto`). Where it could not be, both panes are shown
 //     again, and the pane says the line for him to type, with it on the clipboard.
 // The terminal the app opened at the pane's ask, where no conversation names it (none
-// yet): the live one that was not listed before the ask and runs what was asked.
+// yet): the live one that was not listed before the ask and runs what was asked, word
+// for word. The first word, the program, also where the app lists it as the path it
+// was found at ("/home/u/.local/bin/claude" for `claude`): by the path's last part,
+// and only where a bare name was asked for. A path that was asked for is compared
+// whole (another program of that name is another), and so is every later word.
+const sameProgram = (listed, asked) =>
+  listed === asked || (!asked.includes('/') && listed.slice(listed.lastIndexOf('/') + 1) === asked);
 const askedFor = asked =>
   asked
     ? (terminals().find(
@@ -213,7 +220,9 @@ const askedFor = asked =>
           !asked.listed.has(t.address) &&
           Array.isArray(t.argv) &&
           t.argv.length === asked.argv.length &&
-          t.argv.every((word, i) => word === asked.argv[i])
+          t.argv.every(
+            (word, i) => typeof word === 'string' && (i === 0 ? sameProgram(word, asked.argv[0]) : word === asked.argv[i])
+          )
       ) ?? null)
     : null;
 
@@ -223,20 +232,24 @@ export async function typeThere(v, cx, opened, id, line, said = null, asked = nu
   // (An address the app answered has not been seen in its list yet.)
   let seen = false;
   // (The app answers a mod's `run` nothing: the terminal is the one that picks the
-  // conversation up, listed a moment after the ask; its pane by the panes' list.)
-  for (let until = Date.now() + LISTED_MS; !address && Date.now() < until; ) {
-    address = (resumedIn(id) ?? askedFor(asked))?.address ?? null;
-    seen = Boolean(address);
-    if (!address) await v.session.nap(100);
+  // conversation up, listed a moment after the ask; its pane by the panes' list, which
+  // may have it a look later than the terminals' list has the terminal. Both are
+  // looked for, LISTED_MS in all and so many looks: looked for once, a pane listed
+  // late was never shown alone, and the terminal stayed beside.)
+  const until = Date.now() + LISTED_MS;
+  for (let look = 0; look <= LISTED_MS / LIST_NAP_MS; look += 1) {
+    if (!address) {
+      address = (resumedIn(id) ?? askedFor(asked))?.address ?? null;
+      seen = Boolean(address);
+    }
+    if (address) pane ??= panes().find(p => p.terminal === address)?.pane ?? null;
+    if ((address && pane) || Date.now() >= until) break;
+    await v.session.nap(LIST_NAP_MS);
   }
-  pane ??= address
-    ? (panes().find(p => p.terminal === address)?.pane ?? null)
-    : null;
   if (pane) runApp('pane.zoom', { pane });
-  const why = address
-    ? await typeInto(v, address, line, seen)
-    : 'the app did not say which terminal it opened';
-  if (!why) return true;
+  const why = address ? await typeInto(v, address, line, seen) : null;
+  if (address && !why) return true;
+  // (Only where it is still shown alone: he may have shown both panes himself.)
   if (pane && panes().find(p => p.pane === pane)?.zoomed)
     runApp('pane.zoom', { pane });
   if (why === ENDED_THERE) {
@@ -253,8 +266,15 @@ export async function typeThere(v, cx, opened, id, line, said = null, asked = nu
     cx.notify();
     return false;
   }
-  v.copy(`typed:${address ?? ''}`, line, cx);
-  const text = `${said ? `${said} ` : ''}Not typed in the terminal: ${why}. Type it there yourself (it is on the clipboard): ${line}`;
+  // On the clipboard by this alone, not as one of the pane's Copy buttons (main.js
+  // `copy` tells the quote service that the text was copied from the conversation:
+  // his command line would be offered as a quote).
+  cx.write_to_clipboard(line);
+  // (Where no terminal was found, the cause as it is: the app was asked, and its list
+  // did not show one in time. One may have opened all the same.)
+  const text = address
+    ? `${said ? `${said} ` : ''}Not typed in the terminal: ${why}. Type it there yourself (it is on the clipboard): ${line}`
+    : `${said ? `${said} ` : ''}Not typed in the terminal: ${id ? 'no terminal with this conversation' : 'no new terminal'} appeared in the app's list within ${LISTED_MS / 1000} seconds. If one opened, type the line there yourself (it is on the clipboard): ${line}`;
   // (While the conversation is there: a turn here is the past of this line.)
   if (v.session.handedOff) v.errorWhile(text, () => v.session.handedOff);
   else v.error = text;
@@ -303,7 +323,12 @@ class Builtins {
     cx.spawn(async cx => {
       try {
         const found = await scan(s, version);
-        if (this.askedFor !== version) return;
+        // (Not for a version the conversation runs no more: another Claude Code
+        // started while this was read. The next look asks for that one.)
+        if (this.askedFor !== version || s.state.session.version !== version) {
+          this.askedFor = null;
+          return;
+        }
         this.commands = found;
         this.known = true;
         cx.notify();
@@ -383,7 +408,12 @@ class Builtins {
     if (!said) return;
     this.slash = null;
     if (unfit(sent.text)) return;
-    v.error = `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
+    // (A line with a character the pane cannot type there is opened and not typed:
+    // "/ship:steward" is a real command. The hint promises no more than that.)
+    const { odd } = keysFor(sent.text);
+    v.error = odd
+      ? `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation; the line has a character the pane cannot type there (${unhidden(odd)}): type it there yourself.`
+      : `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
     v.failed.news = true;
     cx.notify();
   }

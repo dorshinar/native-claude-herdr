@@ -4,6 +4,9 @@ For every command a pane sends, what it is ANSWERED against what the slot then H
 file, its log), at three places of the daemon's end:
 
 - before the last word: answered as done, and written;
+- while the daemon ends (told to stop, Claude Code gone, the last word not said),
+  through its SOCKET, which takes callers until the daemon shuts its door (26D3): the
+  answer and the slot agree, and what would start or drive Claude Code is told GOING;
 - behind it: not answered as done (GOING, or refused), and NOTHING written;
 - exactly in between: the command's own thread (or the thread that takes Claude Code's
   answer for it, or its "!" line's own) is HELD at one line of its way, the daemon ends
@@ -230,6 +233,8 @@ OPS = [
 ]
 # What ends the daemon itself, or only asks: done whenever it is asked, and it writes nothing of its own.
 ALWAYS = ("stop", "stop --wait", "status", "detach")
+# What would start Claude Code or needs one that runs: a daemon that ends tells each to come again.
+STARTS = ("user", "bash", "cd", "mode", "model", "trust", "restart", "interrupt")
 
 
 class Hold:
@@ -379,7 +384,38 @@ def behind(op):
         bad.append("%s, behind the last word: WRITTEN BEHIND THE LAST WORD" % op.name)
     if op.name not in ALWAYS and (answer.get("ok") is not False or not answer.get("error")):
         bad.append("%s, behind the last word: NOT REFUSED: %r" % (op.name, answer))
+    if op.name in STARTS + ("adddir", "stop --handoff") and answer.get("error") != bridge.GOING:
+        bad.append("%s, behind the last word: NOT TOLD TO COME AGAIN: %r" % (op.name, answer))
     table(op, "behind", answer, w)
+    w.away()
+    return bad
+
+
+def ending(op):
+    w = World(op).begin()
+    there, go = threading.Event(), threading.Event()
+    real = w.d.end_shells
+
+    def end_shells():
+        real()
+        there.set()
+        go.wait(30)
+
+    w.d.end_shells = end_shells
+    w.end()
+    assert there.wait(20), "the daemon never came to its end"
+    try:
+        answer = bridge.talk(w.slot, op.cmd(w), timeout=20)
+    except OSError as e:
+        answer = {"none": str(e)}
+    go.set()
+    w.over()
+    bad = judged(w, answer, "while the daemon ends")
+    if "none" in answer:
+        bad.append("%s, while the daemon ends: NOT ANSWERED: %r" % (op.name, answer))
+    elif op.name in STARTS and answer != {"ok": False, "error": bridge.GOING}:
+        bad.append("%s, while the daemon ends: NOT TOLD TO COME AGAIN: %r" % (op.name, answer))
+    table(op, "ending", answer, w)
     w.away()
     return bad
 
@@ -397,7 +433,13 @@ def steps_of(op):
     w.end()
     w.over()
     w.away()
-    return seen
+    # (Behind one step and before the next, with no step between, is one place: held
+    # before the next. Each thread's own way: the reader's and the line's are their own.)
+    places = []
+    for role in ("op", "reader", "line"):
+        way = [one for one in seen if one[0] == role]
+        places += [one for n, one in enumerate(way) if not (one[2] == "out" and n + 1 < len(way) and way[n + 1][2] == "in")]
+    return places
 
 
 def between(op, target):
@@ -412,7 +454,10 @@ def between(op, target):
     asker = threading.Thread(target=asks)
     asker.start()
     where = "held %s %s %s (%d)" % (target[0], "before" if target[2] == "in" else "behind", target[1], target[3])
-    if not hold.held.wait(10):
+    deadline = time.time() + 20
+    while not hold.held.wait(0.01) and asker.is_alive() and time.time() < deadline:
+        pass
+    if not hold.held.is_set():
         # (The command never came there this time: it is over, and the daemon ends as before it.)
         asker.join(20)
         where += ", not reached"
@@ -420,7 +465,7 @@ def between(op, target):
     # given a moment to come to the lock. Any other is held until the daemon has ended.
     lock = has_a_lock(w.d) if hold.held.is_set() else None
     w.end()
-    returned = ended(w, 0.3 if lock else 20)
+    returned = ended(w, 0.15 if lock else 20)
     if not returned and not lock:
         hold.go.set()
         w.over()
@@ -454,15 +499,17 @@ class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
     def setUpClass(cls):
         # The test's daemons run side by side in one process and share its state folder:
         # `trusted.json` is read and written again in two steps, one writer at a time
-        # here. And a Claude Code's last words are waited for half a second, not three
-        # (the stand-in says none): a held reader holds each end that long.
+        # here. And a Claude Code's last words, and a "!" line's own, are waited for a
+        # third of a second, not three and one (the stand-ins say none): a held reader
+        # and a held line hold each end that long.
         writing, real = threading.Lock(), bridge.trust_folder
 
         def trust_folder(cwd):
             with writing:
                 return real(cwd)
 
-        cls.patches = [mock.patch.object(bridge, "trust_folder", trust_folder), mock.patch.object(bridge, "LAST_WORDS_S", 0.5)]
+        cls.patches = [mock.patch.object(bridge, "trust_folder", trust_folder), mock.patch.object(bridge, "LAST_WORDS_S", 0.3),
+                       mock.patch.object(bridge, "SHELL_SAYS_S", 0.3)]
         for one in cls.patches:
             one.start()
 
@@ -484,12 +531,17 @@ class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
         bad = [one for op in OPS for one in behind(op)]
         self.assertEqual(bad, [])
 
+    def test_while_the_daemon_ends_its_socket_answers_and_the_answer_and_the_slot_agree(self):
+        with ThreadPoolExecutor(8) as pool:
+            bad = [one for some in pool.map(ending, OPS) for one in some]
+        self.assertEqual(bad, [])
+
     def test_held_at_every_line_between_the_answer_and_the_slot_agree(self):
         places = [(op, target) for op in OPS for target in steps_of(op)]
         # (Every command that keeps something passes the lines that keep it.)
         for name in ("user", "bash", "adddir", "cd", "mode", "model", "trust", "restart", "stop --handoff", "interrupt", "respond"):  # (26D1's first)
             self.assertGreaterEqual(len([1 for op, _target in places if op.name == name]), 4, name)
-        with ThreadPoolExecutor(8) as pool:
+        with ThreadPoolExecutor(12) as pool:
             bad = [one for some in pool.map(lambda place: between(*place), places) for one in some]
         self.assertEqual(bad, [], "%d of %d places" % (len(set(one.split(":")[0] for one in bad)), len(places)))
 

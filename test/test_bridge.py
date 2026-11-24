@@ -126,6 +126,13 @@ def load(name):
 bridge = load("bridge")
 tail = load("tail")
 send = load("send")
+# A daemon that ends takes whoever still waits in its socket and then waits a moment for
+# one that was connecting right then (26D3: `last_callers`, DOOR_S). The tests' daemons
+# look once and do not wait: hundreds of them end in a run of the suite, each caller of
+# theirs has connected before the test ends its daemon, and the suite stands near its
+# bound. (test_d26_window holds the wait itself, at its real length.)
+DOOR_S = bridge.DOOR_S
+bridge.DOOR_S = 0.0
 # The state folder is there from the start, as a daemon makes it before anything else: a
 # test run alone does not count on an earlier one having started a daemon.
 os.makedirs(bridge.STATE, exist_ok=True)

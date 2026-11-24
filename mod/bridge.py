@@ -5042,6 +5042,8 @@ LATE = (("c", "control_request"), ("b", "exit"))
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
+DOOR_S = 0.05  # a daemon that has taken its socket's name away takes whoever had connected before, until nobody came for this long (see Daemon.last_callers)
+DOOR_MOST = 64  # …and no more callers than this (the socket holds sixteen that wait)
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
 LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
@@ -5726,6 +5728,7 @@ class Daemon:
         self.over_lock = threading.Lock()  # held to look at that and mark it: an end is said once
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
+        self.door_shut = False  # the socket's name is gone: nobody new is taken (see run, serve_socket)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
         self.news_lock = threading.Lock()
         self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
@@ -9321,27 +9324,53 @@ class Daemon:
         numbers or of memory for a moment) ended this loop, and so did a thread that
         could not be started: the daemon lived on, deaf to every message, Stop and
         answer to a card, and nothing replaced it. It goes on after a moment; the
-        caller that got no thread is let go."""
-        while not self.stopping:
+        caller that got no thread is let go.
+        And while the daemon ENDS, until it shuts its door (see run): the loop left at
+        `stopping`, and the socket stood there for the second or two that Claude Code
+        takes to leave, taking nobody. A message sent in that time connected, waited,
+        and was reset when the socket was closed ("the pane's helper did not answer:
+        [Errno 104] Connection reset by peer", which is neither the daemon's word that
+        it is going nor the sender's that nobody is there: the pane showed that line
+        raw). Each is answered now as `handle` answers a daemon that ends: a message is
+        told to come again (GOING), `status` says how things stand."""
+        while not self.door_shut:
             try:
                 conn, _ = server.accept()
             except socket.timeout:
                 continue
             except OSError:
-                if self.stopping:
-                    break  # (the socket was closed: the daemon ends)
+                if self.door_shut:
+                    break  # (the socket was closed: the daemon has ended)
                 time.sleep(ACCEPT_AGAIN_S)
                 continue
+            self.take(conn)
+
+    def take(self, conn):
+        """A caller's command, on a thread of its own (see serve_socket)."""
+        try:
+            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+        except Exception as e:
+            self.say("a command could not be taken: %r" % (e,))
+            self.traced(e)
             try:
-                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
-            except Exception as e:
-                self.say("a command could not be taken: %r" % (e,))
-                self.traced(e)
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-                time.sleep(ACCEPT_AGAIN_S)
+                conn.close()
+            except Exception:
+                pass
+            time.sleep(ACCEPT_AGAIN_S)
+
+    def last_callers(self, server):
+        """The socket's name is gone (see run): whoever connected before that and was
+        not taken yet is taken and answered, until nobody came for a moment (DOOR_S),
+        and no more of them than DOOR_MOST. Closed with one of them still waiting, the
+        socket reset that caller. (The loop that takes callers may be at the socket
+        too: each caller comes to one of the two.)"""
+        try:
+            server.settimeout(DOOR_S)
+            for _ in range(DOOR_MOST):
+                conn, _ = server.accept()
+                self.take(conn)
+        except OSError:
+            pass  # (nobody more: a wait that ended is one)
 
     def from_claude(self, conn):
         """Whether the process on the other end was started by this session's Claude Code
@@ -9459,6 +9488,13 @@ class Daemon:
                 else:
                     reply = self.handle(cmd)
                     unstarted = self.came_to_nothing(cmd, reply)
+            except Shut as e:
+                # Nobody to write to, in a daemon that is ending: it ended Claude Code
+                # itself, and says what such a daemon says (GOING: the pane sends the
+                # command again when it is gone). Callers are taken through the whole
+                # end now (see serve_socket), and "/cd" in that second was answered
+                # "Claude Code is not running".
+                reply = self.going() or {"ok": False, "error": str(e)}
             except Exception as e:
                 reply = {"ok": False, "error": str(e)}
             conn.sendall((as_json(reply) + "\n").encode("utf-8"))
@@ -9550,9 +9586,18 @@ class Daemon:
             self.note("bridge_exit")
             self.said_last = True
         self.save(last=True)  # (the slot's file as the daemon leaves it: no save follows, see save)
+        # The door is shut in three steps: nobody new is taken (the name is gone: a
+        # sender finds no socket and says that nobody is there, `dead`), whoever had
+        # connected before is answered (last_callers), and only then is the socket
+        # closed: closed first, it reset every caller that still waited in it.
+        self.door_shut = True
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        self.last_callers(server)
         try:
             server.close()
-            os.unlink(sock_path)
         except OSError:
             pass
         try:

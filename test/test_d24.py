@@ -16,6 +16,11 @@ before `bridge_exit` (before `reset` and the next `spawn`, where another is star
 and between the two there is no line of that Claude Code's (kind `c`: its word on its
 state, a piece of an answer, a card) and no message of the person's: each of those
 puts the pane's state back to `running` or `requires_action`.
+
+24D2: 23D2's look began its wait again at every line the reader took. A third process
+that says a line into the dead Claude Code's output more often than every LAST_WORDS_S
+kept the state `running` for as long as it spoke. The wait has an end no line moves:
+LAST_WORDS_MOST_S from when the process was first seen over.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d24.py' -v
 """
 import os
@@ -390,6 +395,110 @@ class TheEndOfOneGivenUpOn(Held):
         gate.set()
         time.sleep(0.4)
         self.assertEqual(self.exits(d), [(1, None)])
+
+
+class TheHolderSpeaks(Held):
+    """24D2. LAST_WORDS_S is a second here and LAST_WORDS_MOST_S three: the look comes
+    once a second."""
+
+    WAIT, MOST = 1.0, 3.0
+
+    def said_within_the_bound(self, slot, every, again=False):
+        d, thread = self.serves(slot, "feeds:%s" % every, "feeds:%s" % every, "stays")
+        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT), mock.patch.object(bridge, "LAST_WORDS_MOST_S", self.MOST, create=True):
+            holder, died = self.dies_held(d)
+            # (The bound, the loop's second, and what a loaded machine adds. Red before:
+            # `running` for as long as the holder speaks, which is 25 s.)
+            self.assertTrue(tb.until(lambda: self.exits(d), self.MOST + 8), "Claude Code is dead, its output is fed, and the daemon says `%s`" % d.state)
+            took = time.time() - died
+            # Not before either: until then a line that is taken starts the wait again
+            # (a reader that still takes last words is not cut short).
+            self.assertGreaterEqual(took, self.MOST - 0.5)
+            self.assertEqual(self.exits(d), [(1, None)])
+            self.assertTrue(tb.until(lambda: self.kept(d).get("state") == "exited", 3))
+            self.assertEqual((d.state, d.exit, d.running()), ("exited", {"code": 1}, False))
+            # What the holder says from here on is read and dropped.
+            self.assertTrue(bridge.alive(holder))
+            heard, lines = d.lines_heard, len(tb.log_of(d))
+            time.sleep(1.2)
+            self.assertEqual((d.lines_heard, len(tb.log_of(d))), (heard, lines))
+            self.in_order(d, over=False)
+            if again:
+                # The next one's end is waited for from its own death, not from this one's.
+                self.assertEqual(d.handle({"op": "user", "text": "again", "uuid": "w1"}).get("ok"), True)
+                self.rests(d, 2)
+                second = self.holder(d, 1)
+                self.assertTrue(tb.until(lambda: d.launched[1].poll() is not None, 10))
+                died = time.time()
+                self.assertTrue(tb.until(lambda: len(self.exits(d)) == 2, self.MOST + 8))
+                self.assertGreaterEqual(time.time() - died, self.MOST - 0.5)
+                self.assertTrue(bridge.alive(second))
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            thread.join(25)
+        self.assertFalse(thread.is_alive())
+        self.in_order(d, ends=2 if again else 1)
+
+    def test_a_line_every_half_second(self):
+        self.said_within_the_bound("d24d2a", 0.5, again=True)
+
+    def test_a_line_every_hundredth_of_a_second(self):
+        # (A line between the look's two steps too: there is no step a line moves.)
+        self.said_within_the_bound("d24d2b", 0.01)
+
+    def test_exit_while_the_holder_speaks(self):
+        # "…and at the stop too": the end's own wait is LAST_WORDS_S, which no line moves.
+        d, thread = self.serves("d24d2c", "feeds:0.1")
+        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT):
+            self.dies_held(d)
+            began = time.time()
+            self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+            thread.join(25)
+        self.assertFalse(thread.is_alive())
+        self.assertLess(time.time() - began, 10.0)
+        self.assertEqual(self.exits(d), [(1, None)])
+        self.in_order(d)
+
+    def test_a_slow_last_message_of_a_claude_code_that_lives_is_never_cut(self):
+        # The twin: a Claude Code that LIVES and takes long over what it says, longer
+        # than both waits. Nothing is over, and nothing is said to be.
+        d, thread = self.serves("d24d2d", "slow")
+        seen = []
+        real = d.on_message
+
+        def on_message(msg):
+            if str(msg.get("status") or "").startswith("word"):
+                seen.append((msg["status"], len(self.exits(d)), d.unheard))
+            return real(msg)
+
+        d.on_message = on_message
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.3), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 1.0, create=True):
+            self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}).get("ok"), True)
+            self.assertTrue(tb.until(lambda: self.exits(d), 20))
+            time.sleep(2.2)
+        self.assertEqual(seen, [("word %d" % n, 0, None) for n in range(8)])
+        self.assertEqual((self.exits(d), d.unheard, d.state), ([(0, None)], None, "exited"))
+        self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.in_order(d)
+
+    def test_last_words_longer_than_the_wait_are_taken_whole(self):
+        # d23's twin with both waits: a dead Claude Code's last words, taken slowly
+        # (three seconds in all), end before the bound that no line moves.
+        d, thread = self.serves("d24d2e", "feeds:0.25")
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.5), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 30.0, create=True):
+            holder, _died = self.dies_held(d)
+            self.assertTrue(tb.until(lambda: d.lines_heard >= 12, 10))
+            self.assertEqual((self.exits(d), d.unheard), ([], None))
+            heard = d.lines_heard
+            os.kill(holder, signal.SIGKILL)  # (its words end, and the pipe with them: the reader says the end)
+            self.assertTrue(tb.until(lambda: self.exits(d), 5))
+            self.assertGreaterEqual(d.lines_heard, heard)
+        self.assertEqual((self.exits(d), d.unheard), ([(1, None)], None))
+        self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.in_order(d)
 
 
 if __name__ == "__main__":

@@ -4885,6 +4885,7 @@ LEAVE_S = 6.0  # Claude Code, its input closed, is given this long to leave by i
 NOT_FOUND_S = 0.5  # the stderr of a Claude Code that left is given this long to say why (see cut_refused)
 LAST_WORDS_S = 3.0  # what a Claude Code that was ended still says is waited for this long (see kill_claude)
 GIVEN_UP_S = 1.0  # …and the line its reader is in the middle of when that wait is given up, this long (see given_up)
+LAST_WORDS_MOST_S = 10 * LAST_WORDS_S  # what is said into the output of a Claude Code that is over is taken for this long, and no longer (see end_unsaid)
 HOLD_S = 20.0  # a daemon started for a command waits this long for it before it starts Claude Code itself (see Daemon.held)
 SHELL_LINGER_S = 0.3  # what a "!" command left behind may still say once its shell has ended (see apart)
 SHELL_ENDS_S = 1.0  # a "!" command at its limit is given this long to leave before it is made to
@@ -5426,7 +5427,7 @@ class Daemon:
         self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
         self.taking = set()  # the Claude Codes whose reader is in the middle of a line (see given_up)
         self.lines_heard = 0  # how many lines were taken of what the daemon's Claude Code says (see end_unsaid)
-        self.over_seen = None  # (the Claude Code that is over and has not said so, that count), and since when: the main loop's look
+        self.over_seen = None  # (the Claude Code that is over and has not said so, that count), since when, and since when it is over: the main loop's look
         self.over_said = None  # the Claude Code whose end is said (see claude_over)
         self.over_lock = threading.Lock()  # held to look at that and mark it: an end is said once
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
@@ -7154,25 +7155,33 @@ class Daemon:
         Every other end is over long before: the process ends, its output ends within
         moments, the reader says `exit` and the look finds that said. A reader that
         is still taking what was said (a slow disk) is not at a held pipe: each line
-        it takes starts the wait again. And never while a start or an end of Claude
-        Code is under way: that one waits for the last words itself."""
+        it takes starts the wait again, but only until the process has been seen over
+        for LAST_WORDS_MOST_S, a time no line moves: what a process left in its pipe
+        when it died is a pipe's worth and is taken long before, and whoever holds
+        that pipe and says a line into it more often than every LAST_WORDS_S kept the
+        state "running" for as long as it spoke. And never while a start or an end of
+        Claude Code is under way: that one waits for the last words itself, and says
+        the end of one it gives up on."""
         proc, reader = self.proc, self.reader
         if (not proc or proc.poll() is None or proc is self.over_said or not self.heard(proc)
                 or not reader or not reader.is_alive()):
             self.over_seen = None
             return
+        now = time.time()
+        was = self.over_seen
         seen = (proc, self.lines_heard)
-        if not self.over_seen or self.over_seen[0] != seen:
-            self.over_seen = (seen, time.time())
-            return
-        if time.time() - self.over_seen[1] < LAST_WORDS_S or not self.starting.acquire(False):
+        if not was or was[0] != seen:
+            # (Since when this Claude Code is over: kept through every line of it.)
+            was = self.over_seen = (seen, now, was[2] if was and was[0][0] is proc else now)
+        late = now - was[2] >= LAST_WORDS_MOST_S
+        if not (late or now - was[1] >= LAST_WORDS_S) or not self.starting.acquire(False):
             return
         try:
-            if proc is self.proc and reader is self.reader and seen[1] == self.lines_heard:
+            if proc is self.proc and reader is self.reader and (late or seen[1] == self.lines_heard):
                 self.given_up(proc, reader)
+                self.over_seen = None
         finally:
             self.starting.release()
-        self.over_seen = None
 
     def given_up(self, proc, reader):
         """Nothing more is taken of a Claude Code that is over and whose output does not

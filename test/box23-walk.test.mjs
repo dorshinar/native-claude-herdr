@@ -42,9 +42,11 @@ const NAMED = {
     2001620, 2003377, 2006780, 2010657, 2014907, 2014877, 5005783, 7014849,
   ],
   twin: [1227, 81, 1109, 1223],
-  // …of 60 acts each (23H8: what an undo brings back is no paste; the oracle: the text
-  // before a read went in is remembered as one before an edit is):
-  race60: [9600617, 9602260],
+  // …of 60 acts each (23H8: what an undo brings back is no paste; 23H9: the places
+  // before a line break of his; the oracle: the text before a read went in is
+  // remembered as one before an edit is, and a later read's text is held against a
+  // key by what went):
+  race60: [9600617, 9602260, 9611857, 9630380],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.BOX23_SEEDS) || 0;

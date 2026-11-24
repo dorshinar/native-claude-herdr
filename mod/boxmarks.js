@@ -213,17 +213,7 @@ export class BoxMarks {
       m.start < m.end
         ? e.at < m.end && e.at + e.del > m.start
         : e.at < m.start && e.at + e.del >= m.start;
-    if (!again && this.landing.some(into)) {
-      this.spans = {
-        text: before,
-        marks: this.landing.map(mark => ({ mark, start: mark.start, end: mark.end })),
-        older: this.spans,
-      };
-      // (No more than SPANS of them: the oldest goes.)
-      let last = this.spans;
-      for (let n = 1; n < SPANS && last; n += 1) last = last.older;
-      if (last) last.older = null;
-    }
+    if (!again && this.landing.some(into)) this.remember();
     for (const mark of this.landing) {
       const was = again?.marks.find(m => m.mark === mark);
       // (Words put in right in front of what was selected there are no part of it: the
@@ -240,6 +230,27 @@ export class BoxMarks {
     if (again) this.spans = again.older;
     this.text = now;
     return back ?? [];
+  }
+
+  // The places of the pastes under way, remembered for the text as it is (`spans`),
+  // whatever the next edit makes of them. Asked here where an edit reaches into one
+  // (`across`), and by the box before a line break of his goes into the text while a
+  // paste is under way (composer.js `changed`): where that break is Enter's, the box
+  // takes it out again, and the places are those before it. (Read from the two texts
+  // going in and said coming out, `unbroken`, the two disagreed about which break it
+  // was: a paste keyed right behind the first line break, all selected and Enter, went
+  // in behind everything, and a card was answered with the words in another order.)
+  remember() {
+    if (!this.landing.length || this.spans?.text === this.text) return;
+    this.spans = {
+      text: this.text,
+      marks: this.landing.map(mark => ({ mark, start: mark.start, end: mark.end })),
+      older: this.spans,
+    };
+    // (No more than SPANS of them: the oldest goes.)
+    let last = this.spans;
+    for (let n = 1; n < SPANS && last; n += 1) last = last.older;
+    if (last) last.older = null;
   }
 
   // The places remembered for a text (`spans`), null where there are none.

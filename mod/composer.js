@@ -1235,6 +1235,12 @@ export class Composer {
     const rewritten = person && text === this.typed[1];
     if (text !== this.typed[1]) {
       this.rewrote = false;
+      // (A line break of his while a paste is under way may be Enter's, which the box
+      // takes out again, `unbroken`: the places as they are before it are remembered,
+      // boxmarks.js `remember`. Asked only then: every other key reads nothing here.)
+      if (person && this.marks.landing.length && this.marks.text === was) {
+        if (enterSpan(text, was, this.range()?.start ?? null)) this.marks.remember();
+      }
       const told = said && applied(this.typed[1], said) === text ? said : null;
       // The repeat of a digit that is still down since it answered a card writes nothing
       // (asks.js `heldDigit`): the box is as it was before it.

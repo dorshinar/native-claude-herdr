@@ -494,16 +494,17 @@ async function walk(mac, acts, mode) {
     // (What the keys that wait may send: the box of their key with every read of
     // theirs in it.)
     // A key that waits is for the box it was pressed on, as each of its reads left it:
-    // where a read finds another box (he edited it and did not take that back, a chip
-    // came or went), or a read keyed after the key brings something, the key is for
-    // nothing ("dirty").
+    // where a read of its own finds another box (he edited it and did not take that
+    // back, a chip came or went), or a read keyed after the key brings a file, the key
+    // is for nothing ("dirty"). (What a later read's text makes of the box is held
+    // against the key by what went: the box of the key with its own reads, or nothing.)
     for (const w of waits) {
-      const base = w.texts ?? [w.T];
-      if (!base.includes(pre) || chips() !== w.chips) w.dirty = true;
       if (!w.anchors.includes(a)) {
         if (a.kind === 'file' || a.kind === 'files') w.dirty = true;
         continue;
       }
+      const base = w.texts ?? [w.T];
+      if (!base.includes(pre) || chips() !== w.chips) w.dirty = true;
       w.texts =
         text || fold
           ? base.flatMap(t =>
@@ -531,7 +532,6 @@ async function walk(mac, acts, mode) {
     if (!W.length)
       for (const w of waits)
         if (w.anchors.includes(a)) w.chips = chips();
-        else if ((text || fold) && post !== pre) w.dirty = true;
     // A key that waited is over once every read is: it may send, or put the words back.
     const over = waits.length > 0 && (!pending.length || W.length > 0);
     let made = null; // the edit this landing was, where it is known

@@ -89,7 +89,7 @@ test('23C7 (d): a part that throws and a row that throws are both listed in /sta
   // The lines on screen say where to look, and never the message.
   assert.ok(
     drawn.includes(
-      `The checklist could not be drawn: it is too large or nested too deep. ${FAULT_LISTED}`
+      `The checklist could not be drawn: what it shows is too large or nested too deep. ${FAULT_LISTED}`
     ),
     JSON.stringify(drawn.filter(text => /could not/.test(text)))
   );
@@ -107,7 +107,7 @@ test('23C7 (d): a part that throws and a row that throws are both listed in /sta
   const lines = await status(v, cx);
   assert.equal(
     after(lines, HEAD),
-    "2 faults of the pane's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them."
+    "2 faults of my-claude's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them."
   );
   const todos = v.faults.get('todos').times;
   assert.ok(todos >= 2, 'the part is counted at each frame');
@@ -234,7 +234,7 @@ test('23C7 (d): an agent that could not be drawn is noted too, and its line says
   };
   const said = texts(agentBody(v, row));
   assert.deepEqual(said, [
-    `This agent could not be drawn: it has a shape my-claude does not know. ${FAULT_LISTED}`,
+    `This agent could not be drawn: what it shows has a shape my-claude does not know. ${FAULT_LISTED}`,
   ]);
   assert.match(v.faults.get('agent agent-1').fault, /secret/);
   assert.equal(v.faults.get('agent agent-1').times, 1);

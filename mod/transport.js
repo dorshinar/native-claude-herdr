@@ -22,7 +22,9 @@ const FIRST_READ_MOST_MS = 240000; // …doubled each time it did not arrive in 
 const QUICK = 3;
 const EMPTY_MS = 500;
 // What a read fails with where the reader's answer names no place in the log (`inLog`).
-const NO_PLACE = 'the log reader answered something else than a place in the log';
+// (One wording for an answer that is none, whoever gave it: `unexpected`.)
+export const unexpected = (by, what) => `${by} answered something unexpected: ${what}`;
+export const NO_PLACE = unexpected('the log reader', 'no place in the log');
 // A call's failure where the far side DID answer, and not with what was asked for: the
 // link is there, and the pane does not say "Not connected" of it (`Session.away`).
 const unshaped = message => Object.assign(new Error(message), { unshaped: true });
@@ -446,7 +448,7 @@ export async function bridgeJson(machine, args, timeout) {
   try {
     return JSON.parse(out);
   } catch {
-    throw unshaped(`the pane's helper answered something unexpected: ${out.slice(0, 200)}`);
+    throw unshaped(unexpected("the pane's helper", out.slice(0, 200)));
   }
 }
 
@@ -480,9 +482,7 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
   try {
     return JSON.parse(result.stdout);
   } catch {
-    throw new Error(
-      `the pane's helper answered something unexpected: ${result.stdout.slice(0, 200)}`
-    );
+    throw new Error(unexpected("the pane's helper", result.stdout.slice(0, 200)));
   }
 }
 
@@ -541,12 +541,12 @@ export async function tail(machine, slot, offset, { wait = 0, client, gen, max, 
   try {
     header = JSON.parse(cut < 0 ? out : out.slice(0, cut));
   } catch {
-    throw unshaped(`the log reader answered something else: ${out.slice(0, 160)}`);
+    throw unshaped(unexpected('the log reader', out.slice(0, 160)));
   }
   // (Its first line is an object. `null`, a number or a list is JSON too, and a read of
   // `.error` off `null` was a TypeError, which was the pane's offline line.)
   if (!header || typeof header !== 'object' || Array.isArray(header))
-    throw unshaped(`the log reader answered something else: ${out.slice(0, 160)}`);
+    throw unshaped(unexpected('the log reader', out.slice(0, 160)));
   if (header.error) throw new Error(String(header.error));
   return { header, body: cut < 0 ? '' : out.slice(cut + 1) };
 }

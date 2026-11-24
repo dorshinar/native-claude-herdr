@@ -192,7 +192,7 @@ for (const [name, at, path, values] of MUTANTS)
           );
           // At its place, not by the boundary around the part: no line says so.
           const said = texts(root).filter(text =>
-            /could not be drawn|could not read an event/.test(text)
+            /could not be drawn|could not read one of/.test(text)
           );
           assert.deepEqual(said, [], what);
           assert.equal(v.faults.size, 0, what);
@@ -227,7 +227,7 @@ async function broken(t, far = {}) {
   return pane;
 }
 const CARD =
-  'This card could not be drawn: it has a shape my-claude does not know. Esc declines it. /status lists the fault.';
+  'This card could not be drawn: what it shows has a shape my-claude does not know. Esc denies it. /status lists the fault.';
 
 test('23R2 (a): a card that cannot be drawn leaves a line in its place; the heading, the conversation and the box are drawn', async t => {
   const pane = await broken(t);
@@ -319,7 +319,7 @@ test('23R2 (a): a question card that is not drawn takes no pick and no answer ty
   const said = texts(cx.frame(v));
   assert.ok(
     said.includes(
-      'This card could not be drawn: it is too large or nested too deep. Esc declines it. /status lists the fault.'
+      'This card could not be drawn: what it shows is too large or nested too deep. Esc skips it. /status lists the fault.'
     )
   );
   cx.elapse(1000);
@@ -356,14 +356,14 @@ test('23R2 (a): each other part that is no row: a line in its place, the rest of
       v,
       'header',
       new TypeError(RAW),
-      "The pane's heading could not be drawn: it has a shape my-claude does not know. /status lists the fault.",
+      "The pane's heading could not be drawn: what it shows has a shape my-claude does not know. /status lists the fault.",
       'head',
     ],
     [
       v,
       'todos',
       new RangeError(RAW),
-      'The checklist could not be drawn: it is too large or nested too deep. /status lists the fault.',
+      'The checklist could not be drawn: what it shows is too large or nested too deep. /status lists the fault.',
       'todos',
     ],
     [
@@ -377,14 +377,14 @@ test('23R2 (a): each other part that is no row: a line in its place, the rest of
       v,
       'working',
       new TypeError(RAW),
-      'The line that says what Claude is doing could not be drawn: it has a shape my-claude does not know. /status lists the fault.',
+      'The line that says what Claude is doing could not be drawn: what it shows has a shape my-claude does not know. /status lists the fault.',
       'working',
     ],
     [
       v.composer,
       'render',
       new TypeError(RAW),
-      "The box's controls could not be drawn: it has a shape my-claude does not know. Typing and Enter still work. /status lists the fault.",
+      "The box's controls could not be drawn: what it shows has a shape my-claude does not know. Typing and Enter still work. /status lists the fault.",
       'box',
     ],
   ];
@@ -425,7 +425,7 @@ test('23R2 (a): each other part that is no row: a line in its place, the rest of
   assert.doesNotThrow(() => (root = frame()));
   assert.ok(
     texts(root).includes(
-      'What is open over the conversation could not be drawn: it has a shape my-claude does not know. Esc closes it. /status lists the fault.'
+      'What is open over the conversation could not be drawn: what it shows has a shape my-claude does not know. Esc closes it. /status lists the fault.'
     )
   );
   v.sheet = null;

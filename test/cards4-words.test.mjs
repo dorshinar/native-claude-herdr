@@ -93,8 +93,8 @@ test('one of something is said as one: an earlier step, a line more', async () =
       },
       '/w'
     );
-  assert.match(skill(61).text, /… and 1 more line$/);
-  assert.match(skill(62).text, /… and 2 more lines$/);
+  assert.match(skill(61).text, /… 1 more line is not shown$/);
+  assert.match(skill(62).text, /… 2 more lines are not shown$/);
 });
 
 test('the lists over the box say what each key does: runs, completes, closes', async () => {

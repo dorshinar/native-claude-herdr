@@ -68,7 +68,7 @@ test('an "@" alone, a mail address and a name in a path stay as they are', () =>
 test('a quote does not go into a "!" line or a command being typed', async () => {
   farSide({});
   for (const [draft, word] of [
-    ['!git status', /"!" line/],
+    ['!git status', /a shell command/],
     ['/comp', /a command/],
   ]) {
     const { v, cx } = await realPane();

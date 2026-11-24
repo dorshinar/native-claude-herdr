@@ -50,8 +50,8 @@ test('23R4: the row of a line that could not be read says which kind of line and
   apply(state, line(5, BAD_HOOK, 'b'));
   const said = notes(state).map(row => row.text);
   assert.deepEqual(said.slice(0, 2), [
-    "my-claude could not read an event (Claude Code's assistant line): it has a shape my-claude does not know. The lines after it are read.",
-    "my-claude could not read an event (Claude Code's system/hook_response line): it has a shape my-claude does not know. The lines after it are read.",
+    "my-claude could not read one of Claude Code's lines (assistant): it has a shape my-claude does not know. The lines after it are read.",
+    "my-claude could not read one of Claude Code's lines (system/hook_response): it has a shape my-claude does not know. The lines after it are read.",
   ]);
   for (const text of said) {
     assert.ok(!text.includes('secret'), text);
@@ -144,14 +144,14 @@ test('23R4: on screen: the row of such a line, and the line in place of a row th
   assert.ok(
     said.some(text =>
       text.startsWith(
-        "my-claude could not read an event (Claude Code's assistant line)"
+        "my-claude could not read one of Claude Code's lines (assistant)"
       )
     ),
     JSON.stringify(said)
   );
   assert.ok(
     said.includes(
-      'This row could not be drawn (text): it has a shape my-claude does not know. /status lists the fault.'
+      'This row could not be drawn (text): what it shows has a shape my-claude does not know. /status lists the fault.'
     ),
     JSON.stringify(said)
   );

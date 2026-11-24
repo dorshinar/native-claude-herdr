@@ -23,6 +23,7 @@ import {
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
 import {
+  NO_EARLIER,
   askSheet,
   closeSheet,
   defineSheets,
@@ -69,7 +70,7 @@ async function loadSessions(v, _cx, sheet) {
 function resumeSheet(v, t) {
   const s = v.session.state;
   const list = v.sheet.sessions ?? [];
-  if (!list.length) return quiet(t, 'No earlier conversations in this folder.');
+  if (!list.length) return quiet(t, NO_EARLIER);
   return v_flex()
     .w_full()
     .children(
@@ -195,7 +196,7 @@ function faultFacts(faults) {
   return [
     [
       'Faults',
-      `${plural(all.length, 'fault')} of the pane's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them.`,
+      `${plural(all.length, 'fault')} of my-claude's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them.`,
       all.map(whole).join('\n\n'),
     ],
     ...all.map(entry => [

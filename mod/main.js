@@ -41,6 +41,7 @@ import { Agent, Caretaker, whichPanes } from './agent.js';
 import { ownPanes } from './agentabsent.js';
 import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
+import { escSays } from './askwords.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
 import {
@@ -76,8 +77,8 @@ import {
   createState,
   cutOut,
   FAULT_LISTED,
+  drawSays,
   faultNoted,
-  faultSays,
   isBusy,
   lastOf,
   tasksShown,
@@ -2907,7 +2908,7 @@ export default class MyClaude extends View {
   // start of that conversation, which then showed nothing at all.)
   // `name`: the part, in the id of its line and in the pane's note of the fault
   // (`faults`: the JS message, which "/status" lists; the line says the kind of fault in
-  // a person's words, store.js `faultSays`, and where to look). `says(why)`: the line. `shape(el)`: what
+  // a person's words, store.js `drawSays`, and where to look). `says(why)`: the line. `shape(el)`: what
   // the line's element needs to stand where the part would (a height, a place).
   // `failed()`: told when the part threw.
   part(name, draw, says, { shape = el => el, failed = null } = {}) {
@@ -2923,7 +2924,7 @@ export default class MyClaude extends View {
           .py(4)
           .text_size(SIZE.tiny)
           .text_color(this.t.bad)
-      ).child(`${says(faultSays(e))} ${FAULT_LISTED}`);
+      ).child(`${says(drawSays(e))} ${FAULT_LISTED}`);
     }
   }
 
@@ -3447,7 +3448,7 @@ export default class MyClaude extends View {
                           this.asks.drew(ask, true);
                           return card;
                         },
-                        why => `This card could not be drawn: ${why}. Esc declines it.`,
+                        why => `This card could not be drawn: ${why}. ${escSays(ask)}.`,
                         { failed: () => this.asks.drew(ask, false) }
                       )
                     )

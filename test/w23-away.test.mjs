@@ -106,9 +106,9 @@ const STATES = {
   },
   answer: {
     tail: () => [{ from: 0, alive: true, g: 1 }, ''],
-    note: 'Not reading the conversation: the log reader answered something else than a place in the log. Trying again; what Claude does meanwhile shows once it is read again.',
+    note: 'Not reading the conversation: the log reader answered something unexpected: no place in the log. Trying again; what Claude does meanwhile shows once it is read again.',
     title: 'Cannot read the conversation',
-    detail: 'the log reader answered something else than a place in the log',
+    detail: 'the log reader answered something unexpected: no place in the log',
   },
   own: {
     tail: null,
@@ -211,7 +211,7 @@ test("23W2: a fault of the pane's own under the reading is listed in /status, an
   );
   assert.match(
     after('Faults'),
-    /^1 fault of the pane's own\. Copy these lines into a report: /
+    /^1 fault of my-claude's own\. Copy these lines into a report: /
   );
   // The link's own line in /status: what it is, without a pointer to the sheet it is on.
   assert.match(

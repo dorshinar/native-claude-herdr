@@ -22,7 +22,7 @@ import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
 import { quoteAuto, quoteCopied } from './quote.js';
 import { openRename, pickColor } from './screens.js';
-import { openSheet, sheetUnfolds, toggleSheet } from './sheet.js';
+import { NO_EARLIER, openSheet, sheetUnfolds, toggleSheet } from './sheet.js';
 import { askAside, openChoice } from './sheets.js';
 import { rebaseUsage } from './states.js';
 
@@ -139,7 +139,7 @@ export const COMMANDS = [
       if (last) return v.resumeSession(last.id, cx);
       v.error = got.error
         ? `Could not list the conversations: ${got.error}`
-        : 'No earlier conversation in this folder';
+        : NO_EARLIER;
     },
   },
   {
@@ -833,7 +833,7 @@ export function refused(v) {
   const text = v.composer.text();
   if (!v.composer.plain())
     v.errorWhile(
-      'Not sent: press Enter in the pane for a command or a shell line',
+      'Not sent: press Enter in the pane for a command or a shell command',
       () => v.composer.text() === text
     );
   else if (v.session.state.asks.length && !v.composer.empty())

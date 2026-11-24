@@ -98,7 +98,7 @@ for (const [name, answer] of NO_PLACE)
       `${reads.length} reads in 30 s`
     );
     assert.equal(s.link, 'offline');
-    assert.match(String(s.error), /^the log reader answered something else/);
+    assert.match(String(s.error), /^the log reader answered something unexpected/);
     assert.equal(s.offset, 0);
     assert.equal(s.state.items.length, 0);
   });
@@ -153,7 +153,7 @@ test('23R5: a later read that names no place is a read that failed, and the plac
   });
   await pass(30);
   assert.equal(s.link, 'offline');
-  assert.match(String(s.error), /^the log reader answered something else/);
+  assert.match(String(s.error), /^the log reader answered something unexpected/);
   assert.equal(s.offset, from);
   // (A read that fails once the start was read is tried again a second later, each
   // time: the loop's pause for it, as it was.)

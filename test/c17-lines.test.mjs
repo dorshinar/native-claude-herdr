@@ -398,8 +398,8 @@ const LINES = {
     },
     goes: { 'the file is taken off': ({ v, cx }) => v.composer.detach(v.composer.files[0].id, cx) },
   },
-  'the box\'s text: "press Enter in the pane for a command or a shell line" (a scripted send)': {
-    line: 'Not sent: press Enter in the pane for a command or a shell line',
+  'the box\'s text: "press Enter in the pane for a command or a shell command" (a scripted send)': {
+    line: 'Not sent: press Enter in the pane for a command or a shell command',
     make: async () => {
       farSide(FAR);
       const pane = await realPane();
@@ -413,8 +413,8 @@ const LINES = {
       'the box is emptied': ({ v, cx }) => v.composer.setText('', cx),
     },
   },
-  'the box\'s text: "Not quoted: the box holds a "!" line"': {
-    line: 'Not quoted: the box holds a "!" line, and the quote would run as part of it. Clear the box first.',
+  'the box\'s text: "Not quoted: the box holds a shell command"': {
+    line: 'Not quoted: the box holds a shell command, and the quote would run as part of it. Clear the box first.',
     make: async () => {
       farSide(FAR);
       const pane = await realPane();

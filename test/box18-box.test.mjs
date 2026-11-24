@@ -42,7 +42,7 @@ const NOT_PASTED = 'Not pasted: the clipboard could not be read. Paste again.';
 const PASTE_READ =
   'Not answered: the paste is still being read. Answer again once it is in the box.';
 const ONLY_ENTER =
-  'Not sent: press Enter in the pane for a command or a shell line';
+  'Not sent: press Enter in the pane for a command or a shell command';
 const HANGS = 13000; // past the deadline of a read the app dropped (12 s)
 const ERROR = 'TypeError: x is undefined';
 const NOTES = '/Users/x/notes.txt';

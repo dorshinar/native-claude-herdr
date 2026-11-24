@@ -212,6 +212,9 @@ export function walked(v, e, count, cx) {
 
 // -- small parts the bodies share ----------------------------------------------------------------
 
+// What /continue says and /resume shows where the folder has no other conversation.
+export const NO_EARLIER = 'No earlier conversation in this folder.';
+
 export function quiet(t, text) {
   return div().p(16).text_size(SIZE.small).text_color(t.dim).child(text);
 }

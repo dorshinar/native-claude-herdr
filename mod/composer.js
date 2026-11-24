@@ -1231,11 +1231,21 @@ export class Composer {
   // What a change put in is what is selected now: the text around the selection is the
   // text before around what the change took (asked of the selection, not of where two
   // texts that share letters differ; an undo of a key over a selection takes the key).
-  cameSelected(was, text) {
+  // And what is selected is no longer than what the change put in (`put` characters, as
+  // the two texts say it), but for one character: the key an undo takes may be the
+  // first or the last letter of what it brings back ("f" typed over all his lines,
+  // which begin with "fix"; a letter more; two undos). A selection that covers more
+  // than came in is no undo: "ab", fourteen lines came in behind it and all of the box
+  // stood selected (whatever leaves the field so: a drop, an input method), and by the
+  // selection that was "ab" taken and everything put in: five thousand lines stood in
+  // the box unfolded. (Nothing the pane lands itself arrives selected: `land` and
+  // `pasted` say their change, and leave a bare cursor where it is read.)
+  cameSelected(was, text, put) {
     const at = this.range();
     if (!at || at.end === at.start) return false;
-    const [head, tail] = [text.slice(0, at.start), text.slice(at.end)];
-    return head.length + tail.length <= was.length && was.startsWith(head) && was.endsWith(tail);
+    const took = was.length - at.start - (text.length - at.end);
+    if (took < 0 || at.end - at.start > put + Math.min(1, took)) return false;
+    return was.startsWith(text.slice(0, at.start)) && was.endsWith(text.slice(at.end));
   }
 
   // `said`: the change, where the pane made it itself: one splice of the text the box
@@ -1276,7 +1286,7 @@ export class Composer {
         chunk !== null &&
         (text === this.typed[0] ||
           (this.limbo !== null && chunk.text === this.limbo.removed) ||
-          (!told && this.cameSelected(was, text)));
+          (!told && this.cameSelected(was, text, chunk.text.length)));
       const lines = chunk && !back ? foldable(chunk.text) : 0;
       if (lines) {
         const token = this.fold(chunk.text, lines);

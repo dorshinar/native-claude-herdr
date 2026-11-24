@@ -43,7 +43,8 @@ test('23H9: the marks remember the places as they are, once for a text, and the 
   // said as the break at the start giving way to all three characters.)
   marks.across({ at: 1, del: 2, ins: '' }, { own: true });
   marks.across({ at: 0, del: 1, ins: '\nbc' }, { own: true, read: true });
-  assert.deepEqual([mark.start, mark.end, marks.spans], [1, 1, null]);
+  // (The text between is remembered in its turn: 23C2.)
+  assert.deepEqual([mark.start, mark.end, marks.spans.text], [1, 1, '\n']);
   // (With no paste under way there is nothing to remember.)
   marks.landed(mark);
   marks.remember();

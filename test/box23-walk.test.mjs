@@ -9,7 +9,9 @@ import { test } from 'node:test';
 // and `walkOf` reads that line back for a test of its own (test/box23-h*.test.mjs).
 //
 // More walks than the suite's: BOX23_SEEDS=5000 tools/test.sh node test/box23-walk.test.mjs
-// (fresh seeds from BOX23_FROM on, 1000000 where none is given; a quarter as many twins).
+// (fresh seeds from BOX23_FROM on, 1000000 where none is given; a quarter as many twins,
+// and as many with the two further acts). Clean walks do not say the box is right:
+// the module's head lists what no walk draws, each held by a test written by hand.
 //
 // Red on main at 2487a1d, before pass 23's fixes of the box (23H1 a bare cursor's place,
 // 23H2 a landing read from the two texts, 23H3 a held Enter's repeat and the line, and
@@ -62,13 +64,13 @@ const FROM = Number(process.env.BOX23_FROM) || 1000000;
 const LIMIT = 150000;
 const BUDGET = 90000;
 
-async function walked(t, mode, seeds, must = 0, acts = 30) {
+async function walked(t, mode, seeds, must = 0, acts = 30, wide = false) {
   const until = performance.now() + BUDGET;
   const bad = [];
   let ran = 0;
   for (const seed of seeds) {
     if (ran >= must && performance.now() > until) break;
-    const flags = await once(plan(seed, acts), mode);
+    const flags = await once(plan(seed, acts, wide), mode);
     ran += 1;
     if (flags.length)
       bad.push({ seed, kinds: [...new Set(flags.map(f => f.kind))] });
@@ -81,7 +83,7 @@ async function walked(t, mode, seeds, must = 0, acts = 30) {
   const told = [];
   for (const { seed, kinds } of bad.slice(0, 3)) {
     const less = await shrunk(
-      plan(seed, acts),
+      plan(seed, acts, wide),
       kinds[0],
       mode,
       performance.now() + 8000
@@ -131,12 +133,24 @@ test(
   }
 );
 
+// (Seeds of their own: a walk from the wider bag is another walk than the same seed's
+// from the 44 kinds.)
+test(
+  'the walk: 300 race walks and 100 twins with the two further acts (a key over the same letter, two undos in one act)',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, 'race', range(1, 300), 60, 30, true);
+    await walked(t, 'twin', range(1, 100), 20, 30, true);
+  }
+);
+
 if (MORE)
   test(
-    `the walk: ${MORE} fresh race walks from ${FROM}, ${Math.ceil(MORE / 4)} twins`,
+    `the walk: ${MORE} fresh race walks from ${FROM}, ${Math.ceil(MORE / 4)} twins, as many with the two further acts`,
     { timeout: 600000 },
     async t => {
       await walked(t, 'race', range(FROM, MORE));
       await walked(t, 'twin', range(FROM, Math.ceil(MORE / 4)));
+      await walked(t, 'race', range(FROM, Math.ceil(MORE / 4)), 0, 30, true);
     }
   );

@@ -5597,7 +5597,7 @@ sizes agree between the JS and `bridge.py`.
   answers "Priority is needed" for ever; nothing says to decline. Not needed: the
   answer goes without the "normal" the form starts with. Fix: a field whose list was
   cut counts in `form.more`; pin the four cells.
-- [ ] **23C2 (low; ran: `probe/test/p23c-retyped.test.mjs`)**: `boxmarks.js:276-281`,
+- [x] **23C2 (low; ran: `probe/test/p23c-retyped.test.mjs`)**: `boxmarks.js:276-281`,
   `:303-317`: "the same words typed again are his" lives in whether `read`'s short way
   is taken. "fix foo and bar", "foo" selected, a paste keyed, f-o-o typed:
   `fix AAfoo and bar` (pinned, 21H3); the same with a second paste keyed at the
@@ -5612,12 +5612,12 @@ sizes agree between the JS and `bridge.py`.
   edit-by-edit ride plus a memory keyed by the text is the right shape; 23C2 is the
   honest deletion within it. Declared; the sentence in "Left by box23" is corrected by
   this entry.
-- [ ] **23C4 (low; ran)**: the walk is not the differential test the ledger calls it:
+- [x] **23C4 (low; ran)**: the walk is not the differential test the ledger calls it:
   eleven patches are held by their hand-written tests alone (`wrote`, `unwritten`,
   `SPANS` 1 or 2, `undone`, `remember`, `job.over`, `lineWas`, `limbo`, the short way,
   `same`). Fix: say so in the walk's head, or add acts that draw them (a key over a
   selected same letter, an undo two steps back).
-- [ ] **23C5 (low; ran)**: `composer.js:2339` `same` decides one state and no test
+- [x] **23C5 (low; ran)**: `composer.js:2339` `same` decides one state and no test
   holds it ("x a y", "a" selected, a paste keyed, "a" typed over it, selected again:
   `x AA y` with, `x AAa y` without). Pin it or delete the constant and its guard.
 - [x] **23C6 (low; ran)**: "which todo is current" is written three times
@@ -5659,7 +5659,7 @@ platform, /help drawn from the table, MORNING's key table equal to it; the docum
 261 quoted strings, about 30 numbers, 13 installed-build claims and the fenced
 commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING says).
 
-- [ ] **23W1 (low to medium; ran: `/tmp/p23-words/test/p23w-dead.test.mjs`)**:
+- [x] **23W1 (low to medium; ran: `/tmp/p23-words/test/p23w-dead.test.mjs`)**:
   `composer.js:2632`: the line over a token with no paste behind it ends "press Enter
   once more to send the words as they stand", whatever the box holds: over
   `!echo [Pasted text #1 +14 lines]` that Enter ran the shell line, over `/clear […]`
@@ -5722,7 +5722,7 @@ on six commits holds; the walk kills 13 of 20 hand mutants in box23's diff, the
 `box23-h*` files 4 more, 3 live (23T4); the oracle's judgements hold but two (23T1,
 23T2).
 
-- [ ] **23T1 (high by the pass's weights: run unasked; ran: six cases red)**:
+- [x] **23T1 (high by the pass's weights: run unasked; ran: six cases red)**:
   `composer.js:2601`, silenced at `test/stubs/box23-walk.mjs:475`: Enter reads the box
   without its trailing blank and takes the "/" list's pick though NO LIST IS DRAWN
   (`menu()` null, `mode` null): "/cl ", "/r ", "/n " + Enter restart the conversation
@@ -5731,17 +5731,17 @@ on six commits holds; the walk kills 13 of 20 hand mutants in box23's diff, the
   `listed` falls back to `c.slash(T().trimEnd())` so `command-not-shown` never fires.
   Fix: take a pick only where the box as it stood is in slash mode, or the name is
   whole; drop the oracle's fallback.
-- [ ] **23T2 (medium; ran)**: `composer.js:1263`, silenced at `box23-walk.mjs:879`:
+- [x] **23T2 (medium; ran)**: `composer.js:1263`, silenced at `box23-walk.mjs:879`:
   fourteen lines typed by hand, select all, Backspace, one undo: the box holds
   `[Pasted text #1 +14 lines]`: what is sent is whole, but he can no longer read or
   edit his own text. Fix tried: `back = chunk !== null && (text === this.typed[0] ||
   …)`: 758 box tests and the walk under both undo models stay green.
-- [ ] **23T3 (low; ran)**: the stub's undo is not the app's: `box23-walk.mjs:857, 876,
+- [x] **23T3 (low; ran)**: the stub's undo is not the app's: `box23-walk.mjs:857, 876,
   1076` leave a bare cursor in three guessed places; the app puts the selection back
   (seen live). With the stub answering as the app does: h1, h4, h8 green, 5,000 fresh
   walks no flag; `undone` and 23H8 do not change their answer. Fix: the stub restores
   the selection.
-- [ ] **23T4 (low; ran)**: three statements of box23's diff no test holds (all three
+- [x] **23T4 (low; ran)**: three statements of box23's diff no test holds (all three
   removed, the whole suite green): `composer.js:497` (`marksBy`'s guard), `:2336`
   (`land`'s early `landed(mark)`), `:1601` (`unbroken`'s said splice, apparently
   superseded by 23H9's `remember`). Delete or pin each.
@@ -5910,3 +5910,16 @@ files I did not touch: `new18-reads` "the reads end" at the 30 s limit, `rows5-r
 - Not seen: a part or a row that cannot be drawn (not reachable by hand), a form of
   more than forty fields or 200 choices (no such server at hand), the "Not reading
   the conversation" lines.
+## Left by box23b (the second fixer of the box in pass 23; branch `agent/box23b`, from main at 6139b7a: 3b383a9 (23T1), 2799eec (23T2), cab8afd (23T3), 99ded32 and df94799 (23C2), 08c246f (23C5), bf2b5f3 and aa2323d (23T4), 613c8e1 (23W1), ba9dd20 (23C4); node 4624 (137 s), python 1454 (279 s) in its tree, lint 0; new tests `test/box23b-t1` (15), `-t2` (6), `-t3` (5), `-c2` (8), `-c5` (5), `-w1` (3), one more in `box23-walk` (5); `mod/composer.js` 3817 to 3813 lines and `mod/boxmarks.js` 442 to 406 (4259 to 4219), `mod/input.js` untouched; no app, no live session: by tests; scratch, the walk runner and the mutant scripts in /tmp/mc-box23b/)
+
+1. **23T1** (3b383a9; `test/box23b-t1`, 11 of 15 red before, the lens' six among them). `submitText` asked the "/" list of the box without the blanks at its end. It asks `slash` (the function `menu` draws by) of the box as he pressed Enter on it: with a blank or a line break behind the name no list is drawn and no pick is taken; the line goes as it is: a command where the name is one's whole name ("/clear ", "/mode  " run as before), else to Claude Code, which is what an unknown name always did ("/zz " went as "/zz"; so "/cl " goes as "/cl", and "/" with a blank or a line break behind it as the words "/"). `plain` and `opens` read the box the same way. The oracle's fallback is gone and `command-not-shown` fires: on the code before, 2 of 16,000 walks from 5,000,000 (5014927, 5003520: box23's two); after, none. **Pins turned:** `main10-pane` 10C3 ("/ " and "/⏎" are plain words to a scripted send: they were not while Enter took the pick); `main14-box` 15S1 (`opens` is false for "/ ", "/⏎", "/-clear ", "/:clear⏎", "/-stop  ": no list is drawn for them, and Claude Code reads such a name as words; true for "/cle " as before). **Left:** `input.js` `messageOnEnter` has no caller in `mod/` now (its rows in `test/input.test.mjs` are another fixer's file): delete both, or leave. "/mo " and Enter no longer completes to "/mode ": it goes to Claude Code as "/mo" (Tab completes).
+2. **23T2** (2799eec; `test/box23b-t2`, 3 of 6 red before). The lens' fix as it wrote it: no fold where the box's text is the text before his last change again (`typed[0]`). **Against my own first reading:** `limbo` in that line looked superseded; taken out, the family and 6,000 walks stayed green, and lines cut with a paste among them and pasted further up became one new paste with the old token dead inside it (23H8's fault at another place). It stays, and a test holds it now. The oracle's "folded, by design" is a `field` flag for the undo of his very last change (the code before: 33000010, 1 of 6,000). **Left open:** an undo FURTHER back that brings twelve lines in one step (all deleted, a letter typed, undo, undo) is folded still: the words are whole behind the token, and he cannot edit them. The box knows one text back, as `limbo` does for a paste (which comes back as words there, with a line). The oracle says OPEN and does not hold it; no walk of 12,000 drew it. A ring of texts would close both; the app's own sign may be cheaper: an undone deletion comes back SELECTED, a paste does not (to see live before building on it).
+3. **23T3** (cab8afd; `test/box23b-t3`, 5 of 5 red with the stand-in as it was; with the stand-in as it is now and the pane as it was, 1 of 5). The walk's `undo` and `undone` select what a change took, where that is more than one character; the stub's head says SEEN LIVE / GENERALISED / NOT SEEN (one character or none: three places, as before). **One fault under the true model**, two causes: `marksTo` read "where his key ended" from where the selection BEGINS, and `read`'s short way asked whether the change ENDED behind every place. "a foo foo b", the first "foo " deleted, a paste keyed inside the "foo" that is left, undo: the paste landed in the word that came back. The end of the selection now, and the short way by where the change began. `box23-h4`: two calls say what the undo leaves selected.
+4. **23C2** (99ded32, df94799; `test/box23b-c2`, 5 of 8 red on the code as found, the last two red on the lens' build). The lens' "always remembered, always asked" built: `undone`, `into`, composer's 23H9 block gone, `SPANS` 64. **Against the lens:** its build remembered the text before an edit only where the text AFTER it was new, and let go of everything remembered after a text that was the box's again: two pastes keyed into the empty box, the first lands ("x"), Backspace, undo: "distx" for "xdist" (2 of 8,000 fresh walks: 40006445, 40007035; its 6,500 had none). Now the text before every edit, nothing let go: 64 texts are 32 edits back and the way forward again. It also ends 36000605, a flag the code had as box23 left it (a bare cursor right before a deleted character was not remembered). `read`'s short way where nothing is remembered: 36 µs a key at 100,000 characters, as before. **Pins turned:** `s20-box` 21H3's fourth row ("fix AA and bar": the same text, the same place; it was "fix AAfoo and bar" by the short way, and "fix AA and barBB" with a second paste waiting); `s19-box` 19S1 (every edit remembers; the way back is remembered in its turn); `box23-h1` (a cursor right before what went is remembered too); `box23-h4` ("eight" is sixty-four, thirty-two edits back); `box23-h9` (the same, of its marks' pin: the lens did not name this one). **The oracle, three judgements written in its head:** an undo also has the places the box last held that text with (36011107); Enter's own line break is a text of the box for a moment, which the marks remember as any (43002668 of 60 acts: a Shift+Enter over everything makes that text again); the line at a key is the pane's AND the box's own, both drawn (43007859, flagged on the code as found too: the box's "is only these words" under another line was "no line").
+   **23C5** (08c246f; `test/box23b-c5`, 1 of 5 red before). `same` and its guard deleted. The state pinned: "x a y", "a" selected, a paste keyed, "a" typed over it: "x AAa y" whether he selects it again or not (with `same`, selecting again made it "x AA y"). What he selects after the key decides nothing.
+   **23T4** (bf2b5f3, aa2323d). All three deleted: `marksBy`'s guard, `unbroken`'s said splice (the text before the break is one the marks remember), `land`'s early `landed`. **One check kept, moved, and NOT pinned:** `picked` said "(Whether it does make it: `marksBy`.)": Enter on an open "@" list with its line break over a short selection gives a splice that does not make the completed text. `picked` answers null there itself. I found no state where the difference shows (no paste is under way on that way through Enter, no copy can end inside what gave way), so no test is red without it; delete the expression if you judge the reasoning enough.
+5. **23C4** (ba9dd20). The walk's head lists eleven patches that fresh walks do not flag and a hand-written test holds (each taken out alone: 3,000 race, 750 twin, 500 of 60 acts, then 3,750 with the further acts; the ids of the tests beside each), and what no act makes at all (the undo of a landed paste, a redo, a long text through the field, an "@" list, the search, a quote, a message the log gives back). The two acts fit the engine (a wider bag, `plan(seed, n, true)`, so the named seeds stay the walks they were): they draw `unwritten`, `lineWas` and "never the short way to a remembered text" a little (1, 1, 2 of 3,750) and nothing of `wrote` (the oracle holds both answers on purpose) or of `SPANS` 1 or 2 (two texts back, the two texts say the place nearly always). 13,000 wide walks: no flag.
+6. **23W1** (613c8e1; `test/box23b-w1`, 3 of 3 red before). The lens' wording: "…Paste it again, or press Enter once more to go on with these words in its place." An ending per kind was the other offer: it needs five (a message, a "!" line, a "/" line, a card's answer, a line with a file that goes to Claude as words), from two places. **Pin turned:** `keep12-pastes` quotes the line. **For the documents (not edited):** `FEATURES.md:62` (B18) quotes the old ending, "press Enter once more to send the words as they stand"; `MORNING.md` does not quote it; `LOG.md:1688` has only "is only these words".
+7. **Walks, in all.** After each item 2,000 and more fresh ones; on the final code of the box 60,000 race (41,000,000 to 41,059,999), 10,000 twins (42,000,000), 9,000 of 60 acts (43,000,000), 13,000 with the further acts (60,000,000): no flag. Flags met on the way: 2 the fault of 23T1, 1 of 23T2, 1 the code's as found (36000605), 2 the lens' build's (23C2), 3 the oracle's (above). A walker process holds about 34 KB more a walk and ends at 1 GB near 30,000: run 15,000 a process. **The pass-20 table** after every item: 331 same, 244 held, 0 DIFF; no cell moved.
+8. **To look at live.** (1) "/cl " and Enter: Claude Code's answer to the unknown "/cl" (and that nothing restarts). (2) 23T3's generalisation: a word selected in the middle, Backspace, ⌘Z: selected again? and a word typed over a selection, ⌘Z. (3) Where the cursor stands after ⌘Z of one typed letter. (4) 23T2's open case: fourteen lines, ⌘A, Backspace, a letter, ⌘Z, ⌘Z: one change, selected? (then the selection is the sign that would close it).
+9. **For the root documents (not edited).** LOG: Enter takes a list's pick only where the list is drawn; "the same text has the same places" is one rule now (the text before every edit, 64, never the short way to one); the stand-in's undo selects; `BOX23_SEEDS` walks the wider bag too. FEATURES B18: the line's new ending. PLAN: 23T2's open case.

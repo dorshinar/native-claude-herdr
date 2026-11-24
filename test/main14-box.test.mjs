@@ -641,10 +641,20 @@ test('14S3: a quote does not go under a name Claude Code gave at its start only 
   assert.equal(c.opens('words\n/', '/'), true, 'the "/" list would open, and Enter take its pick');
   assert.equal(c.opens('words\n/co', '/co'), true);
   assert.equal(c.opens('words\n/x.y is a file', '/x.y is a file'), false);
-  // 15S1: as Enter reads the box, without the blanks behind it: "/-clear " is a name
-  // being typed to it (the list folds "-" and ":" out: /clear at its top).
-  for (const rest of ['/ ', '/\n', '/-clear ', '/:clear\n', '/-stop  ', '/cle '])
-    assert.equal(c.opens(`words\n${rest}`, rest), true, JSON.stringify(rest));
+  // 15S1, turned by 23T1: Enter takes the list's pick only where the list is drawn, and
+  // none is for a name with a blank or a line break behind it: "/-clear " goes to
+  // Claude Code, which reads it as words (it was a name being typed to Enter, /clear at
+  // the list's top). A name shaped as a command's is one still, with the blank or without.
+  for (const [rest, opens] of [
+    ['/ ', false],
+    ['/\n', false],
+    ['/-clear ', false],
+    ['/:clear\n', false],
+    ['/-stop  ', false],
+    ['/cle ', true],
+    ['/-clear', true],
+  ])
+    assert.equal(c.opens(`words\n${rest}`, rest), opens, JSON.stringify(rest));
 });
 
 test('14S5: a kept entry whose files or pastes are no lists: the pane starts, and the words are in the box', async t => {

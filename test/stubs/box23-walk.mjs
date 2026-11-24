@@ -4,8 +4,21 @@
 //
 // The acts (`ACTS`, 44 kinds): typing, the caret, selecting, deleting, ⌘V of nine
 // clipboards whose read answers 0 to 3 acts later (`race`) or at once (`twin`), the five
-// ways to send, Esc, Tab, ↑ ↓, undo with the cursor in three places, chips, a card
-// arriving / taken back / answered elsewhere, time, a send that fails.
+// ways to send, Esc, Tab, ↑ ↓, undo (below), chips, a card arriving / taken back /
+// answered elsewhere, time, a send that fails. Two more where a walk asks for them
+// (`WIDE`): a key over the same letter, two undos in one act.
+//
+// The undo of this stand-in (the `undo` act, and `undone` for a test's own scene) is
+// the field's as far as it was seen, and a guess beyond that:
+//   SEEN LIVE (the test app 0.1.17, 2026-11-24): all selected, Backspace, one undo:
+//     the text is back in ONE change and SELECTED WHOLE (a letter typed next takes its
+//     place); a second undo takes off one typed letter (a letter is a step of its own).
+//   GENERALISED from that: whatever a change took out, more than one character of it,
+//     comes back selected, wherever it stood, and where the change had put words in
+//     its place too (a word typed over a selection).
+//   NOT SEEN: where the cursor stands after the undo of a change that took one
+//     character or none (a typed letter taken off, a Backspace undone): a bare cursor
+//     at one of three places, by the act's number.
 //
 // The oracle (what a flag says, by its kind):
 //   field                   a key of his made another text than a plain field would
@@ -49,11 +62,10 @@
 //     nothing ("dirty"), one that brings nothing, or the same words over the same
 //     words, does not. And it is a key for the box it was pressed on as its reads
 //     found it: an edit he took back before the read answered is none.
-//   - DECLARED, AND LEFT TO THE MAIN SESSION (the ledger, "Left by box23"): Enter
-//     reads the box without the blanks at its end, so "/b " or "/⏎" is a name still
-//     being typed to Enter, which takes the list's pick (composer.js `plain`, `opens`
-//     say so), though no list is drawn for a name with a blank behind it: "/b ",
-//     Enter, ran /background. Not held against the box here.
+//   - (Held against the box since 23T1, `command-not-shown`: a command runs for a
+//     list's pick only where the list was drawn at the key. This oracle had taken the
+//     rows of the box without the blanks at its end for "listed", as Enter then read
+//     it: "/b " and Enter ran /background, "/cl " restarted the conversation.)
 //   - Where a key that waited is over, the box may have lost the blanks at its end: an
 //     Enter that sends nothing puts the words back as it read them (`setText(typed)`).
 //   - A folded landing is found by the number of the paste it made, not by the first
@@ -66,8 +78,10 @@
 //     places behind it move (the lens' oracle left them).
 //   - Tab, ↑ and ↓ put another text in the box's place: the places move as for one
 //     replacement of all of it.
-//   - An undo that brings back 14 lines in one step is a long text that arrived in one
-//     step: folded, by design (the words are whole behind the token).
+//   - (Held against the box since 23T2, `field`: what his last change took out,
+//     coming back in one step, is his undo and stands as it stood, fourteen lines too.
+//     This oracle had called the token it was folded into "by design".) An undo
+//     further back that brings twelve lines in one step is folded still: OPEN.
 //   - An undo brings a deleted token's paste back only where it is the very next change
 //     (composer.js `limbo`); any later one brings back words, and Enter says so.
 //   - A change of his is read from the two texts and the cursor (boxmarks.js `editAt`:
@@ -76,9 +90,10 @@
 //     very place of a bare cursor that a paste was keyed at since (before or behind
 //     them: where the kit leaves the cursor after an undo is not known, not got to);
 //     a word typed in one step over a selection that begins as the word does.
-//   - The same text again has the places it had (boxmarks.js `spans`), also where he
-//     typed it again rather than undid: those places, or where his edits left them
-//     (`recall`). An undo itself is held to the places the text had, strictly.
+//   - The same text again has the places it had (boxmarks.js `spans`: the text before
+//     every edit, since 23C2), also where he typed it again rather than undid: those
+//     places, or where his edits left them (`recall`). An undo is held to the places
+//     the text had before the change it undoes, or had when the box last held it.
 //   - A paste of the same words over the same words changes no text, and one keyed
 //     over that selection after it still goes in behind it.
 //   - A key of his that wrote what stood there (a blank over a selected blank), undone:
@@ -87,6 +102,42 @@
 //     `rewritten`), or takes its place: both.
 //   - With a file attached, a "/" list's pick goes to Claude as words (commands.js
 //     `reads`): "/name" was sent, not what the box showed ("/").
+//
+// WHAT THIS WALK DOES NOT DRAW (23C4: it is no differential test of the box). Each
+// patch below was taken out alone (pass 23, box23b: 3,000 race walks, 750 twins and 500
+// of 60 acts from the 44 kinds, then 3,000 and 750 with the two further acts, seeds
+// from 50,000,000 on): the fresh walks had no flag, or the few said. A hand-written
+// test holds each (its ids at the end), and a change to one of these runs that test:
+// walks that stay clean say nothing of it.
+//   boxmarks.js `rewritten`, `wrote`   a key that wrote what stood there. Not to be
+//       drawn: this oracle holds both answers (above). 22C2, 22H3, 23H6, 23C5
+//   boxmarks.js `unwritten`   Enter over a selected line break a paste was keyed over:
+//       a named seed has it (5005783), 1 of 3,750 with the further acts. 23H6
+//   boxmarks.js SPANS   how many texts are remembered (1 or 2 for 64): two undos in
+//       one act go two texts back, and the two texts say the place nearly always.
+//       19S1, 23H4, 23C2
+//   boxmarks.js `across`   the text before an edit that leads back to a remembered
+//       one: 2 of 8,000 elsewhere (40006445, 40007035), none of these. 23C2
+//   boxmarks.js `read`   never the short way to a remembered text: a named seed, 2 of
+//       3,750 with the further acts. 22C1, 23H4, 23C2
+//   boxmarks.js `read`, composer.js `marksTo`   a change is behind every place by
+//       where it BEGAN, and ends where what is selected ends: an undo that brings back
+//       words like those beside them, a paste keyed inside those. 23T3
+//   boxmarks.js `read`'s short way   a speed-up, no answer turns without it.
+//       marks21-marks "what he types below the copies"
+//   composer.js `pressedOn`, `job.over`   a paste right behind his "!" that begins as
+//       his command does: no clipboard here does. 23H10
+//   composer.js `lineWas`   a held Enter's repeat and the line: two of the suite's
+//       seeds have it, fresh ones seldom (1 of 3,750 with the further acts). 23H3, 23W1
+//   composer.js `changed`, `limbo` in the fold   lines cut with a paste among them
+//       and pasted elsewhere: no clipboard here holds what was cut. 23T2
+//   composer.js `submitText`   the list's pick only where the list is drawn: two named
+//       seeds (5003520, 5014927), 2 of 16,000 fresh. 23T1
+// And no act at all makes: the undo of a paste that landed, or of anything before a
+// key that sends (the stand-in's history ends there); a redo; a long text that comes
+// through the field in one step (a paste where no script is asked: every walk is on
+// the Mac); an "@" list; the search of earlier prompts; a quote; a message the log
+// gives back (words come back from a send that fails, and from nowhere else).
 import './register-tree.mjs';
 
 import fs from 'node:fs';
@@ -203,11 +254,19 @@ const ACTS = [
   ['frame', 1],
 ];
 const BAG = ACTS.flatMap(([name, w]) => Array(w).fill(name));
+// Two further acts, drawn only where a walk asks for them (`wide`): a seed named in
+// test/box23-walk.test.mjs is a walk of the 44 kinds above, and from a longer bag it
+// would be another walk.
+//   sameKey   a key that writes the character it is typed over (the text is as it was)
+//   undoTwo   two undos in one act (a read answers within three acts of its key: two
+//             steps back and one forward with a paste still under way fit no other way)
+const WIDE = [...BAG, ...Array(4).fill('sameKey'), ...Array(4).fill('undoTwo')];
 // A walk: [name, a, b, c] each, with a, b, c in [0,1) read against the box of the moment.
-export function plan(seed, n = 30) {
+export function plan(seed, n = 30, wide = false) {
   const rand = rng(seed);
+  const bag = wide ? WIDE : BAG;
   return Array.from({ length: n }, () => [
-    BAG[Math.floor(rand() * BAG.length)],
+    bag[Math.floor(rand() * bag.length)],
     rand(),
     rand(),
     rand(),
@@ -452,12 +511,30 @@ async function walk(mac, acts, mode) {
       for (const f of judge(k, mine.get(k), textsOf(k))) flag(f.kind, f.more);
   };
   const chips = () => c.files.map(f => f.id).join(' ');
+  // Enter's own line break stands in the text for a moment (while a read is under way
+  // the box takes it out again, composer.js `unbroken`), and the marks remember that
+  // text as they do the text before any edit: where he makes that very text later (a
+  // Shift+Enter over all of it), it has the places it had for that moment, too.
+  const flashed = () => {
+    if (!pending.length) return;
+    const r = sel();
+    const before = T();
+    const at = c.bang && r.start === 0 ? 1 : r.start;
+    const e = { at, del: Math.max(at, r.end) - at, ins: '\n' };
+    const now = before.slice(0, at) + '\n' + before.slice(at + e.del);
+    const anchors = places();
+    for (const x of anchors) across(x, readings(e, before, now, at + 1));
+    seen.push({ text: now, anchors });
+  };
   const press = door => ({
     door,
     T: T(),
     files: c.files.length,
     chips: chips(),
-    said: line(),
+    // (Both lines that are drawn: the pane's and the box's own. With the pane's alone
+    // where both stand, the box's "is only these words" under another line was "no
+    // line said": seed 43007859 of 60 acts, on the code as box23 left it too.)
+    said: [v.error, c.error].filter(Boolean).join('\n') || null,
     dead: deadTokens(T(), c.pastes).map(t => t.token),
     card: v.session.state.asks[0]?.id ?? null,
     pastes: new Map(c.pastes),
@@ -470,9 +547,8 @@ async function walk(mac, acts, mode) {
     from: side.asked.length,
     ranFrom: mac.ran.length,
     search: Boolean(c.search),
-    // (The list's rows; where none is drawn, those of the box without the blanks at
-    // its end, which is what Enter reads: the module's head.)
-    listed: (c.menu?.()?.items ?? c.slash(T().trimEnd())?.items ?? []).map(i => i?.name).filter(Boolean),
+    // (The rows of the list that is drawn at the key: none where none is.)
+    listed: (c.menu()?.items ?? []).map(i => i?.name).filter(Boolean),
     dirty: false,
     texts: null,
   });
@@ -766,6 +842,7 @@ async function walk(mac, acts, mode) {
       ),
     enter: async () => {
       const k = press('enter');
+      flashed();
       await mac.enter();
       await afterKey(k);
     },
@@ -786,6 +863,7 @@ async function walk(mac, acts, mode) {
     },
     heldEnter: async a => {
       const k = press('held-enter');
+      flashed();
       await mac.enterDown();
       for (let i = 0; i < 1 + Math.floor(a * 3); i += 1) {
         c.input.replace('\n');
@@ -853,11 +931,14 @@ async function walk(mac, acts, mode) {
       if (T() !== now || h.before.startsWith('!') !== c.bang)
         return void (hist = []);
       const back = h.before.slice(h.at, h.at + h.del);
+      // (What the change took comes back selected; one character or none: a bare
+      // cursor at one of three places. The module's head.)
       const at = [h.at, h.at + h.del, h.before.length][Math.floor(a * 3)];
+      const range = h.del > 1 ? { start: h.at, end: h.at + h.del } : { start: at, end: at };
       // The text as it was has the places it had; a read keyed since goes across the
-      // change as the pane reads it (the cursor: where the kit leaves it after an undo
-      // is not known, and the walk tries three places).
+      // change as the pane reads it (by the cursor: the end of what is selected).
       seen.push({ text: now, anchors: places() });
+      const next = h.n === changes; // the undo of his very last change
       const e = { at: h.at, del: h.ins.length, ins: back };
       for (const b of pending) {
         const snap = h.anchors.find(x => x.a === b);
@@ -867,17 +948,26 @@ async function walk(mac, acts, mode) {
         if (snap && now === h.before)
           b.alts = [...snap.alts.map(x => ({ ...x })), ...b.alts.filter(x => !snap.alts.some(z => sameAlt(z, x)))];
         else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
-        else across(b, readings(e, now, h.before, at));
+        else across(b, readings(e, now, h.before, range.end));
       }
-      const next = h.n === changes; // the undo of his very last change
+      // (A read keyed after the change that is undone here, where the box has held
+      // this very text since: the places it had then, or where the undo leaves them.
+      // The marks remember the text before every edit since 23C2: " ", a paste keyed
+      // at its end, an undo that brings a blank back behind the cursor, an undo that
+      // takes the first away: the text of the key again, and the paste at its end.)
+      recall(h.before);
       changes += 1;
       c.input.set_value(c.bang ? h.before.slice(1) : h.before);
-      c.setRange({ start: at, end: at });
+      c.setRange(range);
       c.input.say('change', {});
       if (T() !== h.before) {
-        // (A long text that came back in one step is folded, as one that arrived so: the
-        // words are whole behind its token. Where it stands is not followed further.)
+        // (OPEN, the ledger's "Left by box23b": the box knows the text before his last
+        // change, and no text before that. Twelve lines that an undo further back brings
+        // in one step, a letter typed since and taken off first, are folded as a long
+        // text that arrived so: the words are whole behind the token. Where it stands
+        // is not followed further.)
         const folded =
+          !next &&
           foldable(back) &&
           expandPastes(T(), c.pastes) === expandPastes(h.before, c.pastes);
         if (!folded) flag('field', { undo: true, want: h.before, got: T() });
@@ -890,6 +980,16 @@ async function walk(mac, acts, mode) {
       const lost = h.pastes.filter(n => !c.pastes.has(n));
       if (lost.length && h.del && !h.ins && next)
         flag('undo-dead-token', { text: T(), took: back, lost });
+    },
+    sameKey: a => {
+      const from = c.bang ? 1 : 0;
+      if (T().length <= from) return;
+      const at = from + Math.floor(a * (T().length - from));
+      person(at, 1, T()[at]);
+    },
+    undoTwo: (a, b) => {
+      DO.undo(a);
+      DO.undo(b);
     },
     attach: a => {
       c.attach(`/w/att${Math.floor(a * 1e6)}.txt`, cx);
@@ -1072,10 +1172,20 @@ export const over = async m => {
   for (let i = 0; i < 30; i += 1) await new Promise(r => setImmediate(r));
   if (!m.c.pasting) await m.cx.settle();
 };
-// His undo, as the field says it: the text as it was, in one change.
-export const undone = (m, text, caret = text.length) => {
+// His undo, as the field says it: the text as it was, in one change, and what came
+// back selected where it is more than one character (the module's head: seen live for
+// a deletion of all). `at`: what is selected after it where the two texts do not say
+// (the change had written a part of what it took again), or a bare cursor's place
+// (a number: where the app was not seen, one character back or none).
+export const undone = (m, text, at = null) => {
+  const { head, tail } = changedSpan(m.c.text(), text);
+  const back = { start: head, end: text.length - tail };
   m.c.input.set_value(m.c.bang ? text.slice(1) : text);
-  m.c.setRange({ start: caret, end: caret });
+  m.c.setRange(
+    typeof at === 'number'
+      ? { start: at, end: at }
+      : (at ?? (back.end - back.start > 1 ? back : { start: text.length, end: text.length }))
+  );
   m.c.input.say('change', {});
 };
 // What is selected, typed over.

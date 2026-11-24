@@ -4634,7 +4634,7 @@ before `bridge` loads).
 - Sound: the `signal_group` stand-ins answer as the real one; rows behind the signals
   pinned twice; no swallowed failure; no shared port or path.
 
-## Pass 21 closed (the main session, 2026-11-24 about 00:15 UTC; main after the merges of a21 and d21 and the late lenses' fixes: node 4373, python 1393, lint 0)
+## Pass 21 closed (the main session, 2026-11-24 about 00:00 UTC; main after the merges of a21 and d21 and the late lenses' fixes: node 4373, python 1393, lint 0)
 
 Every lens ran (twelve reports: pane, security, daemon, robustness, rows, agent, words,
 tests in two halves, thermo, performance, protocol). NOT clean: no high; mediums 21H1,

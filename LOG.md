@@ -1749,3 +1749,146 @@ Working:
 - A lens' probe can leave its own folder: the security lens' daemon probe ended a
   process by a pid from `pgrep` (its own `setsid sleep 41`), and a rerun of pass 19's
   probe rewrote a file under `/tmp/p19-sec/`.
+
+## 2026-11-23 to 24, night: Claude Code names the run, a size is what the parse makes, a count mended three times, a held line that is news (pass 21)
+
+Pass 21 closed at about midnight UTC. It ran every lens over pass 20's fixes and was
+not clean: no high, seven mediums (21H1, 21B1 = 21S1, 21B2, 21A1 = 21R4, 21A2 = 21R1,
+21W1, 21Q1), lows. Everything was fixed the same night (the main session, a21, d21) or
+left with its reason; nothing of it is open (the ledger: from "# Pass 21" to "Pass 21
+closed"). None of it is on Dor's Mac, which has not answered since about 15:00 UTC on
+2026-11-23. Seen live means the test app on 0.1.17.
+
+The app:
+
+- **`machines()`'s "unavailable" covers an offline core AND a document the app cannot
+  read** (21A1; `ref/herdr.d.ts`: "Loading ends after the first read, including
+  failures; unavailable includes offline cores"). So only for a FAR machine does it
+  mean "the ask will hang". The order a copy that does not know its tab asks the
+  machines in (`agent.js` `docsFor`; it supersedes the order in the section above):
+  this computer first where it is among the machines the app names (those it lists a
+  pane of the mod on, and the tab in front's), then the other listed ones, the tab in
+  front's, Claude's machine, this computer, the rest; a far machine the app calls
+  unavailable last, this computer never. a20's order had put a far machine first
+  where the app listed it first: with its link hanging, a pane in a tab of THIS
+  computer had no keyboard for 20 to 40 s after every save. Not seen: whether the app
+  goes on listing the panes of a machine it calls unavailable.
+- **While herdr-core says no, the tab's own panes are asked for seven times in five
+  seconds, a second apart at most** (21A2; `main.js` `awaitsOwn`, `ownDue`: 0.25,
+  0.75, 1.75, 2.75, 3.75, 4.75 s after the first ask). "Five times" and "up to 250 ms
+  later" in the section above are out of date: the last of the five came 3.84 s into
+  a wait of 5, a core that came back between was never asked, and the tab's pane made
+  up a NEW conversation and kept it. A core that comes back later than about 4.8 s is
+  still not asked again.
+- The panes a copy can be are counted by their ids, not by their blocks (21A3): a
+  copy's own block twice in one document is one pane.
+- Seen live: the id `pane.split` answers is not the id `pane.close` takes for that
+  pane; the focused pane's id from the app's status is.
+
+Claude Code:
+
+- **Claude Code names the RUN on the wire** (21Q1; held against 2.1.330's text):
+  `run_id` on a task's system lines, `origin.runId` on the message of its end. A task
+  that is taken up again keeps its id and gets a new run id, and the run ids of one
+  task sort in the order the runs began. Not every end has both a line and a message:
+  an end Claude waited for has the line alone, one whose news began a turn has no
+  message. "The system's line comes first, one message an end" was the fifth claim
+  about Claude Code or the app that nobody had checked. Real recordings with run ids:
+  `fixtures/rows.jsonl` (one task id, two runs, two ends, no message),
+  `fixtures/background.jsonl` (a line and, 75 lines later, its message, one run),
+  `fixtures/subagent.jsonl` (the line alone).
+- A skill's words come in a message Claude Code marks as its own (`isMeta`,
+  `isSynthetic`, `sourceToolUseID`; on the wire `source_tool_use_id`): the first words
+  alone say nothing, a message of the person's can begin so (21B4, 21Q3). A skill
+  without files says no folder, so a Skill call can have no words at all (21Q2).
+- Not known: whether Claude Code starts a workflow again under one task id (21T3),
+  and whether two Skill calls' results can both come before either's words.
+
+The pane:
+
+- **Three fixes in a row mended a count where the wire names the fact** (21Q1). 20B3,
+  21B2 and 21C1 each mended how a task's ends are counted against their messages, and
+  each left a case: an agent Claude waited for, continued in the background, drew two
+  rows for one end; after two ends without messages a third end's result was dropped.
+  Now the store keeps the task's run and which end each run's line was (`run`,
+  `runs`); a message that names its run goes with that run's line; the counts stay
+  only where no run is named.
+- **What a source costs is what its parse makes, not how many lines it has** (21B1;
+  `mermaid-layout.js` `sourceSize`). 20B1's bound was by the source: thirteen lines of
+  `a&b&…-->c&d&…` under every limit made 47,040 edges, 1.4 s through the real row.
+  A flowchart is now parsed, which is cheap, up to 240 nodes and edges: more is
+  large, and nothing is laid out; past 5,000 it is no diagram for any caller. And
+  20B1's own rule had cost drawn diagrams: every ";" counted in every kind, inside
+  entities too, and a long label made a source large (21B3, 21C3: a ";" counts where
+  it ends a statement, in a flowchart only; the line-length rule is gone).
+- **A line said before the log's start is read is dropped by the log's first line**
+  (21H1; `main.js` `heldSaid`). The first line of this Claude Code took the held line
+  for one of a Claude Code before it. The live look that confirmed 20D1 had changed
+  the helper under a pane already reading, so it never met a pane that starts.
+- **A paste takes the place of what was selected AT ITS KEY, while those words still
+  stand there** (21H2, 21H3; `composer.js` `land`, `mark.was`). The cursor of the
+  moment is another fact: it keeps its words. Before, a word selected for a second
+  paste was selected no more, and the second paste went in before it.
+- **Advice that is the act just stopped** (21W2). The line for a file pasted into a
+  "/" line or a shell line said "press Enter again", and that Enter sent the line to
+  Claude as words with the file: what 20S3 had stopped. It has a line of its own
+  (`WITH_FILE`), and not where a file was attached at the key already (21C2).
+- A line that is news is not drawn as a failure (21W3): the held line is dim, with
+  the info sign; every other line of that place is something that failed.
+- A turn's end walked every call of the conversation (21P2, old): a start over
+  12,000 short turns took 2.4 s, 0.17 s now (`store.js` `state.open`).
+
+The daemon:
+
+- **`stopping` alone no longer silences the next start** (21D1). It is saved when the
+  daemon's end begins; the jobs are ended up to 6 s later. A daemon killed in between
+  left the job running and said nothing. Now `shells_ended` is written behind
+  `end_shells`, and the next start is silent on that word. A file with no such key is
+  read by `stopping` as before: it is of the fourteenth install's helper.
+- **The slot's file is written where a "!" line begins and where it ends**, and
+  `meta.jobs` names a line that still runs (21R2). During a foreground `!sleep 40`
+  the file said `shells: 0`: killed, the next start said nothing. Seen live after it:
+  `kill -9` under such a line, a message, and the row names the line.
+- **`signal_group` answers whether the signal was delivered, and the rows are written
+  behind the signals** (21D2). The "ended" row was written first and every error was
+  swallowed: a job of another user's ran on under a row that said it ended. Such a
+  job is not waited for and has a row of its own (`left_stayed`). Not seen live.
+- **A row of the daemon's names the person's line through `fenced`** (21S3): 200
+  characters, a line's end as "⏎", hidden characters by number, a fence of more
+  backticks than the line has. The pane draws a one-line row as plain text and a row
+  with a line break as markdown, so a line break in his line made the whole row
+  markdown. `HIDDEN` in `bridge.py` is a copy of `format.js`'s table; `test_d21`
+  holds the two together.
+- **An `ensure` answer that says nothing of the build changes nothing in the pane**
+  (21D3: `silent`, `frozen`, `starting` read as "this build's" and took the clock's
+  asking away). While something that is no turn holds the older helper the pane asks
+  once a minute (21R5; the asks had grown to fifteen minutes apart): about 60 ms of
+  CPU a minute for each held pane. Seen live: the job ended, the daemon was replaced 20 to 30 s later.
+- For the installed build: the fourteenth install's helper counts only "!" lines that
+  still run, so the fifteenth install replaces such daemons and ends what a `!… &`
+  left under them, with no word. MORNING.md's top says so.
+
+Working:
+
+- **Seven of pass 21's findings were regressions of pass 20's own fixes** (21B1, 21B3,
+  21B2, 21B4, 21A1, 21A2, 21H1), and two more were regressions of pass 21's fixes,
+  found later the same night (21C1 of 21B2's, 21C3 of 21B3's). Fixes made after a
+  lens reported are seen by no reviewer of that lens until the next pass.
+- **Three fixes in a row mended a count, and the lens that knew the fact ran last**
+  (21Q1). 20B3, 21B2 and 21C1 were each written without asking what Claude Code
+  itself says of an end. The fact is in the binary's text and in the repo's own
+  recordings; the protocol lens found it, and it should have run first.
+- **A mutant that lives is a finding of its own kind.** The tests lens ran with
+  mutants for the first time since pass 18, in two halves. The JS: 77 mutants over
+  the JS fixes of passes 19 to 21, 72 killed, 5 lived (21T1 to 21T3). The daemon and
+  the pane's held line: 56 mutants, 50 killed, 6 lived (21T6 to 21T10). Each of the
+  eleven was a branch a person can reach, one was a real fault (21T3), and all are
+  pinned. And a test that sets the gate's own flag pins the gate, not the defect
+  (21T4 = 21T10: 21H1's test now goes through the pane's real read loop).
+- **A document that tells him to run a script says what the script takes** (21W1).
+  `tools/install.sh` packs `mod/` as the folder stands, not the last commit.
+- **A tool call that never answers, seven times in one day.** Four agents stood still
+  before pass 21: three for four and a half hours, the fourth for twenty minutes (the
+  two sections above). In pass 21 three more did (d21 among them), and the watcher
+  that exits when an agent's transcript has not been written for fifteen minutes
+  caught them at fifteen minutes. Pass 22's brief says "one step per command".

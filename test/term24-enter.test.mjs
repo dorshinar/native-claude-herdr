@@ -493,3 +493,15 @@ test('the rule that cannot go along is said with the line that was not typed', a
 test('GONE is what the daemon answers to the hand-over', () => {
   assert.equal(GONE.handed_off, 'terminal');
 });
+test('his line is where ↑ finds it, as he typed it', async t => {
+  const m = await terminalPane(t);
+  m.type('/ship high');
+  await m.enter();
+  await m.over();
+  assert.equal(m.c.sent[0], '/ship high');
+  assert.equal(
+    m.c.words.has('/ship high'),
+    false,
+    'not as words: Enter on it runs it again'
+  );
+});

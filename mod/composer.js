@@ -1797,6 +1797,8 @@ export class Composer {
       return null;
     }
     this.clear(cx);
+    // (His line, for ↑: as he typed it, to run again by his own Enter.)
+    this.wentAs(typed, false);
     this.v.error = null;
     if (!(await openInTerminal(this.v, cx, read.text)) && this.empty()) {
       // (Refused: his line is his again, under the pane's line that says why.)

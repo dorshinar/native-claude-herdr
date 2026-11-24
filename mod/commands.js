@@ -40,7 +40,11 @@ const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 // Words of an argv, never a command line: the app runs each word as one word, whatever
 // is in it (a quote, a space, a line break), and `env` takes "NAME=value" whole. Only a
 // name can break that (`-S…` is a switch of env's, "A=B" sets A): one that is no name
-// throws, and nothing is opened under an environment the pane did not give.
+// throws, and nothing is opened under an environment the pane did not give. The
+// program is such a word too where `env` stands before it (MY_CLAUDE_BIN, the pane's
+// own option): with a "=" in it env takes it for one more assignment and runs the NEXT
+// word as the program, and with none behind it prints the whole environment, tokens
+// and all, into the terminal; with a "-" first it is a switch. It throws as well.
 // Two things only a start without a terminal can be told, and a terminal is not opened
 // while the slot keeps either (it throws, with the words for the pane): where "Go back"
 // cut the conversation (`at`: Claude Code takes a cut in print mode only, so a terminal
@@ -92,6 +96,10 @@ export function terminalArgv(opts, id) {
     if (typeof name === 'string' && ENV_NAME.test(name) && !set.has(name) && !drop.includes(name)) drop.push(name);
   }
   const words = [...drop.flatMap(name => ['-u', name]), ...env.map(([name, value]) => `${name}=${value}`)];
+  if (words.length && (argv[0].includes('=') || argv[0].startsWith('-')))
+    throw new Error(
+      `the pane's options name a program a terminal cannot be started with (MY_CLAUDE_BIN: ${JSON.stringify(argv[0])})`
+    );
   // (With nothing to drop and nothing to add the shell itself finds `claude`, a function
   // of the person's too.)
   return words.length ? ['env', ...words, ...argv] : argv;

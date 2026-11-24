@@ -554,6 +554,19 @@ EXTRA_PATH = ("~/.local/bin", "~/.claude/local", "~/bin", "/opt/homebrew/bin", "
               "~/.local/share/pnpm", "~/.cargo/bin", "~/.deno/bin", "~/go/bin")
 
 
+def markers_in(env):
+    """Which of DROP_ENV an environment holds, in the list's order. Said by `status`
+    where it is asked for a terminal (`--cut`), of that short process's own environment:
+    herdr-core's, as it is NOW, which is what a terminal the pane opens inherits. (Not
+    of a living daemon's start: herdr-core may have been started again since, and a
+    slot that sleeps has no daemon to ask.) The pane takes exactly these out of the
+    terminal's start (commands.js `terminalArgv`: `env -u NAME`): with a Claude Code
+    session's markers inherited, the terminal's Claude Code said "Transcript saving is
+    off — inherited CLAUDE_CODE_CHILD_SESSION marker", and what was said there was
+    not there when the pane took the conversation back."""
+    return [name for name in DROP_ENV if name in env]
+
+
 def user_shell():
     try:
         import pwd
@@ -10052,7 +10065,7 @@ def main():
                 "start": started_with(meta, bool(pid), given_in(args), rest[0] if args.get("cut") else None)}
         if args.get("cut"):
             # (Asked for a terminal, as the cut is: the pane's /terminal.)
-            said["terminal"] = for_terminal(said["start"])
+            said["terminal"] = dict(for_terminal(said["start"]), drop_env=markers_in(os.environ))
         print(as_json(said))
     elif cmd == "handed":
         cmd_handed(rest[0])

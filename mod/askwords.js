@@ -96,6 +96,63 @@ function placeNamed(destination) {
   return name.length > PLACE ? `${name.slice(0, PLACE)}…` : name;
 }
 
+// Why Claude Code asks, as a permission card says it under the call (asks.js
+// `permissionBody`), where the request says it: Claude Code's reason (`decision_reason`:
+// a check of its own, "Contains brace with quote character (expansion obfuscation)"),
+// then the rule of his settings the request names (`matched_ask_rule`: { source,
+// tool_name, rule_content }). "Bypass permissions" skips neither, and a card that came
+// in that mode said nothing of it but the reason, in the card's smallest letters: the
+// first line then begins with BYPASS_TOO.
+// The rule is NAMED, with where it stands, and nothing is said of what it does: the
+// request calls it the "ask" rule that matched, and the one of the request this was
+// built on (`Bash(rm:*)`, user settings) stands under `allow` in his settings.
+// Each is one plain line (format.js `plainLine`: colour codes out, a character that
+// does not show written out, every break a blank) of so many characters at most: the
+// reason is Claude Code's, but a rule's text is whoever wrote the settings file (a
+// project's is in its repository). A tool's name that is no name is not said as one.
+const WHY = 600; // characters of the reason
+const ASK_RULE = 160; // …of a rule's text
+const TOOL_NAMED = /^[A-Za-z][A-Za-z0-9_.:-]{0,99}$/;
+export const BYPASS_TOO = 'Asked in bypass mode too';
+// (Claude Code's reason that says nothing: not drawn, as before.)
+const NO_REASON = 'This command requires approval';
+// Where a rule stands, in his words: the places SCOPES names as where "Always allow"
+// writes ("everywhere" is his user settings), here as the files they are, and the
+// places only a rule that is there already can come from. One the pane has no words
+// for is said by Claude Code's name for it, as `placeNamed` says a place.
+const RULE_IN = {
+  userSettings: 'user settings',
+  projectSettings: 'project settings',
+  localSettings: 'local settings',
+  policySettings: "organization's settings",
+  flagSettings: 'settings given at the start',
+  cliArg: 'an argument of the start',
+  session: 'this conversation',
+};
+export function ruleInvolved(rule) {
+  if (!record(rule)) return '';
+  // (A text: a list of one text reads as that text where a table is asked for it.)
+  const source = typeof rule.source === 'string' ? plainLine(rule.source, PLACE) : '';
+  const where = Object.hasOwn(RULE_IN, source) ? RULE_IN[source] : source;
+  const from = where ? ` (${where})` : '';
+  if (typeof rule.tool_name !== 'string' || !TOOL_NAMED.test(rule.tool_name)) return `A rule is involved${from}`;
+  const content = typeof rule.rule_content === 'string' ? plainLine(rule.rule_content, ASK_RULE) : '';
+  return `The rule involved: ${rule.tool_name}${content ? `(${content})` : ''}${from}`;
+}
+export function whyReason(req) {
+  const reason = record(req) && typeof req.decision_reason === 'string' ? plainLine(req.decision_reason, WHY) : '';
+  return reason === NO_REASON ? '' : reason;
+}
+// The lines, in order; `bypass`: the mode is "bypass permissions" as the card is drawn.
+// (`reason`, `rule`: as the card kept them, where it did.)
+export function whyLines(req, bypass, reason = whyReason(req), rule = ruleInvolved(req?.matched_ask_rule)) {
+  const lines = [reason, rule].filter(Boolean);
+  // (Before the reason, as what it is the reason of; before the rule, as a sentence
+  // of its own: the rule is not said to be why.)
+  if (bypass && lines.length) lines[0] = `${BYPASS_TOO}${reason ? ':' : '.'} ${lines[0]}`;
+  return lines;
+}
+
 // What "don't ask again" would do, in words: [{ scope, what }], one for each place its
 // parts go to, the widest first. (The first part's place was said for all: a rule for
 // this conversation and one for everywhere read "this conversation: …", and both were

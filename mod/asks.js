@@ -45,6 +45,9 @@ import {
   typedField,
   unseen,
   UNSHOWN_SAYS,
+  ruleInvolved,
+  whyLines,
+  whyReason,
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
@@ -52,7 +55,7 @@ import { asJson, hiddenIn, inFolders, notShown, oneLine, shortPath, stripAnsi } 
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
-import { dropAsk, reopenAsk } from './store.js';
+import { dropAsk, reopenAsk, shownMode } from './store.js';
 import { describe, diffLines, mcpName, resultText } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
@@ -725,7 +728,16 @@ function permissionBody(v, ask) {
   // (Worked out once for the card, as its other texts are: written out at every frame,
   // and behind every key typed under the card, a reason of the log's 60,000 characters,
   // all of them hidden ones, took 20 ms a frame.)
-  const why = kept(v, `${boxId}|why`, () => seen(stripAnsi(req.decision_reason)));
+  // (As one plain line, and with it the rule of his settings the request names; in
+  // "bypass permissions" the first of the two says that the mode does not skip it:
+  // askwords.js `whyLines`. The mode is read as the card is drawn.)
+  const why = kept(v, `${boxId}|why`, () => whyReason(req));
+  const whys = whyLines(
+    req,
+    shownMode(v.session.state) === 'bypassPermissions',
+    why,
+    kept(v, `${boxId}|rule`, () => ruleInvolved(req.matched_ask_rule))
+  );
   const described = name === 'Bash' ? input.description : (flow?.line ?? null);
   // The path the call asks about. "Outside" only where that is known: it is not in the
   // folder Claude works in nor in one added to it (for a command, Claude Code names the
@@ -788,9 +800,7 @@ function permissionBody(v, ask) {
             )
         : null,
       cut ? div().text_size(SIZE.tiny).text_color(t.warn).child(cut) : null,
-      why && why !== 'This command requires approval'
-        ? div().text_size(SIZE.tiny).text_color(t.dim).child(why)
-        : null,
+      ...whys.map(line => div().text_size(SIZE.tiny).text_color(t.dim).child(line)),
       req.blocked_path
         ? div()
             .text_size(SIZE.tiny)

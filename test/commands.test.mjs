@@ -359,10 +359,14 @@ test('what is not a command of the pane goes to Claude Code as typed', async () 
   assert.deepEqual(far.sent(), ['user /compact now']);
 });
 
-test('a screen of the terminal that Claude Code does not offer here is said, not sent', async () => {
+test('a screen of the terminal that Claude Code does not offer here: a send nobody pressed for goes as typed', async () => {
+  // (24C2: the pane said "/vim opens a screen in the terminal. /terminal continues
+  // this conversation there." and sent nothing, for whoever sent it. One place now
+  // says which commands are the terminal's, and only his own Enter opens one:
+  // test/term24b-one.test.mjs.)
   const { far, v } = await typed('/vim');
-  assert.deepEqual(far.sent(), []);
-  assert.match(v.composer.error, /\/vim opens a screen in the terminal/);
+  assert.deepEqual(far.sent(), ['user /vim']);
+  assert.equal(v.composer.error, null);
   // One the running session does offer is its own to answer.
   const known = farSide();
   const pane = await realPane();
@@ -781,8 +785,10 @@ test('what the pane takes from Claude Code is meant: every name and alias it sha
 });
 
 test('a terminal screen that exists only with a claude.ai login says so, where there is none', async () => {
-  const { terminalOnly } = await import('../mod/commands.js');
-  const terminal = name => `/${name} opens a screen in the terminal. /terminal continues this conversation there.`;
+  // (24C2: `needsLogin`, what `terminalOnly` said of a login; where nothing lacks it
+  // says nothing, and Enter opens the terminal.)
+  const { needsLogin: terminalOnly } = await import('../mod/commands.js');
+  const terminal = () => null;
   // Vertex, Bedrock, an API key: the terminal would not have the command either.
   for (const account of [{ apiProvider: 'vertex' }, { apiProvider: 'bedrock' }, { apiProvider: 'firstParty', tokenSource: 'none' }])
     assert.equal(
@@ -818,7 +824,8 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
   const pane = await realPane();
   pane.v.session.state.session.account = { apiProvider: 'vertex' };
   pane.v.composer.setValue('/teleport');
-  await pane.v.composer.submit(pane.cx);
+  // (By his own Enter: nobody else's send is asked about a terminal.)
+  await pane.v.composer.submit(pane.cx, { person: true });
   await pane.cx.settle();
   assert.deepEqual(far.sent(), []);
   assert.match(pane.v.composer.error, /^\/teleport needs a claude\.ai login; this conversation has none/);

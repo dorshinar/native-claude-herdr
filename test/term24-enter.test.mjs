@@ -191,7 +191,8 @@ for (const [what, far, sentence] of [
   [
     'Claude Code still runs here',
     { ops: { stop: { ok: true, gone: false } } },
-    'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.',
+    // (He typed "/ship high", not /terminal: the sentence names no command. 24W2.)
+    'Not opened in a terminal: Claude Code is still running here. Try again in a moment.',
   ],
   [
     'the daemon did not take the word',
@@ -209,6 +210,23 @@ for (const [what, far, sentence] of [
     assert.deepEqual(m.app, []);
     assert.deepEqual(m.hc(), []);
   });
+
+test('…and where he typed /terminal himself, the sentence names it', async t => {
+  for (const typed of ['/terminal', '/terminal /doctor']) {
+    const m = await terminalPane(t, {
+      far: { ops: { stop: { ok: true, gone: false } } },
+    });
+    m.type(typed);
+    await m.enter();
+    await m.over();
+    assert.equal(
+      m.line(),
+      'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.',
+      typed
+    );
+    assert.deepEqual(m.app, []);
+  }
+});
 
 test('a line with an escape character in it is not run at all: nothing ends here', async t => {
   const m = await terminalPane(t);
@@ -397,13 +415,17 @@ test("the terminal's Claude Code ended before its prompt came: nothing is typed"
   m.type('/ship high');
   await m.enter();
   await m.over();
-  m.terminals[0].state = 'exited';
-  await m.seconds(1);
+  // (The app lists an ended terminal no more: it has no state for one. 24T1.)
+  m.ended();
+  // (Four looks that miss it; the tests' clock lets one look pass for each second.)
+  await m.seconds(5);
   await m.over();
   assert.deepEqual(m.hc(), []);
-  assert.ok(
-    m.line().startsWith('Not typed in the terminal: Claude Code ended there.')
+  assert.equal(
+    m.line(),
+    'Not typed: Claude Code ended in the terminal before its prompt came up. Your line: /ship high'
   );
+  assert.equal(m.cx.clipboard ?? null, null);
 });
 
 // -- /terminal <words> -----------------------------------------------------------------------

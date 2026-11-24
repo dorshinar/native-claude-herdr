@@ -8,7 +8,8 @@
 // the name out and leaves the rest as it stands, a paste behind its token (composer.js
 // `submitText`). The "/" list and /help
 // read this table, and running one is a lookup here (`commandNamed`). Whatever else starts with "/"
-// goes to Claude Code as typed, except the names in TERMINAL_ONLY (`terminalOnly` says why).
+// goes to Claude Code as typed, except, by his own Enter, a command of its terminal UI: that
+// opens a terminal (builtins.js `named` says which those are; `needsLogin`, which it refuses).
 //
 // SCRIPTED: what a key binding or `herdr-app do` can ask of the pane
 // (keys.json: "<key>": "my-claude.<name>", or "my-claude.<name>:<argument>").
@@ -47,7 +48,15 @@ const sheet = what => (v, _args, cx) => void openSheet(v, what, {}, cx);
 // was said there), and that it is a copy which has not begun (`fork`: a terminal went
 // on in the original, and a copy made there has a name the pane never learns). A turn
 // here ends both. (A cut is said only while it still holds: bridge.py `started_with`.)
+// What the terminal must NOT inherit (`drop_env`): the names of a Claude Code session's
+// own markers that herdr-core's environment holds there, by the slot's word (bridge.py
+// `markers_in`; the daemon takes the same names out for its own Claude Code). With
+// them a terminal's Claude Code says "Transcript saving is off — inherited
+// CLAUDE_CODE_CHILD_SESSION marker" and saves nothing said there. Taken out by `env -u
+// NAME`, ahead of what is set (the one order GNU's and BSD's `env` both take). Only a
+// plain name is put there, each once, DROP_MOST at most, and none the pane sets itself.
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const DROP_MOST = 32;
 export function terminalArgv(opts, id) {
   const o = opts ?? {};
   // (A copy first: "Fork from here" keeps both, and that person never went back.)
@@ -76,8 +85,16 @@ export function terminalArgv(opts, id) {
     if (o[key]) argv.push(flag, String(o[key]));
   for (const folder of o.add_dirs ?? []) argv.push('--add-dir', String(folder));
   argv.push(...(o.args ?? []).map(String));
-  // (With nothing to add the shell itself finds `claude`, a function of the person's too.)
-  return env.length ? ['env', ...env.map(([name, value]) => `${name}=${value}`), ...argv] : argv;
+  const set = new Set(env.map(([name]) => name));
+  const drop = [];
+  for (const name of Array.isArray(o.drop_env) ? o.drop_env.slice(0, 4 * DROP_MOST) : []) {
+    if (drop.length >= DROP_MOST) break;
+    if (typeof name === 'string' && ENV_NAME.test(name) && !set.has(name) && !drop.includes(name)) drop.push(name);
+  }
+  const words = [...drop.flatMap(name => ['-u', name]), ...env.map(([name, value]) => `${name}=${value}`)];
+  // (With nothing to drop and nothing to add the shell itself finds `claude`, a function
+  // of the person's too.)
+  return words.length ? ['env', ...words, ...argv] : argv;
 }
 
 // The terminal of the app that has a conversation open now, or null: one whose program
@@ -128,7 +145,8 @@ export const NOT_ONE_LINE =
 // submitted (builtins.js `typeThere`); null: nothing, the terminal stays beside the
 // pane. A line that cannot stand in a prompt as one line of his is refused before
 // anything ends here.
-export async function openInTerminal(v, cx, line = null) {
+// `own`: he typed /terminal himself (a sentence names the command only then).
+export async function openInTerminal(v, cx, line = null, own = false) {
   const id = v.session.state.session.id;
   if (resumedIn(id)) {
     v.error =
@@ -157,8 +175,7 @@ export async function openInTerminal(v, cx, line = null) {
       return false;
     }
     if (!gone) {
-      v.error =
-        'Not opened in a terminal: Claude Code is still running here. Try /terminal again in a moment.';
+      v.error = `Not opened in a terminal: Claude Code is still running here. Try ${own ? '/terminal ' : ''}again in a moment.`;
       return false;
     }
     v.sticky();
@@ -346,11 +363,14 @@ export const COMMANDS = [
   },
   {
     name: 'terminal',
-    description: 'Continue this conversation in a terminal beside the pane; words after it are typed there',
+    // (Under ninety characters, as every row of the list. Alone: beside the pane. With
+    // words: the terminal takes the pane's place, the words stand in its prompt, and
+    // nothing is sent: the row said "words after it are typed there", and neither.)
+    description: 'Continue in a terminal beside the pane; with words: over the pane, typed there, not sent',
     hint: '[what to type there]',
     // With words behind it, those are typed into that Claude Code's prompt, for him to
     // press Enter on there: "/terminal /doctor" (`openInTerminal`).
-    run: (v, args, cx) => openInTerminal(v, cx, args.trim() || null),
+    run: (v, args, cx) => openInTerminal(v, cx, args.trim() || null, true),
   },
   {
     name: 'rewind',
@@ -621,8 +641,9 @@ export function commandNamed(name) {
 //             Not given to Claude: a built-in it does not offer headless, a name its
 //             policy holds back, a skill the person may not call. 2.1.328's text.)
 //             `known`: Claude Code listed the name, or as another name of a command.
-//             `screen`: it is a screen of the terminal that Claude Code did not list, and
-//             the pane says so instead (TERMINAL_ONLY). With a file, the pane's names too.
+//             With a file, the pane's names too. (Whether it is a command of the
+//             terminal's Claude Code is not said here: builtins.js `named` is the one
+//             place that decides, for Enter: composer.js `terminalFor`.)
 //   'words'   anything else. `text` is the message: with a blank first where, written
 //             out, it begins with "/" and a name the person did not type (Claude Code
 //             takes such a message for the command, the rest for its arguments: 2.1.328,
@@ -673,7 +694,6 @@ export function reads(typed, { files = false, commands = [], said } = {}) {
     begins,
     name,
     known,
-    screen: !files && !known && TERMINAL_ONLY.has(name),
     text: out,
   };
 }
@@ -752,8 +772,13 @@ export function saidHere(text) {
 }
 
 // Commands of Claude Code that are screens of its terminal UI, which a session without a
-// terminal does not offer and the pane has no sheet for: typed here, the pane says so and
-// points to /terminal instead of sending what would go nowhere.
+// terminal does not offer and the pane has no sheet for (2.1.327's). The table for as
+// long as the program's own commands are not read (builtins.js `named`: a pane's first
+// seconds, a wrapper as the program, askings that got no answer): Enter on one opens a
+// terminal with the line typed, as on any command of the program's own list. (Two
+// tables answered the same Enter, by whichever had spoken: before the list was read
+// the pane said "/theme opens a screen in the terminal. /terminal continues this
+// conversation there." and cleared the box; after it, the terminal opened.)
 export const TERMINAL_ONLY = new Set([
   'android',
   'app',
@@ -800,8 +825,9 @@ export const TERMINAL_ONLY = new Set([
 
 // Of those, the ones Claude Code offers only to some logins (their `availability` in
 // 2.1.327): without that login the terminal has no such command either, so the pane says
-// what is missing instead of pointing there. "anthropic": claude.ai or an API key of the
-// Console, not Bedrock or Vertex.
+// what is missing instead of opening one. "anthropic": claude.ai or an API key of the
+// Console, not Bedrock or Vertex. Asked before anything else of Enter on a terminal's
+// command, whatever the program's list says (the list names a command, not who has it).
 const NEEDS_LOGIN = {
   app: 'claude.ai',
   desktop: 'claude.ai',
@@ -819,10 +845,11 @@ const NEEDS_LOGIN = {
   'install-github-app': 'anthropic',
 };
 
-// What the pane says when one of TERMINAL_ONLY is typed. `account`: what Claude Code said
-// of the login when it started (`state.session.account`); null when it never did.
-export function terminalOnly(name, account) {
-  const needs = NEEDS_LOGIN[name];
+// What the pane says where a command of the terminal's needs a login this conversation
+// has not; null where nothing lacks. `account`: what Claude Code said of the login when
+// it started (`state.session.account`); null when it never did.
+export function needsLogin(name, account) {
+  const needs = Object.hasOwn(NEEDS_LOGIN, name) ? NEEDS_LOGIN[name] : null;
   const claudeAi = Boolean(account?.subscriptionType) || account?.tokenSource === 'claude.ai';
   if (needs === 'claude.ai' && !claudeAi)
     return account
@@ -830,10 +857,7 @@ export function terminalOnly(name, account) {
       : `/${name} needs a claude.ai login. With one, it opens in /terminal.`;
   if (needs === 'anthropic' && account?.apiProvider && account.apiProvider !== 'firstParty')
     return `/${name} needs a login at Anthropic; this conversation has none.`;
-  // (The pane draws no status line: the command is for the terminal's.)
-  if (name === 'statusline')
-    return "/statusline sets up the terminal's status line: this pane shows none. /terminal continues this conversation there.";
-  return `/${name} opens a screen in the terminal. /terminal continues this conversation there.`;
+  return null;
 }
 
 // -- scripted ------------------------------------------------------------------------------------

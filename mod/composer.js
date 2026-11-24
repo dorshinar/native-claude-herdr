@@ -26,8 +26,8 @@ import {
   reads,
   runsHere,
   runsTyped,
+  needsLogin,
   saidHere,
-  terminalOnly,
 } from './commands.js';
 import { BoxMarks, applied, edit, moved, ownLines } from './boxmarks.js';
 import { builtinsOf } from './builtins.js';
@@ -2857,13 +2857,15 @@ export class Composer {
       // (A paste folded after the name is the command's words, written out.)
       return this.v.runLocal(read.name, read.args, cx, { person });
     }
-    // A command of the terminal's Claude Code, by his own key: it runs there.
-    if (person && this.terminalFor(read)) return this.inTerminal(read, typed, cx, stood !== undefined);
-    // A command that only draws a screen in the terminal has nothing to answer with
-    // here: say so, and how to get to it.
-    if (read.screen) {
+    // A command of the terminal's Claude Code, by his own key: it runs there. (One
+    // place says which those are: `terminalFor`.) Not one the terminal has only with a
+    // login this conversation lacks: nothing ends here for it, and the pane says what
+    // is missing.
+    if (person && this.terminalFor(read)) {
+      const lacks = needsLogin(read.name, this.session.state.session.account);
+      if (!lacks) return this.inTerminal(read, typed, cx, stood !== undefined);
       this.clear(cx);
-      this.error = terminalOnly(read.name, this.session.state.session.account);
+      this.error = lacks;
       cx.notify();
       return;
     }

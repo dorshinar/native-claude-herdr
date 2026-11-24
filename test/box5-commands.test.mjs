@@ -13,7 +13,7 @@ import { farSide } from './stubs/far.mjs';
 import { context, realPane } from './stubs/pane.mjs';
 import { elements, given, ids, texts } from './stubs/tree.mjs';
 
-const { COMMANDS, TERMINAL_ONLY, commandNamed, terminalOnly } =
+const { COMMANDS, TERMINAL_ONLY, commandNamed } =
   await import('../mod/commands.js');
 const { default: MyClaude } = await import('../mod/main.js');
 
@@ -199,7 +199,11 @@ test('/plugin with words opens the sheet and says the words were not carried out
   assert.equal((await typed('/marketplace')).v.sheet?.what, 'plugin');
 });
 
-test('screens of the terminal the pane says it has not: tui, daemon, subtask, artifacts, cloud-plugins, scroll-speed', async () => {
+test('screens of the terminal the pane has not: tui, daemon, subtask, artifacts, cloud-plugins, scroll-speed', async () => {
+  // (24C2: each is in the table that says which commands are the terminal's while the
+  // program's own are not read; his Enter on one opens a terminal:
+  // test/term24b-one.test.mjs. The pane said "/NAME opens a screen in the terminal…"
+  // to any send; one that nobody pressed for goes as typed, as every such line.)
   for (const name of [
     'tui',
     'daemon',
@@ -210,8 +214,8 @@ test('screens of the terminal the pane says it has not: tui, daemon, subtask, ar
   ]) {
     assert.ok(TERMINAL_ONLY.has(name), name);
     const got = await typed(`/${name}`);
-    assert.deepEqual(got.far.sent(), [], name);
-    assert.equal(got.v.composer.error, terminalOnly(name, null), name);
+    assert.deepEqual(got.far.sent(), [`user /${name}`], name);
+    assert.equal(got.v.composer.error, null, name);
   }
   // None of them is also a command of the pane.
   for (const name of TERMINAL_ONLY)

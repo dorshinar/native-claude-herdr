@@ -3040,13 +3040,47 @@ function gone(state, at, unseen = false) {
 
 const COPIED = 'From here on you are in a copy of the conversation. The original stays in /resume.';
 
+// The mode a start of Claude Code was given, by the arguments its line names (`spawn`:
+// bridge.py `argv`, `--permission-mode acceptEdits`; the last of two is the one Claude
+// Code takes), or null: given none, or what is no mode.
+function modeGiven(argv) {
+  if (!Array.isArray(argv)) return null;
+  let given = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const word = argv[i];
+    if (typeof word !== 'string' || !word.startsWith('--permission-mode')) continue;
+    const mode = word === '--permission-mode' ? argv[i + 1] : word.startsWith('--permission-mode=') ? word.slice(18) : null;
+    if (typeof mode === 'string' && PERMISSION_MODES.has(mode)) given = mode;
+  }
+  return given;
+}
+
+// The state starts over for a log read from its beginning: at a new daemon's first
+// line, and before it where the pane reads a log from its start (transport.js `run`).
+// All but the mode the next start is given, where the pane said it while the
+// conversation slept (`asleep`: the slot's own word). It stood under the box until
+// then, and nothing named a mode again before Claude Code's answer to `initialize`,
+// seconds later (the history is read back and the person's shell asked first): back
+// from a terminal the box said "ask" over a conversation started in "accept edits",
+// and Shift+Tab walked on from there. Only the pane's word, and only until a start's
+// own line (`spawn` takes it): the mode a daemon that is gone had last was chosen in
+// it, and its next start may be given another.
+export function startOver(state) {
+  const sleeps = state.session.sleeps;
+  reset(state);
+  if (!sleeps) return;
+  state.session.sleeps = sleeps;
+  state.session.startMode = sleeps.mode ?? null;
+}
+
 function fromBridge(state, d, at) {
   const run = state.run;
   switch (d.type) {
     case 'bridge':
       // A daemon started: what follows is the conversation from its beginning (its history
       // first, when it resumes one), so what was here before must not be shown twice.
-      reset(state);
+      // (But for what the pane itself said this start is given: `startOver`.)
+      startOver(state);
       // (A copy that has not had its first turn is a copy still, and its daemon says so
       // again: the line that says it here went with the rows, and comes with the start.)
       state.copied = d.copy === true;
@@ -3079,6 +3113,10 @@ function fromBridge(state, d, at) {
       // The home folder on Claude's machine: paths there are shortened with it.
       state.session.home = d.home ?? state.session.home ?? null;
       state.session.asked = d.model ?? null; // the model this start was told to use
+      // …and the mode: it stands until Claude Code names its own (`shownMode`). A start
+      // given none leaves what stood (the pane's word from the conversation's sleep).
+      state.session.startMode = modeGiven(d.argv) ?? state.session.startMode ?? null;
+      state.session.sleeps = null;
       // /fork, "Fork from here": the pane goes on in a copy, and nothing on screen said
       // so (the rows and the header are the original's). Said once, under what was said
       // so far.
@@ -3111,6 +3149,10 @@ function fromBridge(state, d, at) {
       // Code starts in its own, which the settings name where they do. What the log
       // last said of the mode was chosen in the daemon that is gone.
       state.session.mode = d.mode ?? state.settings?.defaultMode ?? null;
+      // (Not what the start that is gone was given. And kept for the next daemon's
+      // first line, which starts this state over: `startOver`.)
+      state.session.startMode = null;
+      state.session.sleeps = { mode: state.session.mode };
       return;
     case 'history_begin':
       state.history = { loading: true, count: d.count ?? 0 };
@@ -3608,9 +3650,11 @@ export function autoOff(state) {
 }
 
 // The permission mode the controls show: the one asked for while its answer is out, else
-// the one Claude Code confirmed.
+// the one Claude Code confirmed; before it has named any, the one its start was given
+// (`startMode`: the start's own line, or the pane's word of it over a new daemon's
+// first line). Claude Code's word always stands over that one.
 export function shownMode(state) {
-  return state.session.pendingMode ?? state.session.mode ?? 'default';
+  return state.session.pendingMode ?? state.session.mode ?? state.session.startMode ?? 'default';
 }
 
 // Whether a waiting message can be sent now: only by a Claude Code that says it knows

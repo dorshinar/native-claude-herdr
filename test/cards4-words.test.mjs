@@ -13,7 +13,7 @@ import { texts, theme } from './stubs/tree.mjs';
 holdClock();
 
 const { choicesOf } = await import('../mod/askwords.js');
-const { COMMANDS, TERMINAL_ONLY, terminalOnly } =
+const { COMMANDS, TERMINAL_ONLY, needsLogin } =
   await import('../mod/commands.js');
 const { sheetView } = await import('../mod/sheet.js');
 const { describe } = await import('../mod/tools.js');
@@ -152,20 +152,22 @@ test('/fork and /background keep the words typed after them in the box, as /plan
 test("the terminal's own screens are known by their other names too", async () => {
   for (const name of ['android', 'ios', 'app', 'share', 'checkup'])
     assert.equal(TERMINAL_ONLY.has(name), true, name);
+  // (24C2: a send nobody pressed for goes as typed; his Enter on one opens a
+  // terminal: test/term24b-one.test.mjs. The pane said "/checkup opens a screen in
+  // the terminal. /terminal continues this conversation there.")
   const { far, v } = await typed('/checkup');
-  assert.deepEqual(far.sent(), []);
-  assert.match(v.composer.error, /\/checkup/);
-  assert.equal(v.composer.error, terminalOnly('checkup', null));
+  assert.deepEqual(far.sent(), ['user /checkup']);
+  assert.equal(v.composer.error, null);
   // /app is /desktop: it needs the same login.
   assert.equal(
-    terminalOnly('app', { apiProvider: 'vertex' }),
-    terminalOnly('desktop', { apiProvider: 'vertex' }).replace(
+    needsLogin('app', { apiProvider: 'vertex' }),
+    needsLogin('desktop', { apiProvider: 'vertex' }).replace(
       '/desktop',
       '/app'
     )
   );
   assert.match(
-    terminalOnly('app', { apiProvider: 'vertex' }),
+    needsLogin('app', { apiProvider: 'vertex' }),
     /needs a claude\.ai login/
   );
 });

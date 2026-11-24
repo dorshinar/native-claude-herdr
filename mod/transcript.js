@@ -33,7 +33,7 @@ import {
 import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
 import { FAULT_LISTED, STOPPED_FOR_MESSAGE, drawSays, faultNoted, isBusy, looseChanges, notSent, plainWord, waiting } from './store.js';
-import { AND_MORE, describe, diffLines, errorText, lineNumbers, todoText } from './tools.js';
+import { AND_MORE, describe, diffOf, errorText, lineNumbers, todoText } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
 import { alpha, bubbleAction, fold, icon, noted, SIZE, textButton, prose, toPane } from './ui.js';
@@ -1771,10 +1771,12 @@ export function diffView(v, shown, runs, { group = null } = {}) {
 }
 
 function diffBody(v, row, d, id) {
-  const lines = cached(v, row, 'diff', () => diffLines(row));
-  if (!lines.length) return null;
+  // Its lines are made for the page that shows (tools.js `diffOf`), and kept with their
+  // colours until the row or what shows changes. (All of them were made first: a patch
+  // of 50,000 lines was 140 ms inside the frame, for the 28 that show.)
+  const diff = cached(v, row, 'diff', () => diffOf(row));
+  if (!diff.count) return null;
   const lang = languageOf(d.langPath ?? d.path);
-  // Coloured as far as it shows, kept until the row or what shows changes.
   const kept = cached(v, row, 'diff-runs', () => ({}));
   // A line as plain text: its number, its sign, its words.
   const plain = l =>
@@ -1782,17 +1784,15 @@ function diffBody(v, row, d, id) {
   return pagedBlock(
     v,
     id,
-    lines.length,
+    diff.count,
     CAPS.diff,
-    { cost: CAPS.diffLine, plain: (from, to) => lines.slice(from, to).map(plain) },
+    { cost: CAPS.diffLine, plain: (from, to) => diff.lines(from, to).map(plain) },
     (page, group) => {
-      const shown =
-        lines.length > page.shown || page.start ? lines.slice(page.start, page.shown) : lines;
-      const part = sliceOf(kept, page, () => ({
-        chars: shown.reduce((sum, l) => sum + l.text.length, 0),
-        runs: null,
-        plain: null,
-      }));
+      const part = sliceOf(kept, page, (from, to) => {
+        const lines = diff.lines(from, to);
+        return { lines, chars: lines.reduce((sum, l) => sum + l.text.length, 0), runs: null, plain: null };
+      });
+      const shown = part.lines;
       const runs = pageRuns(
         v,
         page,

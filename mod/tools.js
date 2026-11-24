@@ -169,21 +169,6 @@ function cutLine(code) {
   return line;
 }
 
-// What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
-// many lines it has on each side (`oldLines`: those that stay and those taken out;
-// `newLines`: those that stay and those added), and the mark how many items went. So
-// { added, removed } of the cut, or { uncounted: true } where the hunk does not say (then
-// the count of what is left is all there is). A "\ No newline" note among what went is
-// counted as a line: one too many on each side, in a hunk that ends a file without one.
-function cutHeld(hunk, all, went) {
-  const kept = mark => all.filter(l => l[0] === mark).length;
-  const stay = all.filter(l => !'+-\\'.includes(l[0])).length - 1; // (without the mark itself)
-  const added = went - (hunk.oldLines - stay - kept('-'));
-  const removed = went - (hunk.newLines - stay - kept('+'));
-  const whole = Number.isInteger(added) && Number.isInteger(removed);
-  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
-}
-
 // A Write over a file that held those very lines: Claude Code answers an update with
 // an empty patch and the file as it was. (An empty patch with no file is another
 // thing: over 10 MB it computes none, and the lines written are all there is to show.)
@@ -201,69 +186,345 @@ const unchanged = (s, input) =>
 // them.)
 const unknown = (s, input) => patchless(s) && !unchanged(s, input);
 
-// Unified-diff lines of an edit: [{ type: "add" | "del" | "ctx" | "gap", text, old, new }].
+// How many lines a text has (one more than its line breaks).
+function lineCount(text) {
+  let n = 1;
+  for (let at = text.indexOf('\n'); at >= 0; at = text.indexOf('\n', at + 1)) n += 1;
+  return n;
+}
+
+// How many lines of diffs were made so far, by everything that asked (`diffOf`'s
+// `lines`): what a test of a long patch counts, where a clock says nothing sure.
+export const diffTally = { made: 0 };
+
+// A diff put together from its parts, each { count, added, removed, more, make(from, to,
+// out), words(out) }: the hunks of a patch, the lines of a file that was written, one
+// edit of a call's own.
+function diffFrom(parts) {
+  const starts = [];
+  let count = 0;
+  let added = 0;
+  let removed = 0;
+  let more = false;
+  for (const part of parts) {
+    starts.push(count);
+    count += part.count;
+    added += part.added;
+    removed += part.removed;
+    more ||= part.more;
+  }
+  return {
+    count,
+    stats: more ? { added, removed, more } : { added, removed },
+    lines(from = 0, to = count) {
+      const out = [];
+      const end = Math.min(to, count);
+      if (!(from < end)) return out;
+      // The last part that begins at `from` or before it.
+      let at = 0;
+      for (let high = parts.length - 1; at < high; ) {
+        const mid = (at + high + 1) >> 1;
+        if (starts[mid] <= from) at = mid;
+        else high = mid - 1;
+      }
+      for (; at < parts.length && starts[at] < end; at += 1)
+        parts[at].make(Math.max(0, from - starts[at]), Math.min(parts[at].count, end - starts[at]), out);
+      diffTally.made += out.length;
+      return out;
+    },
+    text() {
+      const out = [];
+      for (const part of parts) part.words(out);
+      return out.join('\n');
+    },
+  };
+}
+
+// One line whatever it holds: the log's copy of a very long line has two line breaks
+// around the words that say how much of it went (bridge.py `shrink`), and every reader
+// of these lines takes each for one (transcript.js `diffRuns`, find).
+const lineWords = raw => (raw.includes('\n') ? raw.slice(1).replace(/\n/g, ' ') : raw.slice(1));
+
+// What the lines cut out of a hunk's middle were, as far as the hunk says: it names how
+// many lines it has on each side (`oldLines`: those that stay and those taken out;
+// `newLines`: those that stay and those added), and the mark how many items went. So
+// { added, removed } of the cut, or { uncounted: true } where the hunk does not say (then
+// the count of what is left is all there is). A "\ No newline" note among what went is
+// counted as a line: one too many on each side, in a hunk that ends a file without one.
+// `lines`, `plus`, `minus`, `notes`: how many lines the hunk has left, and of each kind.
+function cutHeld(hunk, lines, plus, minus, notes, went) {
+  const stay = lines - plus - minus - notes - 1; // (without the mark itself)
+  const added = went - (hunk.oldLines - stay - minus);
+  const removed = went - (hunk.newLines - stay - plus);
+  const whole = Number.isInteger(added) && Number.isInteger(removed);
+  return whole && added >= 0 && removed >= 0 && added + removed <= went ? { added, removed } : { uncounted: true };
+}
+
+// The hunks of a patch, each with the gap before it. Counted once by their lines' first
+// characters, with nothing made for a line nor for a hunk (a `replace_all` across a long
+// file is thousands of hunks): a hunk's lines are made from its first one up to the last
+// asked for, the numbers counted on the way.
+const [PLUS, MINUS, NOTE, CUT] = ['+', '-', '\\', '…'].map(mark => mark.charCodeAt(0));
+const NO_LINES = [];
+const hunkLines = hunk => (Array.isArray(hunk?.lines) ? hunk.lines : NO_LINES);
+const rawLine = raw => (typeof raw === 'string' ? raw : asText(raw));
+const cutMark = (raw, mark) => mark === CUT && ITEMS_CUT.test(raw);
+// (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
+const hunksCut = hunk => typeof hunk === 'string' && ITEMS_CUT.test(hunk);
+function patchPart(patch) {
+  const starts = new Int32Array(patch.length + 1); // where each hunk begins among the lines
+  const pluses = new Int32Array(patch.length);
+  const minuses = new Int32Array(patch.length);
+  const notes = new Int32Array(patch.length);
+  const cuts = new Map(); // a hunk with lines cut out of it → what each cut held
+  let added = 0;
+  let removed = 0;
+  let more = false;
+  // The gap before a hunk: none before the first, nor behind the mark of hunks cut out
+  // (the mark is the gap between the hunks around it), which is a gap of its own kind
+  // (2: behind it there is more than is counted).
+  const gapKind = index => (hunksCut(patch[index]) ? 2 : index > 0 && !hunksCut(patch[index - 1]) ? 1 : 0);
+  for (let index = 0; index < patch.length; index += 1) {
+    const all = hunkLines(patch[index]);
+    let plus = 0;
+    let minus = 0;
+    let note = 0;
+    let went = null;
+    for (let at = 0; at < all.length; at += 1) {
+      const raw = rawLine(all[at]);
+      const mark = raw.charCodeAt(0);
+      if (mark === PLUS) plus += 1;
+      else if (mark === MINUS) minus += 1;
+      else if (mark === NOTE) note += 1;
+      else if (cutMark(raw, mark)) (went ??= []).push(Number(ITEMS_CUT.exec(raw)[1]));
+    }
+    pluses[index] = plus;
+    minuses[index] = minus;
+    notes[index] = note;
+    const gap = gapKind(index);
+    starts[index + 1] = starts[index] + (gap ? 1 : 0) + all.length - note;
+    added += plus;
+    removed += minus;
+    if (gap === 2) more = true;
+    if (went) {
+      const held = went.map(n => cutHeld(patch[index], all.length, plus, minus, note, n));
+      cuts.set(index, held);
+      for (const cut of held) {
+        added += cut.added ?? 0;
+        removed += cut.removed ?? 0;
+        more ||= Boolean(cut.uncounted);
+      }
+    }
+  }
+  // The lines of the hunk `index` from its line `from` up to but not `to` (its gap is
+  // its first).
+  function make(index, from, to, out) {
+    const hunk = patch[index];
+    const all = hunkLines(hunk);
+    const gap = gapKind(index);
+    let n = 0;
+    if (gap) {
+      if (from <= 0 && to > 0) out.push(gap === 2 ? { type: 'gap', text: '', uncounted: true } : { type: 'gap', text: '' });
+      n = 1;
+    }
+    let oldAt = hunk?.oldStart;
+    let newAt = hunk?.newStart;
+    // (Of the lines read so far.)
+    let plus = 0;
+    let minus = 0;
+    let note = 0;
+    let cut = 0;
+    for (let at = 0; at < all.length && n < to; at += 1) {
+      const raw = rawLine(all[at]);
+      const mark = raw.charCodeAt(0);
+      if (cutMark(raw, mark)) {
+        // The middle of a long patch, cut out: a gap, and behind it the numbers the
+        // file has, by the hunk's own lengths and the lines that are left.
+        const left = all.length - at - 1 - (notes[index] - note);
+        oldAt = hunk.oldStart + hunk.oldLines - (left - (pluses[index] - plus));
+        newAt = hunk.newStart + hunk.newLines - (left - (minuses[index] - minus));
+        if (n >= from) out.push({ type: 'gap', text: '', ...cuts.get(index)[cut] });
+        cut += 1;
+        n += 1;
+        continue;
+      }
+      if (mark === NOTE) {
+        note += 1;
+        continue;
+      }
+      const asked = n >= from;
+      if (mark === PLUS) {
+        if (asked) out.push({ type: 'add', text: lineWords(raw), old: null, new: newAt });
+        newAt += 1;
+        plus += 1;
+      } else if (mark === MINUS) {
+        if (asked) out.push({ type: 'del', text: lineWords(raw), old: oldAt, new: null });
+        oldAt += 1;
+        minus += 1;
+      } else {
+        if (asked) out.push({ type: 'ctx', text: lineWords(raw), old: oldAt, new: newAt });
+        oldAt += 1;
+        newAt += 1;
+      }
+      n += 1;
+    }
+  }
+  return {
+    count: starts[patch.length],
+    added,
+    removed,
+    more,
+    make(from, to, out) {
+      // The last hunk that begins at `from` or before it.
+      let index = 0;
+      for (let high = patch.length - 1; index < high; ) {
+        const mid = (index + high + 1) >> 1;
+        if (starts[mid] <= from) index = mid;
+        else high = mid - 1;
+      }
+      for (; index < patch.length && starts[index] < to; index += 1)
+        make(index, Math.max(0, from - starts[index]), to - starts[index], out);
+    },
+    words(out) {
+      for (let index = 0; index < patch.length; index += 1) {
+        if (gapKind(index)) out.push('');
+        const all = hunkLines(patch[index]);
+        for (let at = 0; at < all.length; at += 1) {
+          const raw = rawLine(all[at]);
+          const mark = raw.charCodeAt(0);
+          if (mark !== NOTE) out.push(cutMark(raw, mark) ? '' : lineWords(raw));
+        }
+      }
+    },
+  };
+}
+
+// The lines of a file that was written, none of them made until asked for: counted by
+// their line breaks, and cut out of the text from the last place asked on.
+function writtenPart(content, type) {
+  // (Numbered as a file that was read is: none behind the log's cut of a long one,
+  // where nobody says how many lines went.)
+  const number = lineNumbers(content, 1, null);
+  // The cut's own line is no line that was written: a gap that says so in its words,
+  // behind which more was added than is counted (`uncounted`).
+  const cut = cutLine(content);
+  const count = lineCount(content);
+  const reached = { line: 0, at: 0 }; // where a line asked for before begins
+  return {
+    count,
+    added: type === 'add' ? count - (cut >= 0 ? 1 : 0) : 0,
+    removed: 0,
+    more: cut >= 0,
+    make(from, to, out) {
+      let [line, at] = reached.line <= from ? [reached.line, reached.at] : [0, 0];
+      for (; line < from; line += 1) at = content.indexOf('\n', at) + 1;
+      reached.line = line;
+      reached.at = at;
+      for (; line < to; line += 1) {
+        const end = content.indexOf('\n', at);
+        const text = end < 0 ? content.slice(at) : content.slice(at, end);
+        out.push(
+          line === cut
+            ? { type: 'gap', text, uncounted: true, old: null, new: null }
+            : { type, text, old: null, new: number(line) }
+        );
+        at = end + 1;
+      }
+    },
+    words(out) {
+      out.push(content);
+    },
+  };
+}
+
+// One edit of a call's own (what was there, what stands there now): the lines both
+// begin and end with are left out but for three around, the rest taken out and added.
+// The two texts are cut into their lines once; a line of the diff is made when asked for.
+function editPart(edit, index) {
+  // Nothing on a side is no lines, not one empty line (a cell added or deleted).
+  const linesOf = text => (text === '' ? [] : text.split('\n'));
+  const before = linesOf(asText(edit?.old_string));
+  const after = linesOf(asText(edit?.new_string));
+  let head = 0;
+  while (head < before.length && head < after.length && before[head] === after[head]) head += 1;
+  let tail = 0;
+  while (
+    tail < before.length - head &&
+    tail < after.length - head &&
+    before[before.length - 1 - tail] === after[after.length - 1 - tail]
+  )
+    tail += 1;
+  const gap = index > 0 ? 1 : 0;
+  const lead = Math.min(3, head);
+  const dels = before.length - tail - head;
+  const adds = after.length - tail - head;
+  const trail = Math.min(3, tail);
+  // The words of the line at a place among the edit's own, and its kind.
+  const at = k =>
+    k < lead
+      ? ['ctx', before[head - lead + k]]
+      : k < lead + dels
+        ? ['del', before[head + k - lead]]
+        : k < lead + dels + adds
+          ? ['add', after[head + k - lead - dels]]
+          : ['ctx', before[before.length - tail + k - lead - dels - adds]];
+  const count = gap + lead + dels + adds + trail;
+  return {
+    count,
+    added: adds,
+    removed: dels,
+    more: false,
+    make(from, to, out) {
+      for (let n = from; n < to; n += 1) {
+        if (n < gap) out.push({ type: 'gap', text: '' });
+        else {
+          const [type, text] = at(n - gap);
+          out.push({ type, text, old: null, new: null });
+        }
+      }
+    },
+    words(out) {
+      if (gap) out.push('');
+      for (let k = 0; k < count - gap; k += 1) out.push(at(k)[1]);
+    },
+  };
+}
+
+// The diff of an edit, its lines made as they are asked for: { count, stats, lines, text }.
+//   count            how many lines it has
+//   stats            how many it adds and takes out: what `diffStats` says of all of them
+//   lines(from, to)  the lines from `from` up to but not `to` (all of them, with neither):
+//                    [{ type: "add" | "del" | "ctx" | "gap", text, old, new }]
+//   text()           the words of every line, a line each: what a find reads
+// Counting reads each line's first character and makes nothing. (Every line of a patch
+// was made as an object before the first 28 showed: once for the row's "+N −M", once
+// for its body, once more for a find. A patch of 50,000 lines was 140 ms inside the
+// frame that first drew its row.)
 // A gap where the log cut lines out says what they were (`cutHeld`); one where it cut
 // whole hunks out says only that there is more than is counted (`uncounted`: a name of
 // its own, `more` is a card's for a row that goes on with the one before).
-export function diffLines(row) {
+// A call's diff is asked for by its row's head ("+N −M"), by its body and by a find: the
+// one made last for the same call and answer is kept (the store puts a new record in
+// their place when either changes, and never writes into one).
+const DIFFS = new WeakMap(); // a call's answer, or its input where there is none → its diff
+export function diffOf(row) {
   const s = row.result?.structured;
-  if (unchanged(s, row.input)) return [];
+  const key = s && typeof s === 'object' ? s : row.input && typeof row.input === 'object' ? row.input : null;
+  const had = key ? DIFFS.get(key) : null;
+  if (had && had.name === row.name && had.input === row.input) return had.diff;
+  const diff = diffNow(row);
+  if (key) DIFFS.set(key, { name: row.name, input: row.input, diff });
+  return diff;
+}
+
+function diffNow(row) {
+  const s = row.result?.structured;
+  if (unchanged(s, row.input)) return diffFrom([]);
   const patch = s && typeof s === 'object' ? s.structuredPatch : null;
-  const lines = [];
-  if (Array.isArray(patch) && patch.length) {
-    patch.forEach((hunk, index) => {
-      // (A long list of hunks is cut as a hunk's lines are: the mark stands for hunks.)
-      const hunks = typeof hunk === 'string' && ITEMS_CUT.test(hunk);
-      // (The mark is the gap between the hunks around it: none of its own for the next.)
-      const marked = index > 0 && typeof patch[index - 1] === 'string' && ITEMS_CUT.test(patch[index - 1]);
-      if (hunks) lines.push({ type: 'gap', text: '', uncounted: true });
-      else if (index > 0 && !marked) lines.push({ type: 'gap', text: '' });
-      let oldAt = hunk.oldStart;
-      let newAt = hunk.newStart;
-      const all = hunk.lines ?? [];
-      for (const [at, raw] of all.entries()) {
-        const mark = raw[0];
-        if (mark === '…' && ITEMS_CUT.test(raw)) {
-          // The middle of a long patch, cut out: a gap, and behind it the numbers the
-          // file has, by the hunk's own lengths and the lines that are left.
-          const left = all.slice(at + 1);
-          lines.push({ type: 'gap', text: '', ...cutHeld(hunk, all, Number(ITEMS_CUT.exec(raw)[1])) });
-          oldAt = hunk.oldStart + hunk.oldLines - left.filter(l => l[0] !== '+' && l[0] !== '\\').length;
-          newAt = hunk.newStart + hunk.newLines - left.filter(l => l[0] !== '-' && l[0] !== '\\').length;
-          continue;
-        }
-        // One line whatever it holds: the log's copy of a very long line has two line
-        // breaks around the words that say how much of it went (bridge.py `shrink`), and
-        // every reader of these lines takes each for one (transcript.js `diffRuns`, find).
-        const text = raw.slice(1).replace(/\n/g, ' ');
-        if (mark === '+')
-          lines.push({ type: 'add', text, old: null, new: newAt++ });
-        else if (mark === '-')
-          lines.push({ type: 'del', text, old: oldAt++, new: null });
-        else if (mark === '\\') continue;
-        else lines.push({ type: 'ctx', text, old: oldAt++, new: newAt++ });
-      }
-    });
-    return lines;
-  }
+  if (Array.isArray(patch) && patch.length) return diffFrom([patchPart(patch)]);
   const input = row.input ?? {};
-  if (row.name === 'Write' || (s && s.type === 'create')) {
-    const content = asText(input.content ?? s?.content);
-    // (Numbered as a file that was read is: none behind the log's cut of a long one,
-    // where nobody says how many lines went.)
-    const number = lineNumbers(content, 1, null);
-    // The cut's own line is no line that was written: a gap that says so in its words,
-    // behind which more was added than is counted (`uncounted`).
-    const cut = cutLine(content);
-    const type = unknown(s, input) ? 'ctx' : 'add';
-    return content
-      .split('\n')
-      .map((text, i) =>
-        i === cut
-          ? { type: 'gap', text, uncounted: true, old: null, new: null }
-          : { type, text, old: null, new: number(i) }
-      );
-  }
+  if (row.name === 'Write' || (s && s.type === 'create'))
+    return diffFrom([writtenPart(asText(input.content ?? s?.content), unknown(s, input) ? 'ctx' : 'add')]);
   const edits =
     row.name === 'NotebookEdit'
       ? [
@@ -277,41 +538,11 @@ export function diffLines(row) {
         : input.old_string !== undefined || input.new_string !== undefined
           ? [input]
           : [];
-  edits.forEach((edit, index) => {
-    if (index > 0) lines.push({ type: 'gap', text: '' });
-    // Nothing on a side is no lines, not one empty line (a cell added or deleted).
-    const linesOf = text => (text === '' ? [] : text.split('\n'));
-    const before = linesOf(asText(edit?.old_string));
-    const after = linesOf(asText(edit?.new_string));
-    let head = 0;
-    while (
-      head < before.length &&
-      head < after.length &&
-      before[head] === after[head]
-    )
-      head += 1;
-    let tail = 0;
-    while (
-      tail < before.length - head &&
-      tail < after.length - head &&
-      before[before.length - 1 - tail] === after[after.length - 1 - tail]
-    )
-      tail += 1;
-    for (let i = Math.max(0, head - 3); i < head; i += 1)
-      lines.push({ type: 'ctx', text: before[i], old: null, new: null });
-    for (let i = head; i < before.length - tail; i += 1)
-      lines.push({ type: 'del', text: before[i], old: null, new: null });
-    for (let i = head; i < after.length - tail; i += 1)
-      lines.push({ type: 'add', text: after[i], old: null, new: null });
-    for (
-      let i = before.length - tail;
-      i < Math.min(before.length, before.length - tail + 3);
-      i += 1
-    )
-      lines.push({ type: 'ctx', text: before[i], old: null, new: null });
-  });
-  return lines;
+  return diffFrom(edits.map(editPart));
 }
+
+// Every line of an edit's diff at once (a card's, which has caps of its own: asks.js).
+export const diffLines = row => diffOf(row).lines();
 
 // How many lines a diff adds and takes out: { added, removed }. What the log cut out of
 // a long patch is counted where the patch says what it was (the gap has it: `diffLines`);
@@ -637,12 +868,12 @@ function describeCall(row, cwd, home) {
       // fewer than were written ("over"), and the cut's own line is none of them.
       const content = asText(input.content);
       const cut = cutLine(content) >= 0;
-      const lines = content.split('\n').length - (cut ? 1 : 0);
+      const lines = lineCount(content) - (cut ? 1 : 0);
       const update = s?.type === 'update';
       const same = unchanged(s, input);
       // (No counts for a Write that changed nothing or says nothing of what changed:
       // the row draws them in place of the words beside it.)
-      const stats = update && !same && !unknown(s, input) ? diffStats(diffLines(row)) : null;
+      const stats = update && !same && !unknown(s, input) ? diffOf(row).stats : null;
       return {
         ...base,
         title: update ? 'Update' : 'Write',
@@ -661,7 +892,7 @@ function describeCall(row, cwd, home) {
     }
     case 'Edit':
     case 'MultiEdit': {
-      const stats = diffStats(diffLines(row));
+      const { stats } = diffOf(row);
       return {
         ...base,
         title: 'Edit',
@@ -675,7 +906,7 @@ function describeCall(row, cwd, home) {
       };
     }
     case 'NotebookEdit': {
-      const stats = diffStats(diffLines(row));
+      const { stats } = diffOf(row);
       const mode = input.edit_mode ?? s?.edit_mode ?? 'replace';
       const cell = asText(input.cell_id ?? s?.cell_id);
       const kind = input.cell_type ?? s?.cell_type ?? 'code';

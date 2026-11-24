@@ -22,7 +22,7 @@ import {
   asText,
   deniedReason,
   describe,
-  diffLines,
+  diffOf,
   errorText,
   resultImages,
   resultText,
@@ -340,15 +340,8 @@ export function bodyParts(row, d, id, { depth = 0, allSteps = false } = {}) {
         {
           type: 'diff',
           id,
-          texts: () => [
-            lines(
-              'diff',
-              diffLines(row)
-                .map(line => line.text)
-                .join('\n'),
-              fold(id, CAPS.diff)
-            ),
-          ],
+          // (The words of its lines, and no line made: tools.js `diffOf`.)
+          texts: () => [lines('diff', diffOf(row).text(), fold(id, CAPS.diff))],
         },
       ]);
     case 'code':

@@ -492,10 +492,11 @@ export class Composer {
   // begins with "!" keyed into the empty box, and a "!" typed before the read answered)
   // was a change behind the characters the two share: the paste was folded without
   // them, and they stood in front of its token as typed (a shell line). Answers `e` for
-  // the count of the pastes (`pastesNow`); null where there is none, or it does not make
-  // `now` of the marks' text: that change is read, as one nobody said.
+  // the count of the pastes (`pastesNow`); null where there is none: that change is
+  // read, as one nobody said. (A splice of the marks' text: `changed` takes none that
+  // does not make the box's text of the text before, and `put` brings the marks there.)
   marksBy(e, now, own) {
-    if (!e || applied(this.marks.text, e) !== now) return null;
+    if (!e) return null;
     this.lapseMarks();
     for (const m of this.marks.across(e, { own, read: true, now })) this.session.inBox(m);
     return e;
@@ -1590,11 +1591,10 @@ export class Composer {
     // again with its paste, as where Enter sends: `submitText`. Counted as a text put in
     // the box's place, the paste was dropped: the token read the same and was "only
     // these words" at the next Enter.)
-    // (And the marks across this splice as it is, `marksBy`: the break out, what it
-    // stood in place of back. Read from the two texts, a break that went in right in
-    // front of a selected line break came out as that one: what two pastes were keyed
-    // over was a bare cursor behind it, and they landed there.)
-    this.marksBy({ at: span.at, del: 1, ins: before.slice(span.at, span.at + span.over) }, before, true);
+    // (And the marks: the text before the break is one they remember, with the places
+    // it had, boxmarks.js `spans`. Read from the two texts alone, a break that went in
+    // right in front of a selected line break came out as that one: what two pastes
+    // were keyed over was a bare cursor behind it, and they landed there.)
     const held = this.pastesNow(before, true);
     this.place(held, cx, shifted(before, held, span.at));
     if (span.over)
@@ -2326,10 +2326,6 @@ export class Composer {
   // back: one before it ended behind the pasted text, and what he had selected for a
   // second paste was selected no more.)
   land(text, mark, cx) {
-    // (It is under way no longer: its own place rides no edit from here on, this one
-    // least of all. The marks remembered the text before a paste took the place of its
-    // own selection, as if a later paste had been keyed there: boxmarks.js `spans`.)
-    this.marks.landed(mark);
     const now = this.range();
     const was = this.text();
     const stands = mark.end > mark.start && was.slice(mark.start, mark.end) === mark.was;

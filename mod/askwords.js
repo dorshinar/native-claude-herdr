@@ -105,7 +105,8 @@ function placeNamed(destination) {
 //
 // WHOSE WORDS A LINE IS. The reason is not always Claude Code's: by
 // `decision_reason_type` it is a hook author's text (a plugin's, a skill's, a settings
-// file's), a model's (the classifier of auto mode), a check's that quotes the command,
+// file's), a model's (auto mode's check, where a model gave a verdict), a check's that
+// quotes the command,
 // and a rule's text is whoever wrote the settings file (a project's is in its
 // repository). They stood behind the pane's words on one line with nothing between
 // ("Asked in bypass mode too: your settings allow this command. It was checked: safe.
@@ -135,26 +136,34 @@ const NO_REASON = 'This command requires approval';
 // pane's word for what it names.
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Who says the reason, by `decision_reason_type` (the eleven values of 2.1.331; what
-// each one's text is: its `Awt`). The pane's line before the quoted text.
+// each one's text is: its `Awt`). The pane's line before the quoted text. It says no
+// more than the type tells:
+//   - `other` tells nothing (every reason with no type of its own, an organization's
+//     limit on a server's tool among them): no row, it reads as SOMEONE;
+//   - `classifier`: Claude Code sends the type with fixed sentences of its own where
+//     no model gave a verdict ("Classifier unavailable"): the check, not "a model";
+//   - `permissionPromptTool`: the text is Claude Code's ("Tool 'x' requires
+//     approval…"), OF the tool, not the tool's.
 const WHO = {
-  other: "A check of Claude Code's own says:",
   safetyCheck: "A safety check of Claude Code's says:",
   // (The check of one command of several: `subcommandResults` has no text of its own.)
   subcommandResults: "Claude Code's check of a part of this command says:",
   mode: 'Claude Code says of the mode it is in:',
-  classifier: 'The classifier of auto mode, a model, says:',
+  classifier: "Auto mode's check says:",
   asyncAgent: 'Claude Code says of an agent:',
   sandboxOverride: 'Claude Code says of its sandbox:',
   workingDir: 'Claude Code says of the working folder:',
-  permissionPromptTool: 'The permission tool given at the start says:',
+  permissionPromptTool: 'Claude Code says of the permission tool:',
   rule: 'Claude Code says of a rule:',
 };
 const SOMEONE = 'Claude Code says:';
 const typeOf = req => (typeof req.decision_reason_type === 'string' ? req.decision_reason_type : '');
 // The hook that asked, as the pane names it: where it comes from
-// (`decision_reason_hook_source`: "plugin:<name>", "plugin", "skill:<name>", "skill",
-// "settings" for any other) and at which event (`decision_reason_hook_event`).
-const HOOK_FROM = { plugin: ' of a plugin', skill: ' of a skill', settings: ' from a settings file' };
+// (`decision_reason_hook_source`: "plugin:<name>", "plugin", "skill:<name>", "skill";
+// "settings" is the protocol's word for ANY other hook, one the host registered too:
+// it names no place, so it is "a hook") and at which event
+// (`decision_reason_hook_event`).
+const HOOK_FROM = { plugin: ' of a plugin', skill: ' of a skill' };
 const HOOK_AT = { PreToolUse: ' (PreToolUse)', 'tool.check': ' (tool.check)' };
 function hookNamed(req) {
   const source = typeof req.decision_reason_hook_source === 'string' ? req.decision_reason_hook_source : '';
@@ -202,7 +211,9 @@ export function whyReason(req) {
 }
 // What the request says of why, as lines (above: each the pane's own, or a quoted one
 // behind it). A hook is named where it gave no reason too, and a rule where the type
-// alone says one decided (`decision_reason_rule_source`: the first that matched).
+// alone says one decided (`decision_reason_rule_source`: the first that matched):
+// where it stands, or, with nothing said yet, that there is one (under "Claude Code
+// says of a rule:" a line "A rule is involved." said the same again).
 export function whySaid(req) {
   if (!record(req)) return [];
   const type = typeOf(req);
@@ -212,7 +223,8 @@ export function whySaid(req) {
     lines.push(hook ? `${hookNamed(req)} says:` : Object.hasOwn(WHO, type) ? WHO[type] : SOMEONE, quotedLine(req.decision_reason, WHY));
   else if (hook) lines.push(`${hookNamed(req)} is involved.`);
   if (record(req.matched_ask_rule)) lines.push(...ruleInvolved(req.matched_ask_rule));
-  else if (type === 'rule') lines.push(`A rule${ruleFrom(req.decision_reason_rule_source)} is involved.`);
+  else if (type === 'rule' && (!lines.length || ruleFrom(req.decision_reason_rule_source)))
+    lines.push(`A rule${ruleFrom(req.decision_reason_rule_source)} is involved.`);
   return lines;
 }
 // The lines as the card draws them, in order; `bypass`: the mode is "bypass

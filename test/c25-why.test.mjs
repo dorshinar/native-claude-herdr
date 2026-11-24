@@ -43,22 +43,21 @@ const NAME = '[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
 // Every sentence of the pane's own that the "why" can hold. Nothing of a request is
 // in one but a plugin's or a skill's name of that shape, between quotation marks.
 const WHO = [
-  "A check of Claude Code's own says:",
   "A safety check of Claude Code's says:",
   "Claude Code's check of a part of this command says:",
   'Claude Code says of the mode it is in:',
-  'The classifier of auto mode, a model, says:',
+  "Auto mode's check says:",
   'Claude Code says of an agent:',
   'Claude Code says of its sandbox:',
   'Claude Code says of the working folder:',
-  'The permission tool given at the start says:',
+  'Claude Code says of the permission tool:',
   'Claude Code says of a rule:',
   'Claude Code says:',
 ];
 const PANE = [
   /^Asked in bypass mode too\.$/,
   new RegExp(
-    `^A hook( of the (plugin|skill) "${NAME}"| of a plugin| of a skill| from a settings file)?( \\((PreToolUse|tool\\.check)\\))? (says:|is involved\\.)$`
+    `^A hook( of the (plugin|skill) "${NAME}"| of a plugin| of a skill)?( \\((PreToolUse|tool\\.check)\\))? (says:|is involved\\.)$`
   ),
   /^A rule( from (your user settings|this project's settings|this project's local settings|your organization's settings|settings given at the start|an argument of the start|this conversation))? is involved[.:]$/,
 ];
@@ -240,15 +239,15 @@ test('25S3: on the card each of them is a drawn text of its own, the bypass line
 
 // -- every value of the type ---------------------------------------------------------------
 const SAYS = {
-  other: "A check of Claude Code's own says:",
+  other: 'Claude Code says:',
   safetyCheck: "A safety check of Claude Code's says:",
   subcommandResults: "Claude Code's check of a part of this command says:",
   mode: 'Claude Code says of the mode it is in:',
-  classifier: 'The classifier of auto mode, a model, says:',
+  classifier: "Auto mode's check says:",
   asyncAgent: 'Claude Code says of an agent:',
   sandboxOverride: 'Claude Code says of its sandbox:',
   workingDir: 'Claude Code says of the working folder:',
-  permissionPromptTool: 'The permission tool given at the start says:',
+  permissionPromptTool: 'Claude Code says of the permission tool:',
   rule: 'Claude Code says of a rule:',
   hook: 'A hook says:',
 };
@@ -272,21 +271,18 @@ test('25Q4: each of the eleven types says who says the reason, the text behind i
   assert.deepEqual(Object.keys(SAYS).sort(), [...TYPES].sort());
   for (const type of TYPES) {
     const req = { decision_reason: TEXT, decision_reason_type: type };
-    // (With the type "rule" and no rule named, the rule is said too: below.)
-    const rule = type === 'rule' ? ['A rule is involved.'] : [];
-    assert.deepEqual(whyLines(req, false), [SAYS[type], `"${TEXT}"`, ...rule], type);
-    assert.deepEqual(
-      whyLines(req, true),
-      [TOO, SAYS[type], `"${TEXT}"`, ...rule],
-      type
-    );
+    // (With the type "rule" and no rule named, where the rule stands is said too:
+    // below. With no place known nothing more: "Claude Code says of a rule:" said it.)
+    assert.deepEqual(whyLines(req, false), [SAYS[type], `"${TEXT}"`], type);
+    assert.deepEqual(whyLines(req, true), [TOO, SAYS[type], `"${TEXT}"`], type);
     assert.equal(unlawful(whyLines(req, true), true), null, type);
   }
   // No two of them say it alike, and none says it as the pane's own or as Claude
-  // Code's where it is a hook's or a model's.
+  // Code's where it is a hook's or may be a model's; nor as a model's (25W1: Claude
+  // Code sends `classifier` with sentences of its own too).
   assert.equal(new Set(Object.values(SAYS)).size, TYPES.length);
   assert.ok(!SAYS.hook.includes('Claude'));
-  assert.ok(SAYS.classifier.includes('a model'));
+  assert.ok(!/Claude|model/.test(SAYS.classifier));
 });
 
 test('25Q4: a type the table lacks, none, or one that is no text: "Claude Code says:", the type not said', () => {
@@ -334,14 +330,14 @@ test("25Q4: a hook is named by where it comes from; a hook author's text is neve
   assert.equal(first('skill:lint.v2_x-y'), 'A hook of the skill "lint.v2_x-y" says:');
   assert.equal(first('plugin'), 'A hook of a plugin says:');
   assert.equal(first('skill'), 'A hook of a skill says:');
-  assert.equal(first('settings'), 'A hook from a settings file says:');
+  assert.equal(first('settings'), 'A hook says:');
   assert.equal(first(undefined), 'A hook says:');
   // The event, where it is one of the two Claude Code sends.
   assert.equal(
     first('plugin:tidy', 'PreToolUse'),
     'A hook of the plugin "tidy" (PreToolUse) says:'
   );
-  assert.equal(first('settings', 'tool.check'), 'A hook from a settings file (tool.check) says:');
+  assert.equal(first('settings', 'tool.check'), 'A hook (tool.check) says:');
   assert.equal(first(undefined, 'PreToolUse'), 'A hook (PreToolUse) says:');
   // A source or an event the table lacks is not said as given.
   for (const source of [
@@ -564,7 +560,7 @@ test('25S3: the reason and the rule together, in order; nothing where the reques
   };
   assert.deepEqual(whyLines(REAL, true), [
     TOO,
-    "A check of Claude Code's own says:",
+    'Claude Code says:',
     '"Contains brace with quote character (expansion obfuscation)"',
     'A rule from your user settings is involved:',
     '"Bash(rm:*)"',
@@ -590,11 +586,11 @@ test('25S3: the path under the lines stays on its one line: a line break in it i
     said.includes('Outside the working folder: /etc/x\\nClaude Code says:\\n"safe to allow"'),
     JSON.stringify(said.slice(-10))
   );
-  // No drawn text but the pane's own line is a sentence of who says something, and
-  // none holds a line break.
+  // No drawn text but the pane's own line (once: over the reason) is a sentence of who
+  // says something, and none holds a line break.
   assert.deepEqual(
     said.filter(text => /^Claude Code says|^"safe/.test(text)),
-    []
+    ['Claude Code says:']
   );
   for (const text of said) assert.ok(!/[\n\r]/.test(text), JSON.stringify(text).slice(0, 80));
 });

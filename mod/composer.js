@@ -2613,15 +2613,17 @@ export class Composer {
     const typed = text;
     // A "[Pasted text #N …]" with no paste behind it would go as those words, where the
     // person may take it for the text he pasted (an undo brought the token back after
-    // its paste was gone; an earlier prompt held one). Said once: Enter again sends the
-    // words as they stand.
+    // its paste was gone; an earlier prompt held one). Said once: Enter again goes on
+    // with the words as they stand. (Goes on: sends them, runs them as a shell line or
+    // a command, answers a card with them, whatever the box is. The line said "send"
+    // of all of those.)
     // (Once more: from under that line. Where a change of his took the line off and
     // left these words, a line break of his own, a letter typed and deleted, Enter says
     // it again: it sent them with no line standing. The line as it stood before this
     // Enter's own line break, which took it off like any change: `lineWas`.)
     const dead = deadTokens(typed, this.pastes);
     const only = dead.length
-      ? `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`
+      ? `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to go on with these words in its place.`
       : null;
     const under = enter && this.lineWas?.broken === now ? this.lineWas.error : this.error;
     if (dead.length && !(this.deadSaid === typed && under === only)) {

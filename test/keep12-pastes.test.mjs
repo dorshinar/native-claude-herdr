@@ -128,7 +128,7 @@ test('an earlier prompt from ↑ that holds such a token is sent as words, and E
   assert.equal(c.text(), `${TOKEN} summarize this log`, 'still in the box');
   assert.equal(
     c.error,
-    `"${TOKEN}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`
+    `"${TOKEN}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to go on with these words in its place.`
   );
   await enter(v, cx);
   assert.deepEqual(sent(far), [`${TOKEN} summarize this log`]);

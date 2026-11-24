@@ -1339,15 +1339,28 @@ test('a sleeping pane in view asks now and then whether its conversation was wok
   // Another tab is shown: nothing is asked, however long that lasts.
   await pass(cx, 300000);
   assert.equal(statusAsked(far), before);
-  // In view: no more than two questions a minute, and nothing else.
-  const others = () => [far.tails.length, far.sent(), far.hc.length, far.started()];
+  // In view: no more than two questions a minute, and nothing else but, for each
+  // question that found no daemon, one read from the pane's place that waits for
+  // nothing (24R5: whether the log started over while nobody here ran the
+  // conversation; test/d24b-asleep.test.mjs).
+  const others = () => [far.sent(), far.hc.length, far.started()];
   const quiet = others();
+  const reads = far.tails.length;
   await inView(v, cx, 120000);
   const asked = statusAsked(far) - before;
   assert.ok(asked >= 3 && asked <= 4, `${asked} questions in two minutes`);
   assert.deepEqual(others(), quiet);
+  const looked = far.tails.slice(reads);
+  assert.ok(looked.length <= asked, `${looked.length} reads for ${asked} questions`);
+  assert.ok(
+    looked.every(read => read.wait === 0 && read.client === null && read.offset > 0),
+    JSON.stringify(looked)
+  );
   assert.equal(v.session.link, 'stopped');
   // Another pane of the slot sent a message: the daemon runs, and this pane reads on.
+  // (The look's own reads wait on this far side, which answers none: each ended at its
+  // deadline. The read that says "it reads again" is the loop's.)
+  open.length = 0;
   far.daemon = 'live';
   let waited = 0;
   for (; !open.length && waited < 60000; waited += 1000) await inView(v, cx, 1000);

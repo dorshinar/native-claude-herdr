@@ -1,0 +1,498 @@
+"""26D1, and pass 26's rule 1 (EVERY DOOR) over the daemon's whole table of commands.
+
+For every command a pane sends, what it is ANSWERED against what the slot then HOLDS (its
+file, its log), at three places of the daemon's end:
+
+- before the last word: answered as done, and written;
+- behind it: not answered as done (GOING, or refused), and NOTHING written;
+- exactly in between: the command's own thread (or the thread that takes Claude Code's
+  answer for it, or its "!" line's own) is HELD at one line of its way, the daemon ends
+  (`run` returns, or stands at a lock that thread has), the thread is let go. One of the
+  two, never "answered one way, written the other". Every line where that thread enters
+  or leaves one of the daemon's steps (`HOOKED`) is such a place: found by a run of the
+  command with nothing held, then held one by one. Not by luck: 26D1 came 4 times in 450
+  daemons whose commands fell into the last 200 ms by chance, and "a message answered ok
+  with no row" came 0 times.
+
+The oracle is the person's: a thing he was told was done is in the slot, a thing he was
+told to send again is not; the log ends with the daemon's last word; no file of the slot
+changes behind `run`'s return.
+
+Run: timeout 120 python3 -m unittest discover -s test -p 'test_d26_table.py' -v
+(MC_D26_TABLE=path writes every row of the table there, for the ledger.)
+"""
+import json
+import os
+import socket
+import tempfile
+import threading
+import time
+import types
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
+
+import test_bridge as tb
+
+bridge = tb.bridge
+COUNT = [0]
+COUNTING = threading.Lock()
+
+# The daemon's steps a command's thread goes through. Before and behind each of them is a
+# place where that thread may stand while the daemon ends.
+HOOKED = ("going", "woken", "starts", "write", "control", "add_dir", "keeps", "moved_to", "mode_chosen", "model_chosen", "save", "note",
+          "put_down", "spawn", "start_again", "answered_shell", "not_run", "shell")
+# (Steps that belong to the command on whichever thread they run: the reader's, the line's.)
+ROOTS = {"mode_chosen": "reader", "model_chosen": "reader", "answered_shell": "line"}
+
+
+class Answers(tb.StandIn):
+    """A stand-in Claude Code that answers what the table's commands ask of it as 2.1.331
+    does: a folder taken (`apply_flag_settings`: success), a move (`set_cwd`: status ok,
+    the folder, changed), a mode (`set_permission_mode`: the mode), a model (success)."""
+
+    def write(self, raw):
+        super().write(raw)
+        for message in [json.loads(line) for line in raw.split(b"\n") if line]:
+            req = message.get("request") or {}
+            kind = req.get("subtype")
+            if message.get("type") != "control_request" or kind not in ("apply_flag_settings", "set_cwd", "set_permission_mode", "set_model"):
+                continue
+            inner = {"status": "ok", "cwd": req.get("path"), "changed": True} if kind == "set_cwd" else \
+                {"mode": req.get("mode")} if kind == "set_permission_mode" else {}
+            if self.code is None:
+                self.says({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": inner}})
+
+
+class World:
+    """One daemon that runs for real on a thread, in a slot of its own, with what the
+    commands name: a folder to add, a folder to move to, a message's id."""
+
+    def __init__(self, op):
+        with COUNTING:
+            COUNT[0] += 1
+            n = COUNT[0]
+        self.op = op
+        self.slot = "d26t%d" % n
+        self.u = "d26t-u-%d" % n
+        self.cwd = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-cwd-"))
+        self.extra = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-extra-"))
+        self.other = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-other-"))
+        self.d = d = tb.a_daemon(self.slot, cwd=self.cwd, trusted=op.trusted)
+        d.session_id = "sess-" + self.slot
+
+        def launch(argv, env):
+            d.started.append(Answers(argv))
+            return d.started[-1]
+
+        d.launch = launch
+        self.run = threading.Thread(target=d.run)
+        self.snap = None
+
+    def begin(self):
+        self.run.start()
+        assert tb.until(lambda: os.path.exists(os.path.join(self.d.dir, "sock")) and self.d.up.is_set(), 20), "the daemon never started"
+        if self.op.setup:
+            self.op.setup(self)
+        return self
+
+    def end(self):
+        """As a signal ends a daemon (nothing here can wait behind a held thread)."""
+        self.d.stopping = True
+        self.d.ending.set()
+
+    def over(self, seconds=30):
+        self.run.join(seconds)
+        assert not self.run.is_alive(), "the daemon never ended"
+        self.d.lock.close()
+
+    def away(self):
+        """What the daemon holds open is closed as its case ends, not with the test (see
+        test_bridge.put_away: a test of a hundred daemons held over a thousand files)."""
+        d = self.d
+        d.stopping = True
+        d.ending.set()
+        for claude in d.started:
+            if claude.poll() is None:
+                claude.end(0)
+        for thread in threading.enumerate():
+            runs = getattr(thread, "_target", None)
+            if getattr(runs, "__self__", None) is d and runs.__name__ not in ("watch_file", "flusher", "serve_socket") \
+                    and thread is not threading.current_thread():
+                thread.join(2)
+        for held in [d.lock, d.log.f] + [f for claude in d.started for f in (claude.stdout, claude.stderr)]:
+            try:
+                held.close()
+            except Exception:
+                pass
+        if d in tb.MADE:
+            tb.MADE.remove(d)
+
+    def ask(self, cmd):
+        """A command as the socket's thread takes it (`serve_one`, whole: who asks, what
+        is raised), on the thread that calls this."""
+        mine, theirs = socket.socketpair()
+        try:
+            mine.sendall((json.dumps(cmd) + "\n").encode())
+            self.d.serve_one(theirs)
+            mine.settimeout(10)
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = mine.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            return json.loads(buf.decode()) if buf else {"none": True}
+        finally:
+            mine.close()
+
+    def slot_now(self):
+        out = {}
+        for name in sorted(os.listdir(self.d.dir)):
+            try:
+                st = os.stat(os.path.join(self.d.dir, name))
+                out[name] = (st.st_ino, st.st_size, st.st_mtime_ns)
+            except OSError:
+                pass
+        return out, self.yes()
+
+    def yes(self):
+        return self.cwd in (bridge.read_json(os.path.join(bridge.STATE, "trusted.json"), []) or [])
+
+    def lines(self):
+        return tb.log_of(self.d)
+
+    def file(self):
+        return bridge.read_json(os.path.join(self.d.dir, "meta.json"), {}) or {}
+
+
+class Op:
+    def __init__(self, name, cmd, marks, done=lambda answer: bool(answer.get("ok")), trusted=True, setup=None, side=None):
+        self.name, self.cmd, self.marks, self.done, self.trusted, self.setup, self.side = name, cmd, marks, done, trusted, setup, side
+
+
+def notes(w, kind):
+    return [line["d"] for line in w.lines() if line["k"] == "b" and line["d"].get("type") == kind]
+
+
+def rows(w, kind, test):
+    return [line["d"] for line in w.lines() if line["k"] == "u" and line["d"].get("type") == kind and test(line["d"])]
+
+
+def a_card(w):
+    w.d.on_message({"type": "control_request", "request_id": "q-" + w.slot, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})
+
+
+def took(answer):
+    """Claude Code took a mode or a model, as the answer the pane gets says it."""
+    return bool(answer.get("ok")) and (answer.get("response") or {}).get("subtype") == "success"
+
+
+OPS = [
+    Op("user", lambda w: {"op": "user", "uuid": w.u, "text": "plain " + w.u},
+       lambda w: {"its row": bool(rows(w, "user", lambda d: d.get("uuid") == w.u))}),
+    Op("bash", lambda w: {"op": "bash", "uuid": w.u, "command": "true # " + w.u, "timeout": 20},
+       # (Its row, or the one line that says it was not run: the id stands in both.)
+       lambda w: {"its row, or 'was not run'": any(w.u in json.dumps(line) for line in w.lines())}),
+    Op("adddir", lambda w: {"op": "adddir", "path": w.extra},
+       lambda w: {"the file": w.extra in ((w.file().get("opts") or {}).get("add_dirs") or []),
+                  "the line": any(note.get("added") == w.extra for note in notes(w, "dirs"))}),
+    Op("cd", lambda w: {"op": "cd", "path": w.other},
+       lambda w: {"the file": w.file().get("cwd") == w.other and (w.file().get("opts") or {}).get("cwd") == w.other,
+                  "the line": any(note.get("cwd") == w.other for note in notes(w, "moved"))},
+       done=lambda answer: bool(answer.get("ok")) and (answer.get("result") or {}).get("status") == "ok"),
+    Op("mode", lambda w: {"op": "control", "request": {"subtype": "set_permission_mode", "mode": "acceptEdits"}, "wait": 20},
+       lambda w: {"the file": (w.file().get("opts") or {}).get("mode") == "acceptEdits"}, done=took),
+    Op("model", lambda w: {"op": "control", "request": {"subtype": "set_model", "model": "opus-d26"}, "wait": 20},
+       lambda w: {"the file": (w.file().get("opts") or {}).get("model") == "opus-d26"}, done=took),
+    # (Its answer speaks of the START. The yes is the person's word and is kept whenever
+    # the command came under the starts' lock before the stop: `side`, never behind the
+    # last word and never where the command was told GOING before that lock.)
+    Op("trust", lambda w: {"op": "trust", "cwd": w.cwd}, lambda w: {"Claude Code started": len(notes(w, "spawn")) == 1}, trusted=False,
+       side=lambda w: w.yes()),
+    Op("restart", lambda w: {"op": "restart"}, lambda w: {"Claude Code started over": len(notes(w, "spawn")) == 2}),
+    Op("stop", lambda w: {"op": "stop"}, lambda w: {}),
+    Op("stop --wait", lambda w: {"op": "stop", "wait": True}, lambda w: {}),
+    Op("stop --handoff", lambda w: {"op": "stop", "wait": True, "handoff": "terminal"},
+       lambda w: {"the file": w.file().get("handed_off") == "terminal", "the line": len(notes(w, "handed_off")) == 1},
+       done=lambda answer: bool(answer.get("ok")) and answer.get("handed_off") == "terminal"),
+    Op("status", lambda w: {"op": "status"}, lambda w: {}),
+    Op("detach", lambda w: {"op": "detach"}, lambda w: {}),
+    # (A Stop and a card's answer keep nothing in the slot: "ok" says that Claude Code was
+    # told. Their rows are the log's copy of that, and behind the last word there is none.
+    # The daemon's own Stop as it ends Claude Code says `cancel_queued`.)
+    Op("interrupt", lambda w: {"op": "interrupt"},
+       lambda w: {"Claude Code was told": any((m.get("request") or {}).get("subtype") == "interrupt" and not m["request"].get("cancel_queued")
+                                              for claude in w.d.started for m in claude.got)}),
+    Op("respond", lambda w: {"op": "respond", "request_id": "q-" + w.slot, "response": {"behavior": "allow"}},
+       lambda w: {"Claude Code was told": any(m.get("type") == "control_response" and (m.get("response") or {}).get("request_id") == "q-" + w.slot
+                                              for claude in w.d.started for m in claude.got)}, setup=a_card),
+]
+# What ends the daemon itself, or only asks: done whenever it is asked, and it writes nothing of its own.
+ALWAYS = ("stop", "stop --wait", "status", "detach")
+
+
+class Hold:
+    """Notes every step of `HOOKED` (and every row of the log) that the command's own
+    threads enter and leave, and holds the one named by `target` until `go`."""
+
+    def __init__(self, d, target=None):
+        self.d, self.target = d, target
+        self.op = None  # the thread that answers the command
+        self.seen, self.counts = [], {}
+        self.held, self.go = threading.Event(), threading.Event()
+        self.local = threading.local()
+        self.lock = threading.Lock()
+        self.threads = set()
+        for name in HOOKED:
+            if hasattr(d, name):
+                self.wrap(d, name, name)
+        self.wrap(d.log, "append", "row")
+
+    def role(self, label):
+        if threading.current_thread() is self.op:
+            return "op"
+        return getattr(self.local, "role", None) or ROOTS.get(label)
+
+    def event(self, role, label, phase):
+        with self.lock:
+            n = self.counts[(role, label, phase)] = self.counts.get((role, label, phase), 0) + 1
+            key = (role, label, phase, n)
+            self.seen.append(key)
+        if key == self.target:
+            self.held.set()
+            self.go.wait(60)
+
+    def wrap(self, owner, name, label):
+        real = getattr(owner, name)
+        hold = self
+
+        def step(_self, *args, **kwargs):
+            role = hold.role(label)
+            if role is None:
+                return real(*args, **kwargs)
+            outer = getattr(hold.local, "role", None)
+            hold.local.role = role
+            hold.threads.add(threading.current_thread())
+            try:
+                hold.event(role, label, "in")
+                try:
+                    return real(*args, **kwargs)
+                finally:
+                    hold.event(role, label, "out")
+            finally:
+                hold.local.role = outer
+
+        step.__name__ = name  # (a thread of the daemon is known by its target's name and owner: test_bridge.put_away)
+        setattr(owner, name, types.MethodType(step, owner))
+
+
+# The locks a daemon's end takes on its way to the last word.
+ENDS_UNDER = ("starting", "last_word", "saving", "shell_starts")
+
+
+def has_a_lock(d):
+    """The lock of the daemon's end that the held thread has, or None: one that is taken
+    at three looks in a row (the daemon's own clock takes `starting` for a moment each
+    second)."""
+    def taken(name):
+        lock = getattr(d, name)
+        if lock.acquire(False):
+            lock.release()
+            return False
+        return True
+
+    for name in ENDS_UNDER:
+        if taken(name) and (time.sleep(0.02) or taken(name)) and (time.sleep(0.02) or taken(name)):
+            return name
+    return None
+
+
+def ended(w, seconds):
+    """Waits for the daemon to have said its last word, made its closing save and let go
+    of its socket (its pid file is gone: `run` then only waits for answers still on
+    their way out, the held one's among them): whether it has."""
+    return tb.until(lambda: not os.path.exists(os.path.join(w.d.dir, "pid")), seconds)
+
+
+def judged(w, answer, where):
+    """What a person would call wrong, in his words; empty where the answer and the slot agree."""
+    op = w.op
+    bad = []
+    lines = w.lines()
+    if not lines or lines[-1]["d"].get("type") != "bridge_exit":
+        bad.append("THE LOG DOES NOT END WITH THE LAST WORD")
+    if any(".tmp" in name for name in os.listdir(w.d.dir)):
+        bad.append("A .tmp STAYED IN THE SLOT")
+    marks = op.marks(w)
+    done = op.done(answer)
+    if answer.get("timeout"):
+        bad.append("NO ANSWER IN TIME (the test's own wait)")
+    elif op.name in ALWAYS:
+        if not done:
+            bad.append("NOT ANSWERED: %r" % (answer,))
+    elif done and not all(marks.values()):
+        bad.append("ANSWERED AS DONE AND NOT WRITTEN: %s" % sorted(name for name, there in marks.items() if not there))
+    elif not done and any(marks.values()):
+        bad.append("WRITTEN AND NOT ANSWERED AS DONE (%s): %s" % (answer.get("error"), sorted(name for name, there in marks.items() if there)))
+    return ["%s, %s: %s" % (op.name, where, one) for one in bad]
+
+
+def said(answer):
+    return "ok" if answer.get("ok") else "GOING" if answer.get("error") == bridge.GOING else "refused: %s" % str(answer.get("error"))[:60]
+
+
+TABLE = []
+
+
+def table(op, where, answer, w, note=""):
+    TABLE.append((op.name, where, said(answer), ", ".join("%s: %s" % (name, "yes" if there else "no") for name, there in sorted(op.marks(w).items())) or "-",
+                  ("the yes: %s" % ("yes" if op.side(w) else "no")) if op.side else "", note))
+
+
+def before(op):
+    w = World(op).begin()
+    answer = w.ask(op.cmd(w))
+    if op.name == "bash":
+        tb.until(lambda: any(w.u in json.dumps(line) for line in w.lines()), 10)
+    w.end()
+    w.over()
+    bad = judged(w, answer, "before the last word")
+    if not op.done(answer):
+        bad.append("%s, before the last word: NOT DONE: %r" % (op.name, answer))
+    if op.side and not op.side(w):
+        bad.append("%s, before the last word: THE YES IS NOT KEPT" % op.name)
+    table(op, "before", answer, w)
+    w.away()
+    return bad
+
+
+def behind(op):
+    w = World(op).begin()
+    w.end()
+    w.over()
+    was = w.slot_now()
+    answer = w.ask(op.cmd(w))
+    time.sleep(0.05)
+    bad = judged(w, answer, "behind the last word")
+    if w.slot_now() != was:
+        bad.append("%s, behind the last word: WRITTEN BEHIND THE LAST WORD" % op.name)
+    if op.name not in ALWAYS and (answer.get("ok") is not False or not answer.get("error")):
+        bad.append("%s, behind the last word: NOT REFUSED: %r" % (op.name, answer))
+    table(op, "behind", answer, w)
+    w.away()
+    return bad
+
+
+def steps_of(op):
+    """Every place the command's threads pass, by a run with nothing held."""
+    w = World(op).begin()
+    hold = Hold(w.d)
+    hold.op = threading.current_thread()
+    w.ask(op.cmd(w))
+    if op.name == "bash":
+        tb.until(lambda: any(w.u in json.dumps(line) for line in w.lines()), 10)
+    hold.op = None
+    seen = list(hold.seen)
+    w.end()
+    w.over()
+    w.away()
+    return seen
+
+
+def between(op, target):
+    w = World(op).begin()
+    hold = Hold(w.d, target)
+    out = []
+
+    def asks():
+        hold.op = threading.current_thread()
+        out.append(w.ask(op.cmd(w)))
+
+    asker = threading.Thread(target=asks)
+    asker.start()
+    where = "held %s %s %s (%d)" % (target[0], "before" if target[2] == "in" else "behind", target[1], target[3])
+    if not hold.held.wait(10):
+        # (The command never came there this time: it is over, and the daemon ends as before it.)
+        asker.join(20)
+        where += ", not reached"
+    # A thread held with a lock the daemon's end takes holds that end: the daemon is
+    # given a moment to come to the lock. Any other is held until the daemon has ended.
+    lock = has_a_lock(w.d) if hold.held.is_set() else None
+    w.end()
+    returned = ended(w, 0.3 if lock else 20)
+    if not returned and not lock:
+        hold.go.set()
+        w.over()
+        w.away()
+        return ["%s, %s: THE DAEMON DID NOT END UNDER A HELD THREAD THAT HAS NONE OF ITS LOCKS" % (op.name, where)]
+    was = w.slot_now() if returned else None
+    hold.go.set()
+    asker.join(30)
+    for thread in list(hold.threads):
+        if thread is not threading.current_thread():
+            thread.join(10)
+    w.over()
+    time.sleep(0.02)
+    if asker.is_alive() or not out:
+        w.away()
+        return ["%s, %s: THE COMMAND WAS NEVER ANSWERED" % (op.name, where)]
+    answer = out[0]
+    where += ", the daemon %s" % ("had ended" if returned else "waited for it (%s)" % lock)
+    bad = judged(w, answer, where)
+    if returned and w.slot_now() != was:
+        bad.append("%s, %s: WRITTEN BEHIND THE DAEMON'S END (%s)" % (op.name, where, said(answer)))
+    table(op, where, answer, w)
+    w.away()
+    return bad
+
+
+class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
+    maxDiff = None
+
+    @classmethod
+    def setUpClass(cls):
+        # The test's daemons run side by side in one process and share its state folder:
+        # `trusted.json` is read and written again in two steps, one writer at a time
+        # here. And a Claude Code's last words are waited for half a second, not three
+        # (the stand-in says none): a held reader holds each end that long.
+        writing, real = threading.Lock(), bridge.trust_folder
+
+        def trust_folder(cwd):
+            with writing:
+                return real(cwd)
+
+        cls.patches = [mock.patch.object(bridge, "trust_folder", trust_folder), mock.patch.object(bridge, "LAST_WORDS_S", 0.5)]
+        for one in cls.patches:
+            one.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        for one in cls.patches:
+            one.stop()
+        path = os.environ.get("MC_D26_TABLE")
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                for row in sorted(TABLE, key=lambda row: ([op.name for op in OPS].index(row[0]), row[1])):
+                    f.write("\t".join(row) + "\n")
+
+    def test_before_the_last_word_it_is_done_and_written(self):
+        bad = [one for op in OPS for one in before(op)]
+        self.assertEqual(bad, [])
+
+    def test_behind_the_last_word_it_is_refused_and_nothing_is_written(self):
+        bad = [one for op in OPS for one in behind(op)]
+        self.assertEqual(bad, [])
+
+    def test_held_at_every_line_between_the_answer_and_the_slot_agree(self):
+        places = [(op, target) for op in OPS for target in steps_of(op)]
+        # (Every command that keeps something passes the lines that keep it.)
+        for name in ("user", "bash", "adddir", "cd", "mode", "model", "trust", "restart", "stop --handoff", "interrupt", "respond"):  # (26D1's first)
+            self.assertGreaterEqual(len([1 for op, _target in places if op.name == name]), 4, name)
+        with ThreadPoolExecutor(8) as pool:
+            bad = [one for some in pool.map(lambda place: between(*place), places) for one in some]
+        self.assertEqual(bad, [], "%d of %d places" % (len(set(one.split(":")[0] for one in bad)), len(places)))
+
+
+if __name__ == "__main__":
+    unittest.main()

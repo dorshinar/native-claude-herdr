@@ -13,8 +13,9 @@ more when the daemon is gone.
   name from its first byte: a writer that went away in the middle left the first part of
   a picture there for good. It is put in its place whole now.
 - `trusted.json` is not the slot's: the person's yes for a folder, read by the next start.
-  A `trust` that came before the stop is waited for by the daemon's end (the answers on
-  their way out); one that comes after is refused before it writes.
+  A `trust` that came before the stop is waited for by the daemon's last word (26D1: it
+  is written under the lock every start takes); one that comes after is refused before
+  it writes.
 - The mode a start's words name is read as the pane reads a start's line: the last one
   that IS a mode.
 Run: timeout 120 python3 -m unittest discover -s test -p 'test_d25b_gone.py' -v
@@ -290,10 +291,12 @@ class APictureIsThereWholeOrNotAtAll(unittest.TestCase):
 
 
 class TheFoldersThePersonTrusted(unittest.TestCase):
-    """`trusted.json` is the person's yes, kept for every later start: not the slot's, and
-    not under the last word's rule. What holds instead."""
+    """`trusted.json` is the person's yes, kept for every later start: not the slot's.
+    Since 26D1 it is written under the lock every start takes, behind that lock's look
+    at the stop: never behind the daemon's last word (test_d26_table holds a `trust`
+    at every line of its way)."""
 
-    def test_a_yes_that_came_before_the_stop_is_waited_for_by_the_daemons_end(self):
+    def test_a_yes_that_came_before_the_stop_is_waited_for_by_the_daemons_last_word(self):
         folder = os.path.realpath(tempfile.mkdtemp(prefix="mc-test-cwd-"))
         with tb.Served("d25bg30", cwd=folder, trusted=False) as d:
             run, = run_of(d)
@@ -314,9 +317,11 @@ class TheFoldersThePersonTrusted(unittest.TestCase):
                 self.assertTrue(inside.wait(10), "the yes never came to its file")
                 d.stopping = True
                 d.ending.set()
-                self.assertTrue(tb.until(lambda: d.said_last, 10))
                 run.join(1.0)
                 self.assertTrue(run.is_alive(), "the daemon's process would have left under the writing of trusted.json")
+                # (The pin that turned with 26D1: the last word was said under the writing,
+                # and only the process's leaving waited for it.)
+                self.assertFalse(d.said_last, "the last word was said under a yes that was being written")
                 go.set()
                 run.join(20)
                 asks.join(20)

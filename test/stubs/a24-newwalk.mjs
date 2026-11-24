@@ -1,0 +1,234 @@
+// A walk with an oracle over the life of a pane a split key made, in the stand-in app
+// of splits.mjs (the real mod/main.js and mod/newpane.js). Pass 24's agent lens wrote it
+// (/tmp/p24-agent/newpane/walk.mjs); it runs here from now on, by
+// test/a24-walk.test.mjs. Import a register module first (register-tree.mjs).
+//
+// `scenario(seed)` draws one as plain data (so that it can be shrunk and printed): the
+// app's delays, 1 to 6 keys, and 0 to 5 acts at any millisecond (he goes to another
+// pane, he closes any pane, the mod's files are saved, the app starts again, he goes to
+// the other tab, the app starts or stops refusing split / swap / close, the document
+// unread for a while). `runOne(sc, held)` plays it and answers { faults, out, checked }.
+// The oracle is a person's (nothing of the module's own state is asked):
+//  P1 the stub's own (a) to (e) hold (nothing but a `new` pane is split, traded, closed;
+//     no conversation twice in a tab; no pane blank over two seconds; a `new` copy begins
+//     nothing; the room goes to the pane in its place);
+//  P2 one key, at most one conversation: never two panes open in one `new` pane's place,
+//     and never a second one made unless he closed the first himself;
+//  P3 at the end (nothing refused, the document read, 7 s of rest) no `new` pane is left;
+//     one that is left says a line;
+//  P4 the new conversation starts where he was: the folder (and machine) of the pane he
+//     pressed the key in, where that pane has a conversation that began, else the
+//     terminal's folder. (Only where the app named that pane as his at the key: a key
+//     pressed in a pane that did not have the keyboard yet is the app's to place.)
+// What it does not hold against the mod (`known`): P1 (a) after the app started again
+// in the moment between the mod's ask to close a pane and its going (the pane is closed
+// once more by the next module, which the stub counts as a pane that is not there: the
+// lens' seeds 1241, 1318, 2308, 20070: the app's own ids, the same before and after);
+// P1 (e) where the app refused a close for a while and a later key's panes came to
+// stand between a pane and the pane in its place (the lens' seeds 1096, 3003: when
+// the closes are asked again, in one moment, the room of the first goes to a pane
+// that is itself being closed: left as it is, the ledger's "Left by a24").
+import { drawn, play, seeded } from './splits.mjs';
+
+const ACTS = [
+  'goes',
+  'goes',
+  'closes',
+  'closesNew',
+  'reloads',
+  'restarts',
+  'switches',
+  'fail',
+  'unfail',
+  'unread',
+];
+
+export function scenario(seed) {
+  const rand = seeded(seed);
+  const sc = drawn(rand);
+  sc.keys = sc.keys.slice(0, rand.int(1, 6));
+  if (rand() < 0.3)
+    sc.keys = sc.keys.map((k, i) => sc.keys[0] + i * rand.pick([1, 3, 33])); // a held key
+  if (rand() < 0.2) sc.machine = 'far';
+  const last = sc.keys.at(-1);
+  sc.acts = [];
+  for (let n = rand.int(0, 5); n > 0; n -= 1) {
+    const what = rand.pick(ACTS);
+    sc.acts.push({
+      at: rand.int(0, last + 1500),
+      what,
+      n: rand.int(0, 20),
+      how: rand.pick(['throw', 'deaf']),
+      which: rand.pick(['split', 'swap', 'close']),
+      ms: rand.pick([100, 600, 1500, 3000]),
+    });
+  }
+  sc.acts.sort((a, b) => a.at - b.at);
+  return sc;
+}
+
+// What the acts are in the stub's world.
+function doesOf(sc, notes) {
+  return sc.acts.map(act => ({
+    at: act.at,
+    what:
+      act.what === 'reloads' ||
+      act.what === 'restarts' ||
+      act.what === 'switches'
+        ? act.what
+        : w => {
+            const alive = w.alive();
+            if (act.what === 'goesT') w.goes('pT');
+            else if (act.what === 'goes') {
+              const listed = alive.filter(p => p.listed !== null);
+              if (listed.length) w.goes(listed[act.n % listed.length].id);
+            } else if (act.what === 'closes') {
+              if (alive.length) {
+                const p = alive[act.n % alive.length];
+                notes.closed.push(p.id);
+                w.closes(p.id);
+              }
+            } else if (act.what === 'closesNew') {
+              const fresh = alive.filter(p => p.kind === 'new');
+              if (fresh.length) {
+                const p = fresh[act.n % fresh.length];
+                notes.closed.push(p.id);
+                w.closes(p.id);
+              }
+            } else if (act.what === 'fail') {
+              w.sc.fail = { [act.which]: act.how };
+              notes.failed = true;
+            } else if (act.what === 'unfail') w.sc.fail = undefined;
+            else if (act.what === 'unread') {
+              const t = w.held.now - w.T0;
+              w.sc.unread = [t, t + act.ms, act.how];
+            }
+          },
+  }));
+}
+
+export async function runOne(sc, held) {
+  const notes = { closed: [], failed: false };
+  const last = Math.max(sc.keys.at(-1) ?? 0, ...sc.acts.map(a => a.at));
+  const { acts: _acts, ...rest } = sc;
+  const live = { ...rest, held, until: last + 9000, does: doesOf(sc, notes) };
+  let out;
+  try {
+    out = await play(live);
+  } catch (error) {
+    return {
+      faults: [
+        `THROWN ${String(error?.stack ?? error)
+          .split('\n')
+          .slice(0, 3)
+          .join(' | ')}`,
+      ],
+      out: null,
+      checked: 0,
+    };
+  }
+  const faults = [];
+  let checked = 0;
+  // P1. (Not (a) where the app started again: see `known`, above.)
+  const again = sc.acts.some(a => a.what === 'restarts');
+  for (const problem of out.problems) {
+    if (again && /^\(a\) pane\.(close|swap) of /.test(problem)) continue;
+    if (notes.failed && problem.startsWith('(e) ')) continue;
+    faults.push(`P1 ${problem}`);
+  }
+  // P2
+  for (const p of out.P.filter(x => x.kind === 'new')) {
+    const places = out.P.filter(x => x.props?.from === p.id);
+    const open = places.filter(x => x.gone === null);
+    if (open.length > 1)
+      faults.push(`P2 ${open.length} panes open in the place of ${p.id}`);
+    const unasked = places.filter(x => x.by !== 'him');
+    if (unasked.length > 1)
+      faults.push(
+        `P2 ${unasked.length} conversations made for ${p.id}, none of them closed by him`
+      );
+  }
+  // P3 (only where the app refused nothing to the end)
+  const stillFails = Boolean(live.fail);
+  for (const p of out.open.filter(x => x.kind === 'new')) {
+    if (!p.line && p.tab === 'A' && out.layout.A.includes(p.id))
+      faults.push(`P3 ${p.id} is left and says nothing`);
+    if (!stillFails && !notes.failed)
+      faults.push(
+        `P3 ${p.id}, made with \`new\`, is still there at the end (${p.line})`
+      );
+  }
+  // P4
+  for (const p of out.P.filter(x => x.how === 'key')) {
+    const from = out.P.find(x => x.id === p.keyFrom);
+    const got = out.P.filter(x => x.props?.from === p.id);
+    for (const g of got) {
+      let want = null;
+      if (!from)
+        want =
+          p.keyFrom === 'pT'
+            ? { cwd: '/term', machine: sc.machine ?? null }
+            : null;
+      else if (from.kind === 'slot' && from.props.cwd)
+        want = { cwd: from.props.cwd, machine: from.props.machine ?? null };
+      if (!want || p.keyFocus !== p.keyFrom) continue;
+      checked += 1;
+      if (
+        g.props.cwd !== want.cwd ||
+        (g.props.machine ?? null) !== want.machine
+      )
+        faults.push(
+          `P4 the key in ${p.keyFrom} (${want.cwd} on ${want.machine}) made ${g.id} in ${g.props.cwd} on ${g.props.machine ?? 'this computer'}`
+        );
+    }
+  }
+  return { faults, out, checked };
+}
+
+// The class of a fault: "P1 (c)", "P4", …
+export const classOf = fault =>
+  fault.startsWith('P1') ? fault.slice(0, 6) : fault.slice(0, 2);
+
+// The shortest scenario that still shows a fault of that class, as far as it gets
+// before `until` (performance.now()).
+export async function shrunk(sc, cls, held, until) {
+  const same = async cand => {
+    const { faults } = await runOne(cand, held);
+    return faults.some(f => classOf(f) === cls);
+  };
+  let best = JSON.parse(JSON.stringify(sc));
+  for (let changed = true; changed;) {
+    changed = false;
+    const tries = [];
+    best.acts.forEach((_, i) =>
+      tries.push({ ...best, acts: best.acts.filter((__, j) => j !== i) })
+    );
+    if (best.keys.length > 1)
+      best.keys.forEach((_, i) =>
+        tries.push({ ...best, keys: best.keys.filter((__, j) => j !== i) })
+      );
+    for (const [key, plain] of Object.entries({
+      lat: 75,
+      jit: 0,
+      eps: 1,
+      refresh: 1,
+      docLag: 14,
+      readMs: 30,
+      closeMs: 2,
+      pre: 0,
+      first: false,
+      machine: undefined,
+    }))
+      if (best[key] !== plain) tries.push({ ...best, [key]: plain });
+    if (best.pre > 1) tries.push({ ...best, pre: best.pre - 1 });
+    for (const cand of tries) {
+      if (performance.now() > until) return best;
+      if (await same(cand)) {
+        best = JSON.parse(JSON.stringify(cand));
+        changed = true;
+        break;
+      }
+    }
+  }
+  return best;
+}

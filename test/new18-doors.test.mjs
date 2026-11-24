@@ -190,12 +190,14 @@ for (const door of Object.keys(DOORS))
         neverBegan(seen, what);
         assert.deepEqual([...new Set(out.asks.map(said))], DOORS[door].asks ? [`split ${key}`] : [], what);
         assert.deepEqual(seen.after, seen.before, what);
-        // (Two seconds blank again after its copy was made anew, then its line.)
+        // (Its line at once after its copy was made anew: the pane has waited since its
+        // key. 24A22 turned this: it was blank for two seconds more, then its line.)
         assert.deepEqual(
-          seen.looks.filter(([at]) => at > HEALS).map(([at, , line]) => (at <= HEALS + 2000 ? line === null : line === 'waits')).includes(false),
+          seen.looks.filter(([at]) => at > HEALS).map(([, , line]) => line === 'waits').includes(false),
           false,
           what
         );
+        assert.ok(seen.looks.some(([at]) => at > HEALS && at <= HEALS + 2000), `${what}: the test looks in those two seconds`);
         othersAsTheyWere(seen, what);
         assert.equal(out.stayed.length, 1, what);
       }

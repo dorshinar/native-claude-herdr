@@ -209,6 +209,13 @@ export function* modPanes(doc, mod) {
         };
 }
 
+// Every block of a tab in a machine's document, a terminal's or a mod's, in the
+// document's order: their ids (newpane.js: which pane a key's pane was split off).
+export function blocksIn(doc, tab) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  return [...blocksOf(at?.tab.root)].map(block => block.id ?? null);
+}
+
 // A pane of the mod by its id: { space, tab, pane, props }; null when no such pane is
 // in the document.
 export function paneAt(doc, mod, pane) {

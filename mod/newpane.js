@@ -28,13 +28,13 @@
 // the middle, the document says what is done and what is still to do.
 import { v_flex } from 'gpui-base';
 import { div } from 'gpui-kit';
-import { focused, panes, run, spaces } from 'herdr';
+import { focused, panes, run, setShared, shared, spaces } from 'herdr';
 
 import { core } from './agent.js';
 import { DOC } from './agentlists.js';
 import { startFolder } from './input.js';
 import { openViews } from './keyboard.js';
-import { machineOf, modPanes, named } from './standin.js';
+import { blocksIn, machineOf, modPanes, named } from './standin.js';
 import { MOD, newUuid } from './transport.js';
 import { SIZE } from './ui.js';
 
@@ -48,6 +48,8 @@ const AGAIN_AT = [4000, 8000, 16000, 32000, 60000];
 const LAND_MS = 1000; // how long for the pane asked for to be in the document (seen live: 14 ms)
 const CLOSE_MS = 1000; // how long after a pane was asked to be closed that is taken for failed
 const MOST = 20; // how many panes are replaced at a time: the rest wait
+const WANT_MS = 60000; // how long a key's word on where he was is gone by
+const KEPT = 'my-claude.wants'; // the app's shared state: the keys' words of the last minute (see `keep`)
 // Under a pane whose place is taken and which the app did not close.
 const LEFT =
   'The new conversation is in the pane beside this one. This pane can be closed.';
@@ -71,8 +73,10 @@ const spare = why =>
 export const madeUp = () => `p${newUuid().replace(/-/g, '').slice(0, 12)}`;
 
 // What the copies share (a module is one for all of them):
-// WANTS: the copies made with `new`, in the order they were made: each says where the
-//   person was (`comesFrom`), which is where a new conversation starts.
+// WANTS: what the copies made with `new` said, in the order they were made: where the
+//   person was (`comesFrom`), which is where a new conversation starts: { at, given,
+//   from, used }. A key's word, and the words of the keys before this module was
+//   loaded (`recall`).
 // JOBS: pane (as the app names it) → what is being done about that pane of the
 //   document: { pane, machine, tab, state, props, asked, refused, failed, closed }.
 //   `state`, by the documents read so far:
@@ -89,6 +93,55 @@ const WANTS = [];
 const JOBS = new Map();
 const READS = new Map();
 let loaded = Date.now();
+let recalled = null; // the words kept from before this module was loaded, once they were read (`recall`)
+
+// Where he was at a key is told once, by the copy made at the key (`comesFrom`: the
+// pane he was in still has the keyboard then), and the module that heard it may be
+// gone before a pane is asked for by it: the mod's files were saved, the app started
+// again (a pane is asked for a second after the module was loaded, at the earliest).
+// The copy made anew for that pane says where he is NOW, which is the pane itself as a
+// rule: the conversation started in the terminal's folder on the space's machine. So
+// a key's word is kept where the next module finds it, the app's shared state (one for
+// all copies, there after a reload and after the app's start), for a minute: a small
+// list, written at a key and when the pane asked for by it has come (`placed`: its
+// props hold the word from then on, and no other pane goes by it; an ask the app
+// refused is made again by it, in the next module too), never by a clock. What is
+// kept also says when a pane that is still there was born (`Newcomer.born`).
+const sound = w =>
+  Boolean(w) &&
+  typeof w === 'object' &&
+  typeof w.at === 'number' &&
+  Boolean(w.from) &&
+  typeof w.from === 'object';
+const keptNow = now => {
+  const got = shared(KEPT);
+  return (Array.isArray(got) ? got : []).filter(
+    w => sound(w) && now - w.at <= WANT_MS
+  );
+};
+const same = (a, b) =>
+  a.at === b.at && a.from.pane === b.from.pane && a.from.tab === b.from.tab;
+function keep(want, now) {
+  const { at, given, from } = want;
+  setShared(KEPT, [...keptNow(now), { at, given, from }].slice(-16));
+}
+function keepPlaced(want, now) {
+  const kept = keptNow(now);
+  if (!kept.some(w => same(w, want) && !w.placed)) return;
+  setShared(
+    KEPT,
+    kept.map(w => (same(w, want) ? { ...w, placed: true } : w))
+  );
+}
+// The words of the keys before this module was loaded, read once, when its first copy
+// is made: they are gone by as any other (`wantFor`), and say when a pane that is
+// still there was born (`Newcomer.born`).
+function recall(now) {
+  if (recalled) return;
+  recalled = keptNow(now).map(w => ({ ...w, used: Boolean(w.placed) }));
+  WANTS.push(...recalled);
+  WANTS.sort((a, b) => a.at - b.at);
+}
 
 const reads = machine => {
   if (!READS.has(machine))
@@ -170,17 +223,46 @@ function taken(machine, doc, now, asked) {
     }
     const job = JOBS.get(pane);
     job.tab = block.tab;
-    carryOn(job, block, all, now, asked);
+    // (Its tab's blocks in the document's order, as the app names them: `wantFor`.)
+    const row = blocksIn(doc, block.tab).map(id => named(machine, id));
+    carryOn(job, block, all, now, asked, row);
   }
 }
 
-// The copy whose word on where the person was a new pane of that tab starts by: the
-// eldest that no pane has gone by yet, of the same props where there is one (a held
-// key's are all alike).
-function wantFor(tab, props) {
-  const free = WANTS.filter(want => !want.used && want.from.tab === tab);
+// The word on where the person was that a new pane starts by: its own key's. No copy
+// knows which pane is its own, but each says which pane he was in (`from.pane`), and a
+// key's pane is split off that one: it stands behind it in the document. So a pane
+// goes by the word, not gone by yet, of the key pressed in the nearest pane before it
+// in its tab (a later key's pane may stand between the two; only with none before it,
+// in the nearest behind it), the eldest of several (two keys in one pane say the
+// same). Not a word that names the pane itself: that is its copy made anew, which
+// says where he is now.
+// (It went by the tab's eldest word: two keys that one document saw, one in a
+// conversation and one in the terminal, started in each other's folder, and a key's
+// pane that he closed himself left its word to the next key's.)
+// With no such word: the eldest of the tab that names no pane of the document, of the
+// same props where there is one (a held key's are all alike), as before.
+function wantFor(job, props, row) {
+  const free = WANTS.filter(
+    want =>
+      !want.used && want.from.tab === job.tab && want.from.pane !== job.pane
+  );
+  const here = row.indexOf(job.pane);
+  const far = want => {
+    const at = row.indexOf(want.from.pane);
+    if (at < 0) return Infinity;
+    return at < here ? here - at : row.length + at - here;
+  };
+  const near = free
+    .filter(want => want.from.pane && far(want) < Infinity)
+    .sort((a, b) => far(a) - far(b) || a.at - b.at);
   const text = JSON.stringify(props);
-  const want = free.find(w => JSON.stringify(w.given) === text) ?? free[0] ?? null;
+  const loose = free.filter(want => !want.from.pane || far(want) === Infinity);
+  const want =
+    near[0] ??
+    loose.find(w => JSON.stringify(w.given) === text) ??
+    loose[0] ??
+    null;
   if (want) want.used = true;
   return want;
 }
@@ -212,11 +294,14 @@ function wantFor(tab, props) {
 // close it, and is asked again when it is tried again (its copy says what it is).
 // The pane in its place is in the document no more (he closed it): a pane to replace,
 // as any.
-function carryOn(job, block, all, now, asked) {
+function carryOn(job, block, all, now, asked, row) {
   const { pane, machine } = job;
   const at = all.indexOf(block);
   const place = all.findIndex(b => b.props.slot && b.props.from === block.id);
   if (place >= 0) {
+    // (The pane asked for is there: the key's word is in its props.)
+    if (job.want) keepPlaced(job.want, now);
+    job.want = null;
     if (placed(job) && job.closed) {
       if (now - job.closed >= CLOSE_MS) job.state = 'left';
       return;
@@ -234,7 +319,8 @@ function carryOn(job, block, all, now, asked) {
   if (asked - loaded < LAND_MS) return;
   if (!job.props) {
     const { new: _new, ...rest } = block.props;
-    const want = wantFor(job.tab, block.props);
+    const want = wantFor(job, block.props, row);
+    job.want = want;
     const space = spaces().find(s => s.tabs?.some(t => t.id === job.tab)) ?? null;
     const cwd = rest.cwd ?? want?.from.cwd ?? startFolder(space, job.tab, panes());
     const where = rest.machine ?? (want ? want.from.machine : (space?.machine ?? null));
@@ -254,6 +340,7 @@ export function bornAnew() {
   JOBS.clear();
   READS.clear();
   loaded = Date.now();
+  recalled = null;
 }
 
 // The copy of the mod that stands for a native pane, where that is certain, or null. A
@@ -277,9 +364,9 @@ function copyOf(pane, all) {
 }
 
 // Where the person was when a pane made with `new` was born, as of the moment its copy
-// is made (the pane he was in still has the keyboard then): { tab, cwd, machine }.
+// is made (the pane he was in still has the keyboard then): { tab, pane, cwd, machine }.
 // `tab`: that pane's tab, where the new pane is too; null where the app names nobody
-// he was in (no key's split is born so).
+// he was in (no key's split is born so). `pane`: that pane, as the app names it.
 // `cwd`, `machine`: where the new conversation starts. Its own props come first, as for
 // any pane. From a native pane: that conversation's folder, on that conversation's
 // machine (a folder is one machine's). From a terminal, or where the conversation
@@ -295,13 +382,14 @@ function comesFrom(given) {
       : all.find(x => x.focused && (!at?.tab || x.tab === at.tab))) ?? null;
   const tab = pane?.tab ?? at?.tab ?? null;
   const machine = given.machine ?? space?.machine ?? null;
-  if (given.cwd) return { tab, cwd: given.cwd, machine };
+  const where = { tab, pane: pane?.pane ?? null };
+  if (given.cwd) return { ...where, cwd: given.cwd, machine };
   const beside = pane?.mod === MOD ? copyOf(pane, all) : null;
   const theirs = beside?.session?.machine ?? null;
   if (beside?.cwd && (given.machine === undefined || machine === theirs))
-    return { tab, cwd: beside.cwd, machine: theirs };
+    return { ...where, cwd: beside.cwd, machine: theirs };
   const shown = tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
-  return { tab, cwd: startFolder(space, shown, all), machine };
+  return { ...where, cwd: startFolder(space, shown, all), machine };
 }
 
 // The copy made with `new`: it says where the person was, has the document read at its
@@ -314,14 +402,22 @@ export class Newcomer {
     this.at = Date.now(); // when the copy was made
     this.from = comesFrom(given); // the tab, the folder and the machine of the pane the person was in
     this.machine = machineOf(this.from.tab); // whose document has its pane
-    this.used = false; // a pane was asked for by what it says (`wantFor`)
     this.tab = null; // the tab it was last drawn in (`draw`)
     this.tries = 0; // how many of the later tries it has made (`AGAIN_AT`)
     this.over = false; // …all of them, and nothing is under way: its clock has stopped
     this.line = null; // what it says of itself, as of its last look or frame (`says`)
+    // A copy made before this module heard any document is one made anew (the mod's
+    // files were saved, the app started: every copy is made as the module is loaded),
+    // or the first key's: see `born`.
+    this.early = !reads(this.machine).heard;
+    recall(this.at);
     // (A copy that went with its pane is never heard of again: the old ones go here.)
-    while (WANTS.length && this.at - WANTS[0].at > 60000) WANTS.shift();
-    WANTS.push(this);
+    while (WANTS.length && this.at - WANTS[0].at > WANT_MS) WANTS.shift();
+    // What it says of where he was, for the pane that is asked for by it (`wantFor`),
+    // and for the module after this one (`keep`).
+    const want = { at: this.at, given, from: this.from, used: false };
+    WANTS.push(want);
+    keep(want, this.at);
     // (What an earlier copy left to be tried again is, by the document read now.)
     renew(this.machine);
     read(this.machine, this.at);
@@ -352,16 +448,31 @@ export class Newcomer {
     cx.notify();
   }
 
+  // When the pane was born: when its copy was made, for a key's. A copy made anew for a
+  // pane that was there (`early`) is younger than its pane: that was born at its key,
+  // and the eldest key of its tab that was kept from before this module (`recall`) is
+  // taken for it. (No copy knows which pane is its own: of two panes that wait in one
+  // tab the younger says its line as early as the elder.) With none kept, the key is
+  // more than a minute ago or this copy is a key's own: its own time.
+  get born() {
+    if (!this.early) return this.at;
+    const tab = this.tab ?? this.from.tab;
+    const keys = (recalled ?? []).filter(w => w.from.tab === tab);
+    return Math.min(this.at, ...keys.map(w => w.at));
+  }
+
   // What the pane says of itself. Nothing in its first two seconds: a pane that is
   // replaced goes within some hundred ms. From then on, by what the module has of its
-  // machine's panes (no copy knows which of them is its own).
+  // machine's panes (no copy knows which of them is its own). The two seconds are the
+  // pane's (`born`), not its copy's: a copy made anew for a pane that waited said
+  // nothing for two seconds more, a blank pane for up to four.
   // That it can be closed, in a tab where the place of every pane made with `new` is
   // taken and the app left one open: any copy drawn there is such a pane's.
   // Else that the new conversation could not be opened yet and is tried again, or, once
   // its clock has stopped, what he can do; with what stood in the way where that is
   // known: the document unread, or a pane of its machine that the app made no pane for.
   says(now) {
-    if (now - this.at < WAIT_MS) return null;
+    if (now - this.born < WAIT_MS) return null;
     const jobs = [...JOBS.values()].filter(job => job.machine === this.machine);
     const here = jobs.filter(job => job.tab === this.tab);
     if (here.some(job => job.state === 'left') && here.every(placed)) return LEFT;

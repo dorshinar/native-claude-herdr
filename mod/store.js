@@ -3127,6 +3127,11 @@ function fromBridge(state, d, at) {
       return;
     case 'reset':
       reset(state);
+      // (`mode`: the one the start that follows is given, where the daemon's line names
+      // it. It stands as what a start's own line names does, until Claude Code says
+      // another: the box said "ask" from here to that line, a second or more.)
+      if (typeof d.mode === 'string' && PERMISSION_MODES.has(d.mode))
+        state.session.startMode = d.mode;
       // (`copy`: the daemon's word that this start is a copy, whatever it was started
       // for: "Fork from here" in the Rewind sheet starts one for the reason "rewind".
       // An earlier build's daemon says it by the reason alone.)

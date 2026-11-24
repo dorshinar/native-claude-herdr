@@ -3265,6 +3265,20 @@ def with_denial(args):
     return ["--settings", json.dumps(kept_from_claude())] + args, False
 
 
+def mode_given(words):
+    """The permission mode that the words of a start name: what stands behind the last
+    `--permission-mode` (also written as one word, `--permission-mode=plan`: of two,
+    Claude Code takes the last), or None. The pane reads a start's line by the same
+    rule (store.js `modeGiven`)."""
+    given = None
+    for n, word in enumerate(words):
+        if word == "--permission-mode" and n + 1 < len(words):
+            given = words[n + 1]
+        elif word.startswith("--permission-mode="):
+            given = word[len("--permission-mode="):]
+    return given or None
+
+
 def pane_daemon(args):
     """Whether a command line is a pane's daemon, of whatever slot: this file, told to
     `serve` (the line cmd_ensure names; "serve" alone is herdr-core's word too), or told
@@ -5996,6 +6010,17 @@ class Daemon:
             argv += ["--add-dir", extra]
         return argv
 
+    def mode_next(self):
+        """The permission mode the next start is given, as its own line will name it
+        (see argv, and the conversation's own arguments, which stand behind: start),
+        or None: said in the `reset` line. Between that line and the start's the
+        history is read back and the person's shell may be asked, a second or more,
+        and the pane, which starts its picture over at `reset`, said "ask" under the
+        box of a conversation that goes on in "accept edits" (/clear, /restart, a
+        rewind): Shift+Tab then walked on from there."""
+        mode = self.opts.get("mode")
+        return mode_given((["--permission-mode", str(mode)] if mode else []) + with_denial(self.opts.get("args") or [])[0])
+
     def flag_layer(self, dirs=None):
         """The settings the daemon gives a running Claude Code as a layer of its own
         (`apply_flag_settings`): the denial, where it could not stand in `--settings`
@@ -6408,8 +6433,11 @@ class Daemon:
                 self.end_cut()
             # (`copy`: the pane goes on in a copy from here, whatever the reason: /fork,
             # "Fork from here" in the Rewind sheet, a copy started again before it began.
-            # The pane says so in the conversation.)
-            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None, **({"copy": True} if fork and resume else {}))
+            # The pane says so in the conversation. `mode`: the one the start that
+            # follows is given, where it is given one: see mode_next.)
+            mode = self.mode_next()
+            self.note("reset", resume=resume or None, reason=reason, at=at if resume else None, **({"copy": True} if fork and resume else {}),
+                      **({"mode": mode} if mode else {}))
             if resume:
                 self.session_id = resume
             else:

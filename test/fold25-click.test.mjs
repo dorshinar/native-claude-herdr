@@ -319,6 +319,56 @@ test('25B1: in the look before, the line of a long run of quiet steps of an earl
   assert.equal(lineSays(d, LINE), '100 steps Read ×100');
 });
 
+test('25B1: a run unfolded where the frame has no room under its line (the line is the last of all a frame draws): the line stays, twenty of its calls under it, and rows leave at the window’s top', () => {
+  const second = Array.from({ length: 30 }, (_, i) => call(200 + i));
+  const rows = [
+    person(0),
+    ...calls(76),
+    words(100),
+    ...second,
+    words(300),
+    person(301),
+  ];
+  const d = drive(rows);
+  assert.deepEqual(kids(d), [
+    'u0',
+    LINE,
+    'a100',
+    'fold:tool:c200',
+    'a300',
+    'u301',
+  ]);
+  d.click(LINE);
+  settle(d);
+  // The first run unfolded: the second run's line is the eightieth child.
+  const before = kids(d);
+  assert.equal(before.length, MAX_ROWS);
+  assert.equal(before.at(-1), 'fold:tool:c200');
+  assert.equal(d.seen.later, 2);
+  // He goes down to it and clicks it.
+  d.scroll(-100_000);
+  settle(d);
+  const y = yOf(d, 'fold:tool:c200');
+  d.click('fold:tool:c200');
+  settle(d);
+  const seen = kids(d);
+  const at = seen.indexOf('fold:tool:c200');
+  // (It was: the line he clicked gone behind "Show later (32 newer)".)
+  assert.ok(at > 0, 'the line he clicked is there');
+  assert.deepEqual(
+    seen.slice(at + 1),
+    second.slice(0, 20).map(row => row.id),
+    'and the run’s first twenty calls under it'
+  );
+  assert.equal(seen.length, MAX_ROWS);
+  assert.equal(d.seen.later, 12);
+  // The rows over it, the last forty and more: the ones that were.
+  assert.deepEqual(seen.slice(at - 50, at), before.slice(-51, -1));
+  assert.equal(seen[0], LINE, 'the first run’s line over its oldest call drawn');
+  assert.ok(d.seen.earlier > 0);
+  assert.equal(yOf(d, 'fold:tool:c200'), y, 'the line is where he clicked it');
+});
+
 test('25B1: the window after a run folds or unfolds (scroll.js `span`): it begins where it did, as many children as hold what it held, a frame’s most at the most', () => {
   // `rows`: how many children each row from the window's first on is.
   const held =

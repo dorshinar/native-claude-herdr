@@ -31,6 +31,7 @@ import {
   turnShows,
   userLines,
 } from './rowparts.js';
+import { MAX_ROWS } from './scroll.js';
 import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
 import { FAULT_LISTED, STOPPED_FOR_MESSAGE, drawSays, faultNoted, isBusy, looseChanges, notSent, plainWord, waiting } from './store.js';
@@ -3294,6 +3295,11 @@ function heldFrom(shape, top, most, upTo) {
 // first sixty, the view stood in the run's last third, and nothing in sight folded it
 // again.) A run folded from a later page of it, where its line stands over the page's
 // first row: the window begins at the run from there on, the line its first child still.
+// A run unfolded where the frame has no room under its line (the line among the last
+// of all a frame can draw): the line and the run's first UNDER calls stay, and as many
+// rows leave the window at its top, far above the line. (The line itself went behind
+// "Show later" otherwise: a row of a run is drawn only with its run's line.)
+const UNDER = 20;
 function turnRun(v, run, open, cx) {
   fold(v, run.id, !open, cx);
   const rows = v.session?.state?.items;
@@ -3307,7 +3313,13 @@ function turnRun(v, run, open, cx) {
     floor = now.start;
   }
   const shape = shapeOf(v, rows, floor);
-  pos.span((most, upTo = rows.length) => heldFrom(shape, top, most, Math.min(upTo, rows.length)), floor);
+  if (!open && now && top < now.start) {
+    const over = heldFrom(shape, top, MAX_ROWS + 1, now.start).n;
+    const spare = over + 1 + Math.min(UNDER, now.end - now.start + 1) - MAX_ROWS;
+    if (spare > 0) top = heldFrom(shape, top, spare + 1, now.start).until;
+  }
+  const first = top;
+  pos.span((most, upTo = rows.length) => heldFrom(shape, first, most, Math.min(upTo, rows.length)), floor);
 }
 
 // The line of a run: a click on it unfolds the run, or folds it (`turnRun`).

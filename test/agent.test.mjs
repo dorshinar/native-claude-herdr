@@ -501,22 +501,30 @@ test('the keyboard is handed to the pane only while the person is still there', 
   assert.equal(p.view.took, 2);
 });
 
-test('a pane that cannot take the focus stops asking after five times a second, and is drawn again after it', async () => {
+// (24A40 turned this: it asked five times in the same moment and once more when the
+// second was over. One command for one coming of the keyboard now, asked again when
+// that has had its time: what the five protected stays, the asking has an end at
+// every frame, the pane is drawn again for it, and it asks again.
+// test/a24-keys.test.mjs counts a minute of it.)
+test('a pane that cannot take the focus is not asked for at every frame, and is drawn again and asked for again after a moment', async () => {
   const p = pane(null, 1);
   await world.advance(3000);
   const at = world.panes().find(x => x.terminal === standIn(p).address);
   const before = world.ran.length;
+  const notified = world.notified;
   for (let i = 0; i < 8; i += 1) {
     world.focus = { pane: at.pane, terminal: at.terminal };
     p.agent.keys.frame(p.cx);
   }
-  assert.equal(world.ran.length - before, 5);
-  const notified = world.notified;
+  assert.equal(world.ran.length - before, 1);
   world.focus = { pane: at.pane, terminal: at.terminal };
   await world.advance(1100, 100);
   assert.ok(world.notified > notified, 'the pane asked to be drawn again');
-  p.agent.keys.frame(p.cx);
-  assert.equal(world.ran.length - before, 6);
+  for (let i = 0; i < 8; i += 1) {
+    world.focus = { pane: at.pane, terminal: at.terminal };
+    p.agent.keys.frame(p.cx);
+  }
+  assert.equal(world.ran.length - before, 2);
 });
 
 test("before the pane has found its stand-in, the keyboard is handed over by the stand-in's labels", async () => {

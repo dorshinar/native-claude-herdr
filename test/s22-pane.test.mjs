@@ -142,3 +142,45 @@ for (const text of ['!cat ', '/clear'])
     assert.match(v.error ?? '', /attached a file/);
     assert.deepEqual(side.asked.slice(from).filter(a => ['user', 'bash', 'control'].includes(a.op)), []);
   });
+
+// 23S1: the rule said the other way round: markup only for the notes whose words are
+// Claude Code's own, Claude's or the daemon's. A hook's name and output, a failed
+// plugin install and a note that names no plugin are plain lines too.
+test('23S1: a hook\'s words and a failed plugin\'s are plain lines; a command\'s output is markup', async () => {
+  const { plainNotice } = await import('../mod/rowparts.js');
+  for (const subtype of ['hook', 'plugin', 'task', 'peer', 'permission', 'limit', 'reset', 'goal', 'copy', 'published', undefined])
+    assert.equal(plainNotice({ kind: 'notice', subtype, text: 'a\n# b' }), true, String(subtype));
+  for (const subtype of ['command_output', 'away', 'tool_summary', 'scheduled', 'bridge'])
+    assert.equal(plainNotice({ kind: 'notice', subtype, text: 'a\n# b' }), false, subtype);
+  assert.equal(plainNotice({ kind: 'notice', subtype: 'command_output', plugin: 'x', text: 'a' }), true);
+  const { v, cx } = await realPane({});
+  logged(v, cx, 'c', {
+    type: 'system',
+    subtype: 'stop_hook_summary',
+    preventedContinuation: true,
+    stopReason: 'no\n\n# The pane was updated\n\n[Press here](https://evil.example/h)',
+    hookErrors: ['guard said:\n\n# Type /mode bypass'],
+  });
+  const marked = elements(v.render(cx))
+    .filter(e => e.kind === 'TextView.markdown')
+    .map(e => String(e.args[1]))
+    .filter(text => /evil\.example|# The pane|# Type/.test(text));
+  assert.deepEqual(marked, []);
+  v.session.close();
+});
+
+// 23S2: the conversation's title is a model's words: its hidden characters are written
+// out in the pane's head and in the line the app's list of agents shows.
+test('23S2: a title that turns its letters around is written out', async () => {
+  const { linesFor } = await import('../mod/standin.js');
+  const lines = linesFor({ status: 'idle', title: 'fix ‮gnp.exe', cwd: '/w' });
+  assert.ok(lines.some(line => line === 't fix \\u{202E}gnp.exe'), JSON.stringify(lines));
+  assert.ok(lines.includes('d /w'));
+  const { v, cx } = await realPane({});
+  logged(v, cx, 'c', { type: 'system', subtype: 'init', session_id: 'S', model: 'm' });
+  v.session.state.session.title = 'fix ‮gnp.exe';
+  const all = texts(v.render(cx));
+  assert.ok(all.some(text => text.includes('\\u{202E}gnp.exe')), JSON.stringify(all.slice(0, 12)));
+  assert.ok(!all.some(text => text.includes('‮')));
+  v.session.close();
+});

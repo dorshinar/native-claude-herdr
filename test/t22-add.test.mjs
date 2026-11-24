@@ -276,8 +276,15 @@ test("22T: find reads a task's sentence, a peer's message and a watch's line as 
     assert.equal(part.text, text);
   }
   assert.equal(
+    rowTexts({ kind: 'notice', subtype: 'command_output', text }, { key: 'k' })
+      .texts[0].md,
+    true
+  );
+  // (Since 23S1 every note is plain lines but the few whose words are Claude Code's
+  // own, Claude's or the daemon's.)
+  assert.equal(
     rowTexts({ kind: 'notice', subtype: 'info', text }, { key: 'k' }).texts[0]
       .md,
-    true
+    false
   );
 });

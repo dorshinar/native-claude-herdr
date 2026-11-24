@@ -1455,7 +1455,7 @@ export default class MyClaude extends View {
       this.publish(this.standing());
     }
     const s = this.session.state;
-    const title = s.session.title || baseName(this.cwd) || 'Claude';
+    const title = unhidden(s.session.title ?? '') || baseName(this.cwd) || 'Claude';
     try {
       if (broke) {
         const exit = s.run.exit;
@@ -2259,7 +2259,8 @@ export default class MyClaude extends View {
     // character that does not show, or turns the ones after it around, is written out,
     // as the folder question does.)
     const folder = unhidden(shortPath(this.cwd ?? '', null, s.session.home));
-    const title = s.session.title || baseName(folder) || folder || 'Claude';
+    // (The title too: a model's words over what the conversation holds.)
+    const title = unhidden(s.session.title ?? '') || baseName(folder) || folder || 'Claude';
     const background = tasksShown(s).running.length;
     // How the conversation stands (states.js `standsAs`): the dot's colour and the word
     // beside it. Green says "it goes on by itself here": not of one in a terminal, of a

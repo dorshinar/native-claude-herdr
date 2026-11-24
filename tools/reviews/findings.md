@@ -5007,3 +5007,190 @@ oracle), security (every place untrusted text becomes more than text, every send
 an answer, every file written), protocol (every field read and every type handled
 against the recordings and the binary). The agent's files did not change in pass 22:
 its clean lens of pass 22 stands unless the second wave walks them again.
+
+## 23S: security (at 7e1ae94; probes in /tmp/p23-sec/)
+
+No high, no medium: "nothing sent, run or answered without the person's act was found".
+The ground walked: every link (45 addresses: `open_url` only for lowercase http(s));
+pictures and paths (nothing is read or fetched by being shown; only a name directly
+under `uploads/` or a slot's `blobs/` is fetched); the stand-in's lines and script (15
+hostile titles, folders, kinds: no control byte, no injected line, no shell word);
+every exec site of the pane (argv, never one string) and the daemon's 17 subprocess
+sites (no shell); every sender of an answer (each behind a key or a click and the
+`fresh` guard; no timer answers); every file at rest (0600 in 0700 under umask 0; the
+environment in no file or log line). The clipboard table (1,080 cells), the file table
+(1,200) and a new table of 22S5 with a paste under way (567): no cell differs from
+its twin but 4 plain messages by where the paste stands (words only: the pane lens').
+
+- [x] **23S1 (low; ran through the real pane's rows)**: `plainNotice` named three kinds,
+  and 22S4's class was not closed: a hook's name, stderr, a failed hook's stdout, a
+  Stop hook's reason and `hookErrors`, a failed plugin install, and a `ui_log` with no
+  plugin named were still markup under the pane's warning sign. Fixed the other way
+  round: markup only for `command_output`, `away`, `tool_summary`, `scheduled`,
+  `bridge`; plain lines for every other note.
+- [x] **23S2 (low; ran for the stand-in's line)**: the conversation's title (a model's
+  words) was never written out for hidden characters: U+202E turned the pane's head
+  and the app's list of agents around. Fixed: `unhidden` in the head, the toast and
+  the stand-in's title line.
+- `test/s22-pane.test.mjs` (two more).
+- Not got to: each `os.path.join` of the daemon beyond its validators, the live socket,
+  how the app carries argv to a far shell (the app's), `clipboard.jxa`.
+
+## 23B: bugs-rows (at 7e1ae94; probes in /tmp/p23-rows/probes/)
+
+No high, one medium, three lows; pass 22's fixes in this lens hold. The ground walked:
+the REAL snapshot (`tail.py snapshot_lines`) of every prefix of all 24 recordings (4,264)
+against the same prefix live: the rows are equal in every one; a plain cut at every
+line, and read twice with a reset: equal; twelve lives (a call, a card, two cards,
+hooks, a retry, the queue, compaction, auth, a "!" line, an agent with steps, a mode,
+Stop) in every valid order and dropped / doubled / swapped / first / last, times nine
+closings (5,616 cells): no throw, no two rows for one thing; all 37 `note(` calls with
+hostile markup. Tasks after 22C3: every named cell of the table (2,730) on the rule;
+a single unnamed run right in every order but a start read after its end (declared).
+
+- [x] **23B1 (medium; ran the store; the sender is in 2.1.330's text, not seen live)**:
+  `run.retry` was set by any `api_retry` and cleared only at Claude's own
+  `message_start` and at a turn's end. 2.1.330 sends a bare `api_retry` every 30 s
+  while an AGENT's request waits for a usage limit: the working line read "Retrying
+  (2/10)… rate limited" through all the agent's steps, until Claude's next message
+  began; and a retry answered whole with no stream, or said at rest, stood into what
+  followed. Fixed: an `api_retry` only names the cause of a retry the main thread's
+  `api_error` said; a retry ends where Claude's own message arrives whole and where a
+  turn begins. `test/b22-rows.test.mjs`.
+- [x] **23B2 (low; ran)**: a plain note is cut at 40 lines, and since 22S4 that cut
+  what a watch saw and a peer's message with nothing said. The cut is said ("… N more
+  lines").
+- [x] **23B3 = 23S1 (low; ran)**: a hook's words, a plugin's install error, a folder's
+  name, a compaction's error were still markup: the rule is said the other way round
+  (23S1).
+- [-] **23B4 (low; ran)**: a pane opened in MID-turn shows "↓ N tokens" counted from the
+  message still being written alone (the snapshot leaves out a finished message's
+  `message_delta`); equal again at the turn's end. Left: a number on the working
+  line, for the rest of one turn, in a pane opened during it; the snapshot stays
+  without the pieces. DECLARED: `run.tokens` and `run.streaming` of a snapshot taken
+  in mid-turn are not held against the live ones.
+- Not got to: whether `auth_status` always ends; a hook that began at rest and never
+  answered; MCP auth, todos, the suggestion, model and mode changes by running.
+
+## 23H: bugs-pane (at 7e1ae94; the walk in /tmp/p23-pane/src/test/p23-walk.mjs)
+
+No high. The walk: 44 kinds of act (typing, the caret, selecting, deleting, ⌘V of nine
+clipboards with the read answering 0 to 3 acts later, the five ways to send, Esc, Tab,
+↑ ↓, undo with the cursor in three places, chips, a card arriving / taken back /
+answered elsewhere, time, a send that fails), an oracle after every act and every send
+(each key makes what a plain text field would; a landing is the selection of the key
+replaced; what went is what the box showed at the key; nothing goes after an edit;
+bash only from a "!" box; no approve ever; no paste without its token; nothing
+throws); 24,000 race walks of 30 acts and 1,700 twin walks; each failure shrunk.
+
+- [ ] **23H1 (low to medium; ran)**: `mod/boxmarks.js` `spans` remembers only marks
+  that have a selection: a paste keyed at a BARE cursor loses its place when an edit
+  takes out the stretch around it and the text comes back (`moved` has collapsed it to
+  the edit's start): "!rm -rf  build", ⌘V "old-" before "build", type over all, undo,
+  Enter: the shell ran `rm old--rf  build`, no line said. Reach: a slow read. The
+  lens' fix: `into` also holds for a bare mark strictly inside what the edit took.
+  → box23.
+- [ ] **23H2 (low to medium; ran)**: `mod/composer.js` `changed` reads from the two
+  texts (`insertedChunk`) a splice that `land` made itself: a paste that begins as the
+  text at its place does is folded short by the shared characters: empty box, ⌘V of a
+  long log beginning "!", "!" typed before the read answers: the box is
+  `![Pasted text #1 +15 lines]`, a shell line (the twin: `[Pasted…]!`, words; `land`'s
+  own comment promises that); Enter in the same motion is refused, "press Enter again"
+  then runs the log in a shell. The lens' fix: `land` hands `changed` its chunk.
+  → box23.
+- [ ] **23H3 (low; seen in the walk, the mechanism read)**: a held Enter's first repeat
+  says "change" and `changed` clears the pane's line: the dead-token line ("…is only
+  these words…") is wiped while `deadSaid` stays: the next Enter sends the words with
+  no line standing. → box23.
+- Sound: no walk produced an approve; a card arriving exactly as he presses Enter is
+  denied with his words; 22H2 to 22H4, 22C1, 22C2 held under the walk.
+- Not got to: the find bar and the cards as machines of their own; a switch of
+  conversation and a reload in the walk; the kit's real undo cursor.
+
+## 23R: robustness, as what THROWS on content (at 7e1ae94; probes in /tmp/p23-throws/)
+
+What a throw does: the store has a `try` per event (one red row "my-claude could not
+read an event: …", the log goes on, no line applied twice, no half-written state);
+drawing has a boundary per ROW ("This row could not be drawn: …") but none around what
+is not a row (cards, the background list, the model); the daemon guards per line and
+per command. The fuzz: every path of the recordings' JSON (4,436) × 22 to 30 hostile
+values, about 82,800 mutants through the real store, every row and three frames of the
+real pane; all 40 tool names × 22 inputs × 165 keys.
+
+- [ ] **23R1 (high by the definition, narrow reach; ran in node through the real pane)**:
+  `mod/asks.js` `formCard` / `prepareForms` draw every field of a server's form: 1,000
+  fields 39 to 49 ms a frame, 10,000 fields 450 ms plus 235 ms in `changed`: a form of
+  thousands of fields from an MCP server stops the pane's drawing while the card is
+  open, and at each start, so he cannot decline it there. → card23.
+- [ ] **23R2 (medium; ran; no reachable state on 2.1.330: each needs a shape Claude
+  Code validates today)**: no boundary around what is not a row: nine sites
+  (`askwords.js:214`, `:225`; `asks.js:837`, `:872`, `:929`, `:1324`; `store.js:3440`,
+  `:3442`, `:3535`) throw at every frame for a shape that is off. → card23.
+- [ ] **23R3 (low; ran)**: `store.js:902`: a todo that is null (the one store throw a
+  model's malformed call reaches). → card23.
+- [ ] **23R4 (low; ran)**: the error row and the offline line show the raw JS message.
+  → card23.
+- [ ] **23R5 (low; ran in the stub; not reachable from `tail.py` as written)**:
+  `transport.js`: a first read whose header has no `o` goes round with no pause; a
+  header of `null` throws. → card23.
+- Not got to: the layout document, the keys file, the clipboard helper's output; the
+  daemon by running; about 22,000 mutants.
+
+## 23P: performance, as work that never ends or grows on content (at 7e1ae94; probes in /tmp/p23-ends/)
+
+ONE HIGH. The ground walked: pass 22's tools on HEAD (362 patterns, 220 sources: no
+slow, no hang); `timeTicks` over 2,450 triples (at most 10 ticks); 16 gantts; a FUZZ of
+14 kinds of diagram × 2,000 sources from a hostile pool, through `sourceSize`, the
+layout, the row and find (28,000: none did not return, none threw, slowest 8 to 35 ms
+a kind); 34,790 worst-line sources (only xychart slow); markdown through the real row
+(33 shapes at 200 KB to 5 MB); find over 30 MB; the store's `apply` with 8 MB, 1e6
+blocks, nesting 100,000 deep; `format.js` × 19 values; `tail.py` by running on 30 MB
+logs. The fixes of 22S1, 22P1, 22P2 and 22S2 hold.
+
+- [ ] **23P1 (HIGH; ran in node with the tests' stand-in kit; not seen in the app)**: a
+  coloured line of code or of a diff is charged 45 to 60 kit calls whatever its
+  length, and nothing cuts a line before the highlighter: a Write of a `.json` with
+  one 30 KB line is 42,733 calls, an Edit of a `.min.js` with 30 KB each side 77,537,
+  a fence of 40 js lines × 2,000 103,793; a frame gets about 12,000, and one over
+  37,000 is ended from outside (the code's own comments). For a pane whose newest row
+  is one of these no frame ends: "This view could not be re-rendered" over the whole
+  pane, box included, until 40 newer rows push the row out of the window, and again
+  when that conversation is opened or scrolled back to it. A minified file or a long
+  JSON line in a Write or an Edit is everyday content. → draw23.
+- [ ] **23P2 (low; ran)**: the xy axis patterns are still quadratic within 22P4's
+  1,000-character bound (five lines of `y-axis ` and 983 dots: 50 ms). → draw23.
+- [ ] **23P3 (low; ran in node, the kit's part unverified)**: layouts hold NaN or
+  Infinity (931 of 2,000 fuzzed quadrants, 412 pies, 41 xy charts): no loop of the mod
+  depends on them; what the kit does with `.w(NaN)` is not known. → draw23.
+- [ ] **23P4 (low; ran, profiled)**: `noticeLines` splits the whole text at every frame
+  (a notice of 100,000 lines: 6 to 7 ms a frame). → draw23.
+- Not got to: the diff layout with hunk headers of 1e9; a daemon of its own with a
+  100 MB line; the highlighter per language at 5 MB.
+
+## 23Q: protocol (at 7e1ae94; scans and probes in /tmp/p23-proto/)
+
+One finding, otherwise clean. The ground walked: every name the code reads off a
+message (742: 300 in the recordings, 396 in the binary's text, 46 nowhere: 40 the
+mod's own, 5 tags inside `<usage>`, ONE dead: `input.bash_id` in `mod/tools.js`, which
+falls through and loses nothing); every `system` subtype of 2.1.330 (79 emitted: all
+handled but 21, none of them sent to a local `-p` host as far as traced; what is
+unknown is counted and shown in the status sheet); the requests Claude Code sends
+(`can_use_tool`, `elicitation`: cards; `hook_callback`, `mcp_message`: need what the
+daemon never names in `initialize`); the 43 requests the mod sends (42 match their
+schema; `side_question` has none); the daemon's 26 flags; the `initialize` answer;
+the replay of all 24 recordings against f195d74 (rows identical, one row an end).
+Corrected: 2.1.330 DOES write `is_meta` on the wire (pass 21 said nobody does).
+
+- [x] **23Q1 (low to medium; ran the store; the wire's shape read in the binary)**: at a
+  resume, 2.1.330 tells the end of background work the dead process left by a line
+  and a message that BOTH name no run (run ids live in memory): keyed by the counts,
+  which differ wherever an earlier end had its line alone: two rows for the one end
+  ("was stopped", "didn't finish before the previous session ended"). Not "several
+  unnamed runs": named runs followed by one unnamed end, at any resume with
+  background work. Fixed: the line keeps the name of its row (`lineNote`), and a
+  message that names no run, of an end the line said, has that row.
+  `test/b22-rows.test.mjs`.
+- Settled: no pair "the line names a run, the message none" for agents, shells, stops
+  and remote agents (MCP-task ends unverified). The builder of a notification has 59
+  callers: 15 with an id and no status, all notes and no end but one (a hand-back
+  pointer of nested agents repeats an end's sentence: a second row; low, not run).

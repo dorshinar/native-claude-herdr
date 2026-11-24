@@ -6,6 +6,8 @@
 // of its own in the pane's tab that takes no room on screen. This file knows the script,
 // the lines it understands, and how such a block sits in a machine's layout document.
 
+import { unhidden } from './format.js';
+
 export const LABEL = 'my-claude.agent'; // on the stand-in's terminal: its native pane's id
 export const MADE = 'my-claude.make'; // on it too: the make of the script it runs (MAKE)
 export const APP = 'claude-code'; // what the daemon's own terminal reports too
@@ -168,7 +170,10 @@ export function linesFor({ status, kind, title, cwd }) {
   const state = stateOf(status);
   const lines = [
     `s state=${state}:app=${APP}${state === 'blocked' && kind ? `:kind=${kind}` : ''}`,
-    `t ${plainLine(title, 80) || 'Claude Code'}`,
+    // (The title is a model's words over what the conversation holds: a character
+    // that turns the ones after it around is written out, here as in the pane's head:
+    // the app's list of agents shows this line.)
+    `t ${unhidden(plainLine(title, 80)) || 'Claude Code'}`,
   ];
   const folder = plainLine(cwd, 1000);
   if (folder.startsWith('/')) lines.push(`d ${folder}`);

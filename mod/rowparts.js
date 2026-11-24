@@ -657,14 +657,25 @@ export function failureTitle(row) {
 export const failureWords = row =>
   row.error && row.error !== row.subtype ? String(row.error) : '';
 
-// A note whose text nobody here wrote is plain lines, never markup: a plugin's, what a
-// watch saw, a peer's message, a task's sentence (it holds an agent's description). As
+// A note whose text nobody here wrote is plain lines, never markup: a plugin's, a hook's,
+// what a watch saw, a peer's message, a task's sentence (it holds an agent's
+// description). As
 // markup such a row read "# The pane was updated", a link, "type `/mode bypass`", under
 // the row's own sign.
-export const plainNotice = row => Boolean(row.plugin) || row.subtype === 'task' || row.subtype === 'peer';
+// (Said the other way round since pass 23: markup only for the notes whose words are
+// Claude Code's own, Claude's, or the daemon's. Named one by one the plain kinds left
+// out a hook's name and output, a failed plugin install, a note with no plugin named.)
+const MARKED = new Set(['command_output', 'away', 'tool_summary', 'scheduled', 'bridge']);
+export const plainNotice = row => Boolean(row.plugin) || !MARKED.has(row.subtype);
 // Such a note's lines, the first of them.
-export const noticeLines = row =>
-  String(row.text).split('\n').slice(0, CAPS.notice);
+// (Cut after so many, and the cut is said: what a watch saw and a peer's message were
+// whole before they were plain lines.)
+export const noticeLines = row => {
+  const all = String(row.text).split('\n');
+  return all.length > CAPS.notice
+    ? [...all.slice(0, CAPS.notice), `… ${all.length - CAPS.notice} more ${all.length - CAPS.notice === 1 ? 'line' : 'lines'}`]
+    : all;
+};
 
 // What a `!` command printed.
 export const bashOutput = row =>

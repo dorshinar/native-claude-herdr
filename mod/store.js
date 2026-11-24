@@ -681,6 +681,8 @@ function begin(state, at) {
     run.tokens = 0;
     run.tokensBefore = 0;
     run.verb = (state.seq * 7 + 3) % 1000;
+    // (A retry said at rest is not this turn's.)
+    run.retry = null;
     // A Stop that landed as the turn before ended is not asked of this one.
     run.stopping = false;
     // Nor is the prompt Claude Code suggested after the turn before this one's to offer.
@@ -796,6 +798,8 @@ function assistant(state, message, parent, at, wrapper) {
   // skill without files says no folder, and its call took the words of the next skill,
   // one the person typed.)
   if (!parent) state.skillCall = null;
+  // (And a retry that was answered whole, with no stream, is over.)
+  if (!parent && message && !wrapper?.error && !wrapper?.isApiErrorMessage) state.run.retry = null;
   if (!message || orphan(state, parent)) return;
   // After a refusal fallback, or a tool call that could not be read: this message stands
   // in for the ones it names.
@@ -1449,8 +1453,13 @@ function user(state, d, at, historical) {
         told: (before.told ?? 0) + 1,
         run: laterRun(before.run, run),
         // (The row of this end's news is named by the run, as the row the system's line
-        // of that run makes: whichever of the two comes first, one end is one row.)
-        noteOf: run ?? (before.told ?? 0) + 1,
+        // of that run makes: whichever of the two comes first, one end is one row. A
+        // message that names no run, of an end the line said, has that line's row:
+        // work a Claude Code left behind when it ended is told so at the next start,
+        // line and message both unnamed, and the counts of the two differ wherever an
+        // earlier end had the line alone: "was stopped" and "didn't finish before the
+        // previous session ended", two rows for the one end.)
+        noteOf: run ?? (known && before.lineNote !== undefined ? before.lineNote : (before.told ?? 0) + 1),
         // (Of a first end as well, where the task runs again: its counts, failures
         // and usage are not the running task's.)
         ...(flow && !again
@@ -1747,6 +1756,12 @@ function system(state, d, at) {
       });
       return;
     case 'api_retry':
+      // (Of a retry the main thread said, `api_error` just before: it names the cause
+      // in a word. Alone it is an AGENT's: 2.1.330 sends one every 30 s while an
+      // agent's request waits for a usage limit, and the working line read "Retrying
+      // (2/10)… rate limited" through all the agent's steps, until Claude's next
+      // message began.)
+      if (!run.retry) return;
       run.retry = {
         attempt: d.attempt,
         max: d.max_retries,
@@ -1886,8 +1901,10 @@ function system(state, d, at) {
         output: d.output_file ?? null,
         noted: (before.noted ?? 0) + 1,
         // (Which run ended, and that its end was said: the message to Claude of this
-        // end names the run.)
+        // end names the run. And the name of the row this line makes, for a message
+        // that names none: `noteOf`.)
         run: laterRun(before.run, d.run_id),
+        lineNote: typeof d.run_id === 'string' ? d.run_id : (before.noted ?? 0) + 1,
         // (Added to in place: a copy at each end made a task taken up 3,000 times cost
         // seconds at every start.)
         ...(typeof d.run_id === 'string' ? { runs: Object.assign(before.runs ?? {}, { [d.run_id]: true }) } : {}),

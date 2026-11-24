@@ -154,3 +154,55 @@ test('22B2: read back from its file, a Skill call without words does not take a 
   if (state.tools.has('tA')) assert.equal(state.tools.get('tA').loaded ?? null, null);
   else assert.fail('the history lines were not read: the test stands on the wrong kind of line');
 });
+
+// 23B1: a retry's line. `api_retry` alone is an AGENT's request waiting for a usage
+// limit (2.1.330 sends one every 30 s): it is not the main thread's retry. And a retry
+// said at rest, or answered whole with no stream, does not stand into what follows.
+test('23B1: a bare api_retry is not the turn\'s retry; a retry ends with the answer and with the next turn', () => {
+  const retry = { type: 'system', subtype: 'api_retry', attempt: 2, max_retries: 10, retry_delay_ms: 30000, error_status: 429, error: 'rate_limit' };
+  const failed = { type: 'system', subtype: 'api_error', error: { message: 'Overloaded' }, retry_in_ms: 1200, retry_attempt: 1, max_retries: 10 };
+  const user = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'go' }] } };
+  const says = { type: 'assistant', parent_tool_use_id: null, message: { id: 'm1', role: 'assistant', content: [{ type: 'text', text: 'done' }] } };
+  // Alone: nothing.
+  assert.equal(run([user, retry]).run.retry ?? null, null);
+  // After the main thread's own error it names the cause.
+  const both = run([user, failed, { ...retry, error: 'overloaded', error_status: 529 }]).run.retry;
+  assert.equal(both.attempt, 2);
+  // Answered whole, with no stream: over.
+  assert.equal(run([user, failed, says]).run.retry ?? null, null);
+  // Said at rest, then a turn begins: not that turn's.
+  const state = run([failed]);
+  assert.ok(state.run.retry);
+  apply(state, line(50, { type: 'stream_event', event: { type: 'message_start', message: { id: 'm2', usage: {} } } }));
+  assert.equal(state.run.retry ?? null, null);
+});
+
+test('23B2: a plain note cut at its cap says how much was cut', async () => {
+  const { noticeLines } = await import('../mod/rowparts.js');
+  const lines = noticeLines({ text: Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n') });
+  assert.equal(lines.at(-1), '… 20 more lines');
+  assert.equal(lines.at(-2), 'line 40');
+  assert.deepEqual(noticeLines({ text: 'a\nb' }), ['a', 'b']);
+});
+
+// 23Q1: work a Claude Code left behind when it ended (/restart, /exit, a crash): the
+// next start tells its end by a line and a message that both name no run. After an
+// earlier end that had its line alone (Claude waited for it) the counts of lines and
+// messages differ, and the one end drew two rows.
+test('23Q1: an end told at the next start, line and message unnamed, is one row', () => {
+  const orphanLine = { type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'tu1', status: 'stopped', summary: 'Agent "look" was stopped' };
+  const orphanSaid = told(
+    '<task-id>t1</task-id>\n<status>killed</status>\n<summary>Background agent "look" didn\'t finish before the previous session ended</summary>',
+    null
+  );
+  for (const before of [
+    [begun(1), end(1), begun(2)],
+    [begun(1), end(1), msg(1), begun(2)],
+    [begun(1)],
+  ]) {
+    const state = run([...before, orphanLine, orphanSaid]);
+    const rows = notes(state).filter(row => /stopped|didn't finish/.test(row.text));
+    assert.equal(rows.length, 1, JSON.stringify(notes(state).map(row => [row.id, row.text])));
+    assert.equal(state.tasks.get('t1').status, 'stopped');
+  }
+});

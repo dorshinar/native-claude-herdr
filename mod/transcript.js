@@ -2357,11 +2357,11 @@ export function agentBody(v, row) {
     const d = cached(v, row, 'describe', () => describe(row, v.cwd, v.home));
     return toolBody(v, row, d, ids.tool(v.key, row), 0);
   } catch (e) {
-    faultNoted(v.faults, `agent ${row?.id}`, e);
+    const listed = faultNoted(v.faults, `agent ${row?.id}`, e);
     return div()
       .text_size(SIZE.tiny)
       .text_color(v.t.bad)
-      .child(`This agent could not be drawn: ${drawSays(e)}. ${FAULT_LISTED}`);
+      .child(`This agent could not be drawn: ${drawSays(e)}.${listed ? ` ${FAULT_LISTED}` : ''}`);
   } finally {
     v.budget = null;
   }
@@ -2680,12 +2680,12 @@ export function rowOrError(v, row, budget = rowBudget()) {
   } catch (e) {
     // The kind of row and the kind of fault (store.js `drawSays`), not the JS message:
     // that is the pane's to keep (`faultNoted`), and "/status" lists it.
-    faultNoted(v.faults, `row ${row?.id}`, e);
+    const listed = faultNoted(v.faults, `row ${row?.id}`, e);
     const kind = [row?.kind, row?.kind === 'tool' ? row.name : null].map(plainWord).filter(Boolean).join(' ');
     return div()
       .text_size(SIZE.tiny)
       .text_color(v.t.bad)
-      .child(`This row could not be drawn${kind ? ` (${kind})` : ''}: ${drawSays(e)}. ${FAULT_LISTED}`);
+      .child(`This row could not be drawn${kind ? ` (${kind})` : ''}: ${drawSays(e)}.${listed ? ` ${FAULT_LISTED}` : ''}`);
   } finally {
     v.budget = null;
   }

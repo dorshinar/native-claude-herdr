@@ -226,12 +226,18 @@ export const FAULT_LISTED = '/status lists the fault.';
 // (main.js `part`), a row (transcript.js `rowOrError`) and an agent (`agentBody`):
 // the three disagreed on which fault was kept, on the count and on the cap.
 // (What was thrown may be anything, a thing with no words for itself too.)
+// Answers whether the fault is kept under its name: only then does the line in its
+// place say that "/status" lists it (FAULT_LISTED). The forty-first name's line said
+// so too, and /status had no word of it.
 export const FAULTS_MOST = 40;
 export function faultNoted(faults, name, e) {
-  if (!faults) return;
+  if (!faults) return false;
   const had = faults.get(name);
-  if (had) return void (had.times += 1);
-  if (faults.size >= FAULTS_MOST) return;
+  if (had) {
+    had.times += 1;
+    return true;
+  }
+  if (faults.size >= FAULTS_MOST) return false;
   let fault;
   try {
     fault = String(e?.stack ?? e);
@@ -239,6 +245,7 @@ export function faultNoted(faults, name, e) {
     fault = 'a fault with no words';
   }
   faults.set(name, { fault: fault.slice(0, 2000), times: 1 });
+  return true;
 }
 
 // A name the protocol or the store gives a thing (a line's type, a row's kind, a tool),

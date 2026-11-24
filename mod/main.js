@@ -2915,7 +2915,7 @@ export default class MyClaude extends View {
     try {
       return draw();
     } catch (e) {
-      faultNoted(this.faults, name, e);
+      const listed = faultNoted(this.faults, name, e);
       failed?.();
       return shape(
         div()
@@ -2924,7 +2924,7 @@ export default class MyClaude extends View {
           .py(4)
           .text_size(SIZE.tiny)
           .text_color(this.t.bad)
-      ).child(`${says(drawSays(e))} ${FAULT_LISTED}`);
+      ).child(`${says(drawSays(e))}${listed ? ` ${FAULT_LISTED}` : ''}`);
     }
   }
 

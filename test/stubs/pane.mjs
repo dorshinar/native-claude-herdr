@@ -273,6 +273,7 @@ export function fakePane(over = {}, rest = undefined) {
     userScrolled() {},
     rows: { inView: false }, // no row's own view is drawing
     budget: null, // and nothing is drawn to a budget (transcript.js `Budget`)
+    faults: new Map(), // what could not be drawn is kept here (store.js `faultNoted`): its line says so only where it is
     ...over,
   };
   return rest === undefined ? real : loose(real, rest);

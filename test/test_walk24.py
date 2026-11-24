@@ -70,7 +70,8 @@ BEGAN = time.time()
 JOBS = int(os.environ.get("MC_WALK24_JOBS") or 16)
 BUDGET = float(os.environ.get("MC_WALK24_S") or 50)
 MORE = int(os.environ.get("MC_WALK24_SEEDS") or 0)
-FROM = int(os.environ.get("MC_WALK24_FROM") or 0) or 10000000 + int(BEGAN) % 80000000
+# (A thousand seeds to each second of the clock: two runs do not walk the same ones.)
+FROM = int(os.environ.get("MC_WALK24_FROM") or 0) or 10000000 + int(BEGAN) % 1000000 * 1000
 LEAST = 8  # fresh seeds that are walked whatever the time
 BOUND = 45  # seconds for one walk's process: none took nine at the lens
 

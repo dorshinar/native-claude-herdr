@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
 
 // tools/test.sh node test/r24-walk.test.mjs
@@ -7,11 +11,13 @@ import { test } from 'node:test';
 // pass 24's robustness lens wrote it, and it runs here from now on. A CHANGE TO
 // transport.js RUNS THIS. Every flag is a failure: a walk that fails is shrunk and
 // written out in the message as a script, which `walkOf` reads back for a test of its
-// own. (One kind is open in the ledger and counted, not failed on: OPEN.)
+// own. (`asleep-on-older-log` was counted and not failed on until 24R5: it is a flag
+// like any other now.)
 //
 // More walks than the suite's: R24_SEEDS=5000 tools/test.sh node test/r24-walk.test.mjs
-// (fresh seeds from R24_FROM on, 3000000 where none is given). The far side's reader as
-// tail.py is today (no `n`): R24_READER=today, for the fresh walks.
+// (fresh seeds from R24_FROM on, 3000000 where none is given). The far side's reader
+// says how many bytes it sent, as tail.py does (24R1b); as a reader of before that (no
+// `n`: one still installed on a machine): R24_READER=today, for the fresh walks.
 //
 // Red on main at c1abfcb, before 24R1 (a read whose body was cut short), 24R2 (a send
 // believed on any answer) and 24R3 (`null` as a JS message under the box), by THIS
@@ -60,11 +66,10 @@ const NAMED = {
 };
 // What the fixer's own fresh walks found (the engine's head says how each is judged):
 // 500488 (a pane that sleeps while a daemon lives: he looks, and it reads on), 2000482
-// (OPEN: asleep on an older log).
+// (24R5: asleep on an older log).
 const FOUND = [500488, 2000482];
-// The one kind that is open: found by this walk, in the ledger ("Left by r24"), not
-// among the fixer's items.
-const OPEN = new Set(['asleep-on-older-log']);
+// 24R5's walk at its shortest, as the shrinker gave it.
+const ASLEEP = 'born; kill; jump; replace; mode send half 1; send 2; kill';
 // The lens' planted fault (a send that failed written down as "the daemon has it") in
 // the first sixty seeds: these eleven walks lose a message without a word.
 const PLANTED = [3, 5, 11, 12, 19, 25, 35, 40, 42, 47, 54];
@@ -82,24 +87,21 @@ const LIMIT = 240000;
 const kindsOf = flags => [...new Set(flags.map(f => f.kind))];
 
 // Walks those seeds (the first `must` whatever the time, the rest until `budget` ms are
-// over): none has a flag that is not open. The first three that have are shrunk.
+// over): none has a flag. The first three that have are shrunk.
 async function walked(t, seeds, { must = seeds.length, budget = Infinity, how = {} } = {}) {
   const until = performance.now() + budget;
   const bad = [];
-  const open = [];
   let ran = 0;
   for (const seed of seeds) {
     if (ran >= must && performance.now() > until) break;
     const kinds = kindsOf((await once({ seed }, how)).flags);
     ran += 1;
-    if (kinds.some(kind => !OPEN.has(kind))) bad.push({ seed, kinds });
-    else if (kinds.length) open.push(seed);
+    if (kinds.length) bad.push({ seed, kinds });
   }
   if (ran < seeds.length) t.diagnostic(`${ran} of ${seeds.length} walks in ${Math.round(budget / 1000)} s`);
-  if (open.length) t.diagnostic(`open in the ledger (${[...OPEN].join(', ')}): seeds ${open.join(' ')}`);
   const told = [];
   for (const { seed, kinds } of bad.slice(0, 3)) {
-    const kind = kinds.find(k => !OPEN.has(k));
+    const kind = kinds[0];
     const less = await shrunk({ seed }, kind, how, performance.now() + 8000);
     told.push(`seed ${seed}: ${kinds.join(', ')}\n  ${less ? show(less.script) : '(not again)'}\n  ${JSON.stringify(less?.flag.more)}`);
   }
@@ -139,6 +141,41 @@ test('the oracle sees a resend under a new name: one daemon takes the message tw
   const real = await once(walk);
   assert.deepEqual(real.flags, []);
   assert.equal(show(real.trace), RESEND, 'every act of the script was done');
+});
+
+test('24R5: a pane asleep on an older log reads the newer one (seed 2000482 and its shortest walk); the pane of before is flagged', { timeout: LIMIT }, async () => {
+  for (const walk of [{ seed: 2000482 }, { seed: 2000482, script: walkOf(ASLEEP) }]) {
+    assert.deepEqual((await once(walk)).flags, [], JSON.stringify(walk));
+    // …and with a pane that does not ask whether its log started over, the oracle says so.
+    assert.deepEqual(kindsOf((await once(walk, { plant: 'asleep' })).flags), ['asleep-on-older-log'], JSON.stringify(walk));
+  }
+  const short = await once({ seed: 2000482, script: walkOf(ASLEEP) });
+  assert.equal(show(short.trace), ASLEEP, 'every act of the script was done');
+});
+
+test("24R1b: the lens' seed 158 (a log's first read after a reload, cut on a line's end): refused and read again with the reader as it is, which says its length; taken by an older reader's word, and flagged", { timeout: LIMIT }, async () => {
+  // The reader as it is says `n`: the walk's far side stands in for THAT one.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'mc-r24-walk-'));
+  try {
+    const dir = path.join(home, 'my-claude', 'slots', 't');
+    fs.mkdirSync(dir, { recursive: true });
+    const log = '{"s":1,"t":1,"k":"b","d":{"type":"bridge"}}\n{"s":2,"t":1,"k":"u","d":{"type":"user","uuid":"u1","text":"x"}}\n';
+    fs.writeFileSync(path.join(dir, 'events.jsonl'), log);
+    for (const args of [['t', '0'], ['t', '44', '--past'], ['t', '44'], ['t', String(log.length)]]) {
+      const out = execFileSync('python3', ['-I', '-S', new URL('../mod/tail.py', import.meta.url).pathname, ...args], {
+        env: { ...process.env, XDG_STATE_HOME: home },
+        timeout: 30000,
+      }).toString();
+      const cut = out.indexOf('\n');
+      assert.equal(JSON.parse(out.slice(0, cut)).n, Buffer.byteLength(out.slice(cut + 1)), args.join(' '));
+    }
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+  assert.deepEqual((await once({ seed: 158 })).flags, []);
+  assert.deepEqual((await once({ seed: 158 }, { reader: 'says' })).flags, []);
+  // (The limit that stays for a reader without the count: `cameWhole` cannot tell.)
+  assert.deepEqual(kindsOf((await once({ seed: 158 }, { reader: 'today' })).flags), ['rows-differ']);
 });
 
 test('a walk run again from what it did (its script) is the same walk, and the shrinker makes it shorter with the flag still there', { timeout: LIMIT }, async () => {

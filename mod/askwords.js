@@ -32,40 +32,48 @@ import { ITEMS_CUT, cutMarks } from './tools.js';
 // Nor one that is not whole here: what the pane has is the LOG's copy of the request,
 // and the daemon cuts a string over 60,000 characters in its middle and a long list to
 // its ends (bridge.py `shrink`, `lists_cut`). For the call's input it puts back what
-// was cut when the answer goes (`op_respond`: `updatedInput`); for a suggestion it
-// does not, so a rule sent from here would be written to his settings with
-// "… [N characters cut] …" in its middle: another rule than Claude Code offered. Such
-// a suggestion is left out of "Always allow" (with none left, there is no "Always
-// allow"), and the card says so (`cutRulesSay`); "Allow once" stays.
-// (Asked at every frame and key: worked out once for the list.)
+// was cut when the answer goes (`op_respond`: `updatedInput`); for a suggestion a
+// daemon of before 24Q3b does not, so a rule sent from here would be written to his
+// settings with "… [N characters cut] …" in its middle: another rule than Claude Code
+// offered. Such a suggestion is left out of "Always allow" (with none left, there is
+// no "Always allow"), and the card says so (`cutRulesSay`); "Allow once" stays.
+// A daemon that keeps what was suggested and sends each rule whole says so in the
+// request's line (`suggestions_kept`, bridge.py `on_control_request`, `rules_whole`):
+// to that one the copy goes as it stands here, the rule is offered, and the card says
+// what of it is not shown (`kept`). Nothing else is taken for that word: a daemon that
+// is still installed from before does not say it.
+// (Asked at every frame and key: worked out once for the list, either way.)
 const sayable = new WeakMap();
-function suggested(suggestions) {
+const keptWhole = req => req?.suggestions_kept === true;
+function suggested(suggestions, kept = false) {
   if (!Array.isArray(suggestions)) return { said: [], chars: 0, items: 0 };
-  const had = sayable.get(suggestions);
+  const had = sayable.get(suggestions)?.[kept ? 1 : 0];
   if (had) return had;
   const out = { said: [], chars: 0, items: 0 };
   for (const s of suggestions) {
     if (!record(s)) continue;
     if (!((s.type === 'addRules' && s.behavior === 'allow') || s.type === 'setMode' || s.type === 'addDirectories')) continue;
     const [chars, items] = [cutChars(s), cutItems(s)];
-    if (chars || items) {
-      out.chars += chars;
-      out.items += items;
-    } else out.said.push(s);
+    out.chars += chars;
+    out.items += items;
+    if (kept || !(chars || items)) out.said.push(s);
   }
-  sayable.set(suggestions, out);
+  sayable.set(suggestions, { ...sayable.get(suggestions), [kept ? 1 : 0]: out });
   return out;
 }
-export const saidSuggestions = suggestions => suggested(suggestions).said;
+export const saidSuggestions = (suggestions, kept = false) => suggested(suggestions, kept === true).said;
 
 // What the card says where a rule "Always allow" would write is left out because the
-// log cut it: null where none is. In the words of what a card does not show whole
+// log cut it, or is written whole by a daemon that kept it and is not shown whole
+// here: null where none is. In the words of what a card does not show whole
 // (`cutSays`), next to its buttons.
 export function cutRulesSay(req) {
   if (!record(req) || req.suppress_always_allow_rule) return null;
-  const { said, chars, items } = suggested(req.permission_suggestions);
+  const { said, chars, items } = suggested(req.permission_suggestions, keptWhole(req));
   const lacks = lacking(chars, items);
   if (!lacks) return null;
+  if (keptWhole(req))
+    return `Of what "Always allow" would write, ${lacks.text} ${lacks.one ? 'is' : 'are'} not shown here. It is written whole.`;
   return said.length
     ? `A rule "Always allow" would write is not whole here (${lacks.text} ${lacks.one ? 'is' : 'are'} not shown): "Always allow" leaves it out, and Claude will ask for it again.`
     : `The rule "Always allow" would write is not whole here (${lacks.text} ${lacks.one ? 'is' : 'are'} not shown): it is not offered. "Allow once" allows this call alone.`;
@@ -93,9 +101,9 @@ function placeNamed(destination) {
 // this conversation and one for everywhere read "this conversation: …", and both were
 // sent.) A line break inside a rule is written out: the card starts a line for each
 // place, and only for a place.
-function suggestionLabel(suggestions) {
+function suggestionLabel(suggestions, kept) {
   const said = new Map(); // scope → its parts
-  for (const s of saidSuggestions(suggestions)) {
+  for (const s of saidSuggestions(suggestions, kept)) {
     const parts = [];
     if (s.type === 'addRules')
       for (const rule of s.rules ?? [])
@@ -139,7 +147,7 @@ export function choicesOf(ask) {
     // back, say): then there is no "always".
     const always = req.suppress_always_allow_rule
       ? []
-      : suggestionLabel(req.permission_suggestions);
+      : suggestionLabel(req.permission_suggestions, keptWhole(req));
     if (always.length) {
       // A rule can be as long as the command it allows, and the card must fit the pane:
       // past RULE characters, its two ends and how much is between them (`warn`: the
@@ -207,7 +215,7 @@ export function responseFor(ask, key, text) {
     // (The pane has the log's copy, after a trip through JavaScript: a whole number over
     // 2^53 in it is another number, and sent back it would be taken for an edit.)
     const out = { behavior: 'allow' };
-    const rules = saidSuggestions(req.permission_suggestions);
+    const rules = saidSuggestions(req.permission_suggestions, keptWhole(req));
     if (key === 'always' && rules.length && !req.suppress_always_allow_rule)
       out.updatedPermissions = rules;
     if (key === 'accept-edits')

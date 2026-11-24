@@ -12,9 +12,10 @@
 // before this one would have said), `stale` (a daemon of another generation, "being put
 // to sleep", "rewound"), `lostsend` (done there, and the answer never comes).
 // The reader of this far side SAYS HOW MANY BYTES IT SENT (`n` in its header), as
-// tail.py is to (24R1; READER 'today': as tail.py does now, no `n`, and a log's start
-// marked "snapshot": for that reader a log's start cut on a line's end is still taken,
-// and such a walk is flagged `rows-differ`: test/r24-read.test.mjs pins which cuts).
+// tail.py does (24R1b; READER 'today': a reader of before that, as one that is still
+// installed on a machine may be: no `n`, and a log's start marked "snapshot": for that
+// reader a log's start cut on a line's end is still taken, and such a walk is flagged
+// `rows-differ`: test/r24-read.test.mjs pins which cuts).
 //
 // The acts (ACTS; a walk is 12 of them, then the world mends and 200 s pass):
 //   send        he types a message and presses Enter (not while the box holds words)
@@ -43,10 +44,9 @@
 //                             still holds it (not where the pane said it may have run)
 //   rows-differ               once the link is back: the pane's user rows are not the
 //                             log's, in order, none twice, none missing
-//   asleep-on-older-log       OPEN (the ledger, "Left by r24"): the same, of a pane that
-//                             sleeps over the log it read while the slot has a newer one
-//                             that nobody writes any more (see below); the test file
-//                             counts these and does not fail on them
+//   asleep-on-older-log       the same, of a pane that sleeps over the log it read
+//                             while the slot has a newer one that nobody writes any
+//                             more (24R5, see below)
 //   link-not-back             the world mended 200 s ago and the pane is not reading
 //   line-stays                …or it is, and still says a line about the link
 //   not-connected-while-link-up  "Not connected" for a minute with the link up and no
@@ -72,10 +72,12 @@
 //     design, and a pane loaded again restores the box's words with no word of that:
 //     the oracle remembers which messages the pane ever said it of (11 of the lens'
 //     seeds: `born; send 3; kill; wait 1; replace; reload`).
-//   - OPEN, `asleep-on-older-log` (seed 2000482: `born; kill; jump; replace; mode send
-//     half 1; send 2; kill`): the conversation was woken elsewhere and ended again
-//     before this pane looked: `lookAgain` hears "no daemon" and stays on the log it
-//     read, without the rows the newer log has, until a reload or his next message.
+//   - (No longer: `asleep-on-older-log`, 24R5, seed 2000482: `born; kill; jump;
+//     replace; mode send half 1; send 2; kill`. The conversation was woken elsewhere
+//     and ended again before this pane looked: `lookAgain` heard "no daemon" and the
+//     pane stayed on the log it had read, without the rows the newer log has, until a
+//     reload or his next message. It asks the reader now whether the log started over
+//     (transport.js `startedOver`); PLANTS.asleep is the pane of before.)
 //   - A new daemon does not know the names the one before took (bridge.py `written` is
 //     the daemon's own): a message sent again to the next daemon is handed again, once
 //     for each Enter. `sent-more-than-pressed` holds that line.
@@ -507,6 +509,11 @@ export const PLANTS = {
   // The same message sent again goes out under a new name (`same-daemon-took-it-twice`).
   newname(s) {
     s.sendsAs = () => newUuid();
+  },
+  // A pane that sleeps does not ask whether its log started over (`asleep-on-older-log`:
+  // the pane of before 24R5).
+  asleep(s) {
+    s.startedOver = async () => false;
   },
 };
 

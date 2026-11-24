@@ -365,7 +365,8 @@ def snapshot_lines(path, most=MAX_SNAPSHOT, place=0):
 def fast_tail(argv):
     """tail <slot> <offset> [--wait S] [--max N] [--client ID] [--raw] [--past]
 
-    Prints one header line ({"from", "o", "alive", ...}) and then the log's bytes [from, o).
+    Prints one header line ({"from", "o", "n", "alive", ...}) and then the log's bytes [from, o):
+    `n` of them (fewer than `o - from` where the read leaves something out, see below).
     Offset 0 gives a snapshot (the log without finished messages' deltas), and so does
     --past from any offset: for a reader still on its way through a long log. With --client,
     several tails may wait at once: they take turns on a cursor kept for that client, so
@@ -455,7 +456,7 @@ def fast_tail(argv):
                 time.sleep(0.01 if now - look(path)[1] < FRESH_S else IDLE_NAP)
         if lock is not None and not got:
             # Others are ahead in the line and the wait is over: nothing for this one.
-            sys.stdout.write('{"from":null,"o":null,"c":"%s","alive":%s}\n' % (safe, "true" if _alive(d) else "false"))
+            sys.stdout.write('{"from":null,"o":null,"n":0,"c":"%s","alive":%s}\n' % (safe, "true" if _alive(d) else "false"))
             return
         if lock is not None:
             lock.seek(0)
@@ -528,7 +529,13 @@ def fast_tail(argv):
         except OSError:
             pass
         lock.close()
-    header = '{"from":%d,"o":%d,"alive":%s%s}\n' % (start, end, "true" if _alive(d) else "false", "".join("," + f for f in flags))
+    # `n`: how many bytes follow this line. A log's start and a piece of the past are
+    # shorter than `o - from` by design (what is needed live only is left out), and so is
+    # the short line that stands for one too long to send: without the count the pane
+    # could not tell such a body from one that was cut on its way at a line's end, and
+    # took the cut one whole (transport.js `cameWhole`: the lines behind the cut were
+    # missing until the pane was loaded again).
+    header = '{"from":%d,"o":%d,"n":%d,"alive":%s%s}\n' % (start, end, len(body), "true" if _alive(d) else "false", "".join("," + f for f in flags))
     out = sys.stdout.buffer
     out.write(header.encode("utf-8"))
     out.write(body)

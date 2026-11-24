@@ -1171,6 +1171,7 @@ export class Session extends Deadlines {
     this.arrivals = []; // when pieces of the log arrived: how smooth the stream is
     this.wake = null; // while the conversation sleeps: what ends the sleep (`untilWoken`)
     this.asking = false; // a conversation that sleeps is being asked about (`lookAgain`)
+    this.askingLog = false; // …and its reader, whether the log started over (`startedOver`)
     // -- the daemon
     this.starting = null; // a start that is under way (`ensure`): a Flight, asked `as` one of ASKINGS' words
     this.launchedAt = 0; // when a daemon was last started from here (`justLaunched`)
@@ -2462,6 +2463,13 @@ export class Session extends Deadlines {
   // its slot, a shell): one question to its machine, and the reading goes on when a
   // daemon is there. Nothing is started. Asked by the pane's clock, rarely, and only
   // while the pane is in view.
+  // Woken from elsewhere AND asleep again before this look (another pane's turn that
+  // is over; his own message that the daemon took while its answer came back as none):
+  // no daemon is there, and the slot has a newer log than the one this pane read. It
+  // stayed on the old one, without the rows of the new, until it was loaded again or
+  // he sent something. So where no daemon is there the reader is asked once whether
+  // the log started over (`startedOver`), and the loop reads the new one. The look
+  // does not wait for that: its answer is what the slot said.
   async lookAgain() {
     if (this.link !== 'stopped' || this.recorded || this.asking) return false;
     this.asking = true;
@@ -2474,13 +2482,45 @@ export class Session extends Deadlines {
       if (status.alive) this.wake?.();
       // Another pane sent the conversation to a terminal while this one slept.
       else if (inTerminal(status) && !this.handedOff) this.wentToTerminal();
-      else return said;
+      else {
+        this.startedOver(status);
+        return said;
+      }
       return true;
     } catch {
       return false; // no answer is not a yes
     } finally {
       this.asking = false;
     }
+  }
+
+  // Asks whether the log of a slot that sleeps started over since this pane read it to
+  // its end, and wakes the loop where it did: one read from the pane's place, which
+  // waits for nothing (the reader says `rewound` where the log is another than the one
+  // the place is in: tail.py, `--gen`), and one at a time. Nobody waits for it: the
+  // loop, once woken, draws what it reads.
+  // Only where that loop starts nothing (`sleeps`: the slot has a log and a
+  // conversation of its own; a log that was tidied away is none to read), and where
+  // this pane holds a place in a log it knows the number of. A log of the same number
+  // has nothing new: nobody writes one without a daemon, and each daemon begins
+  // another. (What the answer carries is not taken here: the loop reads the new log
+  // from its start, as under any pane whose log starts over. A read that fails or
+  // answers something else is no yes: the next look asks again.)
+  startedOver(status) {
+    if (this.askingLog || status.alive !== false || !this.offset || this.gen === null || !this.sleeps(status)) return;
+    this.askingLog = true;
+    const from = this.offset;
+    const gen = this.gen;
+    this.guard(tail(this.machine, this.slot, from, { wait: 0, gen }), 10000, 'reading the log')
+      .then(
+        ({ header }) => header.rewound === true,
+        () => false
+      )
+      .then(over => {
+        this.askingLog = false;
+        // (Still asleep on that log: he may have sent something meanwhile, or closed.)
+        if (over && !this.closed && this.link === 'stopped' && this.offset === from && this.gen === gen) this.wake?.();
+      });
   }
 
   // The messages the log gave back since this was last asked that are this pane's to put

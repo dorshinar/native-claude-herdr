@@ -80,8 +80,13 @@ class WhoIsCallingFromAnotherPane(unittest.TestCase):
 
     def known(self, conn):
         """Which of the caller's parents are known for a pane's daemon, and which for
-        Claude Code as a daemon starts it."""
-        lines = [bridge.arguments_of(pid) for pid in bridge.parents_of(bridge.peer_pid(conn))]
+        Claude Code as a daemon starts it. Counted as from_claude counts them: not a
+        parent that this process has itself. The suite may run below a real pane's
+        daemon (a Claude Code in a pane ran it), and that daemon has what its
+        descendants leave behind handed to itself: the caller that was left is its
+        child, and it was counted as one daemon more than the test started."""
+        own = bridge.parents_of(os.getpid()) or []
+        lines = [bridge.arguments_of(pid) for pid in bridge.parents_of(bridge.peer_pid(conn)) if pid not in own]
         return sum(bridge.pane_daemon(line) for line in lines), sum(bridge.headless(line) for line in lines)
 
     def test_a_command_of_another_panes_claude_code_is_refused(self):
@@ -107,6 +112,30 @@ class WhoIsCallingFromAnotherPane(unittest.TestCase):
         conn = self.caller(starts(calls(self.path), "/somewhere/bin/herdr-core", "serve"))
         self.assertEqual(self.known(conn), (0, 0))
         self.assertFalse(self.d.from_claude(conn))
+
+
+# A pane's daemon above whatever it is given to run, as the suite has one above it when
+# a Claude Code in a pane runs it: known by its command line (bridge.pane_daemon), and
+# handed what its descendants leave behind.
+A_DAEMON_ABOVE = r"""
+import ctypes, subprocess, sys
+assert ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) == 0
+sys.exit(subprocess.run(sys.argv[3:]).returncode)
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "only Linux hands a daemon what its descendants leave behind")
+class TheSuiteBelowAPanesDaemon(unittest.TestCase):
+    def test_who_is_calling_from_another_pane_counts_what_it_started_and_no_more(self):
+        folder = tempfile.mkdtemp(prefix="mc-test-above-")
+        daemon = os.path.join(folder, "bridge_0123456789abcdef.py")
+        with open(daemon, "w") as f:
+            f.write(A_DAEMON_ABOVE)
+        self.assertTrue(bridge.pane_daemon([sys.executable, daemon, "serve", "above"]))
+        done = subprocess.run([sys.executable, daemon, "serve", "above", sys.executable, "-m", "unittest", "test_daemon6b.WhoIsCallingFromAnotherPane"],
+                              cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual((done.returncode, done.stderr.strip().split("\n")[-1]), (0, "OK"), done.stderr[-3000:])
+        self.assertIn("Ran 4 tests", done.stderr)
 
 
 FAR = 90000000  # above every number a process can have (see TheFamilyRule.refused)

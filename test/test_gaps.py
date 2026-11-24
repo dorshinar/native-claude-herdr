@@ -241,7 +241,8 @@ class TheLogReader(unittest.TestCase):
             fcntl.flock(ahead, fcntl.LOCK_EX)
             out = subprocess.run([sys.executable, "-I", "-S", os.path.join(tb.MOD, "tail.py"), "gpt6", "5", "--client", "one", "--wait", "0.2"],
                                  capture_output=True, env=dict(os.environ, XDG_STATE_HOME=tb.STATE_HOME), timeout=10).stdout
-        self.assertEqual(json.loads(out), {"from": None, "o": None, "c": "one", "alive": False})
+        # (`n`: nothing follows the header. Every answer of the reader says how much does: 24R1b.)
+        self.assertEqual(json.loads(out), {"from": None, "o": None, "n": 0, "c": "one", "alive": False})
 
 
 class TheSender(unittest.TestCase):

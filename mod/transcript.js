@@ -33,7 +33,7 @@ import {
 } from './rowparts.js';
 import { openSheet } from './sheet.js';
 import { errorHelp } from './states.js';
-import { STOPPED_FOR_MESSAGE, isBusy, looseChanges, notSent, waiting } from './store.js';
+import { STOPPED_FOR_MESSAGE, faultSays, isBusy, looseChanges, notSent, plainWord, waiting } from './store.js';
 import { AND_MORE, describe, diffLines, errorText, lineNumbers } from './tools.js';
 import { answerOf, quoteAction } from './quote.js';
 import { earlierSteps } from './steps.js';
@@ -2235,7 +2235,7 @@ export function agentBody(v, row) {
     return div()
       .text_size(SIZE.tiny)
       .text_color(v.t.bad)
-      .child(`This agent could not be drawn: ${e?.message ?? e}`);
+      .child(`This agent could not be drawn: ${faultSays(e)}.`);
   } finally {
     v.budget = null;
   }
@@ -2552,10 +2552,15 @@ export function rowOrError(v, row, budget = rowBudget()) {
   try {
     return rowElement(v, row, 0);
   } catch (e) {
+    // The kind of row and the kind of fault (store.js `faultSays`), not the JS message:
+    // that is the pane's to keep, for whoever debugs (main.js `faults`: the first forty).
+    if (v.faults && v.faults.size < 40)
+      v.faults.set(`row ${row?.id}`, { fault: String(e?.stack ?? e).slice(0, 2000), times: 1 });
+    const kind = [row?.kind, row?.kind === 'tool' ? row.name : null].map(plainWord).filter(Boolean).join(' ');
     return div()
       .text_size(SIZE.tiny)
       .text_color(v.t.bad)
-      .child(`This row could not be drawn: ${e?.message ?? e}`);
+      .child(`This row could not be drawn${kind ? ` (${kind})` : ''}: ${faultSays(e)}.`);
   } finally {
     v.budget = null;
   }

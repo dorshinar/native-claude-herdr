@@ -6,7 +6,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs/promises';
 import { appHome, exec, hc, readTextFile } from 'herdr';
 
-import { apply, applyLines, createState, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
+import { apply, applyLines, createState, faultSays, isBusy, notSent, readBack, reset, shownMode, spoken, takenBack } from './store.js';
 
 export const MOD = 'my-claude'; // the mod's name: its folder in the app's home, its panes in the app's lists
 const POLL_S = 12; // how long one tail waits there for news
@@ -1951,7 +1951,14 @@ export class Session extends Deadlines {
         failures += 1;
         this.at(`failed: ${e?.message ?? e}`);
         this.link = 'offline';
-        this.error = String(e?.message ?? e);
+        // A fault of the pane's own while it read (not of the link, whose words are its
+        // own): the kind of fault, as the row of a line that could not be read says it
+        // (store.js `faultSays`). The JS message is in the phase above, which the
+        // status sheet shows beside the link.
+        this.error =
+          e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError
+            ? `my-claude could not go on reading the log: ${faultSays(e)}. It tries again.`
+            : String(e?.message ?? e);
         cx.notify();
         await sleep(cx, Math.min(15000, 500 * 2 ** Math.min(failures, 5)));
       }

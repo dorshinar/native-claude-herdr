@@ -249,11 +249,11 @@ class AStopAsALineBegins(d21.Jobs):
         self.addCleanup(go.set)
         real = d.save
 
-        def save():
+        def save(*args, **more):
             if threading.current_thread() is line and tb.notes(d, "bash_done"):
                 there.set()
                 go.wait(40)
-            return real()
+            return real(*args, **more)
 
         d.save = save
         with mock.patch.object(bridge, "SHELL_SAYS_S", 40.0):

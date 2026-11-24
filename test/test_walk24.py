@@ -342,6 +342,9 @@ def judged(seed, run, slot, mod, wide, given, began, env=None):
     wall = time.time() - began
     if code != 0:
         bad.append("the daemon's process: exit %r %s" % (code, err[-400:]))
+    elif "Traceback (most recent call last)" in err:
+        # (A thread of the daemon that threw: Python prints it and the process ends with 0.)
+        bad.append("the daemon's process threw in a thread: %s" % err[-600:])
     journal = []
     try:
         journal = journal_of(os.path.join(run, "journal.jsonl"))

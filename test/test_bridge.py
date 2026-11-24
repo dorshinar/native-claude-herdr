@@ -58,6 +58,58 @@ import faulthandler  # noqa: E402
 
 faulthandler.dump_traceback_later(float(os.environ.get("MC_TEST_LIMIT_S") or 900), exit=True)
 
+# A thread that throws is a red test. Python prints such a thread's traceback and goes on,
+# so a daemon whose `run` threw in a thread of the test's stayed green (25T20: a stand-in
+# `save()` that did not take `last` made every closing save throw, for a pass). Each throw
+# is kept here and held against the test that runs when it is seen (its end, behind the
+# daemons' own: see `_cleanups_and_daemons`), named with the test its thread was started
+# under: a thread that outlives its test throws under the next one. A throw behind the
+# last test ends the run with 1. A test that MEANS a thread to throw puts a hook of its
+# own in place for that while (`mock.patch.object(threading, "excepthook", …)`).
+import traceback  # noqa: E402
+
+THROWN = []
+_UNDER = [None]
+
+
+def _thrown(args, plain=threading.excepthook):
+    if args.exc_type is not SystemExit:
+        thread = args.thread
+        THROWN.append("thread %r, started under %s:\n%s" % (getattr(thread, "name", None), getattr(thread, "_mc_under", None) or "no test",
+                                                             "".join(traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback))))
+    plain(args)
+
+
+def _started_under(thread, start=threading.Thread.start):
+    thread._mc_under = _UNDER[0]
+    return start(thread)
+
+
+def _run_named(case, result=None, run=unittest.TestCase.run):
+    _UNDER[0] = case.id()
+    return run(case, result)
+
+
+def threads_threw():
+    """What threads threw since this was last asked, taken: fails where there is any."""
+    if THROWN:
+        thrown = THROWN[:]
+        del THROWN[:len(thrown)]
+        raise AssertionError("%d thread%s threw while this test ran:\n%s" % (len(thrown), "" if len(thrown) == 1 else "s", "\n".join(thrown)))
+
+
+def _threw_behind_the_last_test(mine=os.getpid()):
+    if os.getpid() == mine and THROWN:
+        sys.stderr.write("\nFAILED: %d thread(s) threw behind the last test:\n%s\n" % (len(THROWN), "\n".join(THROWN)))
+        sys.stderr.flush()
+        os._exit(1)
+
+
+threading.excepthook = _thrown
+threading.Thread.start = _started_under
+unittest.TestCase.run = _run_named
+atexit.register(_threw_behind_the_last_test)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "mod")
 STATE_HOME = tempfile.mkdtemp(prefix="mc-test-state-")
@@ -274,6 +326,11 @@ def _cleanups_and_daemons(case, cleanups=unittest.TestCase.doCleanups):
         return cleanups(case)
     finally:
         put_away()
+        # (As a part of the test, so that it fails as an assertion of its own does.)
+        outcome = getattr(case, "_outcome", None)
+        if outcome is not None:
+            with outcome.testPartExecutor(case):
+                threads_threw()
 
 
 unittest.TestCase.doCleanups = _cleanups_and_daemons

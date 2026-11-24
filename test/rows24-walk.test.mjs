@@ -51,6 +51,18 @@
 // how many turns it had BEFORE the scene (two numbers the scene adds to); whether the
 // pane rested before is not asked (a store in which no turn ends says it never did).
 //
+// 25T2 (pass 25's tests lens): three more plants lived every walk (0 of the suite's
+// 300 scene seeds each): the card keeps none of the request's reason; a turn fails
+// only by the permission check; a failed call keeps the word "failed" and none of the
+// error's words. No scene's request said why it asks, every turn of the scenes ended
+// well, `failed` asked for the word alone, and what a row "says" was a table from the
+// store's own `row.state`. Now a row's word is read from the row as it is DRAWN (the
+// real `toolRow`), `asks` carries a reason the card must say (askwords.js `whyLines`),
+// `failed` holds the row to the error's own words, and a fourteenth scene, `broke`,
+// is a turn that fails. Each of the three is seen by all 300 of the suite's scene
+// seeds (the count: /tmp/mc-t25/plants.mjs; "Left by t25" in the ledger), and is a
+// test of the oracle below.
+//
 // More walks than the suite's: ROWS24_SEEDS=5000 tools/test.sh node test/rows24-walk.test.mjs
 // (fresh seeds from ROWS24_FROM on, 100000 where none is given).
 // The whole file is bounded to about 16 s: each walk's test stops drawing seeds after
@@ -126,7 +138,7 @@ test('the walk: 300 recordings with one field of one line of a wrong kind: nothi
   assert.equal({}.polluted, undefined);
 });
 
-test("the walk: 300 recordings read whole, then thirteen scenes of the walk's own lines in an order of the seed's, each held to what a person expects of it", t => {
+test("the walk: 300 recordings read whole, then fourteen scenes of the walk's own lines in an order of the seed's, each held to what a person expects of it", t => {
   walked(t, 'scenes', range(1, 300), 80);
 });
 
@@ -360,6 +372,45 @@ for (const [what, old, put, flag, least] of [
     const seeds = range(1, 40);
     const seen = flagged(planted, 'scenes', seeds).bad;
     assert.ok(seen.length >= least, `${seen.length} of ${seeds.length} seeds see it`);
+    const other = seen.filter(b => !b.flags.some(f => f.flag === flag));
+    assert.equal(other.length, 0, `seen by another flag than ${flag}:\n${told(other)}`);
+    assert.equal(flagged(own, 'scenes', seeds).bad.length, 0, 'the store as it is passes the same walks');
+  });
+
+// 25T2: the tests lens' three plants (R3 in both its forms: the error's words dropped
+// where the answer is kept, and after it), each seen by the scene that is about it in
+// every one of the suite's first forty seeds.
+for (const [what, old, put, flag] of [
+  [
+    "a card without its why (planted: the ask keeps none of the request's reason)",
+    '    request: req,\n',
+    '    request: { ...req, decision_reason: undefined, decision_reason_type: undefined },\n',
+    'scene-asks',
+  ],
+  [
+    'a turn that failed read as one that ended well (planted: a turn fails only by the permission check)',
+    "    (checked || Boolean(d.is_error) || Boolean(d.subtype && d.subtype !== 'success'));\n",
+    '    checked;\n',
+    'scene-broke',
+  ],
+  [
+    'a failed call that says "failed" and nothing of what went wrong (planted: an error keeps no words)',
+    "    content: content ?? '',\n    isError: Boolean(isError),\n",
+    "    content: isError ? '' : (content ?? ''),\n    isError: Boolean(isError),\n",
+    'scene-failed',
+  ],
+  [
+    "the same, planted behind the row's state (the error's words taken out after they were kept)",
+    "  row.state = isError ? 'error' : 'done';\n",
+    "  row.state = isError ? 'error' : 'done';\n  if (isError) row.result.content = '';\n",
+    'scene-failed',
+  ],
+])
+  test(`25T2: the oracle sees ${what}`, async () => {
+    const planted = walker(await storeWith(old, put));
+    const seeds = range(1, 40);
+    const seen = flagged(planted, 'scenes', seeds).bad;
+    assert.equal(seen.length, seeds.length, `${seen.length} of ${seeds.length} seeds see it`);
     const other = seen.filter(b => !b.flags.some(f => f.flag === flag));
     assert.equal(other.length, 0, `seen by another flag than ${flag}:\n${told(other)}`);
     assert.equal(flagged(own, 'scenes', seeds).bad.length, 0, 'the store as it is passes the same walks');

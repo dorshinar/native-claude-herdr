@@ -322,8 +322,28 @@ function carryOn(job, block, all, now, asked, row) {
     const want = wantFor(job, block.props, row);
     job.want = want;
     const space = spaces().find(s => s.tabs?.some(t => t.id === job.tab)) ?? null;
-    const cwd = rest.cwd ?? want?.from.cwd ?? startFolder(space, job.tab, panes());
-    const where = rest.machine ?? (want ? want.from.machine : (space?.machine ?? null));
+    // The pane he was in was a conversation whose copy could not say its folder at the
+    // key (it had been made anew a moment before: the mod's files saved, the app's
+    // start), and the word is the tab's: then the folder and the machine that pane
+    // was made with, where the document has them (a pane with a slot of its own).
+    const made =
+      want && !want.from.sure
+        ? all.find(
+            b =>
+              named(machine, b.id) === want.from.pane &&
+              Boolean(b.props.slot) &&
+              typeof b.props.cwd === 'string'
+          )?.props
+        : null;
+    const cwd =
+      rest.cwd ?? made?.cwd ?? want?.from.cwd ?? startFolder(space, job.tab, panes());
+    const where =
+      rest.machine ??
+      (made
+        ? (made.machine ?? null)
+        : want
+          ? want.from.machine
+          : (space?.machine ?? null));
     job.props = { ...rest, cwd, machine: where, from: block.id };
   }
   Object.assign(job, { state: 'asked', asked: now, refused: false });
@@ -383,11 +403,12 @@ function comesFrom(given) {
   const tab = pane?.tab ?? at?.tab ?? null;
   const machine = given.machine ?? space?.machine ?? null;
   const where = { tab, pane: pane?.pane ?? null };
-  if (given.cwd) return { ...where, cwd: given.cwd, machine };
+  if (given.cwd) return { ...where, cwd: given.cwd, machine, sure: true };
   const beside = pane?.mod === MOD ? copyOf(pane, all) : null;
   const theirs = beside?.session?.machine ?? null;
+  // (`sure`: a conversation's own word, or the key's. Else it is the tab's.)
   if (beside?.cwd && (given.machine === undefined || machine === theirs))
-    return { ...where, cwd: beside.cwd, machine: theirs };
+    return { ...where, cwd: beside.cwd, machine: theirs, sure: true };
   const shown = tab ?? space?.tabs.find(t => t.active)?.id ?? 'none';
   return { ...where, cwd: startFolder(space, shown, all), machine };
 }

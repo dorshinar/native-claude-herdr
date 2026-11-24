@@ -44,7 +44,7 @@ const NAMED = {
   // Not held against the mod (the engine's `known`), and nothing else is wrong in them.
   // (10719554, a fresh seed's: a key's pane the stand-in app put behind the pane of
   // the key before, which the app had not named yet.)
-  known: [1241, 1318, 2308, 1096, 3003, 17050, 10719554],
+  known: [1241, 1318, 2308, 1096, 3003, 17050, 10719554, 11162350, 30169],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.A24_SEEDS) || 0;

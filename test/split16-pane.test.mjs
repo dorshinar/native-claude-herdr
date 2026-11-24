@@ -155,7 +155,7 @@ test("born beside the tab's only native pane: that conversation's folder as it i
   );
 });
 
-test('born beside one of two native panes of a tab: the conversation of the one that has the keyboard, or of the one that knows its name; where neither says, as a first pane starts', async () => {
+test('born beside one of two native panes of a tab: the conversation of the one that has the keyboard, or of the one that knows its name; where neither says, where the pane the app names was made', async () => {
   const pre = [
     { slot: 'one', cwd: '/one', machine: 'far' },
     { slot: 'two', cwd: '/two' },
@@ -205,8 +205,11 @@ test('born beside one of two native panes of a tab: the conversation of the one 
     ),
     ['/one', 'far']
   );
-  // Neither says: the folder of the tab's terminal, on the space's machine.
-  assert.deepEqual(await folderBeside({ pre }, scene((w, one) => goes(w, one))), ['/term', null]);
+  // Neither copy says: the app still names the pane he is in, and the document has
+  // the folder and the machine that pane was made with. (24A21 turned this: it was
+  // the folder of the tab's terminal on the space's machine, as for a pane whose copy
+  // was made anew a moment before the key and cannot say its folder yet.)
+  assert.deepEqual(await folderBeside({ pre }, scene((w, one) => goes(w, one))), ['/one', 'far']);
 });
 
 // -- what cannot be done ---------------------------------------------------------------------------

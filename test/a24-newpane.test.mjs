@@ -114,6 +114,18 @@ for (const anew of ['reloads', 'restarts'])
       assert.equal(checked, 1);
     });
 
+test('24A21: a key in a conversation 57 ms after the mod was loaded anew (its copy cannot say its folder yet): the folder that pane was made with, by the document', async () => {
+  for (const anew of ['reloads', 'restarts']) {
+    const { faults, out, checked } = await runOne(
+      { ...base, keys: [1546], acts: [act(826, 'goes'), act(1489, anew)] },
+      held
+    );
+    assert.deepEqual(faults, [], anew);
+    assert.deepEqual(made(out), ['p1: /pre0 on this computer'], anew);
+    assert.equal(checked, 1);
+  }
+});
+
 test('24A21: on a far machine too: the folder and the machine of the pane he was in', async () => {
   const { faults, out } = await runOne(
     {

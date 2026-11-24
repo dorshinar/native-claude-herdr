@@ -2313,18 +2313,18 @@ export class Composer {
 
   // A pasted text into the box where the key found the cursor: in place of what was
   // selected then, while that still stands there (`mark.was`: the words; the mark has
-  // moved with the text), or of what is selected at that very place now. Else the text
-  // goes in at the place and nothing gives way (he typed over what was selected). The
-  // cursor, or what he selected meanwhile, stays with its words; a paste that lands
-  // later moves on with the text (a long one is folded: by its token).
+  // moved with the text). Else the text goes in at the place and nothing gives way (he
+  // typed over what was selected). The cursor, or what he selected meanwhile, stays
+  // with its words and decides nothing; a paste that lands later moves on with the
+  // text (a long one is folded: by its token).
   // (All of it in the text's places, as the mark is: `range`. A paste keyed into the
   // empty box, and a "!" typed since: it lands before the "!", and the box is words,
   // as when the "!" was a character of the field: `insert`.)
-  // (Only where the selection was the mark's did the paste take its place: one keyed
-  // over "foo", and "bar" selected for a second paste before the first was read, went
-  // in before "foo", which went out with the message. And only a bare cursor behind
-  // the place was put back: one before it ended behind the pasted text, and what he
-  // had selected for a second paste was selected no more.)
+  // (It took the place of what was selected when it landed: one keyed over "foo", and
+  // "bar" selected for a second paste before the first was read, went in before "foo",
+  // which went out with the message. And only a bare cursor behind the place was put
+  // back: one before it ended behind the pasted text, and what he had selected for a
+  // second paste was selected no more.)
   land(text, mark, cx) {
     // (It is under way no longer: its own place rides no edit from here on, this one
     // least of all. The marks remembered the text before a paste took the place of its
@@ -2332,10 +2332,9 @@ export class Composer {
     this.marks.landed(mark);
     const now = this.range();
     const was = this.text();
-    const same = now.start === mark.start && now.end === mark.end;
     const stands = mark.end > mark.start && was.slice(mark.start, mark.end) === mark.was;
     const start = Math.min(mark.start, was.length);
-    const over = same ? now : stands ? { start: mark.start, end: mark.end } : { start, end: start };
+    const over = stands ? { start: mark.start, end: mark.end } : { start, end: start };
     this.insert(over, text);
     // (The splice is this one, and the paste is all of `text`: read from the two texts,
     // a paste that begins as the text at its place does was folded short by what the
@@ -2343,19 +2342,13 @@ export class Composer {
     this.changed(cx, { said: { at: over.start, del: over.end - over.start, ins: text } });
     const grew = this.text().length - was.length;
     const put = grew + (over.end - over.start);
-    if (!same) {
-      // (A place before what gave way is where it was; behind it, as much further on as
-      // the text grew; in it, behind the paste. What begins at the paste's place is
-      // behind the paste, what ends there ends before it.)
-      const on = (at, ends) =>
-        at < over.start || (ends && at === over.start)
-          ? at
-          : at >= over.end
-            ? at + grew
-            : over.start + put;
-      const from = on(now.start, false);
-      this.setRange({ start: from, end: Math.max(from, on(now.end, now.end > now.start)) });
-    }
+    // (A place before what gave way is where it was; behind it, as much further on as
+    // the text grew; in it, behind the paste. What begins at the paste's place is
+    // behind the paste, what ends there ends before it.)
+    const on = (at, ends) =>
+      at < over.start || (ends && at === over.start) ? at : at >= over.end ? at + grew : over.start + put;
+    const from = on(now.start, false);
+    this.setRange({ start: from, end: Math.max(from, on(now.end, now.end > now.start)) });
     // (One keyed at this very place goes in behind this one: behind all that went in,
     // which is more than the text grew by where it took the place of what was selected.)
     this.marks.behind(mark, over.start, put);

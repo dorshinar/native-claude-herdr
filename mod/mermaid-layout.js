@@ -1112,6 +1112,11 @@ function layoutXY(chart) {
   const step = niceStep(hi - lo, 4);
   if (chart.yMin === null) lo = Math.floor(lo / step) * step;
   if (chart.yMax === null) hi = Math.ceil(hi / step) * step;
+  // (An axis whose step does not move its mark, or is no number, makes no chart, and
+  // the source is shown: bounds of 400 digits, or 1e16 to 1e16 + 4, drew ticks without
+  // end inside the row's drawing.)
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !(step > 0) || lo + step === lo || (hi - lo) / step > 100)
+    return null;
   const ticks = [];
   for (let v = lo; v <= hi + step / 1000; v += step)
     ticks.push(Number(v.toFixed(10)));

@@ -299,7 +299,14 @@ const MONTHS = [
 const pad2 = n => String(n).padStart(2, '0');
 
 // Tick marks of a time span: [{ at, label }], at most about nine.
+// (Every loop here ends by a count of its own as well: a task of 99,000,000 days, or of
+// more days than a number holds, made a step that did not move the mark, or a date past
+// what a Date holds, which compares false with everything, and the row's drawing never
+// ended: the pane stood still on a diagram an answer wrote, at every start anew.)
+const TICKS_MOST = 64;
+const DATE_MOST = 8.64e15;
 export function timeTicks(min, max, absolute) {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
   const span = Math.max(1, max - min);
   const steps = [
     60000,
@@ -320,7 +327,7 @@ export function timeTicks(min, max, absolute) {
   if (!absolute) {
     const unit = step ?? 30 * DAY;
     const use = step ?? Math.ceil(span / 8 / (30 * DAY)) * 30 * DAY;
-    for (let at = min; at <= max + 1; at += use) {
+    for (let at = min; at <= max + 1 && ticks.length < TICKS_MOST && at + use !== at; at += use) {
       const d = at - min;
       ticks.push({
         at,
@@ -343,7 +350,7 @@ export function timeTicks(min, max, absolute) {
       const day = Math.floor(min / DAY);
       at = (day - ((day + 3) % 7)) * DAY;
     }
-    for (; at <= max + 1; at += step) {
+    for (let n = 0; at <= max + 1 && n < TICKS_MOST && at + step !== at; at += step, n += 1) {
       if (at < min - 1) continue;
       const d = new Date(at);
       ticks.push({
@@ -373,7 +380,7 @@ export function timeTicks(min, max, absolute) {
     by;
   for (;;) {
     const at = Date.UTC(y, m, 1);
-    if (at > max + 1) break;
+    if (!(at <= max + 1) || ticks.length >= TICKS_MOST) break;
     const d = new Date(at);
     ticks.push({
       at,
@@ -397,6 +404,8 @@ export function layoutGantt(g) {
   const s = newScene();
   const min = Math.min(...tasks.map(t => t.start));
   let max = Math.max(...tasks.map(t => t.end));
+  // (Times no Date holds make no chart: the source is shown.)
+  if (!(Math.abs(min) <= DATE_MOST) || !(Math.abs(max) <= DATE_MOST)) return null;
   if (max <= min) max = min + DAY;
   const sections = [...new Set(tasks.map(t => t.section))];
   const named = sections.some(Boolean);

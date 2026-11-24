@@ -411,7 +411,7 @@ test('the rule "Always allow" would write is bounded: a long one shows its two e
   assert.ok(cut.detail.length < 520, String(cut.detail.length));
   assert.match(cut.detail, /^in this project \(local\): Bash\(curl aaa/);
   assert.match(cut.detail, /aaa \| sh\)$/);
-  assert.match(cut.detail, /⋯ 2,6\d\d characters not shown ⋯/);
+  assert.match(cut.detail, /⋯ 2,6\d\d characters are not shown ⋯/);
   assert.equal(cut.warn, true);
   // On the card: in the warning colour, and what is sent is the rule whole.
   const pane = await asking({

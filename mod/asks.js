@@ -18,6 +18,8 @@ import {
   elicitAnswer,
   elicitFields,
   elicitUnshown,
+  escSays,
+  escVerb,
   guarded,
   headed,
   isForm,
@@ -35,7 +37,7 @@ import {
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
-import { asJson, grouped, hiddenIn, inFolders, oneLine, shortPath, stripAnsi } from './format.js';
+import { asJson, hiddenIn, inFolders, notShown, oneLine, shortPath, stripAnsi } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
@@ -263,7 +265,7 @@ function formCard(v, ask) {
             .text_size(SIZE.tiny)
             .text_color(t.dim)
             // (Enter sends the form from one of its fields, and from nowhere else.)
-            .child(v.asks.inField(ask) ? 'enter sends · esc cancels' : 'esc cancels')
+            .child(`${v.asks.inField(ask) ? 'enter sends · ' : ''}esc ${escVerb(ask)}`)
         ),
     ].filter(Boolean)
   );
@@ -698,7 +700,7 @@ function permissionBody(v, ask) {
     return [
       ...first,
       {
-        text: `${grouped(more)} more ${more === 1 ? 'field of this call is' : 'fields of this call are'} not shown. Allowing covers ${more === 1 ? 'it' : 'them'} too.`,
+        text: `${notShown(more, 'more field of this call', 'more fields of this call')}. Allowing covers ${more === 1 ? 'it' : 'them'} too.`,
         warn: true,
       },
     ];
@@ -1164,7 +1166,7 @@ export function askCard(v, ask) {
         : div()
             .text_size(SIZE.tiny)
             .text_color(t.dim)
-            .child('Words in the box, then Enter, deny with those words; a "/" or "!" line runs instead.'),
+            .child('Words in the box, then Enter, deny with those words; a command or a shell command runs instead.'),
     ].filter(Boolean));
   }
   const req = ask.request ?? {};
@@ -1225,10 +1227,11 @@ const NO_LONGER_WAITS = 'Not answered: Claude Code no longer waits for this answ
 const SKIPPED = 'Skipped: what you typed as an answer did not go.';
 // Said where a yes, a pick or an answer of his own is tried on a card that could not be
 // drawn (`blind`).
-const NOT_DRAWN = 'Not answered: the card above could not be drawn, so nothing is approved or picked on it. Esc declines it.';
+// (Esc, by the kind of card: askwords.js `escSays`.)
+const notDrawn = ask => `Not answered: the card above could not be drawn, so nothing is approved or picked on it. ${escSays(ask)}.`;
 // Said where an answer is tried on a question card none of whose questions can be read
 // (`questionsOf`).
-const UNSHOWN_QUESTION = 'Not answered: the question above cannot be shown, so nothing here answers it. Esc skips it.';
+const unshownQuestion = ask => `Not answered: the question above cannot be shown, so nothing here answers it. ${escSays(ask)}.`;
 // Said where a "no" would take the box's words while a paste into the box is still
 // being read (`answer`).
 const PASTE_READ = 'Not answered: the paste is still being read. Answer again once it is in the box.';
@@ -1267,7 +1270,7 @@ export class Asks {
   // `render`: a card that throws leaves a line in its place). One that could not is
   // not on screen: nothing of it is read, so no key, click or word from the box says
   // yes to it or picks an answer of it (`blind`, asked by every such door). Its "no"
-  // is always taken: Esc declines it, as the line says.
+  // is always taken: Esc, in the line's word for it (askwords.js `escSays`).
   drew(ask, ok) {
     this.faulty = ok ? null : { id: ask.id };
   }
@@ -1279,7 +1282,7 @@ export class Asks {
   // A yes or a pick was tried on a card that is not drawn: said above the box, while
   // that card waits and cannot be drawn.
   unseenSays(ask, cx) {
-    this.cardSays(ask, NOT_DRAWN, () => this.blind(ask));
+    this.cardSays(ask, notDrawn(ask), () => this.blind(ask));
     cx.notify();
   }
 
@@ -2117,7 +2120,7 @@ export class Asks {
       // (While the card waits and a question of it has no answer.)
       this.cardSays(
         ask,
-        questionsOf(ask).length ? 'Pick an answer for every question first' : UNSHOWN_QUESTION,
+        questionsOf(ask).length ? 'Pick an answer for every question first' : unshownQuestion(ask),
         () => !questionsAnswered(ask, st.picked, st.other)
       );
       cx.notify();
@@ -2145,15 +2148,15 @@ export class Asks {
       this.cardSays(
         ask,
         elicitUnshown(ask.request)
-          ? 'Not sent: the form above can only be declined here (Esc cancels it).'
-          : 'Fill in the form above first (Esc cancels it)'
+          ? `Not sent: the form above can only be declined here (${escSays(ask)}).`
+          : `Fill in the form above first (${escSays(ask)})`
       );
       return cx.notify();
     }
     if (!noSays(ask)) {
       // Nor does a server's request that is no form take words, with a yes or a "no":
       // they stay in the box, and the line stays while its card waits.
-      this.cardSays(ask, 'Not sent: the card above takes no words. Accept or decline it first (Esc declines it).');
+      this.cardSays(ask, `Not sent: the card above takes no words. Accept or decline it first (${escSays(ask)}).`);
       return cx.notify();
     }
     if (ask.kind === 'question') {
@@ -2161,7 +2164,7 @@ export class Asks {
       const questions = questionsOf(ask);
       // (No question to answer: the words stay in the box, his until he sends them.)
       if (!questions.length) {
-        this.cardSays(ask, UNSHOWN_QUESTION);
+        this.cardSays(ask, unshownQuestion(ask));
         return cx.notify();
       }
       const open = questions.findIndex(
@@ -2185,7 +2188,7 @@ export class Asks {
     // A card that is not drawn takes no key as an answer (`blind`: nothing of it is
     // read, and nothing here reads its request, which is what could not be drawn):
     // Enter and a digit do nothing, any other key is typed into the box, as under a
-    // card. (Esc is the pane's, and declines it.)
+    // card. (Esc is the pane's, and is its "no".)
     if (this.blind(ask)) {
       if (e.key === 'enter' || /^[1-9]$/.test(e.key)) return cx.stop_propagation();
       return void this.v.composer.type(e, cx);

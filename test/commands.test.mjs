@@ -51,7 +51,7 @@ const DOES = [
     [],
     ['sessions --limit 5 --cwd /w'],
     null,
-    'No earlier conversation in this folder',
+    'No earlier conversation in this folder.',
     null,
   ],
   ['/model', [], [], null, null, 'model'],

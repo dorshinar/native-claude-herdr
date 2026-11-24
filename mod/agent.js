@@ -87,7 +87,7 @@ import {
   withoutBlock,
 } from './standin.js';
 import { readToEnd } from './states.js';
-import { Deadlines, newUuid } from './transport.js';
+import { Deadlines, newUuid, unexpected } from './transport.js';
 
 const BIG_REQUEST = 30000; // longer than this goes to `hc connect` as a file (an argument holds 128 KiB)
 // After a block was written (see watch):
@@ -156,9 +156,7 @@ export async function core(guard, method, params) {
   try {
     reply = JSON.parse(result.stdout.split('\n')[0]);
   } catch {
-    throw new Error(
-      `herdr-core answered something else: ${(result.stderr || result.stdout).slice(0, 160)}`
-    );
+    throw new Error(unexpected('herdr-core', (result.stderr || result.stdout).slice(0, 160)));
   }
   if (reply.error) {
     const error = new Error(reply.error.message ?? `${method} failed`);

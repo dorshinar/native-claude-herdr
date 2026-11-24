@@ -212,6 +212,9 @@ export function walked(v, e, count, cx) {
 
 // -- small parts the bodies share ----------------------------------------------------------------
 
+// What /continue says and /resume shows where the folder has no other conversation.
+export const NO_EARLIER = 'No earlier conversation in this folder.';
+
 export function quiet(t, text) {
   return div().p(16).text_size(SIZE.small).text_color(t.dim).child(text);
 }
@@ -221,7 +224,8 @@ export function quiet(t, text) {
 // A click on a row copies its value (the conversation's id, a folder, a version): what
 // the pane draws itself takes no selection (the kit gives that to its own text view
 // alone), and a fact was something to read off the screen and type again. The row
-// answers the pointer, and says "Copied" for a moment.
+// answers the pointer, and says "Copied" for a moment. A row of three copies its third
+// (a fault's trace, where the row shows its first line).
 export function factRows(v, t, key, rows, { name = 150, pad = 8 } = {}) {
   return v_flex()
     .w_full()
@@ -229,7 +233,7 @@ export function factRows(v, t, key, rows, { name = 150, pad = 8 } = {}) {
     .py(pad)
     .gap(4)
     .children(
-      rows.map(([label, value], index) => {
+      rows.map(([label, value, copies = value], index) => {
         const id = `facts-${key}-${index}`;
         const copied = v.copied === id;
         return h_flex()
@@ -240,7 +244,7 @@ export function factRows(v, t, key, rows, { name = 150, pad = 8 } = {}) {
           .rounded(4)
           .cursor_pointer()
           .hover(s => s.bg(t.hover))
-          .on_click((_e, cx) => v.copy(id, String(value), cx))
+          .on_click((_e, cx) => v.copy(id, String(copies), cx))
           .text_size(SIZE.small)
           .child(div().w(name).flex_none().text_color(t.dim).child(label))
           .child(div().flex_1().min_w(0).text_color(t.foreground).child(String(value)))

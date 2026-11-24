@@ -790,8 +790,8 @@ export class Quote {
   }
 }
 
-const NOT_INTO = {
-  bash: 'Not quoted: the box holds a "!" line, and the quote would run as part of it. Clear the box first.',
+export const NOT_QUOTED = {
+  bash: 'Not quoted: the box holds a shell command, and the quote would run as part of it. Clear the box first.',
   slash: 'Not quoted: the box holds a command. Clear the box first.',
   command: 'Not quoted: the box holds a command, and the quote would be its words. Clear the box first.',
 };
@@ -810,7 +810,7 @@ export function quoteText(v, text, cx) {
   const mode = at > 0 ? (modeOf(draft) ?? (c.commandIn(draft) ? 'command' : null)) : null;
   if (mode) {
     // (Said of the box as it stands: "Clear the box first" goes when its text is another.)
-    v.errorWhile(NOT_INTO[mode], () => c.text() === draft);
+    v.errorWhile(NOT_QUOTED[mode], () => c.text() === draft);
     cx.notify();
     return false;
   }

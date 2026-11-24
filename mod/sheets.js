@@ -11,6 +11,7 @@ import {
   bytes,
   cost,
   duration,
+  grouped,
   money,
   oneLine,
   plural,
@@ -22,6 +23,7 @@ import {
 import { MODES } from './input.js';
 import { enterAlone } from './keyboard.js';
 import {
+  NO_EARLIER,
   askSheet,
   closeSheet,
   defineSheets,
@@ -68,7 +70,7 @@ async function loadSessions(v, _cx, sheet) {
 function resumeSheet(v, t) {
   const s = v.session.state;
   const list = v.sheet.sessions ?? [];
-  if (!list.length) return quiet(t, 'No earlier conversations in this folder.');
+  if (!list.length) return quiet(t, NO_EARLIER);
   return v_flex()
     .w_full()
     .children(
@@ -179,6 +181,32 @@ function unread(unknown) {
   return `${plural(kinds.length, 'kind')} of message: ${kinds.map(([kind, count]) => `${kind} ×${count}`).join(', ')}`;
 }
 
+// The pane's own faults (its `faults`, store.js `faultNoted`: a part, a row or an agent
+// that could not be drawn, the reading of the log that threw), as facts of the
+// status sheet, where there is any: a line that says what to do with them, then each by
+// its name, how often it threw and the first line of its message. The line in the
+// fault's place on screen says the kind of fault and never the message; this is where
+// the message is read. It is content (it can quote what a line of the log held): plain
+// text, with what does not show written out. A click copies, as on every fact: a
+// fault with its trace, the first line all of them.
+function faultFacts(faults) {
+  const all = [...(faults ?? [])];
+  if (!all.length) return [];
+  const whole = ([name, { fault, times }]) => `${name} ×${times}\n${fault}`;
+  return [
+    [
+      'Faults',
+      `${plural(all.length, 'fault')} of my-claude's own. Copy these lines into a report: a click on one copies it with its trace, a click here all of them.`,
+      all.map(whole).join('\n\n'),
+    ],
+    ...all.map(entry => [
+      unhidden(oneLine(entry[0], 60)),
+      `×${grouped(entry[1].times)} · ${unhidden(oneLine(String(entry[1].fault).split('\n', 1)[0], 200))}`,
+      whole(entry),
+    ]),
+  ];
+}
+
 function statusSheet(v, t) {
   const s = v.session.state;
   const u = s.usage;
@@ -228,6 +256,7 @@ function statusSheet(v, t) {
     ['Goal', s.goal ? `${s.goal.condition} (${plural(s.goal.checks, 'check')})` : ''],
     // Messages of Claude Code the pane has no reading for: here, so that a new kind is seen.
     ['Not understood', unread(s.unknown)],
+    ...faultFacts(v.faults),
     // What Claude Code's own /status says, where the pane has not said it already.
     ...(v.sheet.kept.info?.sections ?? []).flatMap(section =>
       (section.rows ?? [])

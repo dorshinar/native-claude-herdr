@@ -358,7 +358,7 @@ test('unseen: what a call holds beside what its card draws, each in a line', () 
   );
   assert.deepEqual(
     lines('Write', { file_path: '/w/a', content: 'x', mode: 'x'.repeat(1000) }),
-    [`mode: ${'x'.repeat(200)}… (800 more characters)`]
+    [`mode: ${'x'.repeat(200)}… (800 more characters are not shown)`]
   );
   // A key, or a tool, named as something every object has.
   assert.deepEqual(lines('Bash', { command: 'ls', constructor: 'x', toString: 1 }), [
@@ -438,7 +438,7 @@ test('the file a card asks about is named whole: its title goes over as many lin
   assert.ok(title.length < 400, `${title.length} characters`);
   assert.ok(title.startsWith('Write /srv/d/d/'));
   assert.ok(title.endsWith('/d/authorized_keys?'));
-  const cut = /⋯ ([\d,]+) characters not shown ⋯/.exec(title);
+  const cut = /⋯ ([\d,]+) characters are not shown ⋯/.exec(title);
   assert.ok(cut, title);
   assert.equal(
     title.length - cut[0].length + Number(cut[1].replace(/,/g, '')),

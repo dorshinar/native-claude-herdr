@@ -139,7 +139,7 @@ test('who pressed: the same command run by nobody (a script, the pane itself) ca
     await cx.settle();
     assert.deepEqual(far.asked, [], 'a script: nothing goes to the far side');
     assert.equal(v.composer.text(), '/rename the box');
-    assert.equal(v.error, 'Not sent: press Enter in the pane for a command or a shell line');
+    assert.equal(v.error, 'Not sent: press Enter in the pane for a command or a shell command');
   }
   const far = farSide();
   const { v, cx } = await realPane();

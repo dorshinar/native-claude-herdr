@@ -1,6 +1,6 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { asJson, duration, endTrimmed, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+import { asJson, duration, endTrimmed, notShown, oneLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
 import { endWord, taskRuns, taskSince, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
@@ -1006,7 +1006,7 @@ function describeCall(row, cwd, home) {
       const SHOWN = 60;
       const head =
         all.length > SHOWN
-          ? `${all.slice(0, SHOWN).join('\n')}\n\n… and ${plural(all.length - SHOWN, 'more line')}`
+          ? `${all.slice(0, SHOWN).join('\n')}\n\n… ${notShown(all.length - SHOWN, 'more line')}`
           : loaded;
       return {
         ...base,

@@ -180,7 +180,7 @@ test('23B1: a bare api_retry is not the turn\'s retry; a retry ends with the ans
 test('23B2: a plain note cut at its cap says how much was cut', async () => {
   const { noticeLines } = await import('../mod/rowparts.js');
   const lines = noticeLines({ text: Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join('\n') });
-  assert.equal(lines.at(-1), '… 20 more lines');
+  assert.equal(lines.at(-1), '… 20 more lines are not shown');
   assert.equal(lines.at(-2), 'line 40');
   assert.deepEqual(noticeLines({ text: 'a\nb' }), ['a', 'b']);
 });

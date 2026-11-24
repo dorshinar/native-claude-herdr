@@ -15,6 +15,7 @@ import {
   depthOf,
   duration,
   grouped,
+  notShown,
   oneLine,
   shortPath,
   stripAnsi,
@@ -188,6 +189,29 @@ export function responseFor(ask, key, text) {
     ? { behavior: 'deny', message: said || 'The user declined.' }
     : { behavior: 'allow' };
 }
+
+// What Esc does to a card, by the kind of card: the card's own word for its "no", and
+// true of what Esc sends there (asks.js `deny`). A permission is denied (its button
+// "Deny", the answer `deny`); a plan is kept planning; a question is skipped ("Skip":
+// the answer says he declined to answer); a server's form is cancelled (the answer
+// `cancel`: its Decline button answers `decline`, Esc does not); any other request of a
+// server is declined ("Decline"). Every line that names Esc on a card reads this: a
+// card that could not be drawn said "Esc declines it" of whatever it was.
+// (Asked where a card could not be drawn, too: of a request that reads as nothing it
+// answers as of a permission, and throws nothing.)
+export function escVerb(ask) {
+  let form = false;
+  try {
+    form = isForm(ask);
+  } catch {
+    form = false;
+  }
+  if (form) return 'cancels';
+  if (ask?.kind === 'elicitation') return 'declines';
+  if (ask?.kind === 'question') return 'skips';
+  return ask?.kind === 'plan' ? 'keeps planning' : 'denies';
+}
+export const escSays = ask => (ask?.kind === 'plan' ? `Esc ${escVerb(ask)}` : `Esc ${escVerb(ask)} it`);
 
 // Whether a card's "no" has a place for words (`responseFor`: its `message`). Not that of
 // an MCP server's request: `decline` is all there is of that answer, and words taken
@@ -375,9 +399,11 @@ export const elicitFields = req => formOf(req).fields;
 // shown is no yes. It is declined, or answered where it is shown whole.
 export const elicitUnshown = req => formOf(req).more;
 
-// What the card of such a form says, and what its yes is refused with.
+// What the card of such a form says, and what its yes is refused with. (The way to fill
+// it in is true as said: /terminal under the card ends Claude Code here and takes the
+// conversation along, not the form, which is gone with the Claude Code that asked.)
 export const UNSHOWN_SAYS =
-  'This form has more fields or choices than are shown: it can only be declined here. Decline it, or answer it in a terminal.';
+  'This form has more fields or choices than are shown: it can only be declined here. Decline it; to fill it in, go on in a terminal with /terminal and have Claude ask again.';
 
 // What the form holds as the answer's content, or what is wrong with it:
 // { content } | { error, key }. `values`: Map of key → string | boolean | option value.
@@ -473,7 +499,7 @@ export function cutSays(chars, items) {
 // The place of a cut said as what it is, not drawn as if it were a line of the text.
 export const cutSaid = (runs, text) => {
   const found = CUT_LINE.exec(text);
-  return found ? [[`⋯ ${grouped(found[1])} characters not shown ⋯`, 'comment']] : runs;
+  return found ? [[`⋯ ${notShown(Number(found[1]), 'character')} ⋯`, 'comment']] : runs;
 };
 
 // The keys of a call's input that its card draws, by tool: its heading and its box hold
@@ -534,7 +560,7 @@ function asItIs(name, value) {
     .replace(/\s+/g, ' ')
     .trim();
   return text.length > VALUE
-    ? `${key}: ${text.slice(0, VALUE)}… (${grouped(text.length - VALUE)} more characters)`
+    ? `${key}: ${text.slice(0, VALUE)}… (${notShown(text.length - VALUE, 'more character')})`
     : `${key}: ${text}`;
 }
 
@@ -727,7 +753,7 @@ const HEADING = 300;
 export function headed(text, most = HEADING) {
   if (text.length <= most) return text;
   const head = Math.floor(most * 0.4);
-  const left = `⋯ ${grouped(text.length - most)} characters not shown ⋯`;
+  const left = `⋯ ${notShown(text.length - most, 'character')} ⋯`;
   return `${text.slice(0, head)}${left}${text.slice(head - most)}`;
 }
 

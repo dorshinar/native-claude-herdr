@@ -200,15 +200,45 @@ export function applyLines(state, text) {
   return count;
 }
 
-// What went wrong where a line of the log could not be read or a part of the pane could
-// not be drawn, as the line in its place says it: the kind of fault, in a person's
-// words. Never the JS message ("Cannot read properties of null (reading 'content')" is
+// What went wrong where a line of the log could not be read (`faultSays`: "it" is the
+// line) or a part of the pane could not be drawn (`drawSays`: a part is no line of a
+// shape, and what is off is what it shows), as the line in its place says it: the kind
+// of fault, in a person's words, with "my-claude" as the one that could not. Never the JS message ("Cannot read properties of null (reading 'content')" is
 // nothing to act on, and it can quote what the line held): that is kept where whoever
 // debugs looks (a row's `fault`, the status sheet's "Not understood", the pane's `faults`).
-export function faultSays(e) {
-  if (e instanceof RangeError) return 'it is too large or nested too deep';
-  if (e instanceof TypeError) return 'it has a shape my-claude does not know';
-  return 'my-claude ran into a fault of its own';
+export const OWN_FAULT = 'my-claude ran into a fault of its own';
+export function faultSays(e, what = 'it') {
+  if (e instanceof RangeError) return `${what} is too large or nested too deep`;
+  if (e instanceof TypeError) return `${what} has a shape my-claude does not know`;
+  return OWN_FAULT;
+}
+export const drawSays = e => faultSays(e, 'what it shows');
+
+// What every line of a part, a row or an agent that could not be drawn ends with: where
+// the fault itself is to be read (sheets.js `faultFacts`), which is the one thing a
+// person can do about such a line.
+export const FAULT_LISTED = '/status lists the fault.';
+
+// The pane's note of what could not be drawn (main.js `faults`), by a name ("card",
+// "row 12"): the first fault of that name (its trace, 2,000 characters: a frame drawn
+// again throws the same) and how often it threw. FAULTS_MOST names at most: one over
+// that is not kept, one that is kept goes on counting. The one writer, for a part
+// (main.js `part`), a row (transcript.js `rowOrError`) and an agent (`agentBody`):
+// the three disagreed on which fault was kept, on the count and on the cap.
+// (What was thrown may be anything, a thing with no words for itself too.)
+export const FAULTS_MOST = 40;
+export function faultNoted(faults, name, e) {
+  if (!faults) return;
+  const had = faults.get(name);
+  if (had) return void (had.times += 1);
+  if (faults.size >= FAULTS_MOST) return;
+  let fault;
+  try {
+    fault = String(e?.stack ?? e);
+  } catch {
+    fault = 'a fault with no words';
+  }
+  faults.set(name, { fault: fault.slice(0, 2000), times: 1 });
 }
 
 // A name the protocol or the store gives a thing (a line's type, a row's kind, a tool),
@@ -217,14 +247,14 @@ export function faultSays(e) {
 export const plainWord = value => (typeof value === 'string' && /^[\w.-]{1,40}$/.test(value) ? value : null);
 
 // Which kind of line of the log one is, for the line that says it could not be read:
-// whose it is and its type, with the word under that where it has one ("Claude Code's
-// system/task_started"). Nothing of what it holds.
-const WHOSE = { c: "Claude Code's", u: "the pane's own", b: "the helper's", h: "the conversation file's" };
+// whose it is (`whose`) and its type, with the word under that where it has one
+// ("system/task_started": `type`). Nothing of what it holds. (Only a line of one of the
+// four writers is read at all: `apply`.)
+const WHOSE = { c: "Claude Code's", u: "the pane's own", b: "the pane's helper's", h: "the conversation file's" };
 function lineKind(env, d) {
   const type = plainWord(d?.type);
   const under = plainWord(d?.subtype ?? d?.event?.type ?? d?.request?.subtype ?? d?.response?.subtype);
-  const whose = Object.hasOwn(WHOSE, env.k) ? WHOSE[env.k] : 'a';
-  return `${whose} ${type ? `${type}${under ? `/${under}` : ''}` : 'unnamed'} line`;
+  return { whose: WHOSE[env.k], type: type ? `${type}${under ? `/${under}` : ''}` : 'unnamed' };
 }
 
 export function apply(state, env) {
@@ -243,15 +273,15 @@ export function apply(state, env) {
     // the JS message. That is for whoever debugs: on the row (`fault`: no part of a
     // row draws it), and counted with the kinds of line the pane has no reading for,
     // which the status sheet lists ("Not understood").
-    const kind = lineKind(env, d);
+    const { whose, type } = lineKind(env, d);
     const fault = String(e?.message ?? e).slice(0, 200);
-    const counted = `could not read ${kind} (${fault})`;
+    const counted = `could not read ${whose} ${type} line (${fault})`;
     state.unknown.set(counted, (state.unknown.get(counted) ?? 0) + 1);
     note(
       state,
       at,
       'error',
-      `my-claude could not read an event (${kind}): ${faultSays(e)}. The lines after it are read.`,
+      `my-claude could not read one of ${whose} lines (${type}): ${faultSays(e)}. The lines after it are read.`,
       'store',
       { fault }
     );

@@ -77,7 +77,7 @@ test('"Always allow": a long rule hides no other rule\'s place, and a rule of se
   assert.equal(cut.lines[0], 'everywhere: Read(~/.ssh/**)');
   assert.match(
     cut.lines[1],
-    /^this conversation: Bash\(echo x+⋯ [\d,]+ characters not shown ⋯x+\)$/
+    /^this conversation: Bash\(echo x+⋯ [\d,]+ characters are not shown ⋯x+\)$/
   );
   assert.ok(cut.lines[1].length < 300, 'each place has its share of the room');
   // A line break inside a rule is written out: what follows it is not read as a place.

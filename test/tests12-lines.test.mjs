@@ -33,7 +33,7 @@ test('a quote goes in above a command when the cursor stands at the box’s star
   assert.equal(quoteText(v, 'the answer', cx), false);
   assert.equal(
     v.error,
-    'Not quoted: the box holds a "!" line, and the quote would run as part of it. Clear the box first.'
+    'Not quoted: the box holds a shell command, and the quote would run as part of it. Clear the box first.'
   );
   assert.equal(v.composer.text(), '!git status');
   assert.equal(v.composer.input.value(), 'git status');

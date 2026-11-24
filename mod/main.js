@@ -41,6 +41,7 @@ import { Agent, Caretaker, whichPanes } from './agent.js';
 import { ownPanes } from './agentabsent.js';
 import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
+import { escSays } from './askwords.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
 import {
@@ -68,14 +69,16 @@ import { startFolder } from './input.js';
 import { fileTarget } from './markdown.js';
 import { Newcomer, madeUp } from './newpane.js';
 import { authCard } from './notes.js';
-import { STANDS, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
+import { STANDS, awaySays, exitHelp, exitedBadly, readToEnd, standsAs } from './states.js';
 import {
   apply,
   applyLines,
   canSendNow,
   createState,
   cutOut,
-  faultSays,
+  FAULT_LISTED,
+  drawSays,
+  faultNoted,
   isBusy,
   lastOf,
   tasksShown,
@@ -266,7 +269,7 @@ export default class MyClaude extends View {
     this.refreshes = []; // when frames are still to come by themselves, ms from the first (`refreshSoon`)
     this.refreshAt = 0; // …and how far along those the 250 ms clock is
     this.trace = null; // the last frames, once the `stats` command asked for them
-    this.faults = new Map(); // a part of the pane that could not be drawn (`part`) → { fault: the JS error, times }: for whoever debugs
+    this.faults = new Map(); // a part, a row or an agent that could not be drawn → { fault: the JS error, times } (store.js `faultNoted`): "/status" lists them
     // -- what stands over the conversation
     this.failed = null; // the line above the box: { text, spawnedAt, since, stays } (`error`)
     this.nowAsked = new Set(); // the waiting messages Send now was asked for, until the turn takes them
@@ -405,6 +408,7 @@ export default class MyClaude extends View {
       resume: p.resume ?? null,
     });
     this.session.onChange = cx => this.changed(cx);
+    this.session.onFault = e => faultNoted(this.faults, 'reading the log', e);
     this.session.recorded = Boolean(p.fixture);
     this.composer = new Composer(this);
     // (What the session's ledger holds unsettled is kept beside the draft: composer.js `keepSending`.)
@@ -2731,14 +2735,15 @@ export default class MyClaude extends View {
     const stands = standsAs(this.session);
     const offline = stands === 'offline';
     const starting = stands === 'connecting' || stands === 'starting';
+    const away = offline ? awaySays(this.session) : null;
     const text = offline
-      ? 'Cannot reach Claude Code'
+      ? away.title
       : starting
         ? 'Starting Claude Code…'
         : 'What should we build?';
     const detail =
       offline
-        ? this.session.error
+        ? away.detail
         : s.history.loading
           ? 'Reading the conversation…'
           : this.cwd
@@ -2788,11 +2793,7 @@ export default class MyClaude extends View {
         .border_color(t.line)
         .text_size(SIZE.small)
         .text_color(t.muted)
-        .child(
-          div().child(
-            `Not connected${this.session.error ? `: ${oneLine(this.session.error, 200)}` : ''}. Trying again; what Claude does meanwhile shows when the link is back.`
-          )
-        );
+        .child(div().child(awaySays(this.session).note));
     // What the link itself says is the header's and the greeting's: the note goes by how
     // the conversation stood when it was last heard of.
     const stands = standsAs(this.session, { link: false });
@@ -2906,16 +2907,15 @@ export default class MyClaude extends View {
   // request had a shape nothing expected threw out of every frame, and again at every
   // start of that conversation, which then showed nothing at all.)
   // `name`: the part, in the id of its line and in the pane's note of the fault
-  // (`faults`: the JS message, for whoever debugs; the line says the kind of fault in
-  // a person's words, store.js `faultSays`). `says(why)`: the line. `shape(el)`: what
+  // (`faults`: the JS message, which "/status" lists; the line says the kind of fault in
+  // a person's words, store.js `drawSays`, and where to look). `says(why)`: the line. `shape(el)`: what
   // the line's element needs to stand where the part would (a height, a place).
   // `failed()`: told when the part threw.
   part(name, draw, says, { shape = el => el, failed = null } = {}) {
     try {
       return draw();
     } catch (e) {
-      const had = this.faults.get(name);
-      this.faults.set(name, { fault: had?.fault ?? String(e?.stack ?? e).slice(0, 2000), times: (had?.times ?? 0) + 1 });
+      faultNoted(this.faults, name, e);
       failed?.();
       return shape(
         div()
@@ -2924,7 +2924,7 @@ export default class MyClaude extends View {
           .py(4)
           .text_size(SIZE.tiny)
           .text_color(this.t.bad)
-      ).child(says(faultSays(e)));
+      ).child(`${says(drawSays(e))} ${FAULT_LISTED}`);
     }
   }
 
@@ -3448,7 +3448,7 @@ export default class MyClaude extends View {
                           this.asks.drew(ask, true);
                           return card;
                         },
-                        why => `This card could not be drawn: ${why}. Esc declines it.`,
+                        why => `This card could not be drawn: ${why}. ${escSays(ask)}.`,
                         { failed: () => this.asks.drew(ask, false) }
                       )
                     )

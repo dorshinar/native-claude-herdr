@@ -179,7 +179,7 @@ test('a string the log cut in its middle: the card says how many characters it d
     assert.equal(has(pane, SAYS), true, `${name}: opened`);
     // The marker is not drawn as if it were part of the text.
     assert.equal(note(pane, /characters cut\] …$/), null, name);
-    if (name !== "a server's tool") assert.equal(has(pane, '⋯ 12,345 characters not shown ⋯'), true, name);
+    if (name !== "a server's tool") assert.equal(has(pane, '⋯ 12,345 characters are not shown ⋯'), true, name);
   }
   // A string that was not cut says nothing.
   const whole = await card({ tool_name: 'Bash', input: { command: 'echo one' } });

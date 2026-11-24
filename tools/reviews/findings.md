@@ -5624,7 +5624,7 @@ sizes agree between the JS and `bridge.py`.
   (`main.js:2648`, `tools.js:904`, `rowparts.js:277`): a pending todo before an
   in-progress one with no `activeForm`: the row names one todo, the checklist
   another. Fix: one `currentTodo` beside `todoText`.
-- [~] **23C7 (low; ran; c23: (a), (b), (e) done; (c) kept as `?.`: 70 test draws have no budget; (d) `v.faults` left: a reader should exist: w23)**: `clean` has two bodies (`mermaid-layout.js:39`,
+- [x] **23C7 (low; ran; c23: (a), (b), (e) done; (c) kept as `?.`: 70 test draws have no budget; (d) w23: one writer, /status reads)**: `clean` has two bodies (`mermaid-layout.js:39`,
   `mermaid-scenes.js:20`: `#35;` decoded in flowcharts only); `transcript.js:212-229`
   `Budget.top` tells `take`'s rule a second time (three mutants live); the no-budget
   branches at `transcript.js:285`, `:297` are unreachable; `v.faults` has three
@@ -5666,7 +5666,7 @@ commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING say
   it restarted the conversation, under a card it is the card's "no" (read only).
   23H3's sentence. Corrected: "…Paste it again, or press Enter once more to go on
   with these words in its place."
-- [ ] **23W2 (low; ran: `p23w-says.mjs`)**: `transport.js:1960` under `main.js:2800`,
+- [x] **23W2 (low; ran: `p23w-says.mjs`)**: `transport.js:1960` under `main.js:2800`,
   `:2741`: a fault of the pane's own while reading draws "Not connected: my-claude
   could not go on reading the log: it has a shape my-claude does not know. It tries
   again.. Trying again; what Claude does meanwhile…": the link is fine, the retry is
@@ -5674,7 +5674,7 @@ commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING say
   state "Cannot reach Claude Code". Corrected: "my-claude could not go on reading the
   log (a fault of its own)", no sentence of its own about retrying, a "Not reading"
   head where the fault is the pane's.
-- [ ] **23W3 (low; read only)**: `askwords.js:388`: "Decline it, or answer it in a
+- [x] **23W3 (low; read only)**: `askwords.js:388`: "Decline it, or answer it in a
   terminal" names no way there, and a pending form does not move with /terminal.
   Corrected: "…this form can only be declined here. Decline it; to fill it in, go on
   in a terminal (/terminal) and have Claude ask again."
@@ -5686,10 +5686,10 @@ commands checked (`grep -c WITH_FILE` prints 4, and 0 at 234e0e5, as MORNING say
   lines or 1,600 characters"; the token named; and the lens' question (a terminal
   beside a blank pane whose Claude Code still holds the conversation; not run): the
   step now begins "close that pane's tab" (the main session).
-- [ ] **23W7 (low; ran)**: `rowparts.js:705`: "… 99960 more lines": the number is not
+- [x] **23W7 (low; ran)**: `rowparts.js:705`: "… 99960 more lines": the number is not
   grouped and nothing says the rest is not shown. Corrected:
   `… ${grouped(more)} more lines are not shown`.
-- [ ] **23W8 (low; read only)**: pairs: Esc on a card "cancels" / "declines" /
+- [~] **23W8 (low; read only; w23 did the pairs outside the box; the box's "Press Enter again" / "once more" and its five 'a "!" line' are box23b's)**: pairs: Esc on a card "cancels" / "declines" /
   "skips" (and "declines" said of a form, which Esc cancels, and of a question, which
   it skips); "it has a shape my-claude does not know" reused for parts of the pane,
   "my-claude" beside "the pane", `store.js:222` "the helper's" beside "the pane's
@@ -5745,11 +5745,11 @@ on six commits holds; the walk kills 13 of 20 hand mutants in box23's diff, the
   removed, the whole suite green): `composer.js:497` (`marksBy`'s guard), `:2336`
   (`land`'s early `landed(mark)`), `:1601` (`unbroken`'s said splice, apparently
   superseded by 23H9's `remember`). Delete or pin each.
-- [ ] **23T5 (low; ran)**: 23R1's caps: `asks.js:708` with `slice(0, UNSEEN + 1)` lives
+- [x] **23T5 (low; ran)**: 23R1's caps: `asks.js:708` with `slice(0, UNSEEN + 1)` lives
   (41 lines, one field both shown and counted); `FORM.key` at 800,000 lives; the
   off-by-ones on `FORM.choices/title/description/choice/order`, `colourChars`,
   `QUICK`, `EMPTY_MS`. Tests: `s/test/p23t-card.test.mjs`.
-- [ ] **23T6 (medium as gaps; ran)**: reachable survivors, the smallest test each:
+- [x] **23T6 (medium as gaps; ran)**: reachable survivors, the smallest test each:
   `tools.js:24` (M205: a tool answer as a list of parts), `format.js:51` (M067:
   `cost(1.5) === '$1.50'`), `main.js:3171` (M096: `skip === 1` draws neither the row
   nor the pager: "Show later (1 newer)"), `transcript.js:348` (M217: each line once

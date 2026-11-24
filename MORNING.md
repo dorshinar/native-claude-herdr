@@ -22,7 +22,7 @@ ways to get it are under this list.
   It prints 0 for the fourteenth install, and a higher number for any build since
   pass 21 (4 for the build the repo has now).
 - **What that build still does wrong, and the repo has fixed.** None of it loses a
-  conversation. The first four can meet you any day.
+  conversation. The first five can meet you any day.
   - **One very long line of code can blank the pane.** A Write or an Edit of a file
     with a very long line (a minified `.js`, a long JSON line, a lock file), the Read
     of one once its row is unfolded, or a code block of many long lines: drawing
@@ -41,6 +41,13 @@ ways to get it are under this list.
     typed runs with what the paste brought, also where the paste went in front of
     your command: "!ls" with a paste right behind the "!" ran the pasted words
     first. Let the paste land and look at the box before you press Enter.
+  - **A half-typed "/" command with a blank behind it runs on Enter.** "/cl " (with
+    the blank) and Enter clears the conversation, "/e " or "/q " puts it to sleep,
+    "/r " and "/n " start it anew: Enter takes the first command the letters match,
+    though no list is shown once the blank is typed. Until the newer build: look at
+    a "/" line before Enter, and delete a blank behind a name you did not finish.
+    (Found by pass 23's tests reviewer; the same lines are in the installed build;
+    being fixed in the repo as this is written.)
   - With two native panes in one tab, the keyboard can be in the other pane's box
     after an install or a reload. Click in the pane you mean.
   - A save or a `touch` of keys.json that changes no key kills Tab, ↑ and Esc in the

@@ -5401,6 +5401,10 @@ class Daemon:
         self.sending = threading.Lock()  # one message of the person at a time
         self.shut = None  # the Claude Code whose input the daemon closed, to end it
         self.unheard = None  # the Claude Code whose last words the daemon stopped waiting for (see kill_claude)
+        self.lines_heard = 0  # how many lines were taken of what the daemon's Claude Code says (see end_unsaid)
+        self.over_seen = None  # (the Claude Code that is over and has not said so, that count), and since when: the main loop's look
+        self.over_said = None  # the Claude Code whose end is said (see claude_over)
+        self.over_lock = threading.Lock()  # held to look at that and mark it: an end is said once
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
@@ -7050,6 +7054,7 @@ class Daemon:
             # with, an `init` named the conversation that had just been left.
             if not self.heard(proc):
                 continue
+            self.lines_heard += 1
             try:
                 msg = json.loads(line)
             except Exception:
@@ -7067,14 +7072,24 @@ class Daemon:
                     self.note("error", text="a message from Claude Code could not be read (%r); the rest goes on" % (e,))
                 except Exception as unsaid:
                     self.unsaid(unsaid)
-        code = proc.wait()
+        self.claude_over(proc, proc.wait())
+
+    def claude_over(self, proc, code):
+        """A Claude Code is over, with `code`: what it leaves with the daemon, and its
+        end said where it is the one the daemon has (see heard). On the thread that
+        read it, where its output ended; or by the main loop, of one whose output
+        does not end (see end_unsaid). Said once, whichever comes first."""
         self.flush_deltas()
         # Its workflows ended with it, and say no end: the lists they said last go
         # (see on_task_progress: a list is told against one of the same Claude Code).
         for task, had in list(self.lists.items()):
             if had[0][1] is proc:
                 self.lists.pop(task, None)
-        if self.heard(proc):
+        with self.over_lock:
+            first = self.heard(proc) and proc is not self.over_said
+            if first:
+                self.over_said = proc
+        if first:
             self.state = "exited"
             self.exit = {"code": code}
             self.pending.clear()
@@ -7088,6 +7103,43 @@ class Daemon:
             self.save()
             if again:
                 threading.Thread(target=self.start_without_cut, args=(proc,), daemon=True).start()
+
+    def end_unsaid(self):
+        """Claude Code's end is learned where its output ends (read_stdout). One that
+        died while something else holds that output open (a child that took the pipe
+        along and lives on; a wrapper named by MY_CLAUDE_BIN) said no end: the state
+        stayed "running" with no `exit` line, a turn nobody runs, for as long as the
+        pipe was held. Looked at by the main loop, once a second: a Claude Code the
+        daemon has that is over, whose end is not said and whose reader still reads.
+        Where that stood for LAST_WORDS_S with no line read of it, its end is said
+        here as the reader says it (claude_over), and nothing more of it is taken, as
+        of one whose last words an end gave up on (see kill_claude).
+        Every other end is over long before: the process ends, its output ends within
+        moments, the reader says `exit` and the look finds that said. A reader that
+        is still taking what was said (a slow disk) is not at a held pipe: each line
+        it takes starts the wait again. And never while a start or an end of Claude
+        Code is under way: that one waits for the last words itself."""
+        proc, reader = self.proc, self.reader
+        if (not proc or proc.poll() is None or proc is self.over_said or not self.heard(proc)
+                or not reader or not reader.is_alive()):
+            self.over_seen = None
+            return
+        seen = (proc, self.lines_heard)
+        if not self.over_seen or self.over_seen[0] != seen:
+            self.over_seen = (seen, time.time())
+            return
+        if time.time() - self.over_seen[1] < LAST_WORDS_S or not self.starting.acquire(False):
+            return
+        try:
+            if proc is self.proc and reader is self.reader and seen[1] == self.lines_heard:
+                try:
+                    self.claude_over(proc, proc.poll())
+                except Exception as e:
+                    self.unsaid(e)  # (the daemon's loop goes on, whatever becomes of a note)
+                self.unheard = proc
+        finally:
+            self.starting.release()
+        self.over_seen = None
 
     def refused_in(self, text):
         """Keeps the entry Claude Code names where its words say that it does not have
@@ -7643,7 +7695,9 @@ class Daemon:
         proc, reader = self.proc, self.reader
         if proc and proc.poll() is None:
             self.end_process(proc)
-        if reader and reader is not threading.current_thread():
+        # (One whose last words were given up on is not waited for a second time: a
+        # wake after end_unsaid stood here for LAST_WORDS_S more.)
+        if reader and reader is not threading.current_thread() and not (proc and proc is self.unheard):
             reader.join(LAST_WORDS_S)
             if reader.is_alive():
                 self.unheard = proc
@@ -8788,6 +8842,7 @@ class Daemon:
                 break
             if self.adopts:
                 self.reap()
+            self.end_unsaid()
             self.tend_left()
             self.tend_log()
             quiet = self.unread_for(time.time())

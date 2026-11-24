@@ -8,9 +8,20 @@ slot's file said `shells: 1, shells_ended: true`, and the command ran on with no
 and no row's end. The look and the start are one step now, under a lock the end takes
 its list under: either the line is told that it was not run (the sentence a line that
 is not taken has: `not_run`), or its shell is in the list and is ended.
+
+23D2: Claude Code's end was learned only where its output ends. One that died in a turn
+while something else held that pipe (a child that took it along; a wrapper under
+MY_CLAUDE_BIN could) said no end: the state stayed `running` and no `exit` line came,
+for as long as the pipe was held. The daemon's own loop looks once a second: a Claude
+Code that is over, whose reader still stands at the pipe and has taken no line for
+LAST_WORDS_S, has its end said there, once, as the reader says it.
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d23.py' -v
 """
 import os
+import signal
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -201,6 +212,176 @@ class AStopAsALineBegins(d21.Jobs):
         self.assertTrue(tb.until(lambda: len(tb.notes(d, "bash_done")) == 3, 15))
         self.assertEqual(sorted((note["uuid"], note["stdout"], note["code"]) for note in tb.notes(d, "bash_done")[1:]),
                          [("s1", "s1\n", 0), ("s2", "s2\n", 0)])
+        self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+
+
+# A stand-in Claude Code that is a process of its own (the tests' usual one is none: its
+# "pipe" closes when the test says that it ended). It answers what it is asked; at the
+# first message of the person it says `running` and then, by its second argument:
+#   holds    starts a child that keeps its stdout and stderr (in a session of its own,
+#            as a tool's child that outlives it), writes the child's number, and dies
+#   dies     dies (a crash: exit 1 and no result)
+#   says     writes 12 lines of an answer at once, and dies
+STAND_IN = r"""
+import json, os, subprocess, sys
+pidfile, how = sys.argv[1], sys.argv[2]
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get('type') == 'control_request':
+        print(json.dumps({'type': 'control_response', 'response': {'subtype': 'success', 'request_id': m['request_id'], 'response': {}}}), flush=True)
+    elif m.get('type') == 'user':
+        print(json.dumps({'type': 'system', 'subtype': 'session_state_changed', 'state': 'running'}), flush=True)
+        if how == 'holds':
+            child = subprocess.Popen(['sleep', '20'], stdin=subprocess.DEVNULL, start_new_session=True)
+            with open(pidfile + '.tmp', 'w') as f:
+                f.write(str(child.pid))
+            os.rename(pidfile + '.tmp', pidfile)
+        if how == 'says':
+            for n in range(12):
+                print(json.dumps({'type': 'system', 'subtype': 'status', 'status': 'word %d' % n}), flush=True)
+        if how != 'stays':
+            os._exit(1)
+"""
+
+
+class ClaudeCodeDiesWhileItsOutputIsHeld(unittest.TestCase):
+    """23D2, with a daemon whose `run` is on a thread of the test and whose Claude Code
+    is a real process."""
+
+    def setUp(self):
+        self.pids = []
+        self.addCleanup(self.end_mine)
+
+    def end_mine(self):
+        # Only what this class started: the stand-ins (each its own group), and the
+        # child of one by the number it wrote.
+        for pid in self.pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+    def serves(self, slot, *hows):
+        """A daemon at rest whose own loop runs, and whose Claude Code is the stand-in
+        above: the first one started is of the first kind in `hows`, the next of the
+        next (and of the last from there on)."""
+        d = tb.a_daemon(slot)
+        d.held_by_pid = os.path.join(d.cwd, "holder")
+        script = os.path.join(d.cwd, "standin.py")
+        with open(script, "w") as f:
+            f.write(STAND_IN)
+        d.launched = []
+
+        def launch(argv, env):
+            how = hows[min(len(d.launched), len(hows) - 1)]
+            proc = subprocess.Popen([sys.executable, "-I", "-S", script, d.held_by_pid, how], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
+            self.pids.append(proc.pid)
+            d.launched.append(proc)
+            return proc
+
+        d.launch = launch
+        thread = threading.Thread(target=d.run, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 20)
+        self.addCleanup(d.ending.set)
+        self.addCleanup(setattr, d, "stopping", True)
+        self.assertTrue(tb.until(lambda: len(d.launched) == 1 and d.up.is_set() and tb.notes(d, "spawn"), 10))
+        self.assertTrue(tb.until(lambda: d.state != "starting" or any(e["d"].get("type") == "control_response" for e in tb.log_of(d)), 10))
+        return d, thread
+
+    def exits(self, d):
+        return [(note.get("code"), note.get("error")) for note in tb.notes(d, "exit")]
+
+    def kept(self, d):
+        return bridge.read_json(os.path.join(d.dir, "meta.json"), {})
+
+    def holder(self, d):
+        self.assertTrue(tb.until(lambda: os.path.exists(d.held_by_pid), 10))
+        with open(d.held_by_pid) as f:
+            self.pids.append(int(f.read()))
+        return self.pids[-1]
+
+    def test_its_end_is_said_all_the_same(self):
+        d, thread = self.serves("d23d2a", "holds", "stays")
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}).get("ok"), True)
+        holder = self.holder(d)
+        claude = d.launched[0]
+        self.assertTrue(tb.until(lambda: claude.poll() is not None, 10))
+        died = time.time()
+        # Within LAST_WORDS_S and the loop's second (and what a loaded machine adds).
+        self.assertTrue(tb.until(lambda: self.exits(d), bridge.LAST_WORDS_S + 6), "Claude Code is dead and the daemon says `%s`" % d.state)
+        took = time.time() - died
+        self.assertGreaterEqual(took, bridge.LAST_WORDS_S - 0.2, "said before its last words were waited for")
+        self.assertEqual(self.exits(d), [(1, None)])
+        self.assertTrue(tb.until(lambda: self.kept(d).get("state") == "exited", 3))
+        self.assertEqual((d.state, d.exit, d.running()), ("exited", {"code": 1}, False))
+        self.assertTrue(bridge.alive(holder), "the test's holder of the pipe is gone: nothing was held")
+        self.assertTrue(d.reader.is_alive())
+        status = d.handle({"op": "status"})["meta"]
+        self.assertEqual((status["state"], status["exit"]), ("exited", {"code": 1}))
+        # The next message wakes Claude Code, as after any end, and does not wait for
+        # the last words of the one before a second time (30 s here).
+        with mock.patch.object(bridge, "LAST_WORDS_S", 30.0):
+            began = time.time()
+            self.assertEqual(d.handle({"op": "user", "text": "are you there", "uuid": "m2"}).get("ok"), True)
+            self.assertLess(time.time() - began, 15.0)
+        self.assertEqual((len(d.launched), d.running()), (2, True))
+        self.assertTrue(tb.until(lambda: d.state == "running", 5))
+        # What holds the pipe lets go at last: the reader of the one that died ends,
+        # and says no second end, of the Claude Code that runs now least of all.
+        old = [t for t in threading.enumerate() if getattr(t, "_target", None) == d.read_stdout and t is not d.reader]
+        os.kill(holder, signal.SIGKILL)
+        self.assertTrue(tb.until(lambda: not any(t.is_alive() for t in old), 10))
+        time.sleep(0.3)
+        self.assertEqual(self.exits(d), [(1, None)])
+        self.assertEqual((d.state, d.running()), ("running", True))
+        self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+        thread.join(25)
+        self.assertFalse(thread.is_alive())
+
+    def test_an_ordinary_end_is_said_once(self):
+        # The order of every other end: the process is over, its output ends within
+        # moments, the reader says `exit`. The look finds nothing to say.
+        d, thread = self.serves("d23d2b", "dies")
+        self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}).get("ok"), True)
+        self.assertTrue(tb.until(lambda: self.exits(d), 10))
+        self.assertEqual(d.state, "exited")
+        # (Three rounds of the look behind LAST_WORDS_S, which is made short for them.)
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.5):
+            time.sleep(3.5)
+        self.assertEqual(self.exits(d), [(1, None)])
+        self.assertEqual((d.state, d.exit, d.unheard), ("exited", {"code": 1}, None))
+        self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
+        thread.join(20)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(self.exits(d), [(1, None)])
+
+    def test_last_words_that_are_still_being_taken_are_not_cut_short(self):
+        # A healthy end that is slow: Claude Code said much and died, and the daemon
+        # takes long over each line (a slow disk), longer over all of them than
+        # LAST_WORDS_S. The reader is no reader that stands at a held pipe: every line
+        # is taken, and the end is said once, behind the last.
+        d, thread = self.serves("d23d2c", "says")
+        real = d.on_message
+        taken = []
+
+        def on_message(msg):
+            if msg.get("subtype") == "status":
+                time.sleep(0.25)
+                taken.append((msg["status"], len(self.exits(d))))
+            return real(msg)
+
+        d.on_message = on_message
+        with mock.patch.object(bridge, "LAST_WORDS_S", 1.0):
+            self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}).get("ok"), True)
+            self.assertTrue(tb.until(lambda: self.exits(d), 15))
+            time.sleep(2.5)
+        self.assertEqual(taken, [("word %d" % n, 0) for n in range(12)])
+        self.assertEqual(self.exits(d), [(1, None)])
+        self.assertEqual(d.unheard, None)
         self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
         thread.join(20)
         self.assertFalse(thread.is_alive())

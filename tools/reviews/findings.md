@@ -4721,3 +4721,43 @@ reload identical to adc25e6; at rest no call of any kind.
 - Unverified by the lens: whether `focused()` is null while the app is in the
   background (44 model cells over 2 s for a local pane rest on "own pane not listed
   AND no local tab in front", which the live facts do not reach).
+
+## 22Q: protocol (at f195d74; probes in /tmp/p22-proto/), 22B: bugs-rows (at f195d74; probes in /tmp/p22-rows/probes/)
+
+Two mediums (22Q1, 22B1), lows. Held: 21Q1's fix on all 24 recordings (7 tasks: one row
+an end at every prefix, the last run's status and report, rows identical to the old
+code) and in the 1,260 live-shaped cells of the rows lens' table of 10,920 (runs × lines
+× orders × namings × kinds) but for 22B3; run ids are fixed-length (a base-36 time
+padded to nine, a dash, eight hex: plain string comparison is right); a workflow's
+lines carry `run_id`, another id than `workflow_run`; `state.open` against the old walk
+(0 of 251,063 steps differ); the three ways of reading every fixture agree; no layout
+under the bounds over 16 ms.
+
+- [x] **22Q1 = 22B5 (medium; ran)**: a run was learned only from the system's lines: in
+  a conversation READ BACK from its file (the messages alone, each naming its run) an
+  agent that ran twice showed the second run's status over the first run's report, and
+  taken up live it read "running" over the old report. Fixed (`mod/store.js`): a
+  message keeps its run (`run: laterRun(…)`) and, where it names a later run than the
+  task's, takes what the earlier end left off first; `task_started` clears where the
+  task ended by any word (`endedAt`, a state that says ended, another run than the
+  task's).
+- [x] **22B1 (medium; ran the store; the notice's text is in 2.1.330's binary, not seen
+  live)**: a `<task-notification>` with a task id and NO `<status>` (a command in the
+  background that "appears to be waiting for interactive input") was taken for an end:
+  the row read "finished" over a command that still waited, and when it really ended
+  no row said so. 21Q1 had made the second half worse. Fixed: such a message is a note
+  under a key of its own (`<id>#word`) and leaves the task as it is.
+- [x] **22Q2 = 22B4 (low; ran; a regression of 21Q1's fix; the order "message before
+  its line" is not on today's wire)**: the message's row was keyed by the run where no
+  line had been read, the line's row by the count: two rows for one end; and a file
+  that names no run, then the task taken up live, lost the live end's row. Fixed: both
+  are keyed by the run where it is named; `runs` is the set of runs whose line was read.
+- [x] **22B3 (low; ran)**: `OF_AN_END` lacked a workflow's `counts` and `failures`: the
+  second run's end showed the first run's "agent a: boom". Added.
+- [x] **22Q3 = 22B2 (low; ran)**: `skillCall` was set by an agent's Skill call (its
+  words stay inside the agent) and cleared only on live lines, not in a conversation
+  read back. Fixed: set for Claude's own calls only; cleared in `assistant()`, which
+  both ways of reading go through.
+- `test/b22-rows.test.mjs` (9, all red before).
+- Not got to: whether a workflow's task id starts again; whether any path sends the
+  message before its line; how the rows of these states are DRAWN (`rowparts.js`).

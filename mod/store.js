@@ -419,17 +419,13 @@ function fromClaude(state, d, at) {
     case 'stream_event':
       return stream(state, d, at);
     case 'assistant':
-      // (A skill's words come right behind its call's answer: once Claude goes on, or
-      // the turn ends, a call that had none is no longer waited for. A skill without
-      // files says no folder, and its call took the words of the next skill, one the
-      // person typed.)
-      if (!d.parent_tool_use_id) state.skillCall = null;
       return assistant(state, d.message, d.parent_tool_use_id, at, d);
     case 'user':
       return user(state, d, at, false);
     case 'system':
       return system(state, d, at);
     case 'result':
+      // (As where Claude goes on: `assistant`.)
       state.skillCall = null;
       return result(state, d, at);
     case 'control_request':
@@ -794,6 +790,11 @@ export const STOPPED_FOR_MESSAGE = 'Stopped to answer your new message';
 
 // One finished block of an assistant message (live), or a whole message (history).
 function assistant(state, message, parent, at, wrapper) {
+  // (A skill's words come right behind its call's answer: once Claude goes on, a call
+  // that had none is no longer waited for, live and in a conversation read back. A
+  // skill without files says no folder, and its call took the words of the next skill,
+  // one the person typed.)
+  if (!parent) state.skillCall = null;
   if (!message || orphan(state, parent)) return;
   // After a refusal fallback, or a tool call that could not be read: this message stands
   // in for the ones it names.
@@ -919,7 +920,9 @@ function toolResult(state, toolId, content, isError, structured, at, meta) {
     structured: structured ?? null,
   };
   row.state = isError ? 'error' : 'done';
-  if (row.name === 'Skill' && !isError) state.skillCall = toolId;
+  // (Claude's own call: an agent's skill has its words inside the agent, and its call
+  // took the next words of a skill at the top.)
+  if (row.name === 'Skill' && !isError && !row.parent) state.skillCall = toolId;
   if (meta?.non_execution_kind) {
     row.denied = meta.non_execution_kind;
     row.state =
@@ -1386,6 +1389,24 @@ function user(state, d, at, historical) {
       );
       if (!ended) return;
     }
+    // A word of a task that goes on (2.1.330 `j1o`: a command in the background "appears
+    // to be waiting for interactive input": a task's id, no <status>): shown, and the
+    // task is as it was. Taken for an end it read "finished" over a command that still
+    // waited, and the row of its real end was this one's.
+    if (id && !ended) {
+      const record = state.tasks.get(id) ?? {};
+      const words = (record.words ?? 0) + 1;
+      task(state, id, { id, words });
+      const word = said('summary');
+      return void taskNote(
+        state,
+        at,
+        `${id}#word`,
+        words,
+        word === null ? 'A background task has news' : unescaped(word),
+        'event'
+      );
+    }
     if (id) {
       // In a conversation read back from its file this message is all there is of the
       // task: it ends the row of the call that started it.
@@ -1409,9 +1430,13 @@ function user(state, d, at, historical) {
       // counting them, except where no run is named: a conversation of an older Claude
       // Code, `noted` ends said and `told` messages read.)
       const run = typeof d.origin?.runId === 'string' ? d.origin.runId : null;
-      const nth = run === null ? undefined : before.runs?.[run];
+      // (A later run than any heard of, where the messages are all there is of the
+      // task, a conversation read back from its file: what the earlier end left is
+      // that run's. The second run's status stood over the first run's report.)
+      if (run !== null && typeof before.run === 'string' && run > before.run)
+        for (const key of OF_AN_END) delete before[key];
       const counted = Boolean(before.endedAt) || (before.noted ?? 0) > (before.told ?? 0);
-      const known = run === null ? counted : nth !== undefined;
+      const known = run === null ? counted : Boolean(before.runs?.[run]);
       const again =
         run === null
           ? counted && (!before.endedAt || (before.noted ?? 0) > (before.told ?? 0) + 1)
@@ -1423,9 +1448,10 @@ function user(state, d, at, historical) {
         status: known || again ? before.status : (how ?? 'completed'),
         report: before.report ?? (again ? null : result),
         told: (before.told ?? 0) + 1,
-        // (The row of this end's news: the one the system's line of this run made, where
-        // it made one; a run no line told of has a row by its own name.)
-        noteOf: run === null ? (before.told ?? 0) + 1 : (nth ?? run),
+        run: laterRun(before.run, run),
+        // (The row of this end's news is named by the run, as the row the system's line
+        // of that run makes: whichever of the two comes first, one end is one row.)
+        noteOf: run ?? (before.told ?? 0) + 1,
         // (Of a first end as well, where the task runs again: its counts, failures
         // and usage are not the running task's.)
         ...(flow && !again
@@ -1782,8 +1808,17 @@ function system(state, d, at) {
       // again after a Stop): what its first end left is that run's, and `task` clears
       // nothing. The row read "background" over the first run's report, and "failed"
       // over it when the second run failed.
+      // (Ended: by the system's line; or this start names another run than the one the
+      // task was on, or a run of a task that says it ended and names none: ended by a
+      // message alone, in a conversation read back and then taken up live, or by a word
+      // of its state alone. A start that names no run is the daemon's, of a workflow
+      // read back behind its message: that message's counts are this run's.)
       const ended = state.tasks.get(d.task_id);
-      if (ended?.endedAt) for (const key of OF_AN_END) delete ended[key];
+      const another =
+        typeof d.run_id === 'string' &&
+        d.run_id !== ended?.run &&
+        (typeof ended?.run === 'string' || SAYS_ENDED.has(ended?.status));
+      if (ended && (ended.endedAt || another)) for (const key of OF_AN_END) delete ended[key];
       task(state, d.task_id, {
         id: d.task_id,
         toolId: d.tool_use_id ?? null,
@@ -1851,12 +1886,10 @@ function system(state, d, at) {
         endedAt: at,
         output: d.output_file ?? null,
         noted: (before.noted ?? 0) + 1,
-        // (Which run ended, and the how-manieth end said it was: the message to Claude
-        // of this end names the run.)
+        // (Which run ended, and that its end was said: the message to Claude of this
+        // end names the run.)
         run: laterRun(before.run, d.run_id),
-        ...(typeof d.run_id === 'string'
-          ? { runs: { ...before.runs, [d.run_id]: (before.noted ?? 0) + 1 } }
-          : {}),
+        ...(typeof d.run_id === 'string' ? { runs: { ...before.runs, [d.run_id]: true } } : {}),
         // A workflow's end may carry where its agents stood last (`workflow_progress`).
         workflow: endRows(before.workflow, d.workflow_progress),
         limitWait: before.limitWait ? 0 : null,
@@ -1879,7 +1912,7 @@ function system(state, d, at) {
           state,
           at,
           d.task_id,
-          now.noted,
+          typeof d.run_id === 'string' ? d.run_id : now.noted,
           agent
             ? `Agent "${now.description ?? 'task'}" ${how}`
             : d.summary && d.summary !== now.description
@@ -2370,7 +2403,10 @@ function laterRun(a, b) {
   if (typeof b !== 'string') return typeof a === 'string' ? a : null;
   return typeof a === 'string' && a > b ? a : b;
 }
-const OF_AN_END = ['endedAt', 'report', 'summary', 'output', 'usage'];
+const SAYS_ENDED = new Set(['completed', 'failed', 'stopped']);
+// (A workflow's counts and failures too: the second run's end showed "agent a: boom" of
+// the first where its own message named no failure.)
+const OF_AN_END = ['endedAt', 'report', 'summary', 'output', 'usage', 'counts', 'failures'];
 
 function task(state, id, patch) {
   if (!id) return;

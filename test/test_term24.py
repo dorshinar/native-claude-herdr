@@ -64,6 +64,16 @@ PIECES = [
 TEXT = ("\0\0ELF" + JUNK + JUNK.join(PIECES) + JUNK + "\n// Version: 9.8.7\n").encode("utf-8")
 
 
+# Runs a program and says what it printed and the most memory it held (KB).
+MEASURED = (
+    "import json, os, subprocess, sys\n"
+    "child = subprocess.Popen(sys.argv[1:], stdout=subprocess.PIPE)\n"
+    "out = child.stdout.read()\n"
+    "used = os.wait4(child.pid, 0)[2]\n"
+    "sys.stdout.write(json.dumps({'out': out.decode('utf-8'), 'kb': used.ru_maxrss}))\n"
+)
+
+
 def crude(data):
     """The first try (a window of text around each mark): kept here to show its fault."""
     import re
@@ -343,12 +353,12 @@ class TheRealPrograms(unittest.TestCase):
             self.skipTest("no %s on this machine" % path)
         tmp = tempfile.mkdtemp(prefix="mc-term24-")
         self.addCleanup(shutil.rmtree, tmp, True)
-        child = subprocess.Popen([sys.executable, "-I", HELPER, "scan", "--bin", path, "--state", tmp], stdout=subprocess.PIPE)
-        out = child.stdout.read()
-        _, _, used = os.wait4(child.pid, 0)
-        child.stdout.close()
-        child.returncode = 0
-        return json.loads(out), used
+        # Its memory is measured by a small process of its own: a child's high-water
+        # mark begins at what its parent held when it was started, and in the whole
+        # suite this process holds 300 MB (the helper "used" 311 MB there, and 45 alone).
+        done = subprocess.run([sys.executable, "-I", "-c", MEASURED, sys.executable, "-I", HELPER, "scan", "--bin", path, "--state", tmp], capture_output=True, text=True, timeout=120)
+        measured = json.loads(done.stdout)
+        return json.loads(measured["out"]), measured["kb"]
 
     def check(self, version):
         said, used = self.scanned(version)
@@ -369,7 +379,7 @@ class TheRealPrograms(unittest.TestCase):
             self.assertLessEqual(len(c["description"]), 400)
         # Bounded: its own limit in time (three seconds on a quiet machine), 100 MB.
         self.assertLess(said["ms"], builtins_py.SECONDS * 1000 + 2000)
-        self.assertLess(used.ru_maxrss, 100 * 1024)
+        self.assertLess(used, 100 * 1024)
 
     def test_2_1_331(self):
         self.check("2.1.331")

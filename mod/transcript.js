@@ -205,26 +205,13 @@ class Budget {
   }
 
   // What the lines of a block cost over what they were paid as lines (`cost` calls: the
-  // pieces of long lines), paid if all of it is there: from the sum its lines came from
-  // and then from the other (`asked`: a block the person paged), never past them. Nothing
-  // is free here: a block a find stands in shows its lines, plain where this says no.
+  // pieces of long lines), paid as one line of that cost is (`take`), all of it or none:
+  // from the sum its lines came from, else from the other (`asked`: a block the person
+  // paged), never past them. Nothing is free here: a block a find stands in shows its
+  // lines, plain where this says no.
   top(cost, asked = false) {
     const sums = asked ? ['asked', 'own'] : this.hand ? ['own', 'asked'] : ['own'];
-    let have = 0;
-    for (const from of sums) have += Math.max(0, this[from]);
-    if (have < cost) return false;
-    if (this.all < cost) {
-      this.capped = true;
-      return false;
-    }
-    let left = cost;
-    for (const from of sums) {
-      const part = Math.min(left, Math.max(0, this[from]));
-      this[from] -= part;
-      left -= part;
-    }
-    this.all -= cost;
-    return true;
+    return sums.some(from => this.take(from, 1, cost) === 1);
   }
 
   // Whether so many characters more go to the colourer in this drawing.
@@ -277,11 +264,10 @@ const plainRun = line => (line ? [[line, null]] : []);
 // the text is that the colourer would read; `over`: what a line's own charge pays of its
 // pieces. Paid: the reading, where the language is read letter by letter (`colours`),
 // and what the pieces cost over the lines' charge (`paysPieces`). (Where nothing is
-// drawn to a budget, the characters one drawing may give the colourer are a block's.)
+// drawn to a budget all of it is paid, as in `afforded`: a row is always drawn to one,
+// `rowOrError` and `agentBody`, and a card colours its own lines.)
 function pageRuns(v, page, lang, chars, colour, plain) {
-  const budget = v.budget;
-  const reads = scanned(lang) ? chars : 0;
-  if (budget ? !budget.colours(reads) : reads > CAPS.colourChars) return plain();
+  if (v.budget?.colours(scanned(lang) ? chars : 0) === false) return plain();
   const lines = colour();
   return paysPieces(v, page, piecesCost(lines), CAPS.linePieces) ? lines : plain();
 }
@@ -293,7 +279,7 @@ function paysPieces(v, page, calls, over) {
   const more = calls - (page.shown - page.start) * over;
   if (!(more > 0)) return true;
   if (more > CAPS.overLines) return false;
-  return v.budget ? v.budget.top(more, page.pages > 0) : true;
+  return v.budget?.top(more, page.pages > 0) ?? true;
 }
 
 // Whether what is being drawn pays for one thing of `cost` calls that shows whole or not

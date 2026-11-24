@@ -236,7 +236,8 @@ export class Composer {
     this.counted = null; // the text the box's pastes were last counted for, where that is not the last text it reported (`typed`): the text without Enter's line break (`submitText`)
     this.fresh = new Set(); // the numbers the pane itself just folded or put back: their tokens come with the box's next text
     this.limbo = null; // the pastes the person's last change took out of the box, for an undo of it: { removed, pastes, at }
-    this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it
+    this.deadSaid = null; // the text Enter was last held back for: a token in it has no paste behind it (while the line that says so stands: `submitText`)
+    this.lineWas = null; // the lines that stood over the box when his last key wrote a line break, which took them off: { text, broken, error, failed } (`changed`; a held Enter's repeat puts them back: `repeated`)
     this.lacking = null; // how much the box's words lack where they are the log's cut copy of a message, and the words that was counted for: { said, lacks } (`lacks`)
     this.pasting = null; // a paste whose clipboard is still being read (`paste`): a promise, over when the last one landed (where each goes in: `marks.landing`)
     this.underWay = []; // each such paste: { before, after, none, into }, the box as it found it and as it left it (`boxNow`; null until it landed), whether the read gave nothing, whether all it gave is in the box: a key that waits for them asks (`pressedOn`)
@@ -362,7 +363,7 @@ export class Composer {
       // The pane hears no other word of the box's Enter going down. It may still be down
       // when something takes the keyboard from the box (a card, a question, a list): its
       // repeats are no answer there. With Shift too.
-      if (!this.v.asks.goesDown('enter', { sure: false, chord })) return e?.shift ? undefined : this.unbroken(cx);
+      if (!this.v.asks.goesDown('enter', { sure: false, chord })) return e?.shift ? undefined : this.repeated(cx);
       if (!e?.shift) cx.spawn(async cx => this.submit(cx, { person: true, enter: true }));
     });
     // The box says when the keyboard is in it, and its edge shows it. While the prompt
@@ -1229,6 +1230,8 @@ export class Composer {
   changed(cx, { person = false, said = null } = {}) {
     this.swallow();
     const text = this.text();
+    const was = this.typed[1];
+    this.lineWas = null;
     const rewritten = person && text === this.typed[1];
     if (text !== this.typed[1]) {
       this.rewrote = false;
@@ -1280,6 +1283,14 @@ export class Composer {
         this.takeAside(cx);
         cx.notify();
       });
+    // (His key wrote a line break under a line that stands: it may be a held Enter's
+    // repeat, and that one leaves the line, `repeated`. Asked only where a line stands:
+    // every other key reads nothing here.)
+    if (person && (this.error || this.v.failed)) {
+      const caret = this.range()?.start ?? null;
+      const broke = rewritten ? text[caret - 1] === '\n' : Boolean(enterSpan(text, was, caret));
+      if (broke) this.lineWas = { text: was, broken: text, error: this.error, failed: this.v.failed };
+    }
     const hadError = Boolean(this.error);
     this.error = null;
     // A line over the box that spoke of a text no longer in it: asked now, since a key
@@ -1573,6 +1584,23 @@ export class Composer {
         start: this.range().start,
         end: shifted(before, this.text(), span.at + span.over),
       });
+  }
+
+  // A held Enter's repeat is nobody's Enter: the box is as it was before its line break
+  // (`unbroken`), and so is the line over the box. The break's own "change" took the
+  // line off, as every change of the text does: the line that says a token "is only
+  // these words" was gone at the key's first repeat while `deadSaid` stayed, and the
+  // next Enter sent the words with no line standing. (Any line: the one an Enter that
+  // waited for a paste said went the same way.)
+  repeated(cx) {
+    const line = this.lineWas?.broken === this.text() ? this.lineWas : null;
+    this.unbroken(cx);
+    if (!line || this.text() !== line.text) return;
+    this.error = line.error;
+    // (The pane's own line, where the break's text took it off: it is asked again
+    // whether it holds by whoever reads it, main.js `lineNow`.)
+    if (line.failed && !this.v.failed) this.v.failed = line.failed;
+    cx.notify();
   }
 
   // A text the pane itself puts in place of `range`, as one step of the box's own undo
@@ -2554,11 +2582,19 @@ export class Composer {
     // person may take it for the text he pasted (an undo brought the token back after
     // its paste was gone; an earlier prompt held one). Said once: Enter again sends the
     // words as they stand.
+    // (Once more: from under that line. Where a change of his took the line off and
+    // left these words, a line break of his own, a letter typed and deleted, Enter says
+    // it again: it sent them with no line standing. The line as it stood before this
+    // Enter's own line break, which took it off like any change: `lineWas`.)
     const dead = deadTokens(typed, this.pastes);
-    if (dead.length && this.deadSaid !== typed) {
+    const only = dead.length
+      ? `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`
+      : null;
+    const under = enter && this.lineWas?.broken === now ? this.lineWas.error : this.error;
+    if (dead.length && !(this.deadSaid === typed && under === only)) {
       this.deadSaid = typed;
       this.setText(typed, cx);
-      this.error = `"${dead[0].token}" is only these words: the text that was pasted is not in the box. Paste it again, or press Enter once more to send the words as they stand.`;
+      this.error = only;
       cx.notify();
       return;
     }

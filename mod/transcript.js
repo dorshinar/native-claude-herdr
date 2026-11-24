@@ -3317,17 +3317,22 @@ class Children {
 }
 
 // The rows from row `top` on as a frame draws them, counted by the children they are
-// (`Children`; a row that shows nothing is none). { n: how many children, `most` at
-// most; until: the first row they do not hold, `upTo` at most }: a frame of `n`
-// children that ends before row `until` begins at row `top`. (Every step is a child
-// more or the end of a folded run: twice `most` steps and one at the most.)
+// (`Children`). { n: how many children, `most` at most; until: the first row they do
+// not hold, `upTo` at most }: a frame of `n` children that ends before row `until`
+// begins at row `top`. A row that shows nothing is no child, and is held whatever the
+// room (left out for want of room, an answer of no word was the one "newer" row of
+// "Show later (1 newer)", and a click on that brought nothing). (Every step is a child
+// more, a row that shows nothing or the end of a folded run.)
 function heldFrom(shape, top, most, upTo) {
   const walk = new Children(shape, 1);
   let n = 0;
   let until = top;
-  while (until < upTo && walk.step(until, n, most)) {
+  while (until < upTo) {
+    const room = walk.step(until, n, most);
     const row = walk.at === until;
-    n += walk.cost - (row && !shows(shape.rows[until]) ? 1 : 0);
+    const cost = walk.cost - (row && !shows(shape.rows[until]) ? 1 : 0);
+    if (!room && n > 0 && n + cost > most) break;
+    n += cost;
     until = row ? until + 1 : Math.min(walk.at, upTo);
   }
   return { n, until };
@@ -3444,6 +3449,8 @@ export function recentRows(
   const last = reach > floor ? runAt(reach - 1) : null;
   if (last && last.end >= reach && !unfolded(last))
     reach = firstFrom(sight(last), reach, last.end + 1);
+  // (Nor is a row that shows nothing.)
+  while (reach < rows.length && !shows(rows[reach])) reach += 1;
   let cut = false;
   let left = calls;
   // And the characters they give the colourer, all together: what one row may. (A row

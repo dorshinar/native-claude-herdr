@@ -323,3 +323,31 @@ test('25C1: calls that come into a folded run under a view that reads further up
   d.run(300);
   assert.deepEqual(kids(d), [...page, 'a1999']);
 });
+
+test('25C1: an answer of no word is no "newer" row: a run unfolded over it leaves no "Show later (1 newer)" whose click brings nothing', () => {
+  // (Found by the walk, seed 4159 of its long kind, once a click on the pager's lines
+  // was asked to bring something.)
+  const blank = { id: 'a50', kind: 'text', rev: 1, text: '\n\n', streaming: false };
+  const rows = [person(0), ...calls(44), blank];
+  const d = drive(rows, { rowH: 60 });
+  assert.deepEqual(kids(d), ['u0', 'fold:tool:c1']);
+  d.click('fold:tool:c1');
+  d.run(300);
+  assert.equal(kids(d).length, 46);
+  assert.equal(kids(d).at(-1), 'tool:c44');
+  // (The window was counted to hold what it held, 46 children, and the row that shows
+  // nothing was the 47th: left out, "Show later (1 newer)", the end not followed.)
+  assert.equal(d.seen.later, 0);
+  // The same under a page that leaves rows out: his words after the answer of no word
+  // are newer, the answer is not.
+  const more = [person(0), ...calls(100), { ...blank }, words(200)];
+  const e = drive(more, { rowH: 60 });
+  e.click('fold:tool:c1');
+  e.run(300);
+  assert.equal(kids(e).at(-1), 'tool:c78');
+  assert.equal(e.seen.later, 24, 'the 22 calls after the page, the answer of no word, his words');
+  e.click('later');
+  e.run(300);
+  assert.equal(kids(e).at(-1), 'a200');
+  assert.equal(e.seen.later, 0);
+});

@@ -310,3 +310,23 @@ test('25C5: the count of the rows whose view was lost takes as drawn the rows th
       assert.equal(mounted.length, limit - 1, `room for ${limit}`);
   }
 });
+
+test('25C5: a row that shows nothing is no child and is held whatever the room: by the count the window is moved by, and by the frame that ends before it', () => {
+  const rows = [person(0), words(1), words(2), blank(3), blank(4)];
+  const d = drive(rows);
+  assert.deepEqual(kids(d), ['u0', 'a1', 'a2']);
+  // Three children hold all five rows; two hold the first two and no more.
+  assert.deepEqual(d.v.pos.held(0, 3, rows.length), { n: 3, until: 5 });
+  assert.deepEqual(d.v.pos.held(0, 2, rows.length), { n: 2, until: 2 });
+  // A frame that is told to end before the two: it holds them, nothing "newer" is left.
+  const view = recentRows(d.v, rows, { limit: 40, budget: Infinity, until: 3 });
+  globalThis.__kit.calls.length = 0;
+  assert.equal(view.until, 5);
+  // Before a row that shows something, it ends where it was told.
+  const more = [...rows, words(5)];
+  const other = recentRows(d.v, more, { limit: 40, budget: Infinity, until: 2 });
+  globalThis.__kit.calls.length = 0;
+  assert.equal(other.until, 2);
+  assert.equal(recentRows(d.v, more, { limit: 40, budget: Infinity, until: 3 }).until, 5);
+  globalThis.__kit.calls.length = 0;
+});

@@ -95,6 +95,7 @@ export class Scroll {
     this.known = new Map(); // row → its height when last laid out whole (`dipped`)
     this.userIds = []; // the person's messages among the rows drawn
     this.before = 0; // rows before the first one drawn
+    this.asDrawn = null; // what the rows are as a frame's children: see `held`
     this.names = []; // the row each child draws, by its id; null for what is not a row
     this.wantEnd = false; // the next frame asks the kit for the end
     this.moves = 0; // how often the person moved the view: see `moved`
@@ -444,18 +445,46 @@ export class Scroll {
     return null;
   }
 
-  // The window turns a page. Earlier: a window more of rows, up to what a frame can draw,
-  // then it slides back and leaves the newest out; a find's floor goes with it. Later: it
-  // slides forward again.
+  // What the rows from row `top` on are as a frame draws them: { n: how many children,
+  // `most` at most; until: the first row they do not hold, `upTo` at most }. The window
+  // is counted by this wherever it moves (a page turned by its line or by the keys, a
+  // run's line clicked, rows that come under a view that does not follow): by children,
+  // as a frame is drawn, and a run of calls folded into its line is one child however
+  // many rows it holds. The frame says what the rows are (`keyRow`: transcript.js
+  // `heldFrom`); a row each where none did.
+  held(top, most, upTo) {
+    if (this.asDrawn) return this.asDrawn(top, most, upTo, this.floor);
+    const n = Math.max(0, Math.min(most, upTo - top));
+    return { n, until: top + n };
+  }
+
+  // The first row of what is drawn.
+  get first() {
+    const by = (this.count ?? 0) - this.skip - this.limit;
+    return Math.max(this.floor, this.asDrawn ? this.before : by, 0);
+  }
+
+  // The window turns a page: WINDOW of a frame's children. Earlier: as many more over
+  // what is drawn, up to what a frame can draw; past that the frame's first WINDOW stay
+  // and what was under them is left out with the newest; a find's floor goes with it.
+  // Later: as many more under what is drawn. (It turned by WINDOW rows: where they were
+  // rows behind the line of a folded run, six clicks in a row past a run of 300 calls,
+  // the page was the page it had been.)
   turn(where) {
+    const count = this.count ?? 0;
+    const until = count - this.skip;
     if (where === 'later') {
-      this.skip = Math.max(0, this.skip - WINDOW);
+      this.skip = Math.max(0, count - this.held(until, WINDOW, count).until);
       return;
     }
+    const first = this.first;
     this.floor = 0;
     if (this.limit < MAX_ROWS)
       this.limit = Math.min(MAX_ROWS, this.limit + WINDOW);
-    else this.skip += WINDOW;
+    else {
+      const kept = this.held(first, MAX_ROWS - WINDOW, until).until;
+      this.skip = Math.max(this.skip, count - kept);
+    }
     if (this.skip) this.leave(); // the end is not among the rows drawn
   }
 
@@ -559,9 +588,15 @@ export class Scroll {
   window(count) {
     const came = this.count === null ? 0 : count - this.count;
     if (came > 0 && (!this.following || this.kept)) {
-      const drawn = this.skip ? 0 : Math.min(came, MAX_ROWS - this.limit);
-      this.limit += Math.max(0, drawn);
-      this.skip += came - Math.max(0, drawn);
+      if (this.skip) this.skip += came;
+      else {
+        // (As children, `held`: a call that comes and goes behind its run's line takes
+        // none of the frame's room. Counted as a row each, calls that came into a folded
+        // run grew the window over its top, and then stood behind "Show later".)
+        const { n, until } = this.held(this.first, MAX_ROWS, count);
+        this.limit = Math.max(this.limit, n);
+        this.skip = count - until;
+      }
       if (this.skip) this.leave();
     }
     this.count = count;
@@ -578,8 +613,14 @@ export class Scroll {
   // the element to bring to the top edge now (a key asked, or a page turned and the row
   // that was read goes back there), TOP when the keys found no message in the page they
   // turned, or -1. `into` then says how many px of that row go above the edge.
-  keyRow({ users, ids, from }) {
+  // `held`: what the rows are as a frame's children, for `held`. `until`: the first row
+  // after what the frame holds: rows that stand behind the line of a run it draws are
+  // not left out ("Show later (N newer)" counted them, and a click on it brought nothing).
+  keyRow({ users, ids, from, until = null, held = null }) {
     this.before = from;
+    if (held) this.asDrawn = held;
+    if (until !== null && this.count !== null)
+      this.skip = Math.max(0, Math.min(this.skip, this.count - until));
     this.userIds = users.map(i => ids[i]);
     this.into = 0;
     if (this.keyId !== null && !this.userIds.includes(this.keyId)) {
@@ -634,6 +675,12 @@ export class Scroll {
     // The row this frame brings to the top edge is where the person reads from here on.
     const id = this.stretch === null ? null : names[this.stretch];
     if (id != null) this.spot = { id, into: this.into };
+    // What the person did took the row they read from the frame (a run folded over it,
+    // a page turned away from it): where the view comes to rest is where they read
+    // (`rest`). (Kept, the view jumped to that row when it was drawn again: a run folded
+    // from a later page of it, then unfolded, and the line that was clicked was gone
+    // from under the pointer.)
+    else if (this.pinned && this.spot && !names.includes(this.spot.id)) this.spot = null;
   }
 
   // True for the first size of a layout: the pane then calls `laid` when all are in.

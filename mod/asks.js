@@ -45,9 +45,9 @@ import {
   typedField,
   unseen,
   UNSHOWN_SAYS,
+  ruleInvolved,
   whyLines,
   whyReason,
-  askRuleSays,
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
@@ -728,7 +728,7 @@ function permissionBody(v, ask) {
   // (Worked out once for the card, as its other texts are: written out at every frame,
   // and behind every key typed under the card, a reason of the log's 60,000 characters,
   // all of them hidden ones, took 20 ms a frame.)
-  // (As one plain line, and with it the rule of his settings that says to ask; in
+  // (As one plain line, and with it the rule of his settings the request names; in
   // "bypass permissions" the first of the two says that the mode does not skip it:
   // askwords.js `whyLines`. The mode is read as the card is drawn.)
   const why = kept(v, `${boxId}|why`, () => whyReason(req));
@@ -736,7 +736,7 @@ function permissionBody(v, ask) {
     req,
     shownMode(v.session.state) === 'bypassPermissions',
     why,
-    kept(v, `${boxId}|rule`, () => askRuleSays(req.matched_ask_rule))
+    kept(v, `${boxId}|rule`, () => ruleInvolved(req.matched_ask_rule))
   );
   const described = name === 'Bash' ? input.description : (flow?.line ?? null);
   // The path the call asks about. "Outside" only where that is known: it is not in the

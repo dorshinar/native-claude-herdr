@@ -6,6 +6,7 @@
 #
 #   tools/test.sh            all three
 #   tools/test.sh node [files…]   |   tools/test.sh py   |   tools/test.sh lint
+#   timeout -k 5 N tools/test.sh …   a bound: N seconds and about one more (-k 2 at the least: see `ended`)
 set -eu
 cd "$(dirname "$0")/.."
 what=${1:-all}
@@ -53,20 +54,39 @@ run() {
 # (`kill -s NAME -- -PID` is the one spelling of a group's signal that bash and dash
 # both take: dash refuses `kill -NAME -- -PID`.)
 there() { kill -s 0 "$child" 2> /dev/null || kill -s 0 -- "-$child" 2> /dev/null; }
-# …and whether it is gone, looked at for two seconds at most.
+# …and whether it is gone, looked at for one second at most.
 gone() {
   n=0
-  while there && [ "$n" -lt 20 ]; do
+  while there && [ "$n" -lt 10 ]; do
     sleep 0.1
     n=$((n + 1))
   done
   ! there
 }
+# What a run started in sessions of its own (a "!" line's job of a daemon's test, thirty
+# seconds of `sleep`) is in no group of this script's, and outlived a run that was ended.
+# Known by where it works: in a folder under /tmp that has this run's own name, which no
+# other run has (see `mark`), so it is this run's and nobody else's. Looked for once the
+# run's group is gone (nothing starts more), and only where the system says where a
+# process works (/proc: not on a Mac, where such a job lives out its seconds as before).
+strays='import os, signal, sys
+for name in os.listdir("/proc"):
+    if name.isdigit() and int(name) != os.getpid():
+        try:
+            if os.readlink("/proc/%s/cwd" % name).startswith(sys.argv[1]):
+                os.kill(int(name), signal.SIGKILL)
+        except OSError:
+            pass'
 # A signal: what runs here is told to end (its group, and only that one: this script's
-# own is its caller's too), made to after two seconds, and then the script leaves with
+# own is its caller's too), made to after one second, and then the script leaves with
 # the signal's code, which runs `over`: after the run, never under it.
+# (One second, not two: `timeout -k 2 N` ends this script hard two seconds after its
+# TERM, and with a wait of two the script was gone before it had made a test end that
+# takes no TERM: the run lived on with nobody, its folder too. A second is enough for
+# what leaves at TERM: python at once, the lint at once; node's runner takes a second
+# and a half and is made to. `-k 1` is still too short: say `-k 5`.)
 ended() {
-  trap '' HUP INT TERM
+  trap '' HUP INT QUIT TERM
   if [ -n "$child" ]; then
     kill -s TERM -- "-$child" 2> /dev/null || kill -s TERM "$child" 2> /dev/null || :
     if ! gone; then
@@ -74,12 +94,19 @@ ended() {
       kill -s KILL "$child" 2> /dev/null || :
       gone || :
     fi
+    if [ -d /proc/self ] && command -v python3 > /dev/null; then
+      python3 -I -S -c "$strays" "$tmp/mc-t-$MC_TEST_RUN-" || :
+    fi
   fi
   exit "$1"
 }
 trap 'ended 129' HUP
 trap 'ended 130' INT
 trap 'ended 143' TERM
+# (QUIT too, Ctrl+\ at a terminal: what runs here is in a group of its own and takes
+# QUIT as it is by default, see `group`, so the terminal's does not reach it. Untrapped,
+# bash went on with the run and dash died and left it.)
+trap 'ended 131' QUIT
 # A loop inside the code under test that never lets go of the thread is beyond node's own
 # limit for a test: the whole run is ended after 15 minutes (MC_NODE_LIMIT_S seconds).
 # Test files run six at a time (MC_NODE_JOBS), not one for each core: several runs at once
@@ -107,5 +134,5 @@ case "$what" in
     fi
     if py_tests > "$out" 2>&1; then tail -3 "$out"; else tail -30 "$out"; exit 1; fi
     ;;
-  *) sed -n '2,8p' "$0"; exit 2 ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
 esac

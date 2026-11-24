@@ -31,7 +31,7 @@ import {
   skillAsked,
   skillSays,
   unseen,
-  unshownSays,
+  UNSHOWN_SAYS,
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
@@ -85,9 +85,9 @@ const yes = (v, ask, then) => (e, cx) => (v.asks.fresh(ask) ? undefined : then(e
 // A form a server asks for. What it costs to draw does not grow with the form: so many
 // of its fields, choices and characters are a card's (askwords.js `FORM`), and its own
 // words (the heading, what the server says) are written out once for the card. A form
-// with more fields than that is listed and not filled in (`unshown`): nothing would be
-// sent for a field that is not shown, so it has no Send, no field to type in, and says
-// what there is to do.
+// with more fields or choices than that is listed and not filled in (`unshown`): nothing
+// would be sent for what is not shown, so it has no Send, no field to type in, no choice
+// to click, and says what there is to do.
 function formCard(v, ask) {
   const t = v.t;
   const req = ask.request ?? {};
@@ -125,18 +125,6 @@ function formCard(v, ask) {
             })
           )
         );
-      // (A list longer than a card holds: the others cannot be picked here.)
-      if (f.optionsMore)
-        control = v_flex()
-          .w_full()
-          .gap(3)
-          .child(control)
-          .child(
-            div()
-              .text_size(SIZE.tiny)
-              .text_color(t.dim)
-              .child(`${grouped(f.optionsMore)} more ${f.optionsMore === 1 ? 'choice is' : 'choices are'} not shown.`)
-          );
     } else {
       const input = v.asks.formInput(ask, f);
       if (!input) control = div().h(30);
@@ -244,7 +232,7 @@ function formCard(v, ask) {
             .id(`${v.key}-el-${ask.id}-unshown`)
             .text_size(SIZE.small)
             .text_color(st.error ? t.bad : t.warn)
-            .child(unshownSays(unshown))
+            .child(UNSHOWN_SAYS)
         : null,
       st.error && !unshown
         ? div().text_size(SIZE.tiny).text_color(t.bad).child(st.error)
@@ -1754,11 +1742,10 @@ export class Asks {
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
     // The one door of a form's yes (its button, Enter in a field). A form with fields
-    // the card does not show sends nothing: the answer would be silent on fields the
-    // person never saw, needed ones among them. The card says it, here as a refusal.
-    const unshown = elicitUnshown(ask.request);
-    if (unshown) {
-      st.error = unshownSays(unshown);
+    // or choices the card does not show sends nothing: the answer would be silent on
+    // what the person never saw. The card says it, here as a refusal.
+    if (elicitUnshown(ask.request)) {
+      st.error = UNSHOWN_SAYS;
       return cx.notify();
     }
     const fields = elicitFields(ask.request);

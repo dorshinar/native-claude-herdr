@@ -4850,7 +4850,7 @@ No high, one medium (the documents), lows.
 - [x] **22W2 (low)**: MORNING's first screen: when it was written, how to tell the
   session works (`--all`, and what an old commit means), "the session" among the
   words, where `claude --resume` runs, "four more lenses".
-- [~] **22W3, 22W4 (low)**: PLAN (where the loop stands, row 22, the grep that prints
+- [x] **22W3, 22W4 (low; done by docs23, 8c89d35)**: PLAN (where the loop stands, row 22, the grep that prints
   nothing for pass 21) and FEATURES (A2, C7, F6, B10, the header). → docs23, at the
   pass's close.
 - [x] **22W5**: 21W6 to 21W8 ticked.

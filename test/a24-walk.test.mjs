@@ -226,7 +226,9 @@ test(
   async t => {
     // (10719647, a fresh seed's: he pressed in the pane and went to the agent again
     // before any frame saw the first command land.)
-    await keyed(t, [1026, 1062, 1075, 1210, 10719647]);
+    // (25400870, a fresh seed's, the walk's own fault: he pressed his next key before
+    // the app had carried out what the key before it asked.)
+    await keyed(t, [1026, 1062, 1075, 1210, 10719647, 25400870]);
     await keyed(t, [...range(1, 150), ...range(1001, 400)], 15000, 150);
   }
 );

@@ -58,7 +58,7 @@ import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk, shownMode } from './store.js';
-import { describe, diffLines, mcpName, resultText } from './tools.js';
+import { describe, diffLines, mcpName, mcpSaid, resultText } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -719,7 +719,7 @@ function permissionBody(v, ask) {
     title = 'Load this skill?';
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else if (mcp) {
-    title = `Use ${mcp.tool.replace(/[_-]+/g, ' ')} (${mcp.server})?`;
+    title = `Use ${mcpSaid(mcp)}?`;
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);

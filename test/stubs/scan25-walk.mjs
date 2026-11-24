@@ -260,7 +260,12 @@ export async function walk(
         `L: ${where}: a name the running Claude Code said it has opened a terminal`
       );
     // A pane that sent something, ended, or says a line is not used again.
-    if (!(did.pane && happened.length === 1 && !m.c.text() && !line)) m = null;
+    // (The next pane is the same slot, and a hand-over is its slot's: this one
+    // closes first. builtins.js HandOver.)
+    if (!(did.pane && happened.length === 1 && !m.c.text() && !line)) {
+      m.v.session.close();
+      m = null;
+    }
   }
   return { flags: [...new Set(flags)], routes };
 }

@@ -144,13 +144,25 @@ test(
   }
 );
 
+// (The widest bag, pass 24: a digit or Enter on a card, a Stop that gives a message
+// back with pastes under way. Seeds of its own again.)
+test(
+  'the walk: 300 race walks and 100 twins of 40 acts with the widest bag (keys on a card, a Stop giving a message back)',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, 'race', range(1, 300), 60, 40, 2);
+    await walked(t, 'twin', range(1, 100), 20, 40, 2);
+  }
+);
+
 if (MORE)
   test(
-    `the walk: ${MORE} fresh race walks from ${FROM}, ${Math.ceil(MORE / 4)} twins, as many with the two further acts`,
+    `the walk: ${MORE} fresh race walks from ${FROM}, ${Math.ceil(MORE / 4)} twins, as many with the two further acts, as many of the widest bag`,
     { timeout: 600000 },
     async t => {
       await walked(t, 'race', range(FROM, MORE));
       await walked(t, 'twin', range(FROM, Math.ceil(MORE / 4)));
       await walked(t, 'race', range(FROM, Math.ceil(MORE / 4)), 0, 30, true);
+      await walked(t, 'race', range(FROM, Math.ceil(MORE / 4)), 0, 40, 2);
     }
   );

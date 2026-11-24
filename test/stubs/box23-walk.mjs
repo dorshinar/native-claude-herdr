@@ -6,19 +6,34 @@
 // clipboards whose read answers 0 to 3 acts later (`race`) or at once (`twin`), the five
 // ways to send, Esc, Tab, ↑ ↓, undo (below), chips, a card arriving / taken back /
 // answered elsewhere, time, a send that fails. Two more where a walk asks for them
-// (`WIDE`): a key over the same letter, two undos in one act.
+// (`WIDE`, `plan(seed, n, true)`): a key over the same letter, two undos in one act.
+// Three more in the widest bag (`WIDER`, `plan(seed, n, 2)`; pass 24's lens wrote
+// them): a digit or Enter on the card that waits, a Stop that gives a queued message
+// back above what the box holds. Each bag has seeds of its own: a seed named anywhere
+// is a walk of the bag it was named with.
 //
 // The undo of this stand-in (the `undo` act, and `undone` for a test's own scene) is
 // the field's as far as it was seen, and a guess beyond that:
 //   SEEN LIVE (the test app 0.1.17, 2026-11-24): all selected, Backspace, one undo:
 //     the text is back in ONE change and SELECTED WHOLE (a letter typed next takes its
 //     place); a second undo takes off one typed letter (a letter is a step of its own).
+//     A word in the middle selected, Backspace, undo: back and selected. A letter
+//     typed over a selected word, ONE undo: the word is back in the letter's place,
+//     selected. All deleted, a letter, undo, undo: the whole text back in one change,
+//     selected whole.
+//   SEEN LIVE (the same day, pass 24): A KEY THAT WRITES WHAT STOOD THERE IS NO UNDO
+//     STEP. "abc def", "b" selected, "b" typed (the text is the same): one undo takes
+//     off the "f", a second the "e". Such a key leaves no entry in this stand-in's
+//     history, and the undo after it takes the edit before it (`noted`). (Until then
+//     it was a step here, whose undo said a change of nothing with the cursor at one
+//     of three places: ten of the eleven flags pass 24's lens had for 24H1 were that.)
 //   GENERALISED from that: whatever a change took out, more than one character of it,
-//     comes back selected, wherever it stood, and where the change had put words in
-//     its place too (a word typed over a selection).
+//     comes back selected, wherever it stood (seen for three characters and for all).
 //   NOT SEEN: where the cursor stands after the undo of a change that took one
 //     character or none (a typed letter taken off, a Backspace undone): a bare cursor
-//     at one of three places, by the act's number.
+//     at one of three places, by the act's number. And whether the field says "change"
+//     for a letter typed over the same letter: it does for Enter over a selected line
+//     break (seen in pass 20), and this stand-in says it for every key.
 //
 // The oracle (what a flag says, by its kind):
 //   field                   a key of his made another text than a plain field would
@@ -43,11 +58,29 @@
 //   sent-by-nobody          something went that no key explains
 //   esc-sent, esc-words-not-shown, esc-changed-box
 //                           Esc did more than close, deny or stop
+//   esc-words-lost, esc-line-as-words
+//                           Esc's "no" went without his plain words, or with a "/" line
+//                           or a shell line as words (every box since pass 24)
 //   silent                  a key sent nothing, left the box as it was and said no line
+//                           (a "/" line and a text with "@" too, since pass 24)
 //   undo-dead-token         the undo of a deletion brought a token back without its paste
 //   dead-token-unsaid       the words of a token with no paste behind it went, and no
 //                           line that says what they are stood at the key
-//   text-changed-by-itself  the text changed between two acts, and not by words coming back
+//   card-no-keys, cardkey-sent, cardkey-another-card, cardkey-twice, cardkey-changed-box
+//                           a key on the card did more than answer that card once, or
+//                           type its digit in the box
+//   approved-fresh          a key approved a card in its first 600 ms
+//   cardkey-words-lost, cardkey-line-as-words
+//                           the card's "no" went without his plain words, or with a "/"
+//                           line or a shell line as words
+//   returned-sent, returned-lost, returned-took-paste
+//                           a message a Stop gave back sent something, is not in the box
+//                           on lines of its own, or took a paste of the box away
+//   returned-kind           …made a shell line or a "/" line of a box that was none
+//   returned-unsaid         …made words of his shell line, or of the name he was typing
+//                           under a drawn "/" list, and no line says so (24H3)
+//   text-changed-by-itself  the text changed between two acts, and not by words coming
+//                           back above it (a box that emptied or filled too, since pass 24)
 //   threw, harness          something threw
 //
 // What the lens' own oracle flagged that is no fault, and how this one judges it (each
@@ -98,12 +131,29 @@
 //     the text had before the change it undoes, or had when the box last held it.
 //   - A paste of the same words over the same words changes no text, and one keyed
 //     over that selection after it still goes in behind it.
-//   - A key of his that wrote what stood there (a blank over a selected blank), undone:
-//     the text is the same three times, and the pane can read nothing of the undo. The
-//     paste keyed over that blank goes in at its place and the blank stays (composer.js
-//     `rewritten`), or takes its place: both.
+//   - (Held against the box since 24H1, `landing`: a key of his that wrote what stood
+//     there changes no text, moves no place and is no undo step. Where it wrote ALL
+//     that a paste was keyed over, one character that stands as it stood, the paste
+//     goes in before it; over a part of what was selected the paste takes its place
+//     (boxmarks.js `rewritten`; `own` here). This oracle had held "both" for every
+//     such key, and for an undo of it that the field does not have.)
 //   - With a file attached, a "/" list's pick goes to Claude as words (commands.js
 //     `reads`): "/name" was sent, not what the box showed ("/").
+//   - (Pass 24's lens, a person agrees.) The same long text pasted over itself changes
+//     nothing and is not folded. And a long text that makes the text the box held
+//     before his last change again stands as it stood there (23T2's rule, `prior`):
+//     his lines deleted and pasted again; a letter typed behind them and the lines
+//     pasted over all of it.
+//   - The text Enter's line break makes for a moment, where the box held that very text
+//     before, has the places of then (`flashed`): `recall` asks the last time the box
+//     held a text, and for the break's text that was the break's own moment.
+//   - A message a Stop gives back goes in at the text's start, or right below those that
+//     came back before it, and a read keyed at that very point lands behind its lines
+//     (boxmarks.js `above`): the places are moved by that splice, not read from the two
+//     texts. (Read so, the lens' own run of the widest bag had 66 walks of 31,523
+//     flagged `landing`: a token above a token shares its first fourteen characters.
+//     The sixteen it wrote out are clean here.) A key that waits for a read then is
+//     for nothing.
 //
 // WHAT THIS WALK DOES NOT DRAW (23C4: it is no differential test of the box). Each
 // patch below was taken out alone (pass 23, box23b: 3,000 race walks, 750 twins and 500
@@ -111,8 +161,12 @@
 // from 50,000,000 on): the fresh walks had no flag, or the few said. A hand-written
 // test holds each (its ids at the end), and a change to one of these runs that test:
 // walks that stay clean say nothing of it.
-//   boxmarks.js `rewritten`, `wrote`   a key that wrote what stood there. Not to be
-//       drawn: this oracle holds both answers (above). 22C2, 22H3, 23H6, 23C5
+//   boxmarks.js `rewritten`   a key that wrote what stood there. DRAWN since pass 24
+//       by the wider bag (the oracle held both answers before): of 6,000 walks of 60
+//       acts, 79 flag the rule of pass 22 (every such key inside the mark), 19 "never
+//       his key", 21 "whatever the mark's length". Not drawn: "while what was selected
+//       stands as it stood" (0 of 6,000). 22H3, 22C2, 23C5, 24H1
+//   boxmarks.js `wrote`   what Enter's line break took, given back: 23H6
 //   boxmarks.js `unwritten`   Enter over a selected line break a paste was keyed over:
 //       a named seed has it (5005783), 1 of 3,750 with the further acts. 23H6
 //   boxmarks.js SPANS   how many texts are remembered (1 or 2 for 64): two undos in
@@ -139,17 +193,25 @@
 // key that sends (the stand-in's history ends there); a redo; a long text that comes
 // through the field in one step (a paste where no script is asked: every walk is on
 // the Mac); an "@" list; the search of earlier prompts; a quote; a message the log
-// gives back (words come back from a send that fails, and from nowhere else).
+// gives back outside the widest bag (words come back from a send that fails, and from
+// a Stop only there); a card's answer that does not get through; a pane that opens on
+// a kept draft.
+//
+// The widest bag's acts are stand-ins too: a Stop's give-back is the two lines the log
+// writes of it (a `user` line under a name, `command_lifecycle` cancelled), as the
+// tests of `takeReturned` say them; a key on the card is the event its handler is
+// given. Neither was seen in the app by this module's writers.
 import './register-tree.mjs';
 
 import fs from 'node:fs';
 
 import { onMac } from './mac.mjs';
-import { holdClock, letGo, logged } from './pane.mjs';
+import { holdClock, letGo, lifecycle, logged, released } from './pane.mjs';
+import { given } from './tree.mjs';
 
 await import('../../mod/main.js');
-const { keysOn } = await import('../../mod/commands.js');
-const { changedSpan, deadTokens, expandPastes, foldable, pasteTokens } = await import('../../mod/input.js');
+const { boxKind, keysOn } = await import('../../mod/commands.js');
+const { changedSpan, deadTokens, expandPastes, pasteTokens } = await import('../../mod/input.js');
 const { edit: readEdit } = await import('../../mod/boxmarks.js');
 holdClock();
 
@@ -263,10 +325,23 @@ const BAG = ACTS.flatMap(([name, w]) => Array(w).fill(name));
 //   undoTwo   two undos in one act (a read answers within three acts of its key: two
 //             steps back and one forward with a paste still under way fit no other way)
 const WIDE = [...BAG, ...Array(4).fill('sameKey'), ...Array(4).fill('undoTwo')];
+// Three more, and cards more often, where a walk asks for the widest bag (`wide` 2:
+// pass 24's lens wrote them; the seeds pass 24 names are walks of the bag above):
+//   cardDigit, cardEnter   a digit or Enter on the card that waits, the keyboard on it
+//   gaveBack               a Stop gives a queued message back: its words go above what
+//                          the box holds, with pastes under way too
+const WIDER = [
+  ...WIDE,
+  ...Array(5).fill('cardDigit'),
+  ...Array(3).fill('cardEnter'),
+  ...Array(5).fill('gaveBack'),
+  ...Array(3).fill('card'),
+];
+let backs = 0; // messages given back, in all walks: each under a name of its own
 // A walk: [name, a, b, c] each, with a, b, c in [0,1) read against the box of the moment.
 export function plan(seed, n = 30, wide = false) {
   const rand = rng(seed);
-  const bag = wide ? WIDE : BAG;
+  const bag = wide === 2 ? WIDER : wide ? WIDE : BAG;
   return Array.from({ length: n }, () => [
     bag[Math.floor(rand() * bag.length)],
     rand(),
@@ -281,9 +356,10 @@ async function walk(mac, acts, mode) {
   const flags = [];
   const flag = (kind, more) => flags.push({ kind, more, step: stepNo });
   let stepNo = -1;
-  // The reads not answered: { alts, was, clip, out, kind, due }. `alts`: where it goes
-  // in, [{ s, e, touched }]: one place, or each of the places the pane may hold it at
-  // where his change can be read in more than one way (`across`, `recall`).
+  // The reads not answered: { alts, was, clip, out, kind, due, own }. `alts`: where it
+  // goes in, [{ s, e, touched }]: one place, or each of the places the pane may hold it
+  // at where his change can be read in more than one way (`across`, `recall`). `own`:
+  // a key of his wrote all of what it was keyed over again (`noted`).
   let pending = [];
   let hist = []; // his edits: { before, at, del, ins, anchors, n }
   let seen = []; // the texts the box held before each change of his, with the places then: { text, anchors }
@@ -291,6 +367,11 @@ async function walk(mac, acts, mode) {
   let last = c.text();
   let pasteNo = 0;
   let changes = 0; // how often the text changed, by anyone
+  // The text the box held before his last change (composer.js `typed[0]`): a long text
+  // that makes it again is not folded. null: the pane put the box's text there itself.
+  let prior = null;
+  let priorSet = false;
+  const before_ = text => ((prior = text), (priorSet = true));
   const claimed = new Set(); // what went that a key was judged for
   const T = () => c.text();
   const key = name => keysOn('box', 'macos').find(k => k.action === name);
@@ -365,8 +446,24 @@ async function walk(mac, acts, mode) {
   // where his key ended) or sees made (a "!" taken away, a list's pick: said by the
   // pane): the places move.
   const noted = (at, del, ins, before, { undoable = true, caret = null } = {}) => {
-    changes += 1;
     const now = before.slice(0, at) + ins + before.slice(at + del);
+    // (A key that wrote what stood there is no step of the field's undo, and no change
+    // of the text: the undo after it takes the edit before it. Seen in the app.)
+    const same = now === before;
+    if (caret !== null) before_(before);
+    if (same) {
+      // …and it moves no place. Where it wrote ALL that a read was keyed over, one
+      // character that stands as it stood, that character is his new key and the read
+      // goes in before it (`own`: boxmarks.js `rewritten`); over a part of what was
+      // selected it changed nothing he selected. (`maybe`: only one of the places the
+      // pane may hold the read at is that character.)
+      for (const a of pending) {
+        const all = a.alts.filter(x => del === 1 && x.s === at && x.e === at + 1 && a.was === ins);
+        if (all.length) a.own = all.length === a.alts.length || a.own === true ? true : 'maybe';
+      }
+      return;
+    }
+    changes += 1;
     seen.push({ text: before, anchors: places() });
     if (undoable)
       hist.push({ before, at, del, ins, anchors: places(), n: changes, pastes: [...c.pastes.keys()] });
@@ -392,6 +489,69 @@ async function walk(mac, acts, mode) {
     if (T() !== want) flag('field', { before, at, del, ins, want, got: T() });
   };
   const sel = () => c.range() ?? { start: T().length, end: T().length };
+  // The text changed in a way this oracle does not follow: every read may land anywhere.
+  const adrift = () => {
+    for (const p of pending) p.alts = [{ s: 0, e: T().length, touched: true }];
+    changes += 1;
+    hist = [];
+    seen = [];
+    for (const w of waits) w.dirty = true;
+  };
+  const shown = new Map(); // a card's id -> when this walk first saw it stand first
+  const sawCard = () => {
+    const ask = v.session.state.asks[0];
+    if (ask && !shown.has(ask.id)) shown.set(ask.id, Date.now());
+  };
+  // A key on the card itself (the keyboard is on it): a digit or Enter, pressed anew.
+  const cardKey = async (ask, k) => {
+    const age = Date.now() - (shown.get(ask.id) ?? Date.now());
+    const before = T();
+    const r = sel();
+    const pastesBefore = new Map(c.pastes);
+    const from = side.asked.length;
+    const ranFrom = mac.ran.length;
+    released(v, k);
+    const h = given(v.render(cx), `${v.key}-asks`, 'on_key_down')?.[0];
+    if (!h) return void flag('card-no-keys', {});
+    h({ key: k, key_char: k.length === 1 ? k : undefined, modifiers: {}, is_held: false }, cx);
+    await turns();
+    if (!c.pasting) await cx.settle();
+    await turns();
+    released(v, k);
+    const W = went(from, ranFrom);
+    for (const w of W) {
+      claimed.add(w);
+      if (w.op !== 'respond') {
+        flag('cardkey-sent', { k, op: w.op, text: w.text ?? w.command });
+        continue;
+      }
+      if (w.request_id !== ask.id) flag('cardkey-another-card', { k });
+      const no = w.response?.behavior === 'deny';
+      if (!no && age < 600) flag('approved-fresh', { k, age });
+      const m = String(w.response?.message ?? '');
+      const said = expandPastes(before, pastesBefore).trim();
+      const kind = boxKind(before);
+      if (no && said && kind === 'words' && !pending.length && !m.endsWith(said))
+        flag('cardkey-words-lost', { k, m, before });
+      if (no && said && kind !== 'words' && m.includes(said)) flag('cardkey-line-as-words', { k, m, before });
+    }
+    if (W.length > 1) flag('cardkey-twice', { k });
+    const now = T();
+    if (now === before) return;
+    // (A digit the card did not take is typed in the box, at the cursor: a key of his.)
+    const typed = k.length === 1 && now === before.slice(0, r.start) + k + before.slice(r.end);
+    if (typed && !W.length) {
+      seen.push({ text: before, anchors: places() });
+      changes += 1;
+      hist = [];
+      const e = { at: r.start, del: r.end - r.start, ins: k };
+      for (const p of pending) across(p, readings(e, before, now, r.start + 1));
+      recall(now);
+      return;
+    }
+    if (!W.length) flag('cardkey-changed-box', { k, before, now });
+    adrift();
+  };
 
   // What a landing may make of `pre`, each with the edit it is: the strict answer first
   // (in place of what was selected at the key), then, where he edited inside that since,
@@ -402,7 +562,9 @@ async function walk(mac, acts, mode) {
       const text = pre.slice(0, at) + X + pre.slice(at + del);
       if (!out.some(x => x.text === text)) out.push({ text, at, del });
     };
-    for (const x of a.alts) add(x.s, x.e - x.s);
+    // (Before his new key, where he wrote all of what it was keyed over again: `own`.)
+    for (const x of a.alts) if (a.own !== true) add(x.s, x.e - x.s);
+    for (const x of a.alts) if (a.own) add(x.s, 0);
     for (const x of a.alts) if (x.touched) for (let p = x.s; p <= x.e; p += 1) add(p, 0);
     return out;
   };
@@ -479,8 +641,6 @@ async function walk(mac, acts, mode) {
       T() === k.T &&
       !line() &&
       !k.search &&
-      !k.T.startsWith('/') &&
-      !k.T.includes('@') &&
       k.T !== '!' &&
       k.door !== 'esc'
     )
@@ -526,6 +686,16 @@ async function walk(mac, acts, mode) {
     const now = before.slice(0, at) + '\n' + before.slice(at + e.del);
     const anchors = places();
     for (const x of anchors) across(x, readings(e, before, now, at + 1));
+    // (…and where the box held the break's text before, that moment has the places of
+    // then, as any text made again has: `recall` asked only the last time the box held
+    // a text, and for the break's text that was this moment, with the places moved
+    // across the break. "⏎", a paste keyed behind it, Backspace, Enter, Shift+Enter:
+    // behind the break. Pass 24's lens, seed 27024108.)
+    const was = seen.findLast(x => x.text === now);
+    for (const y of was?.anchors ?? []) {
+      const x = anchors.find(z => z.a === y.a);
+      for (const alt of x ? y.alts : []) if (!x.alts.some(z => sameAlt(z, alt))) x.alts.push({ ...alt });
+    }
     seen.push({ text: now, anchors });
   };
   const press = door => ({
@@ -616,6 +786,8 @@ async function walk(mac, acts, mode) {
     pending.shift();
     const post = T();
     if (post !== pre) changes += 1;
+    const priorWas = prior;
+    if (post !== pre) before_(pre);
     const W = went(from, ranFrom);
     if (!W.length)
       for (const w of waits)
@@ -634,9 +806,19 @@ async function walk(mac, acts, mode) {
         const X = pasteTokens(post).find(t => t.n === n)?.token ?? '';
         made = X ? (cands(pre, a, X).find(x => x.text === post) ?? null) : null;
         if (made) made.ins = X;
+        // (The same long text over itself changes nothing, and nothing is folded: the
+        // words stand as they stood. A person agrees: pass 24's lens, four twins. And
+        // one that makes the text the box held before his last change again stands as
+        // it stood there, the rule of 23T2: his lines came back as words, he deleted
+        // them, and pasted them again; a letter behind them, all selected, and they
+        // pasted over it. The widest bag, seeds 81002161 and 81201484.)
+        if (!X && (post === pre || post === priorWas)) {
+          made = cands(pre, a, a.clip).find(x => x.text === post) ?? null;
+          if (made) made.ins = a.clip;
+        }
         if (!made)
           flag('landing-fold', { pre, at: a.alts, post });
-        else if (c.pastes.get(n) !== a.clip)
+        else if (X && c.pastes.get(n) !== a.clip)
           flag('token-without-paste', { post, n });
       } else if (post !== pre)
         flag('landing-changed-text', { pre, post, kind: a.kind });
@@ -903,6 +1085,13 @@ async function walk(mac, acts, mode) {
           const m = String(a.response.message ?? '');
           if (m.includes('rm -rf') && !said.includes('rm -rf'))
             flag('esc-words-not-shown', { shown: k.T, m });
+          // (Of every box, not only one with "rm -rf" in it: his plain words go with
+          // the "no", all of them, where no read is under way and he is not looking
+          // through earlier prompts; a "/" line or a shell line never does.)
+          const kind = boxKind(k.T);
+          if (said && kind === 'words' && !k.search && !k.pend && !m.endsWith(said))
+            flag('esc-words-lost', { shown: k.T, m });
+          if (said && kind !== 'words' && m.includes(said)) flag('esc-line-as-words', { shown: k.T, m });
         }
       }
       // (A shell line with nothing typed: the "!" goes.)
@@ -940,16 +1129,12 @@ async function walk(mac, acts, mode) {
       // The text as it was has the places it had; a read keyed since goes across the
       // change as the pane reads it (by the cursor: the end of what is selected).
       seen.push({ text: now, anchors: places() });
+      before_(now);
       const next = h.n === changes; // the undo of his very last change
       const e = { at: h.at, del: h.ins.length, ins: back };
       for (const b of pending) {
         const snap = h.anchors.find(x => x.a === b);
-        // (His key had written what stood there, and the undo changes no text: the
-        // pane can read nothing of it, and the places are those before his key or
-        // those after it.)
-        if (snap && now === h.before)
-          b.alts = [...snap.alts.map(x => ({ ...x })), ...b.alts.filter(x => !snap.alts.some(z => sameAlt(z, x)))];
-        else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
+        if (snap) b.alts = snap.alts.map(x => ({ ...x }));
         else across(b, readings(e, now, h.before, range.end));
       }
       // (A read keyed after the change that is undone here, where the box has held
@@ -965,15 +1150,11 @@ async function walk(mac, acts, mode) {
       if (T() !== h.before) {
         // (An undo from further back than his last change is known by its SELECTION:
         // what comes back arrives selected, a paste with a bare cursor behind it (seen
-        // in the app: fourteen lines deleted, a letter typed, two undos). Only where
-        // this stand-in leaves a bare cursor is a long text that came back folded as a
-        // paste is, by design: the words are whole behind the token.)
-        const folded =
-          !next &&
-          range.start === range.end &&
-          foldable(back) &&
-          expandPastes(T(), c.pastes) === expandPastes(h.before, c.pastes);
-        if (!folded) flag('field', { undo: true, want: h.before, got: T() });
+        // in the app: fourteen lines deleted, a letter typed, two undos). Nothing an
+        // undo of this stand-in brings back is folded: more than one character comes
+        // back selected, and one character is no long text. A forgiveness for "a long
+        // text behind a bare cursor" stood here until pass 24 and was never true.)
+        flag('field', { undo: true, want: h.before, got: T() });
         for (const b of pending) b.alts = [{ s: 0, e: T().length, touched: true }];
         hist = [];
         seen = [];
@@ -1007,6 +1188,7 @@ async function walk(mac, acts, mode) {
       d.request.tool_use_id = `tu-${cards}`;
       logged(v, cx, 'c', d);
       v.render(cx);
+      sawCard();
       if (!pending.length) cx.elapse(3000);
     },
     cardGone: () => {
@@ -1025,6 +1207,78 @@ async function walk(mac, acts, mode) {
             response: { behavior: 'allow' },
           },
         });
+    },
+    cardDigit: async a => {
+      const ask = v.session.state.asks[0];
+      if (ask) await cardKey(ask, String(1 + Math.floor(a * 3)));
+    },
+    cardEnter: async () => {
+      const ask = v.session.state.asks[0];
+      if (ask) await cardKey(ask, 'enter');
+    },
+    gaveBack: async a => {
+      const uuid = `back-${(backs += 1)}`;
+      const words = ['queued words', 'two\nlines', '!ls -la', '/clear', LONG][Math.floor(a * 5)];
+      const before = T();
+      // (What Enter would have run: his shell line, or the pick of the "/" list drawn.)
+      const ran = c.bang || c.mode === 'slash';
+      const from = side.asked.length;
+      const ranFrom = mac.ran.length;
+      const pastesBefore = new Map(c.pastes);
+      logged(v, cx, 'u', { type: 'user', uuid, text: words, images: [], files: [] });
+      logged(v, cx, 'c', lifecycle(uuid, 'cancelled'));
+      await turns();
+      const now = T();
+      const W = went(from, ranFrom);
+      for (const w of W) claimed.add(w);
+      if (W.length) flag('returned-sent', { went: W.map(w => w.op) });
+      // The box holds what it held and the words that came back, on lines of their own
+      // (a command is kept for ↑ where the box holds something: the box is as it was).
+      const [xn, xb] = [expandPastes(now, c.pastes), expandPastes(before, pastesBefore)];
+      const cuts = [];
+      for (let i = xn.indexOf(words); i >= 0; i = xn.indexOf(words, i + 1)) cuts.push(i);
+      const without = at => [
+        xn.slice(0, at) + xn.slice(at + words.length + 1),
+        xn.slice(0, Math.max(0, at - 1)) + xn.slice(at + words.length),
+        xn.slice(0, at) + xn.slice(at + words.length),
+      ];
+      if (now !== before && !cuts.some(at => without(at).includes(xb))) flag('returned-lost', { before, now, words });
+      for (const [n, whole] of pastesBefore)
+        if (!c.pastes.has(n) && ![...c.pastes.values()].includes(whole)) flag('returned-took-paste', { n, before, now });
+      if (now === before) return;
+      // Words the pane puts in the box make no shell line and no command of it…
+      const kind = boxKind(now);
+      if (before.trim() && before !== '!' && kind !== boxKind(before) && kind !== 'words')
+        flag('returned-kind', { before, now });
+      // …and where they made words of his shell line or of the name he was typing, a
+      // line says so (24H3).
+      const said = [v.error, c.error].filter(Boolean).join('\n');
+      if (ran && kind === 'words' && !said.includes('What came back stands above what you typed'))
+        flag('returned-unsaid', { before, now, said });
+      // The places of the reads under way: the lines went in at the text's start, or
+      // right below the messages that came back before (a line's start), or at its end;
+      // a place at that very point is behind them (boxmarks.js `above`: `pushes`), but
+      // for a bare cursor at the end of a box that holds only such messages.
+      const by = now.length - before.length;
+      const edits = [];
+      for (let p = 0; by > 0 && p <= before.length; p += 1) {
+        if (p > 0 && p < before.length && before[p - 1] !== '\n') continue;
+        if (now.slice(0, p) !== before.slice(0, p) || now.slice(p + by) !== before.slice(p)) continue;
+        const ins = now.slice(p, p + by);
+        edits.push({ at: p, del: 0, ins, pushes: !(p > 0 && p === before.length && ins.startsWith('\n')) });
+      }
+      if (!edits.length) return void adrift();
+      seen.push({ text: before, anchors: places() });
+      changes += 1;
+      hist = [];
+      for (const p of pending)
+        across(p, edits, (x, e) => {
+          const n = e.ins.length;
+          if (x.s > e.at || (x.s === e.at && (e.pushes || x.e > x.s))) ((x.s += n), (x.e += n));
+          else if (x.e > e.at || (x.e === e.at && e.pushes && x.e > x.s)) ((x.e += n), (x.touched = true));
+        });
+      recall(now);
+      for (const w of waits) w.dirty = true;
     },
     time: async a => {
       cx.elapse(a < 0.5 ? 200 : 700);
@@ -1048,8 +1302,10 @@ async function walk(mac, acts, mode) {
     if (landedNow) last = T();
     const before = T();
     if (before !== last) {
-      // The pane changed the text between two acts: only words coming back may.
-      const backs = before.endsWith(last) || last === '' || before === '';
+      // The pane changed the text between two acts: only words coming back above what
+      // the box holds may. (A box that emptied or filled by itself was forgiven until
+      // pass 24: nothing in a walk does either between two acts.)
+      const backs = last !== '' && before.endsWith(last);
       if (!backs) flag('text-changed-by-itself', { last, now: before });
       const by = before.length - last.length;
       for (const p of pending)
@@ -1061,8 +1317,13 @@ async function walk(mac, acts, mode) {
       seen = [];
     }
     try {
+      sawCard();
+      priorSet = false;
       await DO[name](a, b);
       await turns(4);
+      sawCard();
+      // (A text the pane put in the box's place is no text "before his change".)
+      if (!priorSet && T() !== before) prior = null;
     } catch (e) {
       flag('threw', {
         name,
@@ -1076,6 +1337,16 @@ async function walk(mac, acts, mode) {
       if (!pasteTokens(T()).some(t => t.n === n))
         flag('paste-without-token', { n, text: T() });
     last = T();
+    // (BOX23_TRACE=1: every act with the box, the oracle's places and the pane's after it.)
+    if (process.env.BOX23_TRACE)
+      console.log(
+        `${String(i).padStart(2)} ${name.padEnd(12)} ${a.toFixed(2)} ${b.toFixed(2)} ${JSON.stringify(T())} ${JSON.stringify(c.range())}`,
+        `reads=${JSON.stringify(pending.map(p => [p.kind, p.due, p.alts.map(x => [x.s, x.e, x.touched ? 1 : 0])]))}`,
+        `marks=${JSON.stringify(c.marks.landing.map(m => [m.start, m.end, m.was]))}`,
+        `went=${JSON.stringify([...side.asked.filter(x => SENDS.includes(x.op)), ...mac.ran].map(x => x.response?.behavior ?? x.op))}`,
+        `cards=${v.session.state.asks.length}`,
+        flags.map(f => `${f.kind}@${f.step}`).join(' ')
+      );
   }
   stepNo = acts.length;
   try {

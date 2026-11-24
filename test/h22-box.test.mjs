@@ -83,11 +83,14 @@ const CASES = [
   ['22C1: typed over the selection, then undo, the same letter follows', 'a foo fy', [2, 6], 'P', m => (m.type('x'), m.undoTo('a foo fy', 6)), 'a Pfy'],
   ['22C1: one of a doubled blank deleted, then undo', 'ab  cd', [2, 3], 'P', m => (m.del(), m.undoTo('ab  cd', 3)), 'abP cd'],
   ['22C1: a line deleted, the next begins alike, then undo', 'git add a\ngit add b', [0, 10], 'P\n', m => (m.del(), m.undoTo('git add a\ngit add b', 10)), 'P\ngit add b'],
-  // 22C2: a key that wrote what stood there INSIDE the selected words, not only at
-  // their end: the paste lands in front, as for the last letter.
-  ['22C2: the same letter over the first letter of the selected word', 'a foo b', [2, 5], 'BAR', m => (m.sel(2, 3), m.keys('f')), 'a BARfoo b'],
-  ['22C2: the same letter over the last letter of the selected word', 'a foo b', [2, 5], 'BAR', m => (m.sel(4, 5), m.keys('o')), 'a BARfoo b'],
-  ['22C2: Shift+Enter over the break inside the selected lines', 'a\nb c', [0, 3], 'BAR', m => (m.sel(1, 2), m.keys('\n')), 'BARa\nb c'],
+  // 22C2: a key that wrote what stood there INSIDE the selected words: one answer for
+  // its first letter and its last. (It was "the paste lands in front" for both; since
+  // 24H1 the paste takes the words' place for both: the same character over a part of
+  // what was selected changed nothing he selected, and the field keeps no undo step
+  // for it. test/box24-h1.test.mjs.)
+  ['22C2: the same letter over the first letter of the selected word', 'a foo b', [2, 5], 'BAR', m => (m.sel(2, 3), m.keys('f')), 'a BAR b'],
+  ['22C2: the same letter over the last letter of the selected word', 'a foo b', [2, 5], 'BAR', m => (m.sel(4, 5), m.keys('o')), 'a BAR b'],
+  ['22C2: Shift+Enter over the break inside the selected lines', 'a\nb c', [0, 3], 'BAR', m => (m.sel(1, 2), m.keys('\n')), 'BAR c'],
   // 22T6: …and the same letter over a letter ELSEWHERE leaves the paste its place.
   ['22T6: the same letter over a letter elsewhere', 'fix foo and bar', [4, 7], 'P', m => (m.sel(12, 13), m.keys('b')), 'fix P and bar'],
 ];

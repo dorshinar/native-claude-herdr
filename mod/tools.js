@@ -95,13 +95,17 @@ export function mcpName(name) {
 
 // The calls that are no plain tool call: an agent with its steps, a workflow's run, and
 // what Claude asks of the person in a call's clothes (a question, a plan to approve). The
-// conversation shows these as it always did. Every other call is one line until it is
-// unfolded (transcript.js `toolRow`), and a run of them folds into one line (`foldRuns`).
-// Told by the call's name, which never changes, and by its steps: a row is of a run or
-// not for as long as it is there.
+// conversation shows these as it always did. Every other call is of a run of calls, which
+// folds into one line (transcript.js `foldRuns`): `runCall`, told by the call's name
+// alone, which never changes, so a row is of a run or not for as long as it is there.
+// (Told by its steps too, a call that got steps of its own left its run: the run split,
+// its second half had a new name, and what the person had unfolded there folded again.)
+// `plainCall`: such a call with no steps of its own, which is one line until it is
+// unfolded (transcript.js `toolRow`). One with steps shows as it did, and stays in sight
+// under its run's line (transcript.js `settled`).
 const APART = new Set(['Task', 'Agent', 'Workflow', 'AskUserQuestion', 'ExitPlanMode']);
-export const plainCall = row =>
-  row.kind === 'tool' && !APART.has(row.name) && !row.children?.length;
+export const runCall = row => row.kind === 'tool' && !APART.has(row.name);
+export const plainCall = row => runCall(row) && !row.children?.length;
 
 // What a kind of call is called in the line of such a run: the tool's name, an MCP
 // server's tool as its row calls it.

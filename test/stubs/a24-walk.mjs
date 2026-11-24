@@ -21,11 +21,25 @@
 // - the state it was last told is the conversation's (a pane whose copy runs);
 // - nothing stands for a pane he closed;
 // - every pane is in the layout once, with room; a stand-in's block has none;
-// - no call at rest; with every pane closed no stand-in, no call, no timer.
+// - no call at rest; with every pane closed no stand-in, no call, no timer;
+// - (pass 26, the tables "p26" and "twins26") ONE agent for a conversation: while a
+//   terminal's Claude Code has it and Herdr lists that terminal (it reports a state
+//   and has a pane), nothing stands for a pane of it, and none is started for one
+//   (`away`); when it is here again, or went nowhere, each pane has its one stand-in
+//   again, which says "idle" while the pane says "in a terminal";
+// - (pass 26) nothing stands for a pane he closed also where the only copy that runs
+//   took that pane for its own (two panes of one conversation, taken in the order
+//   their copies looked: `reloadLate`, `alone`), and what the closing pane's copy
+//   asked in its last quarter second did not land (`closeLost`): the three in one
+//   act, `strand`.
 // What it does not hold against the mod: a pane with no copy while none runs at all
 // (nobody is there to stand for it); what a stand-in of a pane with no copy says (the
 // daemon's word: not modelled here); the place of a pane that does not run, and of
-// its stand-in (`judge`: looked into when its tab is shown).
+// its stand-in (`judge`: looked into when its tab is shown); a pane with no copy while
+// every copy that runs has its conversation in a terminal (only a copy whose own block
+// the app shows makes a stand-in for another: agent.js `keepAway`); what stood before
+// for a pane with no copy whose conversation is in a terminal while no pane of that
+// conversation runs (nobody asks a daemon about a stand-in that says "idle").
 //
 // Not reached by any walk: far machines, the switch (`/agent off`), `Caretaker`, two
 // windows, keyboard.js `pressed` on the real class (its rule is written out in `press`).
@@ -34,7 +48,7 @@ import './register-core.mjs';
 import { ids, world } from './core.mjs';
 
 const { Agent, forgetAll, whichPanes } = await import('../../mod/agent.js');
-const { byAge, standIns } = await import('../../mod/agentlists.js');
+const { awayIn, byAge, standIns } = await import('../../mod/agentlists.js');
 const { keepTabRecord } = await import('../../mod/kept.js');
 const { LABEL } = await import('../../mod/standin.js');
 const SLOT = 'my-claude.slot';
@@ -82,6 +96,62 @@ export const PLANTS = {
     };
     return () => {
       Agent.prototype.attach = real;
+    };
+  },
+  // `left` (pass 26, the lens' plant that lived every walk): a copy whose pane is gone
+  // from the app's list and from the document does nothing about it.
+  left: () => {
+    const real = Agent.prototype.left;
+    Agent.prototype.left = async function () {};
+    return () => {
+      Agent.prototype.left = real;
+    };
+  },
+  // `crowded`: a copy that came to share a pane never looks again (26A1).
+  crowded: () => {
+    const real = Agent.prototype.crowded;
+    Agent.prototype.crowded = () => false;
+    return () => {
+      Agent.prototype.crowded = real;
+    };
+  },
+  // `misplaced`: a copy never finds that the pane it took is not its own.
+  misplaced: () => {
+    const real = Agent.prototype.misplaced;
+    Agent.prototype.misplaced = () => false;
+    return () => {
+      Agent.prototype.misplaced = real;
+    };
+  },
+  // `stays`: the stand-in is never retired while a terminal has the conversation (25A6).
+  stays: () => {
+    const real = Agent.prototype.elsewhere;
+    Agent.prototype.elsewhere = () => false;
+    return () => {
+      Agent.prototype.elsewhere = real;
+    };
+  },
+  // `blink`: a list that misses the terminal at one look is taken for its end (25A6).
+  blink: () => {
+    const real = Agent.prototype.elsewhere;
+    Agent.prototype.elsewhere = function (where, now) {
+      this.goingAt &&= 1;
+      return real.call(this, where, now);
+    };
+    return () => {
+      Agent.prototype.elsewhere = real;
+    };
+  },
+  // `unswept`: a copy whose conversation is in a terminal sweeps nothing (25A6).
+  unswept: () => {
+    const real = Agent.prototype.sweep;
+    Agent.prototype.sweep = function (all) {
+      if (!this.away) return real.call(this, all);
+      this.sweepAt = Date.now() + 20000;
+      return false;
+    };
+    return () => {
+      Agent.prototype.sweep = real;
     };
   },
   // `alone`: the oldest of several stand-ins is not told anew once it is alone.
@@ -132,6 +202,22 @@ function scene(drop, lag) {
     held: [],
     listLag: lag ?? 0,
   };
+  // 25A6: no stand-in is started for a pane while a terminal's Claude Code has its
+  // conversation, and has had it for some seconds. Judged when the start is ASKED
+  // (a call that was held lands whenever it is let go).
+  const hc = world.hc;
+  world.hc = function (args) {
+    const label = args[0] === 'run' && args.find(a => a.startsWith(`${LABEL}=`));
+    const whose = label
+      ? S.open.find(p => bare(p.pane) === label.slice(LABEL.length + 1))
+      : null;
+    const c = whose ? S.convs.get(whose.slot) : null;
+    if (c && there(whose.slot) && world.now - c.thereAt > 3000)
+      S.fails.push(
+        `away: a stand-in was started for pane ${whose.n} while a terminal's Claude Code has its conversation`
+      );
+    return hc.call(this, args);
+  };
   world.onRun = t => {
     const lag = S.listLag;
     if (!lag) return;
@@ -142,14 +228,63 @@ function scene(drop, lag) {
       fn: () => (t.listed = true),
     });
   };
+  // A conversation: how it stands; its id; `handed`: its slot says that it went to a
+  // terminal (the log's word for every pane of it, the daemon's for who asks that);
+  // `terminal`: the one the app opened for it, while that lives.
   const conv = slot => {
-    if (!S.convs.has(slot)) S.convs.set(slot, { status: 'idle' });
+    if (!S.convs.has(slot))
+      S.convs.set(slot, {
+        status: 'idle',
+        id: `S-${slot}`,
+        handed: false,
+        terminal: null,
+      });
     return S.convs.get(slot);
   };
+  // What `bridge.py status <slot>` answers: for a conversation that went to a terminal
+  // no daemon, and the slot's state file with the note of it and the conversation's id
+  // (bridge.py `meta()`, `cmd_handed`); the note goes when Claude Code runs here again
+  // (then, as for every conversation of this walk, nothing is modelled: no daemon, no
+  // file).
+  const slotSays = (slot, c) => {
+    if (c.handed)
+      world.daemons.set(`|${slot}`, {
+        alive: false,
+        log: true,
+        meta: {
+          session_id: c.id,
+          handed_off: 'terminal',
+          state: 'stopped',
+          title: null,
+        },
+      });
+    else world.daemons.delete(`|${slot}`);
+  };
+  // True while a terminal's Claude Code has that conversation and Herdr lists it as an
+  // agent: the terminal lives, has reported a state, and has a block in a tab (by the
+  // world itself, whatever the app's list says at this moment).
+  const there = slot => {
+    const c = S.convs.get(slot);
+    const t = c?.handed && c.terminal ? world.terms.get(c.terminal) : null;
+    return (
+      t?.state === 'live' &&
+      t.heard.some(line => line.startsWith('s state=')) &&
+      Boolean(
+        world
+          .machine(null)
+          .doc.value.spaces.some(s =>
+            s.tabs.some(tab =>
+              tab.root.children.some(b => b.content?.terminal === c.terminal)
+            )
+          )
+      )
+    );
+  };
+  S.there = there;
   const keyboards = () =>
     S.open.filter(p => p.copy).map(p => p.copy.view.keyboard);
 
-  function startCopy(p) {
+  function startCopy(p, readIn = null) {
     if (p.copy) return;
     world.paneProps = p.kind === 'slot' ? { slot: p.slot } : null;
     const view = world.view({
@@ -159,12 +294,16 @@ function scene(drop, lag) {
     });
     world.paneProps = null;
     const c = conv(p.slot);
+    // (main.js `report`: a conversation in a terminal says "idle" here, states.js
+    // `terminal`; and where it is, by the pane's own line there.)
     view.report = () => ({
-      status: c.status,
+      status: c.handed ? 'idle' : c.status,
       kind: null,
       title: null,
       cwd: view.cwd,
+      away: awayIn(c.handed, c.id),
     });
+    Object.defineProperty(view.session, 'handedOff', { get: () => c.handed });
     const calls = new Set();
     view.calls = calls;
     view.session.guard = (promise, ms = 24000, what = '') =>
@@ -189,7 +328,8 @@ function scene(drop, lag) {
     };
     view.keyboard = kb;
     view.session.snapshotAt = 0;
-    const readAt = world.now + 150 + ((p.n * 7919) % 1400);
+    // (When its log is read to its end: `readIn` ms from now, where an act says so.)
+    const readAt = world.now + (readIn ?? 150 + ((p.n * 7919) % 1400));
     const cx = world.cx();
     const agent = new Agent(view, cx);
     view.agent = agent;
@@ -394,6 +534,168 @@ function scene(drop, lag) {
       for (const p of S.open)
         if (p.kind === 'slot' || p.tab === S.shown) startCopy(p);
     },
+    // The same, and the logs are read in the other order: the pane opened last reads
+    // its own first. (Two panes of one conversation are taken in the order their
+    // copies look, agent.js `findIn`: here the later pane's copy takes the earlier
+    // pane. `reload` reads them by the panes' numbers, which never crosses the first
+    // two panes of a conversation.)
+    reloadLate() {
+      for (const p of S.open) endCopy(p);
+      forgetAll();
+      const begun = S.open.filter(p => p.kind === 'slot' || p.tab === S.shown);
+      [...begun].reverse().forEach((p, i) => startCopy(p, 60 + 250 * i));
+    },
+    // He closes every pane but those of one conversation that has two or more open
+    // (as `close` closes one, a moment apart): what a copy does about a pane that is
+    // gone, with no other conversation's copy on that machine to end what stood for it
+    // (agent.js `left`: any other copy's sweep ends an orphan within twenty seconds).
+    async alone(r) {
+      const slots = [...new Set(S.open.map(p => p.slot))].filter(
+        slot => S.open.filter(p => p.slot === slot).length > 1
+      );
+      const keep = slots[Math.floor(r() * slots.length)];
+      if (!keep) return;
+      for (const p of S.open.filter(x => x.slot !== keep)) {
+        const at = S.open.indexOf(p);
+        await acts.close(() => (at + 0.5) / S.open.length);
+        await world.advance(300, 100);
+      }
+    },
+    // He closes a pane, and what its copy asks in its last quarter second does not
+    // land (agent.js `close`: "One look 200 ms in came at 230, and what it asked for
+    // did not land: the stand-in outlived its pane"): what stood for it is left to
+    // whoever looks next.
+    async closeLost(r) {
+      const p = S.open[Math.floor(r() * S.open.length)];
+      if (!p) return;
+      if (p.copy) p.copy.agent.end = () => Promise.resolve(null);
+      const at = S.open.indexOf(p);
+      await acts.close(() => (at + 0.5) / S.open.length);
+    },
+    // 26A2's clause, in one act: two (or more) panes of one conversation alone in the
+    // app, taken by their copies in the other order; he closes one, and its copy's
+    // last asks do not land. A copy that is left holds a pane that is gone from the
+    // list and from the document: it ends what stood for it and takes the pane that
+    // is left (agent.js `left`), within its sweep's twenty seconds; the oracle holds
+    // both at the walk's rest ("left", "state").
+    async strand(r) {
+      await acts.alone(r);
+      const kin = new Set(S.open.map(p => p.slot));
+      if (kin.size !== 1 || S.open.length < 2) return;
+      acts.reloadLate();
+      await world.advance(6000, 250);
+      await acts.closeLost(r);
+    },
+    // 25A6. The conversation of a pane he is at goes to a terminal (/terminal, or Enter
+    // on a command only the terminal's Claude Code has): Claude Code ends here, the
+    // slot says where the conversation went, and the app opens a terminal beside the
+    // pane, with the keyboard. The terminal is in the app's lists at once with what it
+    // runs, and reports nothing until its Claude Code's prompt is up (seen live: it is
+    // no agent until then), which is a moment, some seconds, or never (its trust
+    // question stands); or no terminal comes at all.
+    toTerminal(r) {
+      const able = S.open.filter(
+        p =>
+          p.copy && p.tab === S.shown && world.block(p.pane) && !conv(p.slot).handed
+      );
+      const p = able[Math.floor(r() * able.length)];
+      const how = r();
+      if (!p) return;
+      const c = conv(p.slot);
+      c.handed = true;
+      c.terminal = null;
+      slotSays(p.slot, c);
+      if (how < 0.12) return;
+      const machine = m();
+      const address = `t${machine.count++}`;
+      const n = (S.n += 1);
+      const terminal = {
+        address,
+        machine: null,
+        state: 'live',
+        labels: {},
+        heard: [],
+        argv: ['claude', '--resume', c.id],
+        created_ms: world.now,
+      };
+      world.terms.set(address, terminal);
+      const kids = world.children(p.tab);
+      const at = kids.findIndex(b => b.id === bare(p.pane));
+      kids.splice(at < 0 ? kids.length : at + 1, 0, {
+        type: 'block',
+        id: ids.pane(n),
+        content: { terminal: address },
+      });
+      world.changed(machine, true);
+      world.focus = { pane: ids.pane(n), terminal: address };
+      c.terminal = address;
+      const up = [200, 900, 2500, 6000, null][Math.floor(how * 5)];
+      if (up !== null)
+        world.timers.push({
+          at: world.now + up,
+          cx: null,
+          fn: () => {
+            if (terminal.state !== 'live') return;
+            terminal.heard.push('s state=idle:app=claude-code');
+            c.thereAt = world.now;
+          },
+        });
+    },
+    // The terminal's Claude Code ends (/exit there, or he quits at its trust question):
+    // the app unlists the terminal and closes its pane (seen live). A pane of the
+    // conversation that runs in the tab being shown takes the conversation back two
+    // looks later (builtins.js `back`: once it is looked at); with none the slot goes
+    // on saying "handed off", and only the app's list says that it is over.
+    fromTerminal(r) {
+      const held = [...S.convs].filter(
+        ([, c]) => c.terminal && world.terms.get(c.terminal)?.state === 'live'
+      );
+      const [slot, c] = held[Math.floor(r() * held.length)] ?? [];
+      if (!c) return;
+      world.terms.get(c.terminal).state = 'gone';
+      c.terminal = null;
+      world.timers.push({
+        at: world.now + 2000,
+        cx: null,
+        fn: () => {
+          if (c.terminal || !c.handed) return;
+          if (!S.open.some(p => p.slot === slot && p.copy && p.tab === S.shown))
+            return;
+          c.handed = false;
+          slotSays(slot, c);
+        },
+      });
+    },
+    // The conversation is here again where no terminal has it: his "Continue here", a
+    // message, or the pane's own taking back once he looks at it.
+    takeBack(r) {
+      const loose = [...S.convs].filter(
+        ([slot, c]) =>
+          c.handed && !c.terminal && S.open.some(p => p.slot === slot && p.copy)
+      );
+      const [slot, c] = loose[Math.floor(r() * loose.length)] ?? [];
+      if (!c) return;
+      c.handed = false;
+      slotSays(slot, c);
+    },
+    // The app's list misses a terminal that has a conversation for the time of one
+    // look (builtins.js `endedBy`: "a list that misses one for a moment is no end").
+    // Nothing backs how often the app's list does that: the pane's own watch is built
+    // for it, and so is the stand-in's return.
+    async blink(r) {
+      const held = [...S.convs.values()].filter(
+        c => c.terminal && world.terms.get(c.terminal)?.state === 'live'
+      );
+      const c = held[Math.floor(r() * held.length)];
+      if (!c) return;
+      const terminal = world.terms.get(c.terminal);
+      terminal.listed = false;
+      await world.advance(400 + Math.floor(r() * 500), 100);
+      terminal.listed = true;
+      // (One look's time, and no more: the list has it again for the next look,
+      // whatever he does next. Two of these on end were one miss of over a second.)
+      await world.advance(1200, 100);
+    },
     // The app's restart: the copies of the shown tab alone start.
     restart() {
       for (const p of S.open) endCopy(p);
@@ -522,14 +824,35 @@ const TWINS = [
   ['split', 1],
   ['wait', 12],
 ];
+// Pass 26's acts, on top of each table (tables of their own: the two above stay as
+// they are, so that every seed named so far walks what it walked): the conversation
+// goes to a terminal and comes back (25A6), the logs are read in the other order and
+// one conversation's panes are left alone (26A2), the app's list misses a terminal.
+const PASS26 = [
+  ['toTerminal', 6],
+  ['fromTerminal', 4],
+  ['takeBack', 1],
+  ['blink', 2],
+  ['reloadLate', 3],
+  ['alone', 2],
+  ['closeLost', 2],
+  ['strand', 2],
+];
+const TABLES = {
+  twins: TWINS,
+  p26: [...WEIGHTS, ...PASS26],
+  twins26: [...TWINS, ...PASS26],
+};
 const total = weights => weights.reduce((s, [, w]) => s + w, 0);
 // A walk drawn from a seed: `length` acts after the first tab. (`mode` undefined: the
-// lens' own table, so that its seeds are its walks.)
+// lens' own table, so that its seeds are its walks; "twins" and "twins26" begin with
+// a second pane on a conversation.)
 export function plan(seed, length = 14, mode = undefined) {
-  const weights = mode === 'twins' ? TWINS : WEIGHTS;
+  const weights = TABLES[mode] ?? WEIGHTS;
   const r = rng(seed);
   const list = [['newTab', 0]];
-  if (mode === 'twins') list.push(['pair', Math.floor(r() * 2 ** 31)]);
+  if (mode === 'twins' || mode === 'twins26')
+    list.push(['pair', Math.floor(r() * 2 ** 31)]);
   for (let i = 0; i < length; i += 1) {
     let x = r() * total(weights);
     const name = weights.find(([, w]) => (x -= w) < 0)[0];
@@ -554,9 +877,23 @@ function judge(S) {
     }
   for (const p of S.open) {
     const mine = live.filter(t => t.labels[LABEL] === bare(p.pane));
+    // 25A6: a terminal's Claude Code has its conversation, and Herdr lists it: one
+    // agent for the conversation. Nothing stands for the pane where its copy runs or a
+    // copy of its conversation does (that copy ends what stands for the conversation's
+    // panes that nobody holds); with neither, what stood before stays (see the head),
+    // and nothing more.
+    if (S.there(p.slot)) {
+      const known = p.copy || S.open.some(x => x.copy && x.slot === p.slot);
+      if (mine.length > (known ? 0 : 1))
+        fails.push(
+          `away: the conversation of pane ${p.n} (${p.kind}${p.copy ? '' : ', no copy'}) is in a terminal that Herdr lists, and ${mine.length} stand-in(s) live for the pane`
+        );
+      continue;
+    }
     // A pane with no copy (its tab was never shown since the reload) is stood for by
-    // another pane that runs, if any runs at all.
-    const anyRuns = S.open.some(x => x.copy);
+    // another pane that runs, if any runs at all (one whose own conversation is here:
+    // see the head).
+    const anyRuns = S.open.some(x => x.copy && !S.there(x.slot));
     if (!p.copy && !anyRuns) continue;
     if (mine.length !== 1) {
       fails.push(
@@ -580,7 +917,8 @@ function judge(S) {
     const said = t.heard
       .findLast(l => l.startsWith('s state='))
       ?.match(/state=(\w+)/)?.[1];
-    const truth = stateOf(S.convs.get(p.slot).status);
+    const c = S.convs.get(p.slot);
+    const truth = stateOf(c.handed ? 'idle' : c.status);
     if (said !== truth)
       fails.push(`state: pane ${p.n} is ${truth} and Herdr was told ${said}`);
   }
@@ -697,6 +1035,7 @@ export async function once(list, { drop = false, lag = null, plant = null, tell 
     ];
   } finally {
     unplant();
+    delete world.hc; // (the scene's own, see `scene`)
   }
 }
 

@@ -343,6 +343,8 @@ export class Agent {
     this.lookAt = 0; // while the app does not show the stand-in: looked into again at this time
     this.looks = 0; // how often since the app last showed it
     this.sweepAt = 0;
+    this.missAt = 0; // while the app's list has not this pane itself: when that is next looked into (see missing)
+    this.missed = 0; // …and how often in a row it was
     this.order = null; // the tab's panes in order, when their order was last looked into
     this.front = false; // the stand-in's block was put first in its tab, not last
     this.movedAt = 0; // when its block was last moved to the tab's other end (see settle)
@@ -501,7 +503,7 @@ export class Agent {
         this.looks = 0;
         this.lookAt = 0;
       }
-      if (now >= this.sweepAt && this.sweep(all))
+      if (this.missing(all, now) || (now >= this.sweepAt && this.sweep(all)))
         return this.work(() => this.left());
       if (this.astray(all)) return this.work(() => this.settle());
     } else if (now >= this.lookAt) return this.work(() => this.attach());
@@ -1577,6 +1579,26 @@ export class Agent {
       return;
     }
     w.removed = Date.now();
+  }
+
+  // True where the pane this copy holds is not in the app's list of a layout it reads,
+  // and that is to be looked into now (`left`: its machine's document has the last
+  // word). Asked at every tick, with the list the tick read; answered yes at once,
+  // and then ever more rarely while the pane stays out of the list and in the
+  // document. (The sweep asked this, every twenty seconds: for that long a copy went
+  // on telling the stand-in of a pane that was closed, the pane that was left had
+  // nobody to tell its own, and a jump to its agent left the keyboard in the
+  // stand-in: the walk's `strand` followed by `jump`.)
+  missing(all, now) {
+    if (all.some(p => p.pane === this.paneId)) {
+      this.missed = 0;
+      this.missAt = 0;
+      return false;
+    }
+    if (now < this.missAt || layoutOf(this.at.machine) !== 'ready') return false;
+    this.missAt = backoff(2000, this.missed);
+    this.missed += 1;
+    return true;
   }
 
   // Stand-ins of this machine whose native pane is gone (closed while its tab was not

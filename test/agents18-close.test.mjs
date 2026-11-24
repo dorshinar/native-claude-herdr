@@ -184,10 +184,14 @@ test("10T8: the pane closes while the app cannot read the layout: the copy's own
 });
 
 test("10T8: a copy that wants no stand-in ends none of the conversation's as it closes", async () => {
-  const { left, inLeft } = await crossed();
-  // The left pane is gone from the list, and what stood for it is left to a sweep.
+  const { left, inLeft, inRight } = await crossed();
+  // The left pane is gone from the list, and what stood for it is left to the copy
+  // that holds it (agent.js `missing`: at its next look since pass 26, it was a
+  // sweep's: that copy is off the clock here, so that every end asked is this
+  // closing copy's).
   world.closePane(left.pane);
   world.agents.splice(world.agents.indexOf(inLeft.agent), 1);
+  world.agents.splice(world.agents.indexOf(inRight.agent), 1);
   // A third pane of the conversation whose props say `agent: false` closes.
   const view = world.view({ tab: left.tab, slot: SLOT, agent: false });
   const cx = world.cx();

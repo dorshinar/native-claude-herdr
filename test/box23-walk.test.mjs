@@ -42,6 +42,9 @@ const NAMED = {
     2001620, 2003377, 2006780, 2010657, 2014907, 2014877, 5005783, 7014849,
   ],
   twin: [1227, 81, 1109, 1223],
+  // …of 60 acts each (23H8: what an undo brings back is no paste; the oracle: the text
+  // before a read went in is remembered as one before an edit is):
+  race60: [9600617, 9602260],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.BOX23_SEEDS) || 0;
@@ -52,13 +55,13 @@ const FROM = Number(process.env.BOX23_FROM) || 1000000;
 const LIMIT = 150000;
 const BUDGET = 90000;
 
-async function walked(t, mode, seeds, must = 0) {
+async function walked(t, mode, seeds, must = 0, acts = 30) {
   const until = performance.now() + BUDGET;
   const bad = [];
   let ran = 0;
   for (const seed of seeds) {
     if (ran >= must && performance.now() > until) break;
-    const flags = await once(plan(seed), mode);
+    const flags = await once(plan(seed, acts), mode);
     ran += 1;
     if (flags.length)
       bad.push({ seed, kinds: [...new Set(flags.map(f => f.kind))] });
@@ -71,7 +74,7 @@ async function walked(t, mode, seeds, must = 0) {
   const told = [];
   for (const { seed, kinds } of bad.slice(0, 3)) {
     const less = await shrunk(
-      plan(seed),
+      plan(seed, acts),
       kinds[0],
       mode,
       performance.now() + 8000
@@ -93,6 +96,7 @@ test(
   async t => {
     await walked(t, 'race', NAMED.race, NAMED.race.length);
     await walked(t, 'twin', NAMED.twin, NAMED.twin.length);
+    await walked(t, 'race', NAMED.race60, NAMED.race60.length, 60);
   }
 );
 
@@ -109,6 +113,14 @@ test(
   { timeout: LIMIT },
   async t => {
     await walked(t, 'twin', range(1, 200), 50);
+  }
+);
+
+test(
+  'the walk: 100 race walks of 60 acts',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, 'race', range(1, 100), 20, 60);
   }
 );
 

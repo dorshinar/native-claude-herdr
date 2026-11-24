@@ -488,6 +488,7 @@ async function walk(mac, acts, mode) {
     const from = side.asked.length;
     const ranFrom = mac.ran.length;
     const pastesHad = new Set(c.pastes.keys());
+    const placesBefore = places().filter(x => x.a !== a);
     const text = a.kind === 'short' || a.kind === 'lines' || a.kind === 'slash';
     const fold = a.kind === 'long' || a.kind === 'bang';
     // (What the keys that wait may send: the box of their key with every read of
@@ -591,8 +592,14 @@ async function walk(mac, acts, mode) {
       waits = [];
     }
     hist = [];
-    // (A read that left the text as it was leaves what is remembered of it.)
-    if (post !== pre) seen = [];
+    // (The text before a read went in is remembered as one before an edit of his is,
+    // with the places the reads behind it had: boxmarks.js `spans`. His undo of the
+    // paste has them again; so has that text made again another way.)
+    if (post !== pre && !W.length) {
+      seen.push({ text: pre, anchors: placesBefore });
+      recall(post);
+    }
+    if (!pending.length || W.length) seen = [];
   };
 
   const paste = async (kind, clip, out, due) => {

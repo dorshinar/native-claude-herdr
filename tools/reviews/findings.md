@@ -4980,3 +4980,17 @@ every kind, one process each) and not the last pass's diff.
 4. **Seen, not fixed.** The lens' MORNING note (a job that ignores TERM under the fourteenth helper) is not d22's. `left_runs` still reads EPERM as "there" (right for another user's job; for the supposed macOS case it would count a job that has ended until it is collected: µs). The row's words "it runs as another user" are still a guess about why a group refuses twice.
 5. **For the root documents (not edited).** LOG: the daemon's end waits for the lines it ended (`lines_say`, `SHELL_SAYS_S`); `bash_done` is always in the log before `bridge_exit` for a line whose shell could be ended; `group_refuses` and the second look (`SHELL_DEAF_S`); `renew` asks through a turn while `held`; the python helper race (wait for the stand-in's request, not for the stand-in). MORNING / FEATURES: /exit (or an install's end) under a running "!" line now leaves the row with how it ended and, behind it, "… ran, but Claude was not told: Claude Code is not running", where it read "The pane's helper stopped before this command ended: what it printed is not known." most times; FEATURES A2: while a job holds the older helper the pane asks once a minute through a turn too, and learns within the minute that the helper was replaced by another pane.
 6. **To look at live** (the test app, after the merge). (1) `!sleep 300`, then /exit: the "!" row ends by itself (no "helper stopped before this command ended"), the row "`!sleep 300` ran, but Claude was not told…" behind it: judge its words there; in the slot's folder no `meta.json.*.tmp`, `meta.json` with `shells: 0`, `shells_ended: true`. (2) The same with `kill -TERM` of the daemon. (3) `!sh -c 'trap "" TERM; sleep 300'`, /exit: the end takes its second, the row still ends. (4) Two panes on one slot under an older helper with `!sleep 600 &`; `kill` the sleep; once the first pane has replaced the helper send a long turn in the second: Send now is offered there within a minute. (5) On the Mac, once: `python3 /tmp/mc-d22/zombie.py` (a copy of its 25 lines): what `killpg` says of a group whose only member has ended and is not collected. EPERM: the lens was right and 22D3 covers it; "delivered" or ESRCH: 22D3 is caution alone.
+
+## Live looks after pass 22's fixes and d22 (the main session, the test app 0.1.17, main at d843490: node 4448, python 1419, lint 0)
+
+- After each wave's fixes: `errors` `[]`, Tab completes (135); the fixture tabs "diagrams"
+  and "scenes" draw as before (a gantt with its ticks, a state diagram, an ER and a
+  class diagram).
+- d22: `!sleep 300` in the foreground (`shells: 1`, `jobs: ['sleep 300']`), then /exit:
+  the row of the line with "(no output)" and "exit -15" (its end is in the log now:
+  22D1), under it in red "`!sleep 300` ran, but Claude was not told: Claude Code is not
+  running", then "This conversation is asleep. Send a message to wake it."; the slot:
+  not alive, `shells: 0`, `shells_ended: true`, no `.tmp` file left; no `sleep` runs.
+- Not seen live: the three charts that never ended (by tests through the real row:
+  the test app would have to be given an answer that writes one), two panes on one
+  slot (22D2), a group that refuses a signal (22D3).

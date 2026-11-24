@@ -72,6 +72,10 @@
 //     (`recall`). An undo itself is held to the places the text had, strictly.
 //   - A paste of the same words over the same words changes no text, and one keyed
 //     over that selection after it still goes in behind it.
+//   - A key of his that wrote what stood there (a blank over a selected blank), undone:
+//     the text is the same three times, and the pane can read nothing of the undo. The
+//     paste keyed over that blank goes in at its place and the blank stays (composer.js
+//     `rewritten`), or takes its place: both.
 //   - With a file attached, a "/" list's pick goes to Claude as words (commands.js
 //     `reads`): "/name" was sent, not what the box showed ("/").
 import './register-tree.mjs';
@@ -291,7 +295,8 @@ async function walk(mac, acts, mode) {
     changes += 1;
     const now = before.slice(0, at) + ins + before.slice(at + del);
     seen.push({ text: before, anchors: places() });
-    if (undoable) hist.push({ before, at, del, ins, anchors: places(), n: changes });
+    if (undoable)
+      hist.push({ before, at, del, ins, anchors: places(), n: changes, pastes: [...c.pastes.keys()] });
     else hist = [];
     const e = { at, del, ins };
     for (const a of pending) across(a, caret === null ? [e] : readings(e, before, now, caret));
@@ -547,14 +552,20 @@ async function walk(mac, acts, mode) {
         del: first.e - first.s,
         ins: 'x'.repeat(Math.max(0, post.length - pre.length + first.e - first.s)),
       };
+      // (The same words in place of the same words change no text, and no place but
+      // that of a read keyed at this very one.)
+      const still = post === pre;
       for (const b of pending)
         across(b, [e], (x, e) => {
           const same = x.s === e.at;
-          if (x.e > x.s) moveAnchor(x, e);
+          // (A place that may be this very one, among others: before or behind.)
+          const ends = x.touched && x.e > x.s && x.e === e.at && !e.del;
+          if (x.e > x.s && !still) moveAnchor(x, e);
+          if (ends) x.e += e.ins.length;
           if (same) {
             x.s = e.at + e.ins.length;
             x.e = Math.max(x.e, x.s);
-          } else if (x.e === x.s) moveAnchor(x, e);
+          } else if (x.e === x.s && !still) moveAnchor(x, e);
           if (!made) x.touched = true;
         });
     }
@@ -564,7 +575,8 @@ async function walk(mac, acts, mode) {
       waits = [];
     }
     hist = [];
-    seen = [];
+    // (A read that left the text as it was leaves what is remembered of it.)
+    if (post !== pre) seen = [];
   };
 
   const paste = async (kind, clip, out, due) => {
@@ -816,7 +828,12 @@ async function walk(mac, acts, mode) {
       const e = { at: h.at, del: h.ins.length, ins: back };
       for (const b of pending) {
         const snap = h.anchors.find(x => x.a === b);
-        if (snap) b.alts = snap.alts.map(x => ({ ...x }));
+        // (His key had written what stood there, and the undo changes no text: the
+        // pane can read nothing of it, and the places are those before his key or
+        // those after it.)
+        if (snap && now === h.before)
+          b.alts = [...snap.alts.map(x => ({ ...x })), ...b.alts.filter(x => !snap.alts.some(z => sameAlt(z, x)))];
+        else if (snap) b.alts = snap.alts.map(x => ({ ...x }));
         else across(b, readings(e, now, h.before, at));
       }
       const next = h.n === changes; // the undo of his very last change
@@ -835,9 +852,11 @@ async function walk(mac, acts, mode) {
         hist = [];
         seen = [];
       }
-      const dead = pasteTokens(T()).filter(t => !c.pastes.has(t.n));
-      if (dead.length && h.del && !h.ins && next)
-        flag('undo-dead-token', { text: T(), took: back });
+      // (The pastes the box had before he deleted: the very next change, undoing that,
+      // has them again.)
+      const lost = h.pastes.filter(n => !c.pastes.has(n));
+      if (lost.length && h.del && !h.ins && next)
+        flag('undo-dead-token', { text: T(), took: back, lost });
     },
     attach: a => {
       c.attach(`/w/att${Math.floor(a * 1e6)}.txt`, cx);

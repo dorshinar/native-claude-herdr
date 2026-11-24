@@ -2300,6 +2300,10 @@ export class Composer {
   // the place was put back: one before it ended behind the pasted text, and what he
   // had selected for a second paste was selected no more.)
   land(text, mark, cx) {
+    // (It is under way no longer: its own place rides no edit from here on, this one
+    // least of all. The marks remembered the text before a paste took the place of its
+    // own selection, as if a later paste had been keyed there: boxmarks.js `spans`.)
+    this.marks.landed(mark);
     const now = this.range();
     const was = this.text();
     const same = now.start === mark.start && now.end === mark.end;

@@ -219,11 +219,13 @@ test('19S1: the same text has the same landing places (boxmarks.js `spans`)', as
   to(marks, `x${T}!`);
   assert.equal(marks.spans, null);
   assert.deepEqual(mark, { start: 4, end: 8 });
-  // The first text is the one remembered; a paste that landed is no longer set back;
-  // the last one landed: nothing is kept.
+  // Each text is remembered, the last first (pass 23: the first alone was, and one undo
+  // of two edits was back at a text with no places); a paste that landed is no longer
+  // set back; the last one landed: nothing is kept.
   to(marks, 'xone\ntw\nthree!');
   to(marks, 'xone\nt\nthree!');
-  assert.equal(marks.spans.text, `x${T}!`);
+  assert.equal(marks.spans.text, 'xone\ntw\nthree!');
+  assert.equal(marks.spans.older.text, `x${T}!`);
   marks.landed(mark);
   assert.notEqual(marks.spans, null);
   to(marks, `x${T}!`);

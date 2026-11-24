@@ -32,9 +32,12 @@ const NAMED = {
     204004, 300033, 304191, 300183, 301414, 300943, 301495, 301984, 302382,
     302736, 304448, 304627, 305158, 400045, 400912, 401293, 401323, 403748,
     403945, 404186, 404605,
-    // …and what the fixer's own 20,000 walks found (the ledger, "Left by box23"):
-    7,
-    99, 154, 195, 353,
+    // …and what the fixer's own walks found (the ledger, "Left by box23"). Flags of
+    // the oracle, judged there:
+    7, 99, 154, 195, 353, 764, 835, 876, 886, 1491, 1931, 2001731, 2003592, 2007632,
+    2015505, 2018317,
+    // …and faults (23H4: what the marks remember of a text):
+    2001620, 2003377, 2006780, 2010657,
   ],
   twin: [1227, 81, 1109, 1223],
 };

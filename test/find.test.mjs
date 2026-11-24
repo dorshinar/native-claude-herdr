@@ -461,7 +461,9 @@ test('find: a to-do by what its line says, a refusal by who refused', () => {
   // The one being done says what is being done; the others what is to do.
   assert.equal(todos.hay, 'buy milk\nwalking the dog\nsleep');
   const d = load('denied');
-  const refused = find(d, 'refused:');
+  // (rows26, 26S2: the row says who refused in the pane's words, then what was said,
+  // quoted: "Refused by the permission mode: …"; it was "Refused: …".)
+  const refused = find(d, 'refused by');
   assert.equal(refused.length > 0, true);
   assert.equal(refused[0].part, 'title');
   assert.deepEqual(refused[0].open, []);

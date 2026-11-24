@@ -52,7 +52,8 @@ test('a refusal is cut at the advice that follows it ("IMPORTANT:" after a blank
   });
   assert.equal(
     deniedReason(row),
-    'Refused: the rule marks it UNIMPORTANT: skipped'
+    // (rows26, 26S2: the pane's words for who refused, then what was said, quoted.)
+    'Refused by a permission rule: "the rule marks it UNIMPORTANT: skipped"'
   );
 });
 

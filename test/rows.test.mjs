@@ -341,7 +341,12 @@ test('rows: a call refused without asking says who refused it (recorded)', () =>
     row => row.name === 'Bash' && row.input.command.startsWith('rm ')
   );
   assert.equal(rm.state, 'denied');
-  assert.equal(deniedReason(rm), 'Refused by a permission rule');
+  // (rows26, 26Q3: the recorded type is `subcommandResults`, which also wraps a safety
+  // check: it said "Refused by a permission rule".)
+  assert.equal(
+    deniedReason(rm),
+    "Refused by Claude Code's check of a part of this command"
+  );
   // Refused, a row stays folded: what Claude was told is not the person's reading.
   assert.equal(describe(rm).open, false);
   const read = tools(s).find(
@@ -350,12 +355,16 @@ test('rows: a call refused without asking says who refused it (recorded)', () =>
   assert.equal(read.state, 'denied');
   assert.equal(
     deniedReason(read),
-    'Refused: File is in a directory that is denied by your permission settings'
+    // (rows26, 26S2: the pane's words for who refused, then what was said, quoted.)
+    'Refused by a permission rule: "File is in a directory that is denied by your permission settings"'
   );
 
   const mode = tools(load('denied')).find(row => row.name === 'Bash');
   assert.equal(mode.state, 'denied');
-  assert.equal(deniedReason(mode), "Refused: Claude Code is in don't ask mode");
+  assert.equal(
+    deniedReason(mode),
+    'Refused by the permission mode: "Claude Code is running in don\'t ask mode"'
+  );
 
   // By the auto mode check (from the schema): its own reason, and the row is a refused one
   // though the result carries no mark of it.
@@ -365,7 +374,7 @@ test('rows: a call refused without asking says who refused it (recorded)', () =>
   assert.equal(auto.state, 'denied');
   assert.match(
     deniedReason(auto),
-    /^Refused: It deletes everything under \/tmp/
+    /^Refused by auto mode's check: "It deletes everything under \/tmp/
   );
 });
 

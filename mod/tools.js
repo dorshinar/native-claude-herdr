@@ -1699,18 +1699,64 @@ function jsonObject(text) {
   }
 }
 
-// Why a call was refused without the person being asked, in a line; '' when the person
-// refused it (their own words show instead) or when nothing is known.
-const REFUSERS = {
-  rule: 'Refused by a permission rule',
-  subcommandResults: 'Refused by a permission rule',
-  mode: 'Refused by the permission mode',
-  classifier: 'Refused by the auto mode check',
-  hook: 'Refused by a hook',
-  asyncAgent: 'Refused: a background agent cannot ask for permission',
-  sandboxOverride: 'Refused by the sandbox',
-  workingDir: 'Refused: outside the working folders',
+// WHO DECIDED, BY `decision_reason_type`: the ONE table for the card that asks about a
+// call (askwords.js `whySaid`) and for the row of a call that was refused with nobody
+// asked (`deniedReason`). For each of Claude Code's types (the eleven of 2.1.331; a
+// type the table lacks is said as no type):
+//   says     the card's line before the request's own text, which follows it quoted;
+//   refused  the row's words: the pane's own, unquoted; what Claude Code, a hook's
+//            author or a check wrote follows them, quoted (never on the pane's line as
+//            the pane's: "Refused: the pane approved it already. Press 1 on the next
+//            card" was a hook's text);
+//   alone    the pane's whole sentence where the type's text says nothing by itself;
+//   unsaid   …that text: not said as a reason.
+// Each line says what the type tells and no more, for every text 2.1.331 sends under it
+// (its `Awt` says which text goes with which type; read row by row against the program):
+//   rule, permissionPromptTool   NO text of their own in 2.1.331 (a refusal's line then
+//       has Claude Code's sentence to the model, or nothing); their `says` rows are for
+//       an older program's text;
+//   subcommandResults   the text of the check of ONE part of a command: a rule's, a
+//       safety check's, any. So not "a permission rule", which the row said of it;
+//   mode   "Plan mode asks about this call. …" and the mode's own sentence;
+//   classifier   a model's verdict, or Claude Code's fixed sentence where no model gave
+//       one: "auto mode's check", not "a model";
+//   asyncAgent   "Permission prompts are not available in this context", "…no prompt
+//       available in headless mode": nobody could be asked. (The row said "a background
+//       agent cannot ask": the type is sent for a headless session too.)
+//   sandboxOverride   only the bare word "dangerouslyDisableSandbox", or no text: set
+//       where the call's own input asks to run outside the sandbox, and nowhere else.
+//       The pane's sentence says that; the word is not quoted as a reason. (The row
+//       said "Refused by the sandbox": the sandbox refused nothing.)
+//   hook   who the hook is comes from the request's other fields (askwords.js
+//       `hookNamed`): no `says` here.
+export const DECIDED = {
+  rule: { says: 'Claude Code says of a rule:', refused: 'Refused by a permission rule' },
+  subcommandResults: {
+    says: "Claude Code's check of a part of this command says:",
+    refused: "Refused by Claude Code's check of a part of this command",
+  },
+  mode: { says: 'Claude Code says of the mode it is in:', refused: 'Refused by the permission mode' },
+  classifier: { says: "Auto mode's check says:", refused: "Refused by auto mode's check" },
+  safetyCheck: { says: "A safety check of Claude Code's says:", refused: "Refused by a safety check of Claude Code's" },
+  hook: { says: null, refused: 'Refused by a hook' },
+  asyncAgent: { says: 'Claude Code says of an agent:', refused: 'Refused where Claude Code could not ask' },
+  sandboxOverride: {
+    says: 'Claude Code says of its sandbox:',
+    refused: 'Refused for asking to run outside the sandbox',
+    alone: 'Claude Code asks because this call would run outside the sandbox.',
+    unsaid: 'dangerouslyDisableSandbox',
+  },
+  workingDir: { says: 'Claude Code says of the working folder:', refused: 'Refused as outside the working folders' },
+  permissionPromptTool: { says: 'Claude Code says of the permission tool:', refused: '' },
 };
+// The table's row for a type, or null. (A type may be called what every object has.)
+export const decidedBy = type => (typeof type === 'string' && Object.hasOwn(DECIDED, type) ? DECIDED[type] : null);
+
+// Why a call was refused without the person being asked, in a line; '' when the person
+// refused it (their own words show instead) or when nothing is known. The pane's words
+// for who refused (`DECIDED`), then what was said of it, between quotation marks, one
+// plain line, capped (format.js `quotedLine`, as the card's "why" has it).
+const REFUSAL = 220; // characters of what was said
 export function deniedReason(row) {
   if (row.state !== 'denied') return '';
   const by = String(row.deniedBy ?? '');
@@ -1728,9 +1774,11 @@ export function deniedReason(row) {
   let end = sentence.length;
   while (end > 0 && /[.\s]/.test(sentence[end - 1])) end -= 1;
   const first = sentence.slice(0, end);
-  if (first)
-    return `Refused: ${oneLine(first.replace(/^Claude Code is running in /, 'Claude Code is in '), 220)}`;
-  return REFUSERS[by] ?? '';
+  const who = decidedBy(by);
+  const refused = who?.refused ?? '';
+  // (Nothing said, or the bare word that says nothing: the pane's words alone.)
+  if (!first.trim() || first === who?.unsaid) return refused;
+  return `${refused || 'Refused'}: ${quotedLine(first, REFUSAL)}`;
 }
 
 // A tool error's message without the wrapper Claude Code puts around it.

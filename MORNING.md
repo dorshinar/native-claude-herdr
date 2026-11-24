@@ -19,8 +19,11 @@ ways to get it are under this list.
 - **The last review pass, the twenty-first, is closed.** Every lens ran. It was not
   clean: no high, seven medium, the rest low. All of it was fixed the same night, but
   for a few low items the ledger marks as left, each with its reason. Nothing of it is
-  open. Pass 22 began right after it and is running. The ledger has every finding:
-  `tools/reviews/findings.md`, from the line `# Pass 21` to "Pass 21 closed".
+  open. Pass 22 began right after it and is running: its first six lenses are back
+  with one high (the chart below, old code no pass had walked), three medium and
+  lows, all fixed in the repo but three low items of the helper that are being fixed;
+  five more lenses are out. The ledger has every finding: `tools/reviews/findings.md`,
+  from the line `# Pass 21` on.
 - **What the installed build still does.** The first three can meet you any day. All
   of it is mended in the repo.
   - With two native panes in one tab, the keyboard can be in the other pane's box after
@@ -29,6 +32,14 @@ ways to get it are under this list.
     box, until a key changes or the mod is loaded again.
   - A paste over a selected word, with Enter in the same motion, lands in front of the
     word and is sent or run so. Let the paste land before you press Enter.
+  - **Found by pass 22, the one that can stop a pane: a chart in Claude's answer with a
+    number out of all range.** A gantt task of 99,000,000 days, a duration or an axis
+    bound of hundreds of digits (`gantt` or `xychart-beta`, three lines of mermaid):
+    the row's drawing never ends, the pane stands still, and it does so again each time
+    that conversation is opened. Nobody has met it; a reviewer made it on purpose. If a
+    pane of yours freezes right after Claude writes a chart: that conversation's pane
+    stays frozen until the newer build is installed (open the conversation in a
+    terminal with `claude --resume` meanwhile).
   - Rare, found by pass 21, also true of the installed build: a short flowchart whose
     lines join many nodes at once (`a & b & … --> c & d & …`) is laid out while its row
     is drawn (thirteen such lines make 47,040 edges: 1.4 s in the reviewer's run). And
@@ -37,7 +48,8 @@ ways to get it are under this list.
 - **What the fifteenth install will do, once, that you should know before it.** It
   replaces the helper behind each pane whose conversation rests. A command that a `!… &` line left running
   under such a helper ends with it, and nothing says so: the fourteenth's helper counts
-  only "!" lines that still run. If such a command runs in one of your conversations
+  only "!" lines that still run. (A command that ignores the signal to end runs on,
+  also with no word.) If such a command runs in one of your conversations
   and must not end, tell the session to wait with the install.
 - **Is the session still at work?** On the cloudtop:
   `git -C ~/Code/herdr-my-claude log -1 --format='%h %ci'`. Through this night it

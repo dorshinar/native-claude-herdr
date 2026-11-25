@@ -593,12 +593,18 @@ export class Scroll {
     this.pinned = true;
     const ids = this.userIds;
     const dir = what === 'prev' ? -1 : 1;
-    let here = this.keyId === null ? ids.length : ids.indexOf(this.keyId);
-    // (The keys on no message, and the last one stands at the top edge already: the one
-    // before it. The press brought the message that was there, and nothing moved.)
-    if (this.keyId === null && dir < 0 && ids.length && this.atEdge(ids[ids.length - 1]))
-      here = ids.length - 1;
-    const at = here + dir;
+    // (The keys on no message: with the end in view the previous one is his last, as
+    // ever; elsewhere the nearest above the view. It was his last one drawn wherever
+    // the view stood: from the top of a page the keys had turned and found no
+    // message in, the press went back down, and the next one turned that page
+    // again. The next one is past the last.)
+    const none = dir < 0 && !this.atEnd ? this.above(ids) : ids.length;
+    const here = this.keyId === null ? none : ids.indexOf(this.keyId);
+    let at = here + dir;
+    // (The message the key goes to stands at the top edge already, where he wheeled
+    // it or where the end left it: the one after it that way. The press brought the
+    // message that was there, and nothing moved.)
+    if (what !== 'top' && at >= 0 && at < ids.length && this.atEdge(ids[at])) at += dir;
     if (what === 'top' || (at < 0 && !this.first)) {
       this.keyId = null;
       this.top = 0;
@@ -617,6 +623,17 @@ export class Scroll {
       this.walk = { of: ids[ids.length - 1], dir };
     } else this.follow();
     return null;
+  }
+
+  // How many of the messages `ids` stand above the view's top edge.
+  above(ids) {
+    let n = 0;
+    for (const id of ids) {
+      const child = this.marks.indexOf(id);
+      if (child < 0 || sum(this.heights, child) < this.top - 1) n += 1;
+      else break;
+    }
+    return n;
   }
 
   // What the rows from row `top` on are as a frame draws them: { n: how many children,
@@ -884,6 +901,8 @@ export class Scroll {
         // its rows.
         if (!this.skip) this.follow();
       } else {
+        // (He reads the top of the page the keys turned, not the row he read before.)
+        this.spot = null;
         this.sent.push(0);
         return TOP;
       }

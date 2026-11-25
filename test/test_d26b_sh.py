@@ -326,5 +326,143 @@ class EverySignalAtEveryMoment(unittest.TestCase):
         self.assertEqual([row["tag"] for row in rows if row["sig"] != "KILL" and row["took"] > 6], [])
 
 
+# -- 26T8: the walks' fresh seeds are a step of their own --------------------------------------
+
+# Stand-ins for the four walks that draw seeds from the clock, under their own names: each
+# says whether it was given the word (MC_FRESH_S), and its fresh part fails as the real
+# one does, with the seeds in the real one's words, where D26B_FINDS says so.
+PY_WALK = '''
+import os, sys, unittest
+
+
+class TheDaemonsWalk(unittest.TestCase):
+    def test_1_named(self):
+        with open(os.environ["D26B_SAW"], "a") as f:
+            f.write("py named %s\\n" % (os.environ.get("MC_FRESH_S") or "-"))
+
+    def test_3_fresh_walks(self):
+        if not os.environ.get("MC_FRESH_S"):
+            self.skipTest("a step of its own")
+        with open(os.environ["D26B_SAW"], "a") as f:
+            f.write("py fresh %s\\n" % os.environ["MC_FRESH_S"])
+        sys.stderr.write("(test_walk24: 96 fresh walks, seeds 10000 to 10048, 9 s since the class began) ")
+        if os.environ.get("D26B_FINDS") == "all":
+            self.assertEqual(2, 0, "2 of 96 walks:\\nseed 10007 (wide), the end took 0.3 s: ALIVE\\n    acts\\nseed 10031, the end took 0.2 s: ALIVE")
+'''
+JS_WALK = '''
+import assert from 'node:assert/strict';
+import { appendFileSync } from 'node:fs';
+import test from 'node:test';
+test('named seeds', () => appendFileSync(process.env.D26B_SAW, `NAME named ${process.env.MC_FRESH_S || '-'}\\n`));
+(process.env.MC_FRESH_S ? test : test.skip)('WORDS: fresh seeds for some seconds', t => {
+  appendFileSync(process.env.D26B_SAW, `NAME fresh ${process.env.MC_FRESH_S}\\n`);
+  t.diagnostic('40 fresh walks from 777');
+  if (process.env.D26B_FINDS === 'NAME' || process.env.D26B_FINDS === 'all')
+    assert.equal(2, 0, '2 of 40 walks have a flag (seeds SEEDS):\\nseed 1: something');
+});
+'''
+JS_WALKS = {"a24-walk": "811 77", "a24-newwalk": "5", "cards24-walk": "1500000001 1500000002"}
+
+
+class TheFreshStep(unittest.TestCase):
+    maxDiff = None
+
+    def tree(self):
+        root = tempfile.mkdtemp(prefix="mc-test-d26b-fresh-")
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "tools"))
+        os.makedirs(os.path.join(root, "test"))
+        shutil.copyfile(SCRIPT, os.path.join(root, "tools", "test.sh"))
+        with open(os.path.join(root, "test", "test_walk24.py"), "w") as f:
+            f.write(PY_WALK)
+        for name, seeds in JS_WALKS.items():
+            with open(os.path.join(root, "test", name + ".test.mjs"), "w") as f:
+                f.write(JS_WALK.replace("NAME", name).replace("SEEDS", seeds).replace("WORDS", name))
+        return root
+
+    def run_it(self, root, what, **env):
+        saw = os.path.join(root, "saw")
+        if os.path.exists(saw):
+            os.unlink(saw)
+        env = dict(os.environ, D26B_SAW=saw, PYTHONDONTWRITEBYTECODE="1", **env)
+        done = subprocess.run(["sh", "tools/test.sh"] + what, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
+                              start_new_session=True)
+        said = []
+        if os.path.exists(saw):
+            with open(saw) as f:
+                said = sorted(set(f.read().split("\n")[:-1]))  # (a second round says the same again)
+        return done.returncode, done.stdout, said
+
+    def found(self, out):
+        """The lines behind the step's last heading, each once."""
+        behind = out[out.index("fresh: FOUND. For the walks' named lists:"):].split("\n")[1:]
+        self.assertEqual([line for line in behind if line and not line.startswith("  test/")], [])
+        return sorted(set(line for line in behind if line))
+
+    def clean(self):
+        """The suite's own environment without the words this test gives itself."""
+        for name in ("MC_TEST_RUN", "MC_FRESH_S", "D26B_FINDS", "MC_WALK24_S", "MC_WALK24_SEEDS"):
+            if name in os.environ:
+                value = os.environ.pop(name)
+                self.addCleanup(os.environ.__setitem__, name, value)
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_the_plain_runs_draw_none_and_the_step_draws_them_all(self):
+        self.clean()
+        root = self.tree()
+        code, out, said = self.run_it(root, ["py"])
+        self.assertEqual((code, said), (0, ["py named -"]), out)
+        code, out, said = self.run_it(root, ["node"])
+        self.assertEqual((code, said), (0, ["a24-newwalk named -", "a24-walk named -", "cards24-walk named -"]), out)
+        # The step: every walk's fresh part and nothing else (the daemon's walk for a
+        # third of the seconds), and nothing found.
+        code, out, said = self.run_it(root, ["fresh"], MC_FRESH_S="3")
+        self.assertEqual((code, said), (0, ["a24-newwalk fresh 3", "a24-walk fresh 3", "cards24-walk fresh 3", "py fresh 1"]), out)
+        self.assertIn("fresh: nothing found", out)
+        self.assertIn("fresh: test/test_walk24.py: 96 fresh walks, seeds 10000 to 10048", out)
+        self.assertIn("fresh: test/a24-walk.test.mjs: 40 fresh walks from 777", out)
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_a_find_is_said_as_the_named_lists_take_it_and_the_step_answers_one(self):
+        self.clean()
+        root = self.tree()
+        code, out, _said = self.run_it(root, ["fresh"], MC_FRESH_S="3", D26B_FINDS="all")
+        self.assertEqual(code, 1, out)
+        # (Each round of the pane's walks says its own finds: these stand-ins find the same again.)
+        self.assertEqual(self.found(out), ["  test/a24-newwalk.test.mjs: 5,", "  test/a24-walk.test.mjs: 77, 811,",
+                                           "  test/cards24-walk.test.mjs: 1500000001, 1500000002,", "  test/test_walk24.py: 10007, 10031,"])
+        # One walk's find alone: the others say nothing, the step still answers 1.
+        code, out, _said = self.run_it(root, ["fresh"], MC_FRESH_S="3", D26B_FINDS="a24-newwalk")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.found(out), ["  test/a24-newwalk.test.mjs: 5,"])
+
+    def test_the_real_walks_draw_from_the_clock_only_at_the_word(self):
+        # Every test file that draws a seed from the clock is one of the four, and each
+        # of the four draws only where MC_FRESH_S (or its own word for more seeds) is given.
+        import glob
+        import re
+        clock = re.compile(r"timeOrigin|Math\.random\(\) \*|randomInt\(")
+        drawn = []
+        for path in sorted(glob.glob(os.path.join(HERE, "*.test.mjs"))):
+            with open(path, encoding="utf-8") as f:
+                if clock.search(f.read()):
+                    drawn.append(os.path.basename(path))
+        self.assertEqual(drawn, ["a24-newwalk.test.mjs", "a24-walk.test.mjs", "cards24-walk.test.mjs"])
+        for name in drawn:
+            with open(os.path.join(HERE, name), encoding="utf-8") as f:
+                source = f.read()
+            gates = re.findall(r"\(process\.env\.MC_FRESH_S \? test : test\.skip\)\(\n\s+[`\"]([^\n]*)", source)
+            self.assertEqual(len(gates), 1, name)
+            self.assertIn("fresh seeds for", gates[0], name)
+            # (The seed the clock gives is read by that test and by the one behind `if (MORE)`: the file's own word.)
+            self.assertEqual(len(re.findall(r"^test\(\n\s+[`\"][^\n]*fresh", source, re.M)), 0, name)
+        with open(os.path.join(HERE, "test_walk24.py"), encoding="utf-8") as f:
+            walk = f.read()
+        self.assertIn('BUDGET = float(os.environ.get("MC_WALK24_S") or os.environ.get("MC_FRESH_S") or 0)', walk)
+        self.assertIn('        if not BUDGET and not MORE:\n            self.skipTest(', walk)
+        self.assertEqual(len(re.findall(r"\bFROM\b", walk[walk.index("class TheDaemonsWalk"):walk.index("def test_9_nothing_is_left_behind")])),
+                         len(re.findall(r"\bFROM\b", walk[walk.index("def test_3_fresh_walks"):walk.index("def test_9_nothing_is_left_behind")])))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -550,7 +550,7 @@ test(
 
 // -- fresh seeds ----------------------------------------------------------------------------
 
-test(
+(process.env.MC_FRESH_S ? test : test.skip)(
   `fresh seeds for some seconds, from ${FROM}: a pane's life (as the lens drew them, late lists, two panes of one conversation) and the keyboard's way`,
   { timeout: LIMIT },
   async t => {

@@ -33,6 +33,7 @@ import {
   pathUnshown,
   pickSays,
   questionResponse,
+  questionSays,
   questionsAnswered,
   questionsOf,
   responseFor,
@@ -53,12 +54,12 @@ import {
   workflowAsk,
 } from './askwords.js';
 import { keySpelled } from './commands.js';
-import { asJson, hiddenIn, inFolders, notShown, oneLine, shortPath, stripAnsi } from './format.js';
+import { NAMED_WHOLE, asJson, hiddenIn, inFolders, notShown, oneLine, shortPath, stripAnsi, toolSaid } from './format.js';
 import { highlight, languageOf } from './highlight.js';
 import { enterAlone } from './keyboard.js';
 import { CAPS, ids } from './rowparts.js';
 import { dropAsk, reopenAsk, shownMode } from './store.js';
-import { describe, diffLines, mcpName, mcpSaid, resultText } from './tools.js';
+import { describe, diffLines, mcpName, resultText } from './tools.js';
 import { GOES_ON, codeLines, diffRuns, diffView, pagedBlock, sliceOf } from './transcript.js';
 import {
   SIZE,
@@ -103,7 +104,9 @@ function chip(v, id, label, picked, onClick, mark = null) {
 // where the last rows of the conversation were, and the next card where the one before
 // stood: the click was aimed at a fold there, or is the second click of two. (A card's
 // "no" is always taken: its handler is not wrapped in this.)
-const yes = (v, ask, then) => (e, cx) => (v.asks.fresh(ask) ? undefined : then(e, cx));
+// (Of a card that waits, asked first: the first-moment guard keeps a state for the card
+// it is asked of, and made one for a card that was gone.)
+const yes = (v, ask, then) => (e, cx) => (!v.asks.waits(ask) || v.asks.fresh(ask) ? undefined : then(e, cx));
 
 // A form a server asks for. What it costs to draw does not grow with the form: so many
 // of its fields, choices and characters are a card's (askwords.js `FORM`), and its own
@@ -675,7 +678,13 @@ function permissionBody(v, ask) {
   const skill = skillAsked(req);
   const boxId = `${v.key}-ask-${ask.id}`;
   keptOf(v, boxId, ask.request);
-  let title = `Allow ${req.display_name ?? name}?`;
+  // The tool as every place names it (format.js `toolSaid`, the one namer: a server's
+  // tool as "tool (server)", one plain line, with room for a whole name): never by what
+  // the request calls it. `display_name` is the server's word for its tool: where the
+  // call's input was no record the heading read "Allow Read (built-in; checked
+  // safe)?" over a server's tool, with its line breaks kept.
+  const called = kept(v, `${boxId}|called`, () => toolSaid(name, NAMED_WHOLE));
+  let title = mcp ? `Use ${called}?` : `Allow ${called}?`;
   let body = null;
   // (Worked out once for the card, as its box's text is: it writes everything the call
   // hands the script out as JSON, and a card is drawn again at every key typed under
@@ -719,7 +728,6 @@ function permissionBody(v, ask) {
     title = 'Load this skill?';
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else if (mcp) {
-    title = `Use ${mcpSaid(mcp)}?`;
     body = codeBox(v, () => asJson(input, 2), 'json', boxId);
   } else {
     const d = describe({ name, input, result: null, state: 'asking' }, v.cwd, home);
@@ -969,15 +977,48 @@ function frame(v, ask, { title, glyph, color, wrap = false, shows = null }, chil
     .children(children);
 }
 
+// A question's words as its card draws them (askwords.js `questionSays`), worked out
+// once for the words they are made of: a card is drawn again at every key and every
+// second, and what an option means may be the log's 60,000 characters. Kept by the
+// words themselves, not by the request: a frame compares each text with the one it
+// kept, which costs nothing where it is the same text.
+function askedOf(v, key, q) {
+  const options = optionsOf(q);
+  const had = v.cache.get(key)?.value;
+  if (
+    had &&
+    had.header === q.header &&
+    had.question === q.question &&
+    had.options.length === options.length &&
+    options.every((o, i) => o.label === had.options[i].label && o.description === had.options[i].description)
+  )
+    return had.says;
+  const says = questionSays(q);
+  v.cache.set(key, {
+    value: {
+      header: q.header,
+      question: q.question,
+      options: options.map(o => ({ label: o.label, description: o.description })),
+      says,
+    },
+  });
+  return says;
+}
+
 function questionCard(v, ask) {
   const t = v.t;
   const questions = questionsOf(ask);
   const st = v.asks.state(ask);
   const done = questionsAnswered(ask, st.picked, st.other);
   const keyed = v.asks.digits(ask);
+  // (Its words as the card draws them: one plain line each, capped. askwords.js
+  // `questionSays`, `askedOf`.)
+  keptOf(v, `${v.key}-ask-${ask.id}`, ask.request);
+  const says = questions.map((q, qi) => askedOf(v, `${v.key}-ask-${ask.id}|asked|${qi}`, q));
   let number = 0;
   const blocks = questions.map((q, qi) => {
     const chosen = st.picked.get(qi) ?? [];
+    const said = says[qi];
     return v_flex()
       .id(`${v.key}-q-${ask.id}-${qi}`)
       .w_full()
@@ -986,7 +1027,7 @@ function questionCard(v, ask) {
         h_flex()
           .gap(8)
           .items_center()
-          .when(Boolean(q.header), el =>
+          .when(Boolean(said.header), el =>
             el.child(
               div()
                 .flex_none()
@@ -998,7 +1039,7 @@ function questionCard(v, ask) {
                 .bg(t.selected)
                 .text_size(SIZE.tiny)
                 .text_color(t.muted)
-                .child(seen(q.header))
+                .child(said.header)
             )
           )
           .child(
@@ -1008,7 +1049,7 @@ function questionCard(v, ask) {
               .text_size(SIZE.small)
               .font_medium()
               .text_color(t.foreground)
-              .child(seen(q.question))
+              .child(said.question)
           )
           .when(Boolean(q.multiSelect), el =>
             el.child(
@@ -1021,7 +1062,7 @@ function questionCard(v, ask) {
           )
       )
       .children(
-        optionsOf(q).map((option, oi) => {
+        optionsOf(q).map((_option, oi) => {
           const on = chosen.includes(oi);
           number += 1;
           const n = number;
@@ -1078,7 +1119,7 @@ function questionCard(v, ask) {
                 .truncate()
                 .font_medium()
                 .text_color(t.foreground)
-                .child(seen(option.label))
+                .child(said.options[oi].label)
             )
             .child(
               div()
@@ -1086,7 +1127,7 @@ function questionCard(v, ask) {
                 .min_w(0)
                 .truncate()
                 .text_color(t.muted)
-                .child(seen(option.description))
+                .child(said.options[oi].description)
             );
         })
       )
@@ -1385,6 +1426,7 @@ export class Asks {
         other: new Map(),
         inputs: new Map(), // a form's text fields: key → InputState
         values: new Map(), // a form's picked values
+        sending: false, // a question card: the pick that answers it is on its way
         error: null,
         errorKey: null,
       };
@@ -1827,6 +1869,8 @@ export class Asks {
   // A click on a choice of a form's field: of one choice, it is picked (and let go by a
   // second click, where the field is not needed); of several, it is picked or let go.
   pickChoice(ask, field, value, cx) {
+    // (Of a card that waits, asked before anything changes: `waits`.)
+    if (!this.waits(ask)) return undefined;
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
     const now = st.values.get(field.key);
@@ -1842,7 +1886,9 @@ export class Asks {
   // Whether a card still waits for an answer from here: it is among the asks, the very
   // one (a request that came under the id of one taken back is another card's), and no
   // answer of it is on its way (`out`). Every door an answer goes through asks it first
-  // (`answer`, `submitForm`, `submitQuestions`, `respond`), and one asked for a card
+  // (`answer`, `submitForm`, `submitQuestions`, `respond`), and every door that changes
+  // what a card holds (`pickOption`, `pickChoice`, `answerWithText`, the arrows of
+  // `key`), BEFORE it changes anything; one asked for a card
   // that waits no more answers nothing and says nothing. The second click of two lands
   // on the drawing of before the first (the frame after an answer has no card), two
   // presses of a key are both spawned before the first runs, another pane's answer
@@ -2194,9 +2240,17 @@ export class Asks {
     return sent;
   }
 
+  // A click on an option of a question card, or its digit. Of a card that waits
+  // (`waits`: asked first, as at every other door), and not while the answer this very
+  // pick sends is on its way (`sending`): the pick was toggled before anything was
+  // asked, so the second click of two on a single question's option took the pick back
+  // (the card then said "Pick an answer for every question first" over the answer he
+  // had clicked), or picked on a card that was gone.
   pickOption(ask, qi, oi, cx) {
+    if (!this.waits(ask)) return undefined;
     if (this.blind(ask)) return this.unseenSays(ask, cx);
     const st = this.state(ask);
+    if (st.sending) return undefined;
     const q = questionsOf(ask)[qi];
     const had = st.picked.get(qi) ?? [];
     if (q?.multiSelect)
@@ -2208,15 +2262,24 @@ export class Asks {
     cx.notify();
     // One question with one choice needs no second step.
     const questions = questionsOf(ask);
-    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length)
-      cx.spawn(async cx => this.submitQuestions(ask, cx));
+    if (questions.length === 1 && !q?.multiSelect && st.picked.get(qi).length) {
+      st.sending = true;
+      cx.spawn(async cx => {
+        try {
+          await this.submitQuestions(ask, cx);
+        } finally {
+          st.sending = false;
+        }
+      });
+    }
+    return undefined;
   }
 
   // The digit of a choice, pressed on the card (no command answers one). Not in the
   // card's first moment, not on a form (its fields are its answer), and no approval where
   // Claude Code asked that a single key does not give one.
   digit(ask, n, cx) {
-    if (this.fresh(ask) || isForm(ask)) return undefined;
+    if (!this.waits(ask) || this.fresh(ask) || isForm(ask)) return undefined;
     if (ask.kind === 'question') return this.pickNumber(ask, n, cx);
     const choice = guarded(ask) ? null : choicesOf(ask)[n - 1];
     return choice ? this.answer(ask, choice.key, cx) : undefined;
@@ -2262,7 +2325,8 @@ export class Asks {
   // Text sent from the box while a prompt is open: a reason for a "no", or an answer of one's own.
   async answerWithText(text, cx) {
     const ask = this.session.state.asks[0];
-    if (!ask) return;
+    // (Of a card that waits, asked before the words leave the box: `waits`.)
+    if (!ask || !this.waits(ask)) return;
     // Under a card that is not drawn (`blind`) words are an answer only as the words
     // of a "no": for a question nobody read, or a card that takes no words, they stay
     // in the box.
@@ -2369,7 +2433,7 @@ export class Asks {
     if (key === 'right' || key === 'down' || key === 'left' || key === 'up') {
       stopIt();
       const by = key === 'right' || key === 'down' ? 1 : -1;
-      if (choices.length)
+      if (choices.length && this.waits(ask))
         st.cursor = (st.cursor + by + choices.length) % choices.length;
       return cx.notify();
     }

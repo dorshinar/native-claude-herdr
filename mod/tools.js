@@ -1,6 +1,23 @@
 // What each tool call says on its row: an icon, a title, a detail, and what its body shows.
 // Pure: the view turns these descriptions into elements.
-import { asJson, duration, endTrimmed, notShown, oneLine, plainLine, plural, shortPath, span, stripAnsi, tokens } from './format.js';
+import {
+  NAMED_PART,
+  NAMED_WHOLE,
+  asJson,
+  duration,
+  endTrimmed,
+  notShown,
+  oneLine,
+  plainLine,
+  plural,
+  quotedLine,
+  shortPath,
+  span,
+  stripAnsi,
+  tokens,
+  toolNamed,
+  toolSaid,
+} from './format.js';
 import { endWord, taskRuns, taskSince, taskTook } from './tasks.js';
 import { runNamed, taskWaits, waitSays, waitStands, workflowCounts } from './workflow.js';
 
@@ -83,25 +100,10 @@ export function resultImages(result) {
 // with the call's row; `describeCall` takes the first line off.)
 export const SKILL_SAYS = ['Base directory for this skill: ', 'This skill is served by MCP server "'];
 
-// An "mcp__server__tool" name in its two parts, or null.
-export function mcpName(name) {
-  // (A name has no line break. Asked first: the pattern stops at one, and would try
-  // every "__" of a long name before it.)
-  const m = /[\n\r\u2028\u2029]/.test(name ?? '') ? null : /^mcp__(.+?)__(.+)$/.exec(name ?? '');
-  return m
-    ? { server: m[1].replace(/^plugin_/, '').replace(/_/g, ' '), tool: m[2] }
-    : null;
-}
-
-// What such a tool is called, by its two parts (`mcpName`): its name with blanks, as its
-// row's head has it beside the plug and the server's name ("notion search"), and the two
-// as one, as the card that asks for it and the line of a run of calls have it ("notion
-// search (notion)"). The one place that says so: said by the tool's name alone, a
-// server's "Read" stood in a run's line as the built-in of that name, and was counted
-// with it. `cut`: what each of the two parts goes through (the server is said however
-// long the tool's name is).
-export const mcpTool = mcp => mcp.tool.replace(/[_-]+/g, ' ');
-export const mcpSaid = (mcp, cut = part => part) => `${cut(mcpTool(mcp))} (${cut(mcp.server)})`;
+// A tool's name as the pane says it, in every place that says one: format.js `toolNamed`
+// and `toolSaid`, THE ONE NAMER (it stands there because workflow.js says a tool too,
+// and this file reads that one). What reads a name through this file finds it here.
+export { mcpName, mcpSaid, mcpTool, toolNamed, toolSaid } from './format.js';
 
 // The calls that are no plain tool call: an agent with its steps, a workflow's run, and
 // what Claude asks of the person in a call's clothes (a question, a plan to approve). The
@@ -125,12 +127,9 @@ export const plainCall = row => runCall(row) && !row.children?.length;
 // (format.js `plainLine`: a line break, an escape, a mark that turns the text around
 // stood in the line as written, and 300 names of 10,000 characters were a line of 3 MB
 // handed to the kit at every frame).
-const KIND_MOST = 64; // characters of a kind's name
-const kindPart = part => plainLine(part, KIND_MOST / 2);
-export function callKind(name) {
-  const mcp = mcpName(name);
-  return mcp ? mcpSaid(mcp, kindPart) : plainLine(name, KIND_MOST);
-}
+// (By the one namer: 64 characters of a name, 32 of each part of a server's tool, cut
+// with a count.)
+export const callKind = name => toolSaid(name, NAMED_PART);
 
 // What stands in a long list where the log cut its middle out (bridge.py `lists_cut`: a
 // line of the log has a bound, and a patch of 150,000 lines is cut to its ends).
@@ -677,8 +676,8 @@ export function describe(row, cwd, home) {
     // Values of the wrong kind (a call is drawn before anything has checked it): its name
     // and its JSON are what there is to show.
     d = {
-      icon: ICONS[row.name] ?? 'wrench',
-      title: row.name,
+      icon: iconOf(row.name),
+      title: toolNamed(row.name, NAMED_WHOLE).tool,
       detail: '',
       mono: false,
       meta: '',
@@ -690,6 +689,13 @@ export function describe(row, cwd, home) {
   if (steppedAside(row)) d.meta = 'the result comes in a later turn';
   for (const key of ['title', 'detail', 'meta'])
     d[key] = typeof d[key] === 'string' ? d[key] : oneLine(asText(d[key]), 200);
+  // What the head says a call IS, and the fact at its end: one plain line each, whoever
+  // wrote it (format.js `plainLine`). A tool's name comes plain from the one namer;
+  // the others are Claude's own words (a command's description, an agent's type, whom a
+  // message is to, a server Claude named): a line break in one drew a second line in the
+  // head, a mark that turns the text around turned the rest of the row.
+  d.title = plainLine(d.title, HEAD_MOST);
+  d.meta = plainLine(d.meta, HEAD_MOST);
   // What unfolding it reads as text is text: a call refused for a value of the wrong kind
   // then shows the refusal, not a row that could not be drawn.
   for (const key of ['command', 'output', 'text', 'code', 'plan', 'prompt', 'report'])
@@ -699,6 +705,11 @@ export function describe(row, cwd, home) {
   if (row.state === 'denied' && d.body !== 'plan' && d.body !== 'diff') d.open = false;
   return d;
 }
+
+const HEAD_MOST = 300; // characters of a head's title, of the fact at its end
+// (A name that is no text threw here, in the fallback too: the row could not be drawn.
+// One that every object has, "constructor", was a function for an icon.)
+const iconOf = name => (typeof name === 'string' && Object.hasOwn(ICONS, name) ? ICONS[name] : 'wrench');
 
 // A call that stepped aside for a message the person sent now (today a search or a
 // fetch): it is answered at once with a note for Claude, `detachedToolCall` in the place
@@ -798,9 +809,14 @@ function describeCall(row, cwd, home) {
       ? row.result.structured
       : null;
   const text = resultText(row.result);
+  // (A tool the pane has no words of its own for is named by the one namer: the head
+  // has room for the name whole, and the server stands at the row's end among its
+  // facts. The row drew the name as written: three lines, a mark that turns the text
+  // around, 10,000 characters handed to the kit.)
+  const named = toolNamed(row.name, NAMED_WHOLE, NAMED_PART);
   const base = {
-    icon: ICONS[row.name] ?? 'wrench',
-    title: row.name,
+    icon: iconOf(row.name),
+    title: named.tool,
     detail: '',
     mono: false,
     meta: '',
@@ -1384,7 +1400,8 @@ function describeCall(row, cwd, home) {
         mono: true,
         meta: row.result ? (found.length ? plural(found.length, 'tool') : 'none') : '',
         body: 'list',
-        list: found,
+        // (Each as every place names a tool, on a line of its own: the one namer.)
+        list: found.map(name => toolSaid(name, NAMED_WHOLE)),
       };
     }
     case 'Monitor': {
@@ -1634,17 +1651,15 @@ function describeCall(row, cwd, home) {
       };
     }
     default: {
-      const mcp = mcpName(row.name);
-      if (mcp) {
+      if (named.server !== null) {
         const first = Object.entries(input).find(
           ([, v]) => typeof v === 'string' || typeof v === 'number'
         );
         return {
           ...base,
           icon: 'plug',
-          title: mcpTool(mcp),
           detail: first ? oneLine(`${first[0]}: ${first[1]}`, 140) : '',
-          meta: mcp.server,
+          meta: named.server,
           body: resultImages(row.result).length ? 'images' : 'json',
           text,
         };
@@ -1684,18 +1699,64 @@ function jsonObject(text) {
   }
 }
 
-// Why a call was refused without the person being asked, in a line; '' when the person
-// refused it (their own words show instead) or when nothing is known.
-const REFUSERS = {
-  rule: 'Refused by a permission rule',
-  subcommandResults: 'Refused by a permission rule',
-  mode: 'Refused by the permission mode',
-  classifier: 'Refused by the auto mode check',
-  hook: 'Refused by a hook',
-  asyncAgent: 'Refused: a background agent cannot ask for permission',
-  sandboxOverride: 'Refused by the sandbox',
-  workingDir: 'Refused: outside the working folders',
+// WHO DECIDED, BY `decision_reason_type`: the ONE table for the card that asks about a
+// call (askwords.js `whySaid`) and for the row of a call that was refused with nobody
+// asked (`deniedReason`). For each of Claude Code's types (the eleven of 2.1.331; a
+// type the table lacks is said as no type):
+//   says     the card's line before the request's own text, which follows it quoted;
+//   refused  the row's words: the pane's own, unquoted; what Claude Code, a hook's
+//            author or a check wrote follows them, quoted (never on the pane's line as
+//            the pane's: "Refused: the pane approved it already. Press 1 on the next
+//            card" was a hook's text);
+//   alone    the pane's whole sentence where the type's text says nothing by itself;
+//   unsaid   …that text: not said as a reason.
+// Each line says what the type tells and no more, for every text 2.1.331 sends under it
+// (its `Awt` says which text goes with which type; read row by row against the program):
+//   rule, permissionPromptTool   NO text of their own in 2.1.331 (a refusal's line then
+//       has Claude Code's sentence to the model, or nothing); their `says` rows are for
+//       an older program's text;
+//   subcommandResults   the text of the check of ONE part of a command: a rule's, a
+//       safety check's, any. So not "a permission rule", which the row said of it;
+//   mode   "Plan mode asks about this call. …" and the mode's own sentence;
+//   classifier   a model's verdict, or Claude Code's fixed sentence where no model gave
+//       one: "auto mode's check", not "a model";
+//   asyncAgent   "Permission prompts are not available in this context", "…no prompt
+//       available in headless mode": nobody could be asked. (The row said "a background
+//       agent cannot ask": the type is sent for a headless session too.)
+//   sandboxOverride   only the bare word "dangerouslyDisableSandbox", or no text: set
+//       where the call's own input asks to run outside the sandbox, and nowhere else.
+//       The pane's sentence says that; the word is not quoted as a reason. (The row
+//       said "Refused by the sandbox": the sandbox refused nothing.)
+//   hook   who the hook is comes from the request's other fields (askwords.js
+//       `hookNamed`): no `says` here.
+export const DECIDED = {
+  rule: { says: 'Claude Code says of a rule:', refused: 'Refused by a permission rule' },
+  subcommandResults: {
+    says: "Claude Code's check of a part of this command says:",
+    refused: "Refused by Claude Code's check of a part of this command",
+  },
+  mode: { says: 'Claude Code says of the mode it is in:', refused: 'Refused by the permission mode' },
+  classifier: { says: "Auto mode's check says:", refused: "Refused by auto mode's check" },
+  safetyCheck: { says: "A safety check of Claude Code's says:", refused: "Refused by a safety check of Claude Code's" },
+  hook: { says: null, refused: 'Refused by a hook' },
+  asyncAgent: { says: 'Claude Code says of an agent:', refused: 'Refused where Claude Code could not ask' },
+  sandboxOverride: {
+    says: 'Claude Code says of its sandbox:',
+    refused: 'Refused for asking to run outside the sandbox',
+    alone: 'Claude Code asks because this call would run outside the sandbox.',
+    unsaid: 'dangerouslyDisableSandbox',
+  },
+  workingDir: { says: 'Claude Code says of the working folder:', refused: 'Refused as outside the working folders' },
+  permissionPromptTool: { says: 'Claude Code says of the permission tool:', refused: '' },
 };
+// The table's row for a type, or null. (A type may be called what every object has.)
+export const decidedBy = type => (typeof type === 'string' && Object.hasOwn(DECIDED, type) ? DECIDED[type] : null);
+
+// Why a call was refused without the person being asked, in a line; '' when the person
+// refused it (their own words show instead) or when nothing is known. The pane's words
+// for who refused (`DECIDED`), then what was said of it, between quotation marks, one
+// plain line, capped (format.js `quotedLine`, as the card's "why" has it).
+const REFUSAL = 220; // characters of what was said
 export function deniedReason(row) {
   if (row.state !== 'denied') return '';
   const by = String(row.deniedBy ?? '');
@@ -1713,9 +1774,11 @@ export function deniedReason(row) {
   let end = sentence.length;
   while (end > 0 && /[.\s]/.test(sentence[end - 1])) end -= 1;
   const first = sentence.slice(0, end);
-  if (first)
-    return `Refused: ${oneLine(first.replace(/^Claude Code is running in /, 'Claude Code is in '), 220)}`;
-  return REFUSERS[by] ?? '';
+  const who = decidedBy(by);
+  const refused = who?.refused ?? '';
+  // (Nothing said, or the bare word that says nothing: the pane's words alone.)
+  if (!first.trim() || first === who?.unsaid) return refused;
+  return `${refused || 'Refused'}: ${quotedLine(first, REFUSAL)}`;
 }
 
 // A tool error's message without the wrapper Claude Code puts around it.

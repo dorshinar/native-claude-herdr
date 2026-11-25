@@ -393,7 +393,8 @@ test('4Q3 lines are joined, paths named and notes cut as before', () => {
           'Permission to use Bash with command rm -rf / has been denied because it is dangerous...  \n\n IMPORTANT: do not retry.',
       })
     ),
-    'Refused: it is dangerous'
+    // (rows26, 26S2: the pane's words for who refused, then what was said, quoted.)
+    'Refused by a permission rule: "it is dangerous"'
   );
   assert.deepEqual(mcpName('mcp__plugin_docs__search__all'), {
     server: 'docs',

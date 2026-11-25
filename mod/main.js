@@ -41,7 +41,7 @@ import { Agent, Caretaker, whichPanes } from './agent.js';
 import { ownPanes } from './agentabsent.js';
 import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
-import { escSays } from './askwords.js';
+import { escSays, serverAsks } from './askwords.js';
 import { terminalLook } from './builtins.js';
 import { commandNamed, keyAt, keySpelled, runScripted } from './commands.js';
 import { Composer, notWhole } from './composer.js';
@@ -91,7 +91,7 @@ import { colorTone } from './screens-text.js';
 import { Scroll, TOP } from './scroll.js';
 import { bare, machineOf, named } from './standin.js';
 import { closeSheet, focusSheet, openSheet, sheetTakes, sheetTick, sheetVeil } from './sheet.js';
-import { asText, currentTodo, mcpName, mcpSaid, todoText, todosShown } from './tools.js';
+import { asText, callKind, currentTodo, todoText, todosShown } from './tools.js';
 import { frameCalls, recentRows, userBubble } from './transcript.js';
 import {
   BACK_BY_MESSAGE,
@@ -1515,11 +1515,16 @@ export default class MyClaude extends View {
 
   // What the notification "… needs you" says of a card, in one line.
   // The tool by its own name, a server's as the card's heading and the line of a run
-  // of calls have it (tools.js `mcpName`, `mcpSaid`: "run (evil)"): never by what the
-  // request calls it (`display_name`: a server's tool that called itself "Bash" was
+  // of calls have it (tools.js `callKind`, the one namer: "run (evil)"): never by what
+  // the request calls it (`display_name`: a server's tool that called itself "Bash" was
   // "Bash: ls" here, under "Use run (evil)?" on the card). Every value as text
   // (`asText`: a record where a word stands read "[object Object]", and one with a
   // `toString` of its own threw: no notification), one plain line each.
+  // The namer cuts the tool's name and the server's each on its own: cut as one at 60,
+  // a long tool's name left no server in the line. And a card that asks about no tool
+  // is not "A tool: ": a server's form is said as its card's heading says it
+  // (askwords.js `serverAsks`: 'The server "x" asks for input'), any other request as
+  // the request it is.
   askSummary(ask) {
     if (!ask) return '';
     const req = ask.request ?? {};
@@ -1530,9 +1535,9 @@ export default class MyClaude extends View {
       return line(first?.question) || 'A question';
     }
     if (ask.kind === 'plan') return 'A plan to approve';
-    const name = asText(req.tool_name);
-    const mcp = mcpName(name);
-    return `${line(mcp ? mcpSaid(mcp) : name, NAMED) || 'A tool'}: ${line(input.command ?? input.file_path ?? input.url)}`;
+    if (ask.kind === 'elicitation') return serverAsks(req);
+    if (ask.kind !== 'permission') return `Claude Code asks: ${line(req.subtype ?? ask.kind, NAMED)}`;
+    return `${callKind(req.tool_name) || 'A tool'}: ${line(input.command ?? input.file_path ?? input.url)}`;
   }
 
   // Pictures are decoded after the frame that first shows them: a few later frames

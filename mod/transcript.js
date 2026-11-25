@@ -3046,7 +3046,8 @@ function stepsSay(rows, start, end) {
   const names = new Map();
   for (let i = start; i <= end; i += 1)
     oneMore(names, rows[i].kind === 'thinking' ? 'thought' : rows[i].name);
-  return { count: `${grouped(end - start + 1)} steps`, what: byKind(names) };
+  // (Named as a run's line names its calls: the one namer.)
+  return { count: `${grouped(end - start + 1)} steps`, what: byKind(names, callKind) };
 }
 
 // The runs of the conversation, in order: [{ start, end, id, count, what }], by the look

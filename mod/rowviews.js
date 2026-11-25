@@ -120,8 +120,12 @@ const NOW = {
 
 // What a view that is behind counts as, in ms of a frame's drawing, when what every row
 // reads changed (everything unfolded, the theme, a font): what it took the last time says
-// nothing of what it takes now (a folded call took 0). Any other counts as 1 at least:
-// the clock is in whole ms, and says 0 of most rows.
+// nothing of what it takes now (a folded call took 0). The same for a view whose ROW is
+// in another state than its last drawing drew (`was`): a call that ran was a line, and
+// now that it ended it is its whole answer. (Counted by their last drawings, 23 edits
+// that ended in one read of the log were all told at once, a millisecond each: 42,000
+// calls of the kit in one paint.) Any other counts as 1 at least: the clock is in whole
+// ms, and says 0 of most rows.
 const UNKNOWN_MS = 8;
 const LOOK_MS = 120; // after views were told, until they are looked at (`lookSoon`)
 // How long the view of a row with steps waits for more news before it is told. (A
@@ -322,6 +326,7 @@ export class Rows {
         again: null,
         none: false,
         shown: revOf(row), // (the pane drew it in the frame before this)
+        was: row.state, // the row's state as it was last drawn (`tell`)
         since: null,
         cost: 0,
         begun: null,
@@ -449,7 +454,8 @@ export class Rows {
         continue;
       }
       rec.told = true;
-      spent += Math.max(rec.ms, rec.around === this.globals ? 1 : UNKNOWN_MS);
+      const known = rec.around === this.globals && rec.was === rec.row.state;
+      spent += Math.max(rec.ms, known ? 1 : UNKNOWN_MS);
       told += 1;
     }
     return told;
@@ -558,6 +564,7 @@ export class Rows {
     rec.around = around;
     rec.none = el === null || el === undefined;
     rec.shown = rec.none ? null : rev;
+    rec.was = rec.row.state;
     rec.told = false;
     rec.since = null;
     rec.began = null;

@@ -17,7 +17,9 @@ import {
   grouped,
   notShown,
   oneLine,
+  plainCounted,
   plainLine,
+  plainName,
   plural,
   quotedLine,
   shortPath,
@@ -26,7 +28,7 @@ import {
   walked,
 } from './format.js';
 import { CAPS } from './rowparts.js';
-import { ITEMS_CUT, cutMarks } from './tools.js';
+import { ITEMS_CUT, asText, cutMarks, decidedBy } from './tools.js';
 
 // The suggestions "always allow" can say in words: only these are sent with it. One the
 // card cannot describe (a deny rule, a rule removed) is not something to agree to unseen.
@@ -136,26 +138,18 @@ const NO_REASON = 'This command requires approval';
 // pane's word for what it names.
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // Who says the reason, by `decision_reason_type` (the eleven values of 2.1.331; what
-// each one's text is: its `Awt`). The pane's line before the quoted text. It says no
-// more than the type tells:
+// each one's text is: its `Awt`): the pane's line before the quoted text. The table is
+// tools.js `DECIDED`, the one the row of a refused call reads too (`says` here,
+// `refused` there): it says of each type what the type tells and no more.
 //   - `other` tells nothing (every reason with no type of its own, an organization's
 //     limit on a server's tool among them): no row, it reads as SOMEONE;
 //   - `classifier`: Claude Code sends the type with fixed sentences of its own where
 //     no model gave a verdict ("Classifier unavailable"): the check, not "a model";
 //   - `permissionPromptTool`: the text is Claude Code's ("Tool 'x' requires
-//     approval…"), OF the tool, not the tool's.
-const WHO = {
-  safetyCheck: "A safety check of Claude Code's says:",
-  // (The check of one command of several: `subcommandResults` has no text of its own.)
-  subcommandResults: "Claude Code's check of a part of this command says:",
-  mode: 'Claude Code says of the mode it is in:',
-  classifier: "Auto mode's check says:",
-  asyncAgent: 'Claude Code says of an agent:',
-  sandboxOverride: 'Claude Code says of its sandbox:',
-  workingDir: 'Claude Code says of the working folder:',
-  permissionPromptTool: 'Claude Code says of the permission tool:',
-  rule: 'Claude Code says of a rule:',
-};
+//     approval…"), OF the tool, not the tool's;
+//   - `sandboxOverride`: the text is the bare word "dangerouslyDisableSandbox" (the
+//     name of the call's own field), or there is none: the pane's own sentence says
+//     what the type tells (`alone`), and the word is not quoted as a reason.
 const SOMEONE = 'Claude Code says:';
 const typeOf = req => (typeof req.decision_reason_type === 'string' ? req.decision_reason_type : '');
 // The hook that asked, as the pane names it: where it comes from
@@ -218,9 +212,11 @@ export function whySaid(req) {
   if (!record(req)) return [];
   const type = typeOf(req);
   const hook = type === 'hook';
+  const who = decidedBy(type);
+  const reason = whyReason(req);
   const lines = [];
-  if (whyReason(req))
-    lines.push(hook ? `${hookNamed(req)} says:` : Object.hasOwn(WHO, type) ? WHO[type] : SOMEONE, quotedLine(req.decision_reason, WHY));
+  if (who?.alone && (!reason || reason === who.unsaid)) lines.push(who.alone);
+  else if (reason) lines.push(hook ? `${hookNamed(req)} says:` : (who?.says ?? SOMEONE), quotedLine(req.decision_reason, WHY));
   else if (hook) lines.push(`${hookNamed(req)} is involved.`);
   if (record(req.matched_ask_rule)) lines.push(...ruleInvolved(req.matched_ask_rule));
   else if (type === 'rule' && (!lines.length || ruleFrom(req.decision_reason_rule_source)))
@@ -420,6 +416,28 @@ export const noSays = ask => ask?.kind !== 'elicitation';
 const records = list => (Array.isArray(list) ? list.filter(item => record(item)) : []);
 export const questionsOf = ask => records(ask?.request?.input?.questions);
 export const optionsOf = q => records(q?.options);
+
+// A QUESTION CARD'S WORDS ARE NOT THE PANE'S: the header, the question, each option's
+// label and what it means are Claude's (or a plugin's), written for this card. As the
+// card draws them: one plain line each (format.js `plainName`, `plainCounted`: a line
+// break in a label drew "Skip" over "Send", two things to click that were one; a
+// character that does not show is written out), so many characters of each, and where a
+// question or what an option means is longer, the card says how much it does not show
+// (an option's meaning of 10,000 characters was drawn whole at every frame). A value
+// that is no text is written out as what it is.
+// What a pick ANSWERS is the request's own label, whole (`questionResponse` reads the
+// request, never these): a label cut here is answered as it was asked.
+export const ASKED = { header: 40, question: 600, label: 80, description: 600 };
+export function questionSays(q) {
+  return {
+    header: plainName(asText(q?.header), ASKED.header),
+    question: plainCounted(asText(q?.question), ASKED.question),
+    options: optionsOf(q).map(option => ({
+      label: plainName(asText(option.label), ASKED.label),
+      description: plainCounted(asText(option.description), ASKED.description),
+    })),
+  };
+}
 
 // The answers of a question card, as AskUserQuestion wants them.
 export function questionResponse(ask, picked, other) {

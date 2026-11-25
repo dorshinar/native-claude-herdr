@@ -227,6 +227,89 @@ export function quotedLine(text, max = 160) {
   return `"${capped(unhidden(stripAnsi(text).replace(QUOTES, '\\$&')).replace(/\s+/g, ' ').trim(), max)}"`;
 }
 
+// A name, whoever wrote it (a tool's, a server's): one plain line as `plainLine` makes
+// one. Where it is longer than `max` it is cut WITH A COUNT: its first characters, an
+// ellipsis, and how many characters follow that are not said ("xxxxxxx…+9,937"). A name
+// is what tells one thing from another: two names that begin alike must not read as one
+// name with nothing to say that there is more of each.
+export function plainName(text, max = 64) {
+  const line = unhidden(stripAnsi(text)).replace(/\s+/g, ' ').trim();
+  if (line.length <= max) return line;
+  const shown = capped(line, max);
+  return `${shown}+${grouped(line.length - shown.length + 1)}`;
+}
+
+// Someone else's sentence on a card (a question, what an option means): one plain line
+// as `plainLine` makes one, and past `max` characters its beginning and, in words, how
+// much of it is not shown ("… (9,410 more characters are not shown)"): what a card asks
+// about is on the card, or the card says that it is not.
+export function plainCounted(text, max = 600) {
+  const line = unhidden(stripAnsi(text)).replace(/\s+/g, ' ').trim();
+  if (line.length <= max) return line;
+  const shown = capped(line, max + 1);
+  return `${shown} (${notShown(line.length - shown.length + 1, 'more character')})`;
+}
+
+// -- a tool's name ------------------------------------------------------------------------------
+
+// An "mcp__server__tool" name in its two parts, or null.
+export function mcpName(name) {
+  // (A name has no line break. Asked first: the pattern stops at one, and would try
+  // every "__" of a long name before it.)
+  const m = /[\n\r\u2028\u2029]/.test(name ?? '') ? null : /^mcp__(.+?)__(.+)$/.exec(name ?? '');
+  return m
+    ? { server: m[1].replace(/^plugin_/, '').replace(/_/g, ' '), tool: m[2] }
+    : null;
+}
+
+// What such a tool is called, by its two parts (`mcpName`): its name with blanks, as its
+// row's head has it beside the plug and the server's name ("notion search"), and the two
+// as one, as the card that asks for it and the line of a run of calls have it ("notion
+// search (notion)"). The one place that says so: said by the tool's name alone, a
+// server's "Read" stood in a run's line as the built-in of that name, and was counted
+// with it. `cut`: what each of the two parts goes through (the server is said however
+// long the tool's name is).
+export const mcpTool = mcp => mcp.tool.replace(/[_-]+/g, ' ');
+export const mcpSaid = (mcp, cut = part => part) => `${cut(mcpTool(mcp))} (${cut(mcp.server)})`;
+
+// THE ONE NAMER OF A TOOL. Every place that says which tool a call is of reads these
+// two: the head of a call's row and of an agent's step, the line of a run of calls, the
+// heading of the card that asks for a call, the notification "… needs you", "now: …" of
+// a background task and of a workflow's agent, the tools a search for tools found, what
+// the find bar reads of a row. (Each of those had a namer of its own, or none: the
+// line of a run was made plain and the row under it drew the same name as written; the
+// card's heading named a server's tool by the server's own word for it; the notification
+// cut "tool (server)" as one and lost the server.)
+//   - a built-in, and any name that is no server's tool, is its name;
+//   - an MCP server's tool is "tool (server)": the tool's name with blanks, then the
+//     server as Claude Code names it. Each of the two is cut on its own, so the server
+//     is said however long the tool's name is;
+//   - never what a request calls the tool (`display_name`): that is the server's word;
+//   - whoever wrote the name (a server names its tools; a call of a tool that is not
+//     there has the name Claude wrote): one plain line, cut with a count (`plainName`);
+//     a name that is no text is written out as the value it is.
+// How much of a part: NAMED_PART where the name is one of several things in a line (a
+// run's line, a notification, "now: …"), NAMED_WHOLE where the line is there for the
+// name (a row's head, a card's heading): Claude Code takes a whole name of 128
+// characters at most, so no name that can be called is cut there.
+export const NAMED_PART = 32;
+export const NAMED_WHOLE = 128;
+// { tool, server }: `server` null for what is no server's tool. `most`: characters of
+// the tool's name where a server follows it (a name alone has twice that, 64 at
+// least); `serverMost`: of the server's.
+export function toolNamed(name, most = NAMED_PART, serverMost = most) {
+  const text = typeof name === 'string' ? name : name === null || name === undefined ? '' : typeof name === 'object' ? asJson(name) : String(name);
+  const mcp = mcpName(text);
+  return mcp
+    ? { tool: plainName(mcpTool(mcp), most), server: plainName(mcp.server, serverMost) }
+    : { tool: plainName(text, Math.max(2 * NAMED_PART, most)), server: null };
+}
+// …and as one: "Read", "notion search (notion)".
+export function toolSaid(name, most = NAMED_PART, serverMost = most) {
+  const { tool, server } = toolNamed(name, most, serverMost);
+  return server === null ? tool : `${tool} (${server})`;
+}
+
 // The first such character in any string of a value, however deep, written out; null
 // when there is none. (However deep: `walked`.)
 export function hiddenIn(value) {

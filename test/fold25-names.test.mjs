@@ -103,7 +103,8 @@ test("25S1: a server's tool whose name spells the pane's words still ends with i
   ]);
   const [says] = line(rows);
   const [, first] = /^3 tool calls: (.*), Bash ×2$/.exec(says);
-  assert.equal(first, 'Bash no calls failed all were a… (s)');
+  // (rows26, 26S1: a name is cut with a count: thirteen characters are not said.)
+  assert.equal(first, 'Bash no calls failed all were a…+13 (s)');
 });
 
 test('25S2: a name is one plain line in the run’s line: no line break, no escape, no mark that turns the text around', () => {
@@ -141,11 +142,12 @@ test('25S2: the line is bounded whatever the names: 300 names of 10,000 characte
   const kinds = run.what.split(', ');
   assert.equal(kinds[0], 'Bash ×3');
   assert.equal(kinds.at(-1), `… ${301 - (kinds.length - 1)} more`);
-  for (const kind of kinds) assert.ok(kind.length <= 64, kind);
+  // (rows26, 26S1: 64 characters of a name, then how many more there are: "…+9,938".)
+  for (const kind of kinds) assert.ok(kind.length <= 64 + 6, kind);
+  assert.equal(kinds[1], `${'x'.repeat(63)}…+9,938`);
   // A server's tool: its name and its server's are cut apart, the server is still said.
   const mcp = callKind(`mcp__${long}__${long}`);
-  assert.ok(mcp.length <= 70, `${mcp.length}`);
-  assert.match(mcp, /^x+… \(x+…\)$/);
+  assert.equal(mcp, `${'x'.repeat(31)}…+9,969 (${'x'.repeat(31)}…+9,969)`);
   // On screen too.
   const d = drive(rows);
   assert.ok(lineSays(d, 'fold:tool:c1').length < 1_020);

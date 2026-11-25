@@ -380,9 +380,7 @@
       "mode": "bypassPermissions",
       "by": "parser",
       "why": "--prompt-suggestions takes no word that begins with -"
-    }
-  ],
-  "daemon": [
+    },
     {
       "words": [
         "--permission-mode",
@@ -391,7 +389,7 @@
       ],
       "mode": null,
       "by": "parser",
-      "why": "no start: the mode before it is not what runs (the pane's function: plan)"
+      "why": "no start: the mode before it is not what runs"
     },
     {
       "words": [
@@ -400,7 +398,7 @@
       ],
       "mode": null,
       "by": "parser",
-      "why": "no start (the pane's function: bypassPermissions)"
+      "why": "no start"
     }
   ]
 }

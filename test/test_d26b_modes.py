@@ -121,16 +121,9 @@ class OneDecider(unittest.TestCase):
         for no_list in (None, 7, "--permission-mode plan", {"--permission-mode": "plan"}):
             self.assertIsNone(bridge.mode_given(no_list), no_list)
 
-    def test_the_rows_the_panes_function_does_not_read_yet(self):
-        # (Kept apart in the table until store.js `modeGiven` has the line: the pane's
-        # test runs every row of `rows`.)
-        rows = TABLE["daemon"]
-        self.assertEqual(len(rows), 2)
-        self.assertEqual([(row["words"], bridge.mode_given(row["words"])) for row in rows], [(row["words"], row["mode"]) for row in rows])
-
     def test_the_tables_rows_by_the_parser(self):
         rows = [row for row in TABLE["rows"] if row["by"] == "parser"]
-        self.assertEqual(len(rows), 15)
+        self.assertEqual(len(rows), 17)
         self.assertEqual([(row["words"], bridge.mode_given(row["words"])) for row in rows], [(row["words"], row["mode"]) for row in rows])
         self.assertEqual(sorted(set(row["by"] for row in TABLE["rows"])), ["parser", "read", "rule"])
 

@@ -3159,6 +3159,13 @@ function modeGiven(argv) {
     const word = argv[i];
     if (word === '--') break;
     if (word === '--dangerously-skip-permissions') skips = true;
+    // (The flag written with a value is no option of the program's: it does not start.)
+    else if (
+      typeof word === 'string' &&
+      (word.startsWith('--dangerously-skip-permissions=') ||
+        word.startsWith('--allow-dangerously-skip-permissions='))
+    )
+      return null;
     else if (VALUED.has(word)) i += 1;
     else if (typeof word === 'string' && (word === '--permission-mode' || word.startsWith('--permission-mode='))) {
       let said;

@@ -1,24 +1,51 @@
 # Where it stands
 
-Last written 2026-11-24 at about 19:50 UTC (the repo at commit b24d673): your panes
-have the sixteenth install; review pass 25 is closed; what its second wave fixed is
-in the repo and waits for the seventeenth install; the Mac stopped answering the
-session at about 19:40 UTC; pass 26 has begun. This first screen and "Today in one
-screen" are as of that hour.
+Last written on 2026-11-25, with the repo at commit 7b342b2 (00:42 UTC): your panes
+have the sixteenth install; the first wave of review pass 26 is done, fixed and
+merged; what it fixed, and what pass 25's second wave fixed before it, is in the
+repo and waits for the seventeenth install; the Mac has not answered the session
+since about 19:40 UTC on 2026-11-24; pass 26's second wave runs. This first screen
+and "Today in one screen" are as of that hour.
 
 **Do you need to do anything? No.** You can go on working in your panes: they have
 the sixteenth install (the line below). The repo holds a newer build, and it is not
 on the Mac yet: the Mac is asleep, by the main session's word (it stopped answering
-at about 19:40 UTC, 21:40 by its clock; nobody looked at the Mac itself). The
-seventeenth install is made when the Mac answers and your conversations rest,
-without asking, as the sixteenth was. Nothing is to be done by hand. Until then your
-panes do what "What waits for the seventeenth install" says, below. One thing to
-know before you act on it: the line about Herdr 0.1.18, below. The questions that
-are kept for you are under "Questions kept for you"; none needs an answer now.
+at about 19:40 UTC on 2026-11-24, 21:40 by its clock, and had not answered at 00:40
+UTC on 2026-11-25; nobody looked at the Mac itself). The seventeenth install is
+made when the Mac answers and your conversations rest, without asking, as the
+sixteenth was. It will be the biggest since the fifteenth: 23 files of the mod
+changed. Nothing is to be done by hand. Until then your panes do what "What waits
+for the seventeenth install" says, below. One thing to know before you act on it:
+the line about Herdr 0.1.18, below. The questions that are kept for you are under
+"Questions kept for you"; none needs an answer now.
+
+**Where things stand, plainly.** The older parts of the pane have been quiet for
+two passes: pass 26's first wave found only lows there (five in security, four in
+the helper, two in performance, one in the agent, three in the protocol), but for
+one medium in the box (your next message taken as the answer to a question card
+that comes up as you press Enter). What you asked for on 2026-11-24 is another
+matter. The folded tool calls with their paging, and Claude Code's own commands
+with the terminal, were built in a day and have been mended four times since:
+by pass 24's second wave, by both waves of pass 25, and by pass 26's first wave.
+Each of the first three mendings fixed what was found and left or made something
+else: eight of the nine mediums of pass 26's first wave are in those two things,
+and four of them were made by the mending before it. So the last mending went
+another way. Each part had ONE fixer. The two parts that kept breaking were
+rewritten, each around one design that is written down: the window of the
+conversation (which rows a frame draws), and the hand-over to a terminal, which
+now goes by what the app lists and the helper says, not by what a pane
+remembers. And each got a random walk that plays a person, written BEFORE any
+fix: for the window a walk with a mouse wheel; for the hand-over a walk with a
+reload of the mod, a second pane and a link that drops. On the code as it stood
+they flagged 77 of 80 walks and 64 of 300; after the fixes, none. The test suites
+have nothing red and nothing put off, for the first time: node 6,020 tests,
+python 1,764. What this does not say: no reviewer has seen these fixes yet
+(pass 26's second wave looks at them now), most of it rests on tests and not on
+the app, and all of it is in the repo, not in your panes.
 
 **The sixteenth install: made 2026-11-24 at 14:44 UTC (16:44 by the Mac's clock), commit c2e9892.** It brings the fixes of review pass 25's first wave, above all in what you asked for that day (the terminal for `/ship` and its kind; the folded tool calls): a second Enter while a terminal is being opened no longer opens a second one; a terminal whose Claude Code dies at once no longer leaves the pane "in a terminal"; a line that is refused comes back with its pasted text; a click on the line of a long run of tool calls keeps that line in place and one more click folds it back; a run's line tells a server's tool from a built-in of the same name; a permission card says WHO gives the reason it shows. The main session made it without asking, as the fifteenth: your three other conversations idle, no agent running, the build before it saved on the Mac (`~/.cache/my-claude-backups/before-install-1124b.tgz`), `herdr-app check` passed, the app's `errors` empty, the 112 installed files equal to the repo's `mod/`. The helper behind a conversation is replaced when that conversation next rests: until then it runs the fifteenth install's.
 
-**The seventeenth install waits for the Mac.** The repo is ahead of your panes by what pass 25's second wave and its words lens fixed: eleven files of `mod/` changed after c2e9892, and the whole test runs are green. What you would notice in your panes until it is made, the four heaviest: paging up past a long folded run of tool calls, "Show earlier" clicks that do nothing for a while; `/terminal /bug …` with a pasted log is refused and the paste is gone; a single call between two thoughts folds to "1 tool call: Bash"; a permission card says "The classifier of auto mode, a model, says:" over a sentence Claude Code wrote itself. Each of these, and the rest by weight, is under "What waits for the seventeenth install", in "Today in one screen".
+**The seventeenth install waits for the Mac.** The repo is ahead of your panes by what pass 25's second wave and pass 26's first wave fixed: 23 files of `mod/` changed after c2e9892 (2,950 lines added, 608 taken out), and the whole test runs are green. What you would notice in your panes until it is made, the heaviest: Ctrl+O while you read further up throws the row you read off the page; the pane can stay "in a terminal" with no terminal open, for good; your next message is taken as the answer to a question card that comes up as you press Enter; "/res" and Enter runs `/clear`; paging up past a long folded run of tool calls, "Show earlier" clicks that do nothing for a while; `/terminal /bug …` with a pasted log is refused and the paste is gone. Each of these, and the rest by weight, is under "What waits for the seventeenth install", in "Today in one screen".
 
 **Herdr 0.1.18 is offered. A caution, not a ban.** The test app shows "Herdr 0.1.18 is ready · Restart"; your app on the Mac may show the same. The pane was built and seen on Herdr 0.1.17. The main session has not yet read what 0.1.18 changes and has not run its looks on it: it will take it in the test app first. If you take it before that, the pane has not been tried on it; say what you see.
 
@@ -28,7 +55,7 @@ The installs before the sixteenth, in short: the fifteenth on 2026-11-24 at 12:1
   above). It has the fixes of passes 19 to 24, the first wave of pass 25, and what
   you asked for on 2026-11-24 (the folded tool calls, Claude Code's own commands in
   the "/" list, a permission card that says why Claude Code asks: all below). The
-  repo holds a newer build (commit b24d673: eleven files of `mod/` changed after
+  repo holds a newer build (commit 7b342b2: 23 files of `mod/` changed after
   c2e9892): it waits for the seventeenth install.
   Nothing in the pane names its build: `/status` names the helper and Claude Code's
   version, not the mod's. To tell, on the Mac:
@@ -207,52 +234,55 @@ The installs before the sixteenth, in short: the fifteenth on 2026-11-24 at 12:1
   an update of the pane until the job ends, and the pane says so over the box (the
   helpers count such a job since the fifteenth install). Whether one of yours held
   such a job was not looked at.
-- **What is open.** A correction first. At the last writing this line read "all of
-  it low by the reviewers' marks". That was not so: two findings of pass 25's
-  second wave stood in the ledger then and weigh more (the pager past a long
-  folded run, a medium; the `/terminal …` door that loses your line, low to
-  medium). And "One way back for every refusal", under "What the sixteenth
-  install brought", was false at that door. Both are mended in the repo and wait
-  for the seventeenth install. So there are two lists now:
+- **What is open.** Two lists, as at the last writing:
   - **In your panes until the seventeenth install:** everything under "What waits
-    for the seventeenth install". Three items that stood here as open are among
-    it, mended in the repo: "/doctor" typed whole and Enter in a pane's first
-    moment; a message or "Continue here" in the instant after the terminal was
-    asked for; what the helper may still write as it ends.
+    for the seventeenth install". Three items that stood here as open in the
+    repo too are mended there since, and are among it: two agents shown for one
+    conversation while it is in a terminal; the `/update` row, which may open a
+    terminal that lacks the command; a terminal the app never lists whose
+    Claude Code runs on for over a minute.
   - **Open in the repo too, all of it low**, in the order you are likely to notice
-    them: the lines that follow.
-  - **Two agents shown for one conversation while it is in a terminal.** Herdr's
-    list of agents has the pane's own entry (it says "idle") and the terminal's
-    Claude Code. Seen in the test app: the status bar counted 8 agents while the
-    conversation was in the terminal, 7 after. A jump to the first lands in a pane
-    that says "in a terminal" (what the app shows of it under a terminal that
-    fills the tab is not known). Decided, not built: the pane's entry is taken out
-    while a terminal has the conversation. It waits for one look in the app first
-    (whether the terminal stays zoomed and keeps the keyboard when that entry
-    ends).
+    them: the lines that follow. Each is what a fixer of pass 26's first wave
+    wrote down as left.
   - **For up to two seconds after you quit Claude Code in the terminal**, Enter on
     a terminal command still says "Not opened in a terminal: this conversation is
     in one already, and Claude Code still runs there. Go on there, or quit Claude
     Code there first." Press Enter again. (A question kept for you, below.)
-  - **`/update` may open a terminal that lacks it.** Claude Code 2.1.331 hides
-    its `/restart` and `/update` unless a switch of its own is on, by the words
-    lens' reading of the program. Enter on the `/update` row then opens a
-    terminal whose Claude Code does not know the command. Not looked at yet.
-  - **A terminal the app never lists, whose Claude Code runs all the same for
-    over a minute.** Also with the seventeenth install: the pane asks six times,
-    ten seconds apart, for the conversation back, and then stays "in a terminal"
-    until your word ("Continue here", or a message). Whether the app can list a
-    terminal that late is not known; no test's random walk draws it.
-  - Nothing you would see: a new conversation by a split key that starts in
-    another conversation's folder where the key's own conversation is closed
-    within a blink of the key and the mod is loaded anew in the same moment (no
-    hand does that; the form of it a person can reach is mended). And in the
-    tests: the terminal's random walk does not find two faults planted again
-    within its 300 seeds (tests by hand hold both), and the fold's walk finds
-    the pager counted by rows by 1 seed of 60 (the ledger, "Pass 25 closed").
+  - **A line kept for ↑, then a reload of the mod.** A refused line that could not
+    go back into the box (you had typed something else meanwhile) is kept for ↑.
+    That is one pane's memory: a reload of the mod loses it. (A line on its way
+    to a terminal's prompt is kept beside the draft now, and outlives a reload.)
+  - **A reload of the mod in the seconds a terminal's Claude Code takes to
+    start.** Enter on a terminal command is then refused for 5 to 20 seconds;
+    after that the helper's answer decides. And in a pane with no conversation
+    yet, after a reload, a second line can be typed into the first terminal:
+    there is no conversation to tell the two apart by.
+  - **Two entries in Herdr's list, in one narrow case.** You hand a conversation
+    to a terminal and, within the second before its prompt, close the pane or
+    save the mod's files with another tab shown: a pane of that conversation in
+    a tab that is not shown keeps its entry beside the terminal's, until a pane
+    of the conversation runs again.
+  - **The keys that walk your messages.** The next-message key, with the keys on
+    no message (after the key for the top), goes to the END, past all your
+    messages. As before. And once in 640 of the window's random walks, the
+    last line of a full page went behind "Show later" when a run's line came
+    over it while it was being read.
+  - **A server's form** keeps the line breaks in a field's name and in a
+    choice's label (inside the block that is ruled off as the server's). A
+    row's detail (the command, a path, a query) does not write hidden
+    characters out; the card that asks for the call does.
+  - Nothing you would see. Two helpers that write the folder's "yes" in the same
+    moment can lose one of the two (two panes answering the trust question at
+    once). A new conversation by a split key that starts in another
+    conversation's folder where the key's own conversation is closed within a
+    blink of the key and the mod is loaded anew in the same moment (no hand
+    does that). And in the tests: one fresh random walk of the agent's test
+    found a stand-in's block with no room, in the first whole run after the
+    merges and not in the second (26A7 in the ledger: open, not looked into).
   - Herdr 0.1.18 was not looked at yet (above).
   - And the questions, under "Questions kept for you": three about what the
-    sixteenth install chose, each ending in a question a word answers.
+    sixteenth install chose and three about what pass 26's fixers chose, each
+    ending in a question a word answers.
 - **Where the reviews stand.** Passes 21 to 24 are closed; none was clean. Pass 23
   went by another method: each reviewer walked its kind of fault over ALL of the
   code, not over the last pass's changes. It found three faults at the weight of a
@@ -279,11 +309,17 @@ The installs before the sixteenth, in short: the fifteenth on 2026-11-24 at 12:1
   two findings low to medium (the `/terminal …` door that lost your line; "a
   model says" on a card where no model spoke), two gaps in the tests at the
   weight of a medium, and lows. All of it was fixed the same day by five more
-  fixers and merged; no reviewer has seen those fixes yet, and they wait for the
-  seventeenth install. Pass 26 has begun (its reviewers' brief is
-  `tools/reviews/pass26.md`): it looks at those fixes first, by four rules that
-  pass 25 taught. The loop goes on until a pass finds nothing. The ledger has
-  every finding: `tools/reviews/findings.md`, from `# Pass 25` on.
+  fixers and merged; they wait for the seventeenth install. Pass 26 (its
+  reviewers' brief is `tools/reviews/pass26.md`) looked at those fixes first, by
+  four rules that pass 25 taught. Its first wave, eight reviewers, reported at
+  about 20:20 UTC on 2026-11-24: none clean, no high, nine findings at the
+  weight of a medium, four of them made by pass 25's second wave. Six fixers
+  mended all of it, each the one owner of its part; the six were merged at
+  00:21 UTC on 2026-11-25, and the whole test runs have nothing red and nothing
+  put off. Its second wave (the code's structure, the tests lens twice, then
+  words) runs now, by the main session's word; the ledger has nothing of it
+  yet. The loop goes on until a pass finds nothing. The ledger has every
+  finding: `tools/reviews/findings.md`, from `# Pass 26` on.
 - **Is the session still at work?** On the cloudtop:
 
   ```bash
@@ -303,10 +339,12 @@ came back is not known, and nobody looked at the Mac itself meanwhile. Nothing s
 your panes were wrong in that time: they run on that Mac (on the fourteenth install
 then) and reach Claude by the app's own link, not by this session's. It happened
 again: at about 19:40 UTC on 2026-11-24 (21:40 by the Mac's clock) the Mac stopped
-answering, which is why the seventeenth install waits. The main session takes it
-for asleep. (The ledger writes that hour as 21:40 UTC and the close of pass 25 as
-21:45 UTC. Both are two hours ahead of the commits that record them: b24d673 is
-dated 19:43 UTC. This file goes by the commits.) While it lasts:
+answering, which is why the seventeenth install waits; it had not answered at
+00:40 UTC on 2026-11-25. The main session takes it for asleep. (The ledger's two
+sections of pass 25's close write that hour as 21:40 UTC and the close as 21:45
+UTC. Both are two hours ahead of the commits that record them: b24d673 is dated
+19:43 UTC. The ledger's section of pass 26 says so itself and puts the hours
+right. This file goes by the commits.) While it lasts:
 
 - One command on the Mac may bring the link back (one touch of the security key).
   Not tried: nobody ran it while the Mac was silent, so whether it is enough is not
@@ -360,10 +398,10 @@ Code's Workflow tool: a script that starts several agents, shown in the pane as 
 
 | Where | What it has |
 |---|---|
-| The Mac's live Herdr: the pane you use | **The sixteenth install: commit c2e9892, installed 2026-11-24 at 14:44 UTC (16:44 by the Mac's clock).** The main session made it without asking, with no agent of its own running and your three other conversations idle. Before it the installed mod was saved on the Mac (`~/.cache/my-claude-backups/before-install-1124b.tgz`). `herdr-app check` passed, the app's `errors` stayed empty, and the 112 files of `mod/` are equal on both sides by their checksums (the Mac's folder holds two more, which the app writes itself). The installs before it: the fifteenth (2026-11-24 at 12:10 UTC, commit 3348834), the fourteenth (2026-11-23 at 14:46 UTC, commit 234e0e5) and the thirteenth (the same day at 13:18 UTC, commit 6c2235f). Herdr itself is 0.1.17 there since 11:03 UTC on 2026-11-23; the ledger notes no look at the Mac's Herdr version at this install, and Herdr offers 0.1.18 (the top of this file). **The seventeenth install is not made:** the Mac stopped answering the session at about 19:40 UTC on 2026-11-24 |
+| The Mac's live Herdr: the pane you use | **The sixteenth install: commit c2e9892, installed 2026-11-24 at 14:44 UTC (16:44 by the Mac's clock).** The main session made it without asking, with no agent of its own running and your three other conversations idle. Before it the installed mod was saved on the Mac (`~/.cache/my-claude-backups/before-install-1124b.tgz`). `herdr-app check` passed, the app's `errors` stayed empty, and the 112 files of `mod/` are equal on both sides by their checksums (the Mac's folder holds two more, which the app writes itself). The installs before it: the fifteenth (2026-11-24 at 12:10 UTC, commit 3348834), the fourteenth (2026-11-23 at 14:46 UTC, commit 234e0e5) and the thirteenth (the same day at 13:18 UTC, commit 6c2235f). Herdr itself is 0.1.17 there since 11:03 UTC on 2026-11-23; the ledger notes no look at the Mac's Herdr version at this install, and Herdr offers 0.1.18 (the top of this file). **The seventeenth install is not made:** the Mac stopped answering the session at about 19:40 UTC on 2026-11-24 and had not answered at 00:40 UTC on 2026-11-25 |
 | The helpers behind your panes on the cloudtop | The new build from the moment a conversation next rests: the pane then starts its helper anew. Until then a conversation runs the fifteenth install's helper. The session that made the install runs in one of your panes; its helper is replaced when its turn ends. By design: after an install's reload a conversation whose tab is not shown has no pane looking at it; if it rests, its helper ends itself after half an hour, and starts again with the same conversation when the tab is shown (seen on 2026-11-23 with two of yours) |
-| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | **Newer than your panes**: commit b24d673. Eleven files of `mod/` changed after c2e9892 (807 lines added, 197 taken out): the fixes of pass 25's second wave and of its words lens. All of it waits for the seventeenth install ("What waits for the seventeenth install", below) |
-| The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build, on Herdr 0.1.17 (seen there after the last merge: `/statusline`, Enter, the terminal and back). It offers Herdr 0.1.18 ("Herdr 0.1.18 is ready · Restart"): not taken yet. Only I look at it |
+| The repo (`~/Code/herdr-my-claude` on the cloudtop, branch `main`) | **Newer than your panes**: commit 7b342b2. 23 files of `mod/` changed after c2e9892 (2,950 lines added, 608 taken out; at the last writing eleven files, 807 and 197): the fixes of pass 25's second wave, of its words lens and of pass 26's first wave. All of it waits for the seventeenth install ("What waits for the seventeenth install", below) |
+| The test app on the cloudtop (`tools/sandbox.sh`) | The repo's build, on Herdr 0.1.17. Seen there after the last merges (2026-11-25, at about 00:40 UTC): the "/" list for "/res" and "/up"; `/statusline`, Enter, "Yes" at its question: one agent listed for the tab; the mod loaded anew while the terminal had the conversation, then `/exit` there and the conversation here again; the app's `errors` empty throughout. It offers Herdr 0.1.18 ("Herdr 0.1.18 is ready · Restart"): not taken yet. Only I look at it |
 | The second test window on the Mac (`tools/mac.sh`) | Not running: it ended when Herdr updated itself on 2026-11-23, and was not started again |
 | Your keys file on the Mac (and its copy in your dotfiles) | Two new rows since 2026-11-23, added by the session at your word: `cmd-alt-j` (a native pane to the right) and `cmd-alt-shift-j` (below). The file as it was: `~/.cache/my-claude-backups/keys.before-1123.json` on the Mac |
 | The backup on GitHub | Pushed by the session on 2026-11-23, at your word: the filtered copy, 1744 commits at that push, in your private `dorshinar/native-claude-herdr` |
@@ -382,9 +420,12 @@ It is the first whole node run with nothing red. The one test that was not green
 at the fifteenth install ran out of its 30 seconds below a pane's helper: that was
 the test's own fault (it counted processes that had ended and were not yet
 collected), and is mended. The repo's newer build, by the whole runs the ledger
-gives at the close of pass 25: node 5,787 tests, 5,785 pass, none fails, the same
-two "todo"; python 1,717 green; lint clean. From 19:40 UTC on 2026-11-24 the Mac
-answers no command again (the top of this file).
+gives after pass 26's first wave was merged: node 6,020 tests, all 6,020 pass,
+none is "todo" (the two that were hold real tests now: what they waited for is
+built); python 1,764 green in 431 seconds, with no traceback; lint clean. It is
+the first whole run with nothing red and nothing put off. (At the close of pass
+25: node 5,787 with two "todo", python 1,717.) From 19:40 UTC on 2026-11-24 the
+Mac answers no command again (the top of this file).
 
 Review pass 18 ran all eleven lenses and was not clean. One finding of the "run unasked"
 kind, narrow (a paste and an Enter in one motion carried out a "/" command that the paste
@@ -703,12 +744,12 @@ conflict by lines at the merges, in a test; none in the pane's code. Seen in the
 test app after the last merge, on Herdr 0.1.17: `/statusline` and Enter, the
 terminal over the pane, "Yes" at its question, the line typed once and not
 submitted, `/exit`, the pane back, "accept edits", idle; the app's `errors` empty.
-Not seen: everything else of the wave. It rests on tests, and no reviewer has
-looked at these fixes yet.
+Not seen: everything else of the wave. It rested on tests, and no reviewer had
+looked at these fixes: pass 26's first wave was the first to.
 
-Review pass 26 began when pass 25 was closed. Its first work is those fixes. It
-goes by the same method and by four rules that pass 25 taught
-(`tools/reviews/pass26.md`):
+Review pass 26 began when pass 25 was closed, and is not closed. Its first work
+was those fixes. It goes by the same method and by four rules that pass 25
+taught (`tools/reviews/pass26.md`):
 
 1. Every door. A fix made at one way into a state stood open at the other (the
    refused line: Enter first, `/terminal …` a wave later). For every fix the
@@ -725,16 +766,244 @@ goes by the same method and by four rules that pass 25 taught
    spoke; "took it back" where the pane could only try; "send that again" where
    nothing was sent.
 
+Its first wave was eight lenses (security, rows, the helper, robustness,
+performance, the pane, the agent, protocol), over the code as it stood at the
+last writing; in the ledger at 20:20 UTC on 2026-11-24. None was clean; no high.
+What a person would have met, by weight ("What waits for the seventeenth
+install", below, has each as your panes do it and as the repo does):
+
+- Nine findings at the weight of a medium. Four in the window of the
+  conversation: reading a few rows up while Claude writes, the page crept on a
+  row for each answer; "Show earlier" went dead at exactly 79 lines; a find
+  said "1 of 1" and drew no hit; Ctrl+O threw the row being read off the page.
+  Three in the hand-over to a terminal, each leaving the pane "in a terminal"
+  with none open: a second Enter after a refused stop, a stop whose answer was
+  lost, a way back that was tried once while the link was down. Two in the
+  box: the next message taken as the answer to a question card that arrives
+  with the Enter; `/ultraplan <prompt>` on a login without claude.ai losing
+  the prompt. Four of the nine were made by pass 25's second wave and never
+  reached your panes (the creeping page, the dead "Show earlier", the find, the
+  second Enter).
+- One low to medium: "/res" and Enter ran `/clear`, by its other name "reset".
+- The lows, grouped. Names and words: a row's head drew a tool's name as it was
+  written; a refused call's row put a hook's or a check's words on the pane's
+  own line; a question card kept line breaks and drew an option of 10,000
+  characters whole. The terminal: the pane said "/version runs only in a
+  terminal's Claude Code" of a command no terminal has; `/doctor` in a pane's
+  first seconds opened a terminal that 2.1.331 does not need; a line on its way
+  to the terminal's prompt was lost at a reload; a pane loaded anew, or a
+  second pane, knew nothing of a hand-over. The "/" list: Tab with nothing
+  highlighted took the first row; the highlight stayed at its place when the
+  list changed under it; one line of keys under every state. The helper: a
+  message sent in the half second after a stop got "Connection reset by
+  peer"; `/add-dir` told to come again though the folder was written; a mode
+  read otherwise than Claude Code reads it. The agent: three panes of one
+  conversation and a reload could leave one pane's entry saying "idle" for
+  good. The tests: the fold's random walk had no mouse wheel, so its person
+  never read further up.
+
+Everything is fixed and merged, by six fixers, each the one owner of its part
+(scroll26: the window; term26: the hand-over; list26: the "/" list; rows26: what
+a row, a card and a notification say; d26: the helper; a26: the agent), or left
+open with its reason (the first screen's list). The first two did not patch:
+each rewrote its part around one design, written at the head of its file, after
+a random walk that plays a person had shown how much was wrong (77 of 80 walks
+of the window, 64 of 300 of the hand-over). With them, what was decided and not
+built at the last writing is built: one agent, not two, for a conversation in a
+terminal. The merges (00:21 UTC on 2026-11-25) met no conflict in the code's
+lines, and one in its meaning: the list's test did not know the new mark
+"terminal?" (3 tests red in the first whole run, then mended in the tests).
+Seen in the test app after it, on Herdr 0.1.17: "/res" lists `/restart`,
+`/resume`, `/deep-research` and `/clear (reset)` last; "/up" lists `/update` and
+`/upgrade` marked "terminal?" and `/powerup` "terminal"; `/statusline`, Enter,
+"Yes" at its question: with the terminal at its prompt the app lists ONE agent
+for the tab; the mod loaded anew while the terminal has the conversation: the
+terminal stays, one agent, and thirty seconds later the same; `/exit` there: the
+pane back, the conversation here again and idle, "accept edits". The app's
+`errors` empty throughout. Not seen: the window (reading up while an answer
+streams, Ctrl+O while reading up, a find after wheeling up), a second pane on
+the conversation, a link that drops, and everything else of the wave.
+
+One thing went wrong on the way, by its fixer's own word: while d26 checked the
+tests' script with planted faults, one of them, in a copy of the script, ended
+every process that worked under any test run's folder on the machine for about
+fifteen seconds (21:26 UTC on 2026-11-24). Other fixers' test runs of that
+minute were hit and were run again. Nothing outside the tests' folders was
+touched: not your panes, not your conversations.
+
+The second wave (the code's structure, the tests lens twice, then words) runs
+now over these fixes, by the main session's word. The ledger has nothing of it
+yet.
+
 ### What waits for the seventeenth install
 
-In the repo (commit b24d673), not in your panes: the Mac stopped answering before
-it could be installed. Each line says what your panes do today, and what they do
-once the seventeenth install is made. All of it is by tests; in the test app the
-main session saw only the terminal's whole way once more (`/statusline`, there and
-back). What is the helper's holds for a conversation from the moment it next rests
-after the install.
+In the repo (commit 7b342b2), not in your panes: the Mac stopped answering before
+it could be installed. Two waves of fixes wait: pass 26's first wave (new at
+this writing, said first) and pass 25's second wave (as at the last writing,
+said after it). Each line says what your panes do today, and what they do once
+the seventeenth install is made. All of it is by tests, but for the looks in the
+test app that a line names. What is the helper's holds for a conversation from
+the moment it next rests after the install.
 
-The four you are most likely to meet:
+**From pass 26's first wave: the mediums.** Nine findings at the weight of a
+medium. Five are in your panes today, and with them one that weighs a little
+less ("/res"). Four never reached your panes: pass 25's second wave made them,
+in the build that waited, and they were found and mended before any install.
+They are said last, so that you know what the seventeenth install does not have
+to mend for you.
+
+In your panes today:
+
+- **Ctrl+O while you read further up.** Today: the row you read is thrown off
+  the page, and a second Ctrl+O brings it back. (The reviewer's run, repeated on
+  the installed build's code: 25 rows up, the row gone.) Then: the row you read
+  stays where it is, both times. At the conversation's end too: the row at the
+  top edge stays, and "Latest" comes up.
+- **The pane stuck "in a terminal" with no terminal open.** Today there are four
+  ways into it, each for good, until your "Continue here" or a message. The
+  helper answers the stop with Claude Code still running here. The stop
+  arrives and its answer is lost on the link: the pane says "Claude Code could
+  not be stopped here (no answer (sending))", which is false, it was stopped.
+  The terminal's Claude Code ends while the link is down: the pane asks for
+  the conversation back once, gets "Could not start: ssh: …", and never asks
+  again. Or the mod is loaded anew in the middle (an install, a save of its
+  files). Then: where a conversation is goes by two facts that outlive a pane,
+  not by what a pane remembers: the app's list of terminals, and the helper's
+  word. A pane that says "in a terminal" while the app has listed no terminal
+  with the conversation for twenty seconds asks the helper for the
+  conversation back, whatever it remembers. The helper refuses beside a
+  Claude Code that still has it, and the pane asks again: ten seconds later,
+  then twice as long each time, an hour at most between two. The lost answer
+  reads: "Not opened in a terminal: no answer came when Claude Code was asked
+  to end here. If it has ended, the pane tries to take the conversation back.
+  Press Enter again in a moment." Seen in the test app: the mod loaded anew
+  while the terminal had the conversation; `/exit` there, and the conversation
+  was here again. Not seen: a link that drops. (Whether a terminal on another
+  machine dies with the link is not known; if it does, the third way is the
+  usual one after your Mac sleeps.)
+- **Your next message taken as the answer to a question.** Today: Enter in the
+  box with words answers the card that stands, also one that came up in that
+  instant and is not drawn yet. You send your next message as a question card
+  arrives, and it becomes the answer. (Every other way to answer a card
+  refuses its first 0.6 seconds.) Then: "Not sent: what Claude asks above had
+  only just come up when you pressed Enter. Your words are still in the box."
+  The next Enter answers.
+- **`/ultraplan <prompt>` on a login without claude.ai.** Today the pane says
+  "/ultraplan needs a claude.ai login; this conversation has none." and clears
+  the box: your prompt is neither in the box nor on ↑. Then: the same
+  sentence, with your line still in the box.
+- **"/res" and Enter runs `/clear`** (low to medium). Today a command that is in
+  the list by another name ranks beside those that are there by their own
+  name, and its row does not show the other name: "/res" picks `/clear` (also
+  called "reset"), "/q" picks `/exit`. Then a row that is there by another
+  name shows it, dim, beside its own: `/clear (reset)`. And the rows you can
+  read your word in come first: "/res" is `/restart`, "/q" is `/quote`. Seen
+  in the test app: "/res" lists `/restart`, `/resume`, `/deep-research`, and
+  `/clear (reset)` last. One case is kept for you to judge ("/qui": "Questions
+  kept for you").
+
+Mended before they reached you. These four were in the build that waited at the
+last writing, not in the sixteenth install: for the first two, the reviewers'
+own runs repeated on the installed build's code show nothing; for the other
+two, the ledger names the fix of pass 25's second wave that made them.
+
+- Reading a few rows up while Claude writes, the page crept on by one row for
+  each answer, while "Latest" still showed. (Your panes do another thing
+  there, which the seventeenth install ends as well: the page grows. "Reading
+  further up while Claude works", below.)
+- "Show earlier" went dead for good where exactly 79 lines stood under a run
+  whose last row is in sight.
+- A find after wheeling up, in a conversation folded to a few lines, said "1
+  of 1" and drew no hit.
+- A second Enter after "…Claude Code is still running here. Press Enter again
+  in a moment." could leave the pane "in a terminal" with none open. (That
+  sentence is the waiting build's. Your panes get there at the first Enter:
+  above.)
+
+**The rest of pass 26's first wave**, all of it low by the reviewers' marks:
+
+- **One agent for a conversation in a terminal.** Today Herdr lists two: the
+  pane's own entry ("idle") and the terminal's Claude Code; the status bar
+  counts one more. Then: while the terminal's Claude Code has the conversation
+  and Herdr lists it, the pane's entry is taken out, and it is made again when
+  that Claude Code has ended. From your Enter to the terminal's prompt the
+  pane's entry stays: it is the conversation's only one. `/status` says
+  meanwhile "not listed while the conversation is in a terminal: Herdr lists
+  that terminal's Claude Code". Seen in the test app: `/statusline`, Enter,
+  "Yes" at its question: one agent for the tab, the terminal; and, before it
+  was built, that the zoom and the keyboard stay on the terminal when the
+  pane's entry ends and when the mod writes the layout.
+- **A tool is named one way everywhere.** A server's tool reads "tool (server)"
+  in a row's head, in a run's line, in a card's heading, in the notification
+  "… needs you" and in "now: …" of "Background work", never by the name the
+  server gives itself. Today a row's head draws the name as it was written,
+  with its line breaks and hidden characters, and the notification goes by
+  the name the server gives itself. A name too long for its place is cut with a
+  count of what is not said; the fixer's example, in a run's line: "get test
+  run js coverage diff s…+6 (meticulous meticulous)". The caps are kept for
+  you to judge ("Questions kept for you").
+- **A refused call says who refused, and quotes what was said.** Today the row
+  reads "Refused: the text", so a hook's or a check's words stand as the
+  pane's own. Then the pane's words first and the text between quotation
+  marks: "Refused by a permission rule: "File is in a directory…"", "Refused
+  by a hook: "…"", "Refused by the permission mode: "…"", "Refused by auto
+  mode's check", "Refused by Claude Code's check of a part of this command",
+  "Refused where Claude Code could not ask". The card's "why" goes by the same
+  table. One line of it is new: a call that asks to run outside the sandbox
+  reads "Claude Code asks because this call would run outside the sandbox."
+  (today the bare word "dangerouslyDisableSandbox", in quotation marks).
+- **"terminal?" for a command the terminal may not have.** Claude Code's program
+  switches many of its commands on or off by a test the pane cannot read (67
+  of 2.1.331's 115; `/update` is one). Today their rows say "terminal". And
+  after Claude Code's "isn't available in this environment" the pane says
+  "/NAME runs only in a terminal's Claude Code. /terminal /NAME opens one…"
+  also of `/version`, which no terminal has: following it ends Claude Code
+  here for nothing. Then such a row says "terminal?"; the sentence says
+  "/NAME may run in a terminal's Claude Code." wherever the pane does not
+  know; and nothing is said for a name the program switches off for everybody
+  (`/version`, `/wellbeing`, `/pause-memory`). Before the pane has read the
+  program, `/doctor` goes to Claude Code as typed (today it opens a terminal;
+  2.1.331 runs `/doctor` without one). Seen in the test app: "/up" lists
+  `/update` and `/upgrade` marked "terminal?", `/powerup` "terminal".
+- **The line under the "/" list says what the keys do.** Today it reads "↵ runs ·
+  tab completes · esc closes" in every state. Then, with a row highlighted:
+  "↵ or tab completes · esc closes" (the row takes arguments), "↵ runs · tab
+  completes · esc closes", "↵ opens a terminal · tab completes · esc closes",
+  "↵ says why it cannot run now · tab completes · esc closes" (a terminal
+  command while Claude works, under a card, or on a login it is not offered
+  to), "↵ asks about the folder first · tab completes · esc closes", "↵ sends
+  it to Claude with the file · tab completes · esc closes". With no row
+  highlighted the line names your word: "↵ runs /doctor as typed · ↓ picks a
+  row · esc closes", "↵ opens a terminal for /theme · …", "↵ says why /theme
+  cannot run now · …", "↵ sends /onf as typed · …", "↵ sends /onf to Claude
+  with the file · …", "↵ asks about the folder first · …". With it: Tab with
+  no row highlighted keeps your word and adds a blank ("/doctor "), and a row
+  you moved to stays yours when the list changes under it (today the
+  highlight keeps its place and lands on another command).
+- **The mode chip by Claude Code's own rules.** A pane whose start names
+  `--dangerously-skip-permissions` beside `--permission-mode plan`: today the
+  chip says "plan" while Claude Code runs in bypass; then it says bypass. And a
+  conversation whose helper ended under an open pane and is woken shows its
+  mode while the history is read back (today "ask"). The helper's.
+- **Cards.** A question card's header, question and options are one plain line
+  each, and a long one says how much it leaves out ("… (9,406 more characters
+  are not shown)"); today line breaks stand and an option's text of 10,000
+  characters is drawn whole. A double click on an option of a question no
+  longer takes the pick back.
+- **The helper's**, for a conversation once its helper is replaced. A message
+  sent in the half second after a stop is told at once to come again (today it
+  waits over a second and reads "the pane's helper did not answer: [Errno 104]
+  Connection reset by peer"). And what a command keeps (the folder of
+  `/add-dir`, `/cd`, a mode, a model) is written in one step with its answer.
+- **Smaller.** "Show later" keeps the page you read and adds to it (today it
+  replaces the page). Twenty edits that end together fill in over a few
+  frames (one frame drew them all in the reviewer's run: 42,090 calls of the
+  kit for 23 edits). A line on its way to a terminal's prompt outlives a
+  reload of the mod: "Back in the box: the pane closed while this line waited
+  to be typed in a terminal: /ship high. Look there before you run it again."
+
+**From pass 25's second wave**, as at the last writing. The four you are most
+likely to meet:
 
 - **Paging up past a long folded run.** Today: "Show earlier" turns a page of forty
   rows. A folded run is one line however many calls stand behind it, so past a
@@ -816,13 +1085,12 @@ Smaller, in the terminal for `/ship` and its kind:
   terminal: the one asked for before is not in the app's list, and the pane has
   not got the conversation back. Press Enter again in a moment." (Today a second
   terminal can open beside a first that the app listed late.)
-- **The pane no longer stays "in a terminal" with none opened.** Two ways into
-  that are mended. A start the helper refused is asked again, six times in all,
-  ten seconds apart (once, today). And where the helper answers a stop with
-  Claude Code still running here, the pane takes the conversation back ten
-  seconds later (today it says "…still running here", and then "in a terminal"
-  for good). The second was found by the hand-over's random walk, once its
-  stand-in for the helper answered as the helper does.
+- **The pane no longer stays "in a terminal" with none opened.** This stood here
+  as two ways mended (a refused start asked again six times; a stop answered
+  with Claude Code still running here). Pass 26's first wave found more ways
+  and replaced the rule: "The pane stuck "in a terminal" with no terminal
+  open", above, is what the seventeenth install brings. The six tries are
+  gone: the pane asks again for as long as it takes, ever more rarely.
 - **A message, or "Continue here", in the moment after the terminal was asked
   for** starts no second Claude Code here (today it can, beside the terminal's).
   It is told to come again: "Not sent: this conversation just went to a
@@ -889,7 +1157,12 @@ with its test and has a slot of its own (240 of 473 test files opened a pane bes
 an open one on the same slot; 17 now, each on purpose); a thread that throws in a
 python test makes that test red (one did, unseen); the stand-in for the helper in
 the hand-over's random walk answers as the helper does; `tools/test.sh` ends at
-Ctrl+\ too, and ends what a killed run left behind.
+Ctrl+\ too, and ends what a killed run left behind. And of pass 26's first wave:
+the window of the conversation and the "/" list each have a random walk of
+their own that plays a person and reads only what he sees; the hand-over's walk
+has a reload of the mod, a second pane and a link that drops; the python suite
+is about 150 seconds shorter (584 to 434 by its fixer's two runs, which the
+machine's load also moves); the script sweeps a run's leftovers at every end.
 
 ### Rare faults that the fifteenth install mended
 
@@ -1260,15 +1533,37 @@ said; the main session wrote down no lean of its own beyond keeping them.
    terminal command says "…is in one already".** The price of one rule for "a
    terminal has the conversation". Is that price all right?
 
+New with pass 26's first wave (2026-11-25). Each is a choice a fixer made and
+left to judge. They are in the repo, and in your panes with the seventeenth
+install. (No question about the two agents for one conversation ever stood
+here: it waited on a look in the app, the look was made, and it is built.)
+
+9. **Enter on a half-typed OTHER name of a command.** "/qui" names no command
+   by its own name; `/exit` is also called "quit". The list's first row is then
+   `/exit (quit)`, highlighted, and Enter runs `/exit`, as "/ex" and Enter
+   does. The other way: Enter there only writes "/exit " into the box, and a
+   second Enter runs it. It is one condition in the code. Keep it as it is?
+10. **How much of a tool's name is shown.** In a line where the name is one of
+    several things (a run's line, the notification, "now: …"), each part of a
+    server's tool is cut at 32 characters and a name alone at 64. In a row's
+    head and in a card's heading the name has 128, so that no name Claude Code
+    can call is cut there. What is cut says how many characters are missing
+    ("…+6"). Fine?
+11. **Enter with words under a question card that is not drawn yet.** A card's
+    first 0.6 seconds count from when it comes on show. So under a card that
+    has arrived and was never drawn, Enter with words is refused however old
+    the card is ("Not sent: what Claude asks above had only just come up…"),
+    and the next Enter answers. Fine?
+
 From before, still yours:
 
-9. The machine's memory guard, which cut one of your turns on 2026-11-19 ("The turn
-   that was cut", below). Raise its limit, or keep herdr-core's units out of its
-   way: which?
-10. You said that selecting by double click and drag behaves weird ("Only you can
+12. The machine's memory guard, which cut one of your turns on 2026-11-19 ("The turn
+    that was cut", below). Raise its limit, or keep herdr-core's units out of its
+    way: which?
+13. You said that selecting by double click and drag behaves weird ("Only you can
     do or see", under the kit's limits). Was it the word-only drag that is
     described there?
-11. The two patches for your own mods, and the sandbox's write list (item 10 of
+14. The two patches for your own mods, and the sandbox's write list (item 10 of
     "Decided for you", below). Should any of the three change?
 
 ### Decided for you, say if you want otherwise
@@ -1460,11 +1755,12 @@ Yours alone to decide: the machine's memory guard, which cut one of your turns o
    the install copies whatever `mod/` holds; none of your conversations
    running), with a backup first, without asking. Its line goes to the top of
    this file.
-2. Pass 26 (`tools/reviews/pass26.md` is what its reviewers are told): first over
-   the fixes of pass 25's second wave, which no reviewer saw; its findings fixed
-   and merged, each merge looked at live in the test app; the pass closed in the
-   ledger. Then pass 27, and so on until a pass is clean. (PLAN.md has the table
-   of passes.)
+2. Pass 26 to its end (`tools/reviews/pass26.md` is what its reviewers are told).
+   Its first wave is done, fixed and merged. Its second wave runs: the code's
+   structure, the tests lens twice, then words, over the first wave's fixes,
+   which no reviewer has seen; its findings fixed and merged, each merge looked
+   at live in the test app; the pass closed in the ledger. Then pass 27, and so
+   on until a pass is clean. (PLAN.md has the table of passes.)
 3. Herdr 0.1.18 in the test app: read what it changes, restart the test app on it,
    run the live looks again. Before your app on the Mac takes it, if you wait.
 4. The looks in the test app that the fixers asked for and that were not made.
@@ -1475,10 +1771,22 @@ Yours alone to decide: the machine's memory guard, which cut one of your turns o
      claude.ai. If the terminal says "Unknown command", the refusal was kinder,
      and whether it comes back is a question for you then. (It stood under
      "Questions kept for you" before there was anything to ask.)
-   - The look that the two agents for one conversation wait for (whether the
-     terminal stays zoomed and keeps the keyboard when the pane's entry ends).
-   - `/update` in a terminal, where Claude Code hides the command behind a switch.
-   - Of what waits for the seventeenth install: paging past a long folded run,
+   - Of pass 26's first wave, first the window, of which nothing was seen:
+     reading further up while an answer streams (the line at the top edge
+     should not move); Ctrl+O while reading further up, twice; a find after
+     wheeling up, then "Show later"; "Show earlier" clicked at the page's top
+     (whether the row under the button stays rests on how the app scrolls,
+     which nothing backs). Then: a second pane on the conversation, Enter on
+     `/theme` in each; a link dropped for a minute in the middle of a
+     hand-over; `/version` and Enter (Claude Code's own sentence, no line of
+     the pane's); a refused call's row and whether its quoted line is too long;
+     a card for a tool with a long name; each line under the "/" list in a
+     narrow pane; the agents' count through a hand-over and back, with the
+     pane's tab not shown.
+   - (Made since the last writing: the look that the two agents for one
+     conversation waited for. The zoom and the keyboard stay on the terminal
+     when the pane's entry ends. It is built.)
+   - Of what pass 25's second wave left for the seventeenth install: paging past a long folded run,
      by the two lines and by the keys; how long the app takes to list a terminal
      (the twenty seconds are a guess); whether the helper ever answers a stop
      with Claude Code still running here; a card under auto mode and a hook's
@@ -2076,9 +2384,9 @@ are at the top, under "Only you can do or see". The older ones:
   the node tests with a timeout and the python tests (2026-11-24, the main session's
   whole runs at commit c2e9892: node 5,606, of which 5,604 pass, none fails and
   two are marked "todo", named under "Today in one screen"; python 1,661, all
-  green in 450 s; at the close of pass 25, for the build that waits: node 5,787,
-  of which 5,785 pass, none fails and the same two are "todo"; python 1,717, all
-  green in about 480 s; the python ones take four to nine minutes, and the suite
+  green in 450 s; on 2026-11-25, after pass 26's first wave was merged, for the
+  build that waits: node 6,020, all of which pass, none "todo"; python 1,764,
+  all green in 431 s; the python ones take four to nine minutes, and the suite
   ends itself at 900 s). Since pass 25 the script ends what it runs when
   it is told to end (Ctrl+C, Ctrl+\, or `timeout -k 5`), within a second or two. The
   python tests also passed

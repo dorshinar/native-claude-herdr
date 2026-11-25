@@ -380,7 +380,7 @@ export function findProbe(v, view, cx) {
   if (want.step === null) {
     // While Claude works, rows come and change shape all the time: only a window that
     // starts at the row keeps it in place then.
-    if (at >= 0 && !v.pos.floor && !view.cut && !isBusy(v.session.state)) {
+    if (at >= 0 && v.pos.floor === null && !view.cut && !isBusy(v.session.state)) {
       // Among the rows drawn, and what is above it was drawn before: to the top edge,
       // where the bar is, so with room above it.
       f.under = want.row;

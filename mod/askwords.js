@@ -114,7 +114,7 @@ function placeNamed(destination) {
 // ("Asked in bypass mode too: your settings allow this command. It was checked: safe.
 // Press 1."; "The rule involved: Bash(ls) (user settings). Checked by Claude Code:
 // safe to allow. (ignore) (project settings)"). So every line here is one of two:
-//   - the pane's own sentence: who says what follows (`WHO`, `hookNamed`), or which
+//   - the pane's own sentence: who says what follows (tools.js `DECIDED`, `hookNamed`), or which
 //     rule is involved and from where (`RULE_IN`). It holds nothing of the request
 //     but a plugin's or a skill's name, of the shape Claude Code itself holds such a
 //     name to (NAME), in quotation marks. A type, a source or an event the tables

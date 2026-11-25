@@ -358,21 +358,23 @@ const FAULTS = [
     { O2: 35 },
   ],
   // (The same two by the logs in Claude Code's stream shapes, judged by the lines' notes.)
+  // (26C5: the streamed log is the walks' one stream, stubs/stream26.mjs: other lines,
+  // so other frames and other acts. `ctrlo` was 40, by O8 34 and P2 9; `nofail` 45.)
   [
     'ctrlo',
     'Ctrl+O unfolds no run, in a streamed log',
     5000,
     ['stream=1'],
-    40,
-    { O8: 34, P2: 9 },
+    32,
+    { O8: 28, P2: 6 },
   ],
   [
     'nofail',
     'the line does not say a failed call, in a streamed log read with no act of his',
     6000,
     ['stream=1', 'quiet=1'],
-    45,
-    { O2: 45 },
+    47,
+    { O2: 47 },
   ],
   // (25B1 as it was, in its two halves. fold25b: they were 30 and 36: a page of the
   // long walks is forty children since 25C1, so their pages are other pages, and O6

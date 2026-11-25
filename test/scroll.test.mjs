@@ -992,7 +992,7 @@ function world(count = 200, scale, collapse = false) {
     // `below` rows under it), and the view goes to its top.
     find(row, below = 15) {
       s.goTo(row);
-      if (w.names.includes(`r${row}`) && !s.floor) {
+      if (w.names.includes(`r${row}`) && s.floor === null) {
         s.holdHere();
         s.bring = { id: `r${row}`, into: 0 }; // findProbe names the row itself
         return w.draw();
@@ -1055,7 +1055,7 @@ function holds(w, why) {
     w.atEnd(),
     `${why}: ${w.away()} px from the end, ${s.skip} left out`
   );
-  assert.equal(s.skip >= 0 && s.floor >= 0, true, why);
+  assert.equal(s.skip >= 0 && (s.floor === null || s.floor >= 0), true, why);
   // (A find's window is as small as the rows asked for under its row: `holdAt`.)
   assert.equal(s.limit >= 1 && s.limit <= MAX_ROWS, true, why);
   assert.equal(s.pinned, false, `${why}: still waiting for a layout`);
@@ -1099,7 +1099,7 @@ test('scroll: following means the end in view and nothing left out', () => {
         s.follow();
         w.draw();
       }
-      assert.deepEqual([s.skip, s.floor, s.room, s.keyId, s.limit], [0, 0, false, null, WINDOW]);
+      assert.deepEqual([s.skip, s.floor, s.room, s.keyId, s.limit], [0, null, false, null, WINDOW]);
     }
 });
 
@@ -1348,7 +1348,12 @@ test('scroll: the keys go by the messages drawn, and on into the rows before and
   assert.equal(step('prev'), 'r290');
   assert.equal(step('top'), 'r260');
   assert.equal(w.area.top, 0);
-  assert.equal(step('next'), 'end'); // "top" is not a place among the messages
+  // (26T2: the next message from the top is his first one under the top edge. It was
+  // the conversation's end: "top" was no place among the messages.)
+  assert.equal(step('next'), 'r260');
+  assert.equal(w.area.top > 0, true);
+  assert.equal(step('next'), 'r270');
+  assert.equal(step('bottom'), 'end');
   for (const id of ['r290', 'r280', 'r270', 'r260']) assert.equal(step('prev'), id);
   // Before the first message drawn: a page of earlier rows, and on.
   assert.equal(step('prev'), 'r250');
@@ -1443,9 +1448,13 @@ test('scroll: "Show earlier" and "Show later" turn the page under a view that st
   assert.deepEqual(s.window(0), { limit: WINDOW, skip: 0, floor: 0, until: 0 });
   // Another conversation in the pane: the window's size starts over. (A slow frame no
   // longer makes it smaller: test/rows7-window.test.mjs.)
+  // (26C2: `rows` says that size, `tail`; `limit` is said by the pane following the
+  // end right after, main.js `sticky`, and by the frame.)
   s.limit = 16;
   s.rows();
+  s.follow();
   assert.equal(s.limit, WINDOW);
+  assert.equal(s.window(300).limit, WINDOW);
   // Clicked with the end in view (a pane that draws three rows): the rows come above, the
   // end stays.
   const end = world(300);
@@ -1553,9 +1562,9 @@ test('scroll: a find with the end in view, and the bar closed', () => {
     s.release();
     w.draw();
     // (It is the find's no longer, `floor`, and begins where it did, `start`.)
-    assert.deepEqual([s.start, s.floor, s.skip], [150, 0, 0]);
+    assert.deepEqual([s.start, s.floor, s.skip], [150, null, 0]);
     leave();
-    assert.equal(s.floor, 0);
+    assert.equal(s.floor, null);
     s.follow();
     w.draw();
   }

@@ -322,15 +322,12 @@ test('25C5: a row that shows nothing is no child and is held whatever the room: 
   // Three children hold all five rows; two hold the first two and no more.
   assert.deepEqual(d.v.pos.held(0, 3, rows.length), { n: 3, until: 5 });
   assert.deepEqual(d.v.pos.held(0, 2, rows.length), { n: 2, until: 2 });
-  // A frame that is told to end before the two: it holds them, nothing "newer" is left.
-  const view = recentRows(d.v, rows, { limit: 40, budget: Infinity, until: 3 });
-  globalThis.__kit.calls.length = 0;
-  assert.equal(view.until, 5);
-  // Before a row that shows something, it ends where it was told.
-  const more = [...rows, words(5)];
-  const other = recentRows(d.v, more, { limit: 40, budget: Infinity, until: 2 });
-  globalThis.__kit.calls.length = 0;
-  assert.equal(other.until, 2);
-  assert.equal(recentRows(d.v, more, { limit: 40, budget: Infinity, until: 3 }).until, 5);
-  globalThis.__kit.calls.length = 0;
+  // (26C2: the frame said the same by an `until` of its own, for a window that ends
+  // before the two: no window does, the count above is what `fit` ends it by. So with
+  // a row more after them: a window of three children ends before that row, of two
+  // before the third, and never between.)
+  d.news([words(5)]);
+  assert.deepEqual(d.v.pos.held(0, 3, 6), { n: 3, until: 5 });
+  assert.deepEqual(d.v.pos.held(0, 2, 6), { n: 2, until: 2 });
+  assert.deepEqual(d.v.pos.held(0, 4, 6), { n: 4, until: 6 });
 });

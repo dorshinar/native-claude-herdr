@@ -8575,3 +8575,88 @@ Not clean; no high, NO medium in the product. Thermo: five lows. Tests: holes (t
 - a26b: **26A7** was the product (a click makes two copies trade panes; within that second he trades the last pane with the stand-in's block and closes it: the block stayed in a pane's place for good; low). The family closed as far as walks show: the layout's rule written above `astray` in `mod/agent.js`, asked by ONE function (`breaches` in `mod/standin.js`), the list-based guess deleted, every write of the mod's in the walk's world held to it. Four more found and fixed: **26A8** (his terminal left with no room for good), **26A9**, **26A10** (the keyboard 3.75 s in a stand-in nobody held), **26A11**. Flagged walks per thousand: 0.9 at the start (by the new oracle), 0 of 17,702 at the end: a whole run reddened by itself about one in four, now under one in seventeen. Suites at its head: node 6,042 of 6,042; python 1,764.
 - docs26: the four documents at 7b342b2, with the correction above.
 - The Mac does not answer at 02:41 UTC; the seventeenth install waits.
+
+## Left by scroll26b (pass 26's second fixer of the conversation's window: 26C2, 26C5, 26T2, 26T6, 26T7, 26T9; branch `agent/scroll26b`, from main at 390b2b2: 69b7cf6 (26T9), 43c05aa (26C2), cfa8cf2 (26T7), 56782af (26T2), b59bf92 (26T6), 433c34a (26C5), and this section's; **node 6,097 tests: 6,097 pass, 0 fail, 0 todo (the tree has none since a26), 330 s; python 1,764 OK, 436 s** (one after the other, at 433c34a, 76 GB free); lint 0; product: `mod/scroll.js`, `mod/transcript.js` (`recentRows`: `reach` and `until` gone), `mod/findbar.js` (one condition), `mod/askwords.js` (one comment); `mod/tools.js` and `mod/rowviews.js` untouched (26T7 is tests only); new tests `test/scroll26b-mem` (2), `-window` (11), `-rows` (3), `-keys` (10), `-lived` (9), `-walk` (13), `-stream` (7), stubs `test/stubs/stream26.mjs`, `scroll26b-heap.mjs`; changed `test/stubs/scroll26-walk.mjs`, `fold24-walk.mjs`, and OUTSIDE the task's list `test/stubs/ends.mjs` (26T9, below); no app, no live Claude Code: by tests; scratch, every patch script (`patch_1.py` to `patch_34.py`), the mutants' harness (`mut.py`, `spec.py`), the tree the red counts were taken in (`before/`, 390b2b2) and every output in /tmp/mc-scroll26b/)
+
+The order: 26T9 first (the walk has to run long before it can be asked more), then 26C2, 26T7, 26T2, 26T6, 26C5.
+
+**26T9, done: the walk's memory.** `from=81 seeds=480` under 768 MB: the heap at its limit at about seed 460 and the process ended (the lens: 4 of 4; here once). What held it was the WALK, not the product: after a collection the heap holds 0 closed panes of the product's (`test/stubs/scroll26b-heap.mjs`). Two holders, both the stand-in's:
+   - Walks in a row were ONE job of the engine, and what a WeakRef is made of, or read from, in a job is held until that job ends. `test/stubs/ends.mjs` notes every session by a WeakRef. Fix: each walk is a job of its own (`over()` in `scroll26-walk.mjs`, awaited after each walk; `walksApart` in `fold24-walk.mjs` for its runs by hand).
+   - `ends.mjs` `sessions()` read EVERY noted WeakRef at every `own()`, so each walk's first act held every pane before it again. Fix: a session that is gone or closed is noted no longer. This file is not in the task's list; it is the stand-in whose list held the panes, and the change is that one function and a count (`noted`).
+   - **Before: 768 MB and dead. After: 254 MB of memory in all (max RSS) for the 480 seeds, 2:39; in the keys mix 246 MB, 2:48; 0 flagged in both.** The fold's walk by hand, 300 long seeds: 902 MB to 214 MB.
+   - `test/scroll26b-mem.test.mjs`: 2 of 2 red before.
+
+**26C2, done: the account and the class agree.**
+   - Deleted: `keyRow`'s write of `skip` with its `until` (it changed 0 of 61,399 frames here; the lens counted 0 of 31,758), `recentRows`' `reach` and the `until` it returned, `rows()`'s writes of `start` and `limit` (`rows(n)` says the size of the end's window, `tail`, and no more; each of `main.js`'s three callers of `forgetDrawn` follows the end, `sticky`, right after it).
+   - `floor` says "none" by `null`; 0 is a row. `kept` is `floor !== null`. **A find at the conversation's FIRST row was not kept: rows that came took the window back to the end.** Red before.
+   - `askwords.js:117` names `DECIDED`.
+   - `test/scroll26b-window.test.mjs` (11): the fields the class has against the list the account gives, every field's writers named, no other file of `mod/` writes one, the frame returns no `until`. **6 of 11 red before.**
+   - Pins turned: `test/scroll.test.mjs` (`floor` null for none, four places; `rows()` no longer says `limit`), `test/w25-page.test.mjs` (`rows` is not one of the acts that move the window), `test/fold25b-click.test.mjs` (what the frame's `until` said is asked of `held`). The fold's walk had two plants written in the deleted line: `newer` and the fourth part of `byrows` are gone (the tests that run `byrows` keep their counts).
+   - For the documents: `main.js`'s status dump prints `floor: null` where it printed 0 (`main.js` untouched).
+
+**26T7, done (tests only).** `test/scroll26b-rows.test.mjs` (3): `decidedBy` for a type named as what every object has ("constructor", "toString") is null; a view the kit cannot tell is given up at its second try and not asked for again. Each of the lens' two mutants reddens one of the three; green on the tree as it is.
+
+**26T2, done: the keys, and the lens' table.**
+   The oracle's new sentences: **KN** (after the previous / next message key, his message at the top edge is the nearest above / below where he read; at either end the conversation's start or its end) and **ML** (a row he reads that goes behind its run's line as the log goes on has that line at the top edge, where the row stood). A second mix of acts, `keys` (the message keys, the walk by them to the start and the find bar four times as often), on seeds 1 to 48 in the suite; the first mix (seeds 1 to 80) keeps its acts as they were, so its seeds are the same walks.
+   KN on the tree as it was flagged 4 of 80: three were the oracle's (a message at the page's top under "Show earlier" stands a pad lower), **one was the product's**, and the lens' K1 led to a rule that was wrong in three more places. Fixed in ONE place, `Scroll.key`:
+   - The keys go by WHERE HE READS: a message of his at the top edge, else the first one under it or the last one above it. They went by the message the keys were last on, wherever the wheel had taken the view since: after a turn of the wheel some screens up, "previous" went back to the message before the keys', below where he read.
+   - After the top key, and after the wheel, "next" went to the conversation's END past every message under the view. It goes to his first message under the top edge.
+   - The walk past a page (no message of his that way in the rows drawn) went on by the NAME of the message it came from; when that message left the page as it turned, the walk stopped on a page with the view unmoved (seed 42). It goes on by rows. A frame its time cut short is waited for (eight tries), not read as "none here".
+   - R4 (`:404`), found while writing its test: forty calls ending in one read of the log, the page beginning inside them, left the row he read behind a line and the view at its offset. `keep()` asked whether the page still began where it had; it asks that or whether it began at the window's first row (`get here()`).
+   Pin turned: `test/scroll.test.mjs`, "the keys go by the messages drawn": after the top key "next" is his first message (it was the end).
+   Red before: `test/scroll26b-keys.test.mjs` 7 of its first 7 (of the three added later two hold the new code, one is 26T6's pin); `test/scroll26b-lived.test.mjs` 2 of 9 (R4's two "in one read"; the seven others are pins, each red under its mutant).
+
+   **The lens' survivors, and the mutants of the new code** (the walk: seeds 1 to 80 of the first mix / 1 to 48 of the keys mix, each walk to its end; "by hand": a test in `-lived` or `-keys`):
+
+   | mutant | where | what became of it |
+   | --- | --- | --- |
+   | K1 | `scroll.js:601` | the walk, KN: 44 of 80, 41 of 48; and by hand |
+   | R4 | `:404` | the walk, ML: seed 40 of the first mix (1 of 128); three by hand; the product fixed |
+   | K5 | `:902` | the walk, KN: 3 of 80, 10 of 48 |
+   | K6 | `:889` | a person never meets it: the frame in which the keys' message is gone draws other rows, so `drew` asks for the end anyway; where it draws the same, `drew` drops `wantEnd` |
+   | P5 | `:705` | never met: `more` is read only by a window that goes with the end, which a kept one becomes only through `follow()`, and `follow()` zeroes it |
+   | S5 | `:663` | by hand |
+   | F4 | `:808` | never met: `goTo` forgets the row, the find lets go at his first move (`moved`), and what `rest` notes between a find's frames is the find's own row |
+   | FB2, FB3 | `findbar.js:383` | by hand, one each |
+   | FB1 | `:396` | by hand (the first frame of a find's window is 7 children, then 17) |
+   | FB7 | `:415` | never met as a difference: each frame cut short draws a row anew, the frames go on and reach the hit a frame or two later; the view is at the window's top either way |
+   | TR3 | transcript's | by hand |
+   | P3, P6 | | the fold's walk (the lens' own table) |
+   | new: the keys go by the message they were on | | the walk, KN: 11 of 80, 18 of 48 (plant `keyon`) |
+   | new: "next" with no message at the edge is the end | | 24 of 80, 43 of 48 (plant `nextend`) |
+   | new: the walk past a page, three mutants | | 16 / 23; 0 / 2 and by hand; 0 / 1 and by hand |
+
+   Two of the lens' list were not survivors: N14 dies in `test/viewtell.test.mjs` (the lens did not run it); N7 is the same at every reader, and is held directly.
+   **The seeds that found 2417520 and 9ad80cf are named** in `test/scroll26b-walk.test.mjs`: 1414, 1763, 1794, 2240 (9ad80cf, by Mlook), 4542 (2417520, by KR), 4833 (by KD): all six walk clean; with 9ad80cf taken back (plant `findlook`) 1794 and 2240 find it again by Mlook, the other two walk another way since the keys' rule changed; with 2417520 taken back (`keysback`) 4542 and 4833 find it again by KR and KD. Planted faults of the keys, 16 walks each: `prevlast` 11 at the least, `keyon` 4, `nextend` 12, each by KN.
+   Fresh seeds, each on the tree as it stood: after the keys' rule 700 of the keys mix (1000 to 1699) and 700 of the first (9000 to 9699): 0 flagged; after 26T6 800 and 800 (20000 to 20799, 30000 to 30799): 0; on the tree as it is 480 and 480 (81 to 560): 0.
+
+**26T6, done but for one sentence.**
+   - "/tools open": the walk keeps the list there too (`runsOpen`, `linesOpen`: quiet steps fold from three, their kin beside them), so A1, A2, P5 and T are asked in both looks, and in the keys mix he clicks lines and heads there (in the first mix he does not: its acts are as they were). One claim of the walk's world was wrong and is put right in both mixes: in the look before, an Edit, and a Bash that is done with, open by themselves; a Read or a Grep does not. Planted (`openbash`: a Bash folds there as a quiet step): 8 and 9 of 16 walks by A1.
+   - The four sentences loosened by ca0f229 and e53d622, each with the fault its strict form caught, in the suite's 128 walks:
+     1. `keyed` after a key that put no message at the edge: **strict again** (he can say, but with the find bar open or a run's line keeping the page). Fault `endkeeps` (the next-message key past his last message lets go of nothing): loosened 9 of 128, each by the press itself; strict 10: seed 75 of the first mix by E alone.
+     2. `pushed`, told by the line being there: **strict again**, told by the list (the line he read is after the page). Fault `slide`: Mfull in 64 of 128 loosened, 75 strict.
+     3. After the previous-message key to the start with the find bar open, "he cannot say": **left loosened**, against the lens: with the bar open a find's room under the end may hold the view and nothing on the screen tells which. The fault its strict form caught (the keys' message held still at the conversation's start) is found by NEITHER form in the suite's walks; it has a test by hand (`-keys`, "the top key lets go").
+     4. "A row that went behind its run's line has that line beside it": **strict again**, as ML. Fault `gone`: loosened 0 of 128; strict: seed 40 of the first mix, and R4's three by hand.
+
+**26C5, done: one stream.** `test/stubs/stream26.mjs` is the stand-in stream of Claude Code: the shapes and the ORDER of the recordings (a result while a later block of the same message is open; a thought's pieces with their token lines; a compaction followed by its `user` line). Both walks write by it; neither has a streamed line of its own.
+   - The window's walk is unchanged by it: with a fault planted (`slide`, seeds 1 to 24; `replace`, 100 to 123; both mixes) its output is the same byte for byte before and after.
+   - **What the fold's walk then finds: nothing.** 600 walks with his acts and 600 without (read anew, and as history), seeds 1 to 600: 0 flagged; 2,727 of their 10,865 results come while a block is open, in 572 of the 600 walks. That it can see there: a fault only that order reaches, planted in `mod/store.js` at load (`midends`: a result closes what is still being written of its message): **46 of 60 walks by O2; 0 of 60 on the order the walk had** (`apart=1`).
+   - The recordings back the order: in `fixtures/tools.jsonl` and `twoturns.jsonl` 11 of 22 results each come while a block is open (the test counts them). The "24 of 113" in the window's walk's older comments was counted another way; the new text gives the counted number.
+   - `test/scroll26b-stream.test.mjs`: 5 of 7 red before (the two green are the recordings' counts).
+   - Pins turned (the streamed log has other lines, so other frames): `test/fold24-walk.test.mjs` `ctrlo` in a streamed log 40 to 32 of 60 (O8 34 to 28, P2 9 to 6), `nofail` 45 to 47; `test/fold25b-walk.test.mjs` `kinds` 53 to 54.
+   - Not unified, and said: the fold's walk's `LOG` for its `log` kind (lines that came WHOLE: several calls in one line, an agent's steps) is its own. It is no stream; `stream26.mjs` has no agent's lines.
+
+**Left.**
+   - **A third door of R4 (low, product; ran: /tmp/mc-scroll26b/dbg2.mjs).** Right after the pane's own put-back (the frames in which `atTop` pins the view), a row he reads that goes behind a run's line is taken for his own act: `children()` forgets `spot`, and the view keeps its offset. In the small case the next row stays in place and the line stands 30 px above it. `keep()` and `children()` in `mod/scroll.js`; none of the 3,960 fresh walks met it.
+   - **The next-message key, a page on (low, product; ran).** Where the page that came holds none of his messages and newer rows are still left out, the page turns and the view does not move: he presses again (`keyRow`: "on to the end, when they are its rows"). The previous-message key in the same place puts the view at the top of the page it turned.
+   - The third sentence above, loosened.
+   - Seed 4672 (scroll26's: 2 px after "/tools folded") walks clean on this tree; still not looked into: its acts go another way since the keys' rule changed.
+   - `test/scroll26b-walk.test.mjs` takes about a minute of the node suite's 330 s (its plants are processes of their own, up to 12 s each).
+
+**To look at in the app** (the stand-in says so; no app was run):
+   - The message keys after a turn of the wheel: "previous" and "next" go from where he reads. This is a change he will feel: they went from the message the keys were last on.
+   - After the top key, "next": his first message, not the conversation's end.
+   - A find whose hit is the conversation's first row, while Claude works: the view stays at it.
+   - Reading a call while Claude goes on and the call goes behind its run's line: the line comes to where the call stood. The stand-in's layout is what says "where it stood"; the kit's own may put it a row off.
+
+**For the root documents.** The window's account (the head of `mod/scroll.js`): `floor` is null for none; `skip` has one writer (`fit`); `rows()` says `tail`. The keys' rule is one paragraph above `key`. The walks: two mixes (`mix=first|keys`), `these=` for named seeds, one stream (`test/stubs/stream26.mjs`); a long run by hand is `node --max-old-space-size=768 test/stubs/scroll26-walk.mjs from=81 seeds=480 [mix=keys]`, about 250 MB.

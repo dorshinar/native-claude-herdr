@@ -3537,9 +3537,7 @@ const LEAST = CAPS.row / 8; // what a row is drawn with at the least
 // did when the find had closed and folded the run again.)
 // Returns { elements (oldest first), from: the index
 // of the first row drawn, cut: the budget ended it, anew: how many rows it drew that have
-// a view from the next frame on; until: the first row after what the frame holds (the
-// rows from `until` on that stand behind the line of a run it draws are held: they are
-// no "newer" rows that a click on "Show later" would bring); held: what the rows of the
+// a view from the next frame on; held: what the rows of the
 // pane's conversation from a row on are as a frame draws them (`heldFrom`), and back:
 // the same before a row (`heldBack`), both asked by what moves the window (scroll.js
 // `held`, `back`) of the rows as they are then; at: the row each element stands at
@@ -3560,7 +3558,7 @@ export function recentRows(
   const began = Date.now();
   const built = [];
   const shape = shapeOf(v, rows);
-  const { runAt, unfolded, sight } = shape;
+  const { runAt, unfolded } = shape;
   // What the frame draws, row by row from its newest: which rows are children, which
   // are behind their run's line, and what the frame has room for (`Children`: the one
   // place that says so, for the drawing below and for the count of the rows whose view
@@ -3568,12 +3566,6 @@ export function recentRows(
   const walk = new Children(shape, -1);
   let n = 0; // the frame's children so far, the line of the run at hand among them
   let from = Math.min(until, rows.length);
-  let reach = from;
-  const last = reach > floor ? runAt(reach - 1) : null;
-  if (last && last.end >= reach && !unfolded(last))
-    reach = firstFrom(sight(last), reach, last.end + 1);
-  // (Nor is a row that shows nothing.)
-  while (reach < rows.length && !shows(rows[reach])) reach += 1;
   let cut = false;
   let left = calls;
   // And the characters they give the colourer, all together: what one row may. (A row
@@ -3676,7 +3668,6 @@ export function recentRows(
     names: built.map(b => b.row.id ?? b.name),
     marks: built.map(b => b.row.id ?? (b.over ? null : b.name)),
     at: built.map(b => b.at),
-    until: reach,
     lines: (a, b) => linesOf(v, rows, a, b),
     held(top, most, upTo) {
       const live = v.session?.state?.items;

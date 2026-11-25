@@ -27,30 +27,66 @@
 //       P4, P6: the line he read is still there, where it was; P5: no line is on neither
 //       page; KD, KR: a paging key is never dead, and the previous-message key reaches
 //       the conversation's start
+//   KN  after the previous-message key his message at the top edge is the nearest one
+//       ABOVE where he read, after the next-message key the nearest one BELOW (26T2: it
+//       was asked only that a press changed something). He reads at the view's top
+//       edge: with one of his messages standing there, the one before or after it; at
+//       the end with none of his there, he reads the end: the previous one is his
+//       last, and there is no next. Where that message is a page away, a press may
+//       turn the page instead, and passes none of his messages
+//   ML  the row he reads went behind its run's line as the log went on: the line stands
+//       at the top edge, where the row did (26T2: asked only that a line that had
+//       stood beside it was in view)
 //   A1  the page is one piece of the conversation; A2: the two numbers are the lines
 //       before it and after it
 //   K   the line he clicked stays under his pointer, the row over it too; H: so does a
 //       call whose head he clicked
 //   F   a find's hit is drawn, in view, and the one the bar says it stands on
 //   B   the pane is never left nearly empty over "Show earlier (N more)"
-// What is NOT asked: in "/tools open" (the look before) the list is not kept, so A1, A2,
-// P5 and T rest there; nothing of what a row shows (the fold's walk: stubs/fold24-walk).
+// In "/tools open" (the look before) the list is kept too (26T6: A1, A2, P5 and T rested
+// there, 825 of 4,800 acts): the quiet steps of the turns before his last message fold,
+// three of them and more, under a line named by the first row of their stretch
+// (`runsOpen`: mod/transcript.js OPEN). In the keys mix he clicks lines and heads there
+// as well; in the first mix those clicks rest, as when its seeds were named.
+// What is NOT asked: nothing of what a row shows (the fold's walk: stubs/fold24-walk).
 // And what he CANNOT SAY, where either is his page (`keyed` null): whether the keys or a
 // find still hold the view once he turned a page, clicked a fold, closed the bar or
 // turned the wheel towards the end without reaching it (rows that come may then keep
 // the view or take it along); the same after a run folded by the line that stood over
-// the page's first row (the page is kept at that line). Three things are let pass: a
-// view that came within 4 px of the end goes there; a call he folded again inside a
-// folded run is behind the run's line wherever that stands; the last line of a page that
-// holds all a frame can draw (80) may go behind "Show later" when a line comes over it.
+// the page's first row (the page is kept at that line: `lined`). What he CAN say (26T6,
+// two sentences that pass 26 had loosened, strict again): a message key that put none of
+// his messages at the top edge holds nothing, unless the find bar is open or such a line
+// keeps the page; the next-message key that went to the end lets go of everything; and
+// a message key that put his message at the top edge holds the view there, the end in
+// view or not. Three things are let pass: a view that came within 4 px of the end goes
+// there; a call he folded again inside a folded run is behind the run's line wherever
+// that stands; the last line of a page that holds all a frame can draw (80) may go
+// behind "Show later" when a line comes over it: it is then AFTER the page, by the list
+// (26T6: any "Show later" was taken for that).
 // The view is 500 px: "Show earlier" is never in view at the end here (by hand:
 // test/fold25b-click.test.mjs 25C5, test/scroll.test.mjs "Clicked with the end in view").
 //
+// The acts are drawn by one of two MIXES of the same seed: "first", the one every seed
+// up to pass 26's first wave was walked with (its seeds are named in the tests: the
+// same seed is the same walk for as long as that mix stands), and "keys", in which the
+// message keys, the walk by them to the conversation's start and the find bar come four
+// times as often (in "first" the keys are 6 of 100 acts, a press to the start 1).
+//
 //   node test/stubs/scroll26-walk.mjs from=1 seeds=100 [acts=60] [only=M,P1] [show=SEED]
+//     [mix=keys] [these=1794,2240: those seeds and no others]
 // SCROLL26_PLANT names a fault planted in mod/ before the pane is loaded (PLANTS).
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
+
+// (How `key` says which message, as it stands: what `keysback` takes back.)
+const KEYS_NOW = `    const edge = ids.findIndex(id => this.atEdge(id));
+    const above = this.above(ids);
+    let at;
+    if (edge >= 0) at = edge + dir;
+    else if (this.atEnd) at = dir < 0 ? ids.length - 1 : ids.length;
+    else at = dir < 0 ? above - 1 : above;
+`;
 
 // [the file under mod/, the text as it stands, the fault]: one or several.
 export const PLANTS = {
@@ -98,6 +134,71 @@ export const PLANTS = {
   ],
   // "Latest" by the rows left out alone.
   latest: ['scroll.js', '    return !this.following;\n', '    return this.skip > 0;\n'],
+  // 9ad80cf taken back: Ctrl+O in a find's window leaves the window, whichever row of
+  // it he reads.
+  findlook: [
+    'scroll.js',
+    '    if (row !== this.floor) {\n',
+    '    if (this.floor === null) {\n',
+  ],
+  // 2417520 taken back: the keys as they were before it. The previous message is the
+  // one before the message the keys are on, his last one DRAWN where they are on none;
+  // a message that stands at the top edge already is brought there again; the page the
+  // keys turned keeps the row he read before.
+  keysback: [
+    [
+      'scroll.js',
+      KEYS_NOW,
+      `    let here = this.keyId === null ? ids.length : ids.indexOf(this.keyId);
+    if (this.keyId === null && dir < 0 && ids.length && this.atEdge(ids[ids.length - 1])) here = ids.length - 1;
+    const at = here + dir;
+`,
+    ],
+    [
+      'scroll.js',
+      '        // (He reads the top of the page the keys turned, not the row he read before.)\n        this.spot = null;\n',
+      '',
+    ],
+  ],
+  // 26T2, as it was before: the keys go by the message they were last ON, wherever the
+  // view went since.
+  keyon: [
+    'scroll.js',
+    '    if (edge >= 0) at = edge + dir;\n',
+    '    if (this.keyId !== null && ids.includes(this.keyId)) at = ids.indexOf(this.keyId) + dir;\n',
+  ],
+  // 26T2, as it was before: with the keys on no message the next one is past the last.
+  nextend: [
+    'scroll.js',
+    '    else at = dir < 0 ? above - 1 : above;\n',
+    '    else at = dir < 0 ? above - 1 : ids.length;\n',
+  ],
+  // The tests lens' K1 (26T2): away from the end the previous one is his last one drawn.
+  prevlast: [
+    'scroll.js',
+    '    else at = dir < 0 ? above - 1 : above;\n',
+    '    else at = dir < 0 ? ids.length - 1 : above;\n',
+  ],
+  // 26T6: the next-message key past his last message goes to the end and lets go of
+  // nothing: what the keys or a find held is held still.
+  endkeeps: [
+    'scroll.js',
+    '    } else this.follow();\n    return null;\n  }\n',
+    '    } else {\n      this.following = true;\n      this.start = null;\n      this.skip = 0;\n      this.wantEnd = true;\n      this.pinned = false;\n    }\n    return null;\n  }\n',
+  ],
+  // 26T6: in the look before ("/tools open") a Bash call folds as a quiet step does.
+  openbash: [
+    'transcript.js',
+    "const QUIET = new Set([\n  'Read', 'Glob',",
+    "const QUIET = new Set([\n  'Read', 'Bash', 'Glob',",
+  ],
+  // The tests lens' R4 (26T2): the row he reads is drawn no longer as the log goes on,
+  // and the view keeps its offset.
+  gone: [
+    'scroll.js',
+    "    if (there === null && typeof this.spot?.row === 'number' && this.here) {\n",
+    '    if (false) {\n',
+  ],
 };
 
 const planted = process.env.SCROLL26_PLANT ?? '';
@@ -121,6 +222,7 @@ if (planted) {
 }
 
 const { drive } = await import('../drive.mjs');
+const stream = await import('./stream26.mjs');
 const { apply } = await import('../../mod/store.js');
 
 const VIEW = 500;
@@ -158,6 +260,7 @@ function world() {
     look: 'folded', // "/tools open": 'open'
     finding: null, // the find bar: { query }
     keyed: false, // the keys walk his messages: they keep the view
+    lined: false, // a run folded by the line over the page's first row may keep the page
     script: null, // a turn being written
     flags: [],
   };
@@ -191,19 +294,16 @@ const put = (w, k, d) => {
   w.lines.push(env);
   apply(state, env);
 };
-const ev = (w, event) =>
-  put(w, 'c', {
-    type: 'stream_event',
-    event,
-    parent_tool_use_id: null,
-    session_id: 'S',
-  });
+// A line, or some, of the stream (stubs/stream26.mjs) written to the log.
+const write = (w, lines) => {
+  for (const { k, d } of [lines].flat()) put(w, k, d);
+};
 
 // The rows a line made are the item's.
-function note(w, item, write) {
+function note(w, item, written) {
   const rows = w.d.state.items;
   const had = rows.length;
-  write();
+  written();
   if (item.what === 'call') {
     item.row = `tool:${item.id}`;
     if (!rows.some(r => r.id === item.row))
@@ -228,50 +328,16 @@ const inputOf = (name, id) =>
         old_string: 'a',
         new_string: 'b',
       };
-const head = msg => ({
-  model: 'claude-haiku',
-  id: msg,
-  type: 'message',
-  role: 'assistant',
-  stop_reason: null,
-  usage: { input_tokens: 1, output_tokens: 1 },
-});
-const whole = (w, msg, content, uuid) =>
-  put(w, 'c', {
-    type: 'assistant',
-    message: { ...head(msg), content: [content] },
-    parent_tool_use_id: null,
-    session_id: 'S',
-    uuid,
-  });
 
-// The log's lines, in the shapes of the recordings (fixtures/permission.jsonl,
-// tools.jsonl, twoturns.jsonl, limits.jsonl, auth.jsonl).
+// The log's lines: the ONE stream of the walks (stubs/stream26.mjs: the shapes and the
+// order of the recordings), with what this walk's person knows of each (`items`).
 const LOG = {
   person(w) {
     const n = (w.n += 1);
     const uuid = `u${n}`;
-    note(w, { what: 'user', id: uuid, st: 'said' }, () => {
-      put(w, 'u', {
-        type: 'user',
-        uuid,
-        text: `question ${n}?`,
-        images: [],
-        files: [],
-        local: null,
-      });
-      put(w, 'c', {
-        type: 'user',
-        message: {
-          role: 'user',
-          content: [{ type: 'text', text: `question ${n}?` }],
-        },
-        session_id: 'S',
-        parent_tool_use_id: null,
-        uuid,
-        isReplay: true,
-      });
-    });
+    note(w, { what: 'user', id: uuid, st: 'said' }, () =>
+      write(w, stream.person(uuid, `question ${n}?`))
+    );
   },
   // An answer that came whole.
   words(w) {
@@ -280,17 +346,22 @@ const LOG = {
       w,
       { what: 'words', id: `x${n}`, st: 'said', h: 40 + 20 * (n % 5) },
       () =>
-        whole(w, `msg_x${n}`, { type: 'text', text: `Answer ${n}.` }, `a${n}`)
+        write(
+          w,
+          stream.whole(`msg_x${n}`, { type: 'text', text: `Answer ${n}.` }, `a${n}`)
+        )
     );
   },
   thought(w) {
     const n = (w.n += 1);
     note(w, { what: 'thought', id: `h${n}`, st: 'thought' }, () =>
-      whole(
+      write(
         w,
-        `msg_h${n}`,
-        { type: 'thinking', thinking: `pondering ${n}`, signature: 'x' },
-        `a${n}`
+        stream.whole(
+          `msg_h${n}`,
+          { type: 'thinking', thinking: `pondering ${n}`, signature: 'x' },
+          `a${n}`
+        )
       )
     );
   },
@@ -300,239 +371,93 @@ const LOG = {
     const n = (w.n += 1);
     const id = `c${n}`;
     note(w, { what: 'call', id, name, st: 'open', whole: true }, () =>
-      whole(
+      write(
         w,
-        `msg_c${n}`,
-        { type: 'tool_use', id, name, input: inputOf(name, id) },
-        `a${n}`
+        stream.whole(
+          `msg_c${n}`,
+          { type: 'tool_use', id, name, input: inputOf(name, id) },
+          `a${n}`
+        )
       )
     );
     return id;
   },
   answered(w, id, bad = false) {
-    put(w, 'c', {
-      type: 'user',
-      parent_tool_use_id: null,
-      session_id: 'S',
-      uuid: `r${id}`,
-      message: {
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: id,
-            content: bad ? `it broke at ${id}` : `printed ${id}`,
-            is_error: bad,
-          },
-        ],
-      },
-    });
+    write(
+      w,
+      stream.result(id, bad ? `it broke at ${id}` : `printed ${id}`, bad, `r${id}`)
+    );
     w.items.find(i => i.id === id).st = bad ? 'failed' : 'done';
   },
-  // A compaction, and the `user` line Claude Code writes after it (limits.jsonl: the
-  // summary; the store keeps it in the compaction's own row).
   compacted(w) {
     const n = (w.n += 1);
-    note(w, { what: 'note', id: `k${n}`, st: 'said' }, () => {
-      put(w, 'c', {
-        type: 'system',
-        subtype: 'compact_boundary',
-        compact_metadata: {
-          trigger: 'auto',
-          pre_tokens: 168400,
-          post_tokens: 9200,
-        },
-        uuid: `k${n}`,
-        session_id: 'S',
-      });
-      put(w, 'c', {
-        type: 'user',
-        isCompactSummary: true,
-        parent_tool_use_id: null,
-        message: {
-          role: 'user',
-          content:
-            'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. It went well.',
-        },
-        session_id: 'S',
-        uuid: `ks${n}`,
-      });
-    });
+    note(w, { what: 'note', id: `k${n}`, st: 'said' }, () =>
+      write(w, stream.compaction(`k${n}`, `ks${n}`))
+    );
   },
-  // A turn's end (limits.jsonl): the line that says how long it took.
   ended(w) {
     const n = (w.n += 1);
     note(w, { what: 'note', id: `e${n}`, st: 'said' }, () =>
-      put(w, 'c', {
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        duration_ms: 4200,
-        duration_api_ms: 3900,
-        num_turns: 1,
-        result: '',
-        total_cost_usd: 0.116,
-        terminal_reason: 'completed',
-        usage: { input_tokens: 1200, output_tokens: 60 },
-        session_id: 'S',
-        uuid: `e${n}`,
-      })
+      write(w, stream.turnEnd(`e${n}`))
     );
   },
-  // A turn that fails (auth.jsonl, limits.jsonl): the error in Claude's name, then the
-  // turn's end, which says the same words and shows nothing.
   failed(w) {
     const n = (w.n += 1);
     const text = `API Error: it could not be reached (${n})`;
-    note(w, { what: 'note', id: `f${n}`, st: 'said' }, () =>
-      put(w, 'c', {
-        type: 'assistant',
-        parent_tool_use_id: null,
-        message: {
-          ...head(`msg_f${n}`),
-          model: '<synthetic>',
-          content: [{ type: 'text', text }],
-        },
-        error: 'rate_limit',
-        is_api_error_message: true,
-        session_id: 'S',
-        uuid: `f${n}`,
-      })
-    );
-    note(w, { what: 'silent', id: `fe${n}`, st: 'said' }, () =>
-      put(w, 'c', {
-        type: 'result',
-        subtype: 'success',
-        is_error: true,
-        duration_ms: 4200,
-        duration_api_ms: 0,
-        num_turns: 1,
-        result: text,
-        total_cost_usd: 0.01,
-        terminal_reason: 'api_error',
-        usage: { input_tokens: 1200, output_tokens: 60 },
-        session_id: 'S',
-        uuid: `fe${n}`,
-      })
-    );
+    const [said, over] = stream.turnFailed(`msg_f${n}`, `f${n}`, `fe${n}`, text);
+    note(w, { what: 'note', id: `f${n}`, st: 'said' }, () => write(w, said));
+    note(w, { what: 'silent', id: `fe${n}`, st: 'said' }, () => write(w, over));
   },
-  // One message as Claude Code streams it: `blocks` of 'thinking', 'text', or a tool's
+  // One message as Claude Code streams it: `kinds` of 'thinking', 'text', or a tool's
   // name. Yields where a frame may be drawn: what a person knows is then what the notes
   // say. `mid`: a call's result comes while the next call's block is open (the recorded
   // order); else every result after the message's stop.
-  *message(w, blocks, { mid, bad }) {
+  *message(w, kinds, { mid, bad }) {
     const n = (w.n += 1);
     const msg = `msg_s${n}`;
-    ev(w, { type: 'message_start', message: { ...head(msg), content: [] } });
-    const calls = [];
-    for (const [index, kind] of blocks.entries()) {
+    const blocks = kinds.map(kind => {
       const k = (w.n += 1);
-      if (kind === 'thinking') {
-        const item = note(
-          w,
-          { what: 'thought', id: `h${k}`, st: 'thinking' },
-          () =>
-            ev(w, {
-              type: 'content_block_start',
-              index,
-              content_block: { type: 'thinking', thinking: '', signature: '' },
-            })
-        );
-        yield;
-        for (const piece of ['Let me ', `think ${k}`]) {
-          ev(w, {
-            type: 'content_block_delta',
-            index,
-            delta: { type: 'thinking_delta', thinking: piece },
-          });
-          put(w, 'c', {
-            type: 'system',
-            subtype: 'thinking_tokens',
-            estimated_tokens: 9,
-          });
-        }
-        yield;
-        whole(
-          w,
-          msg,
-          { type: 'thinking', thinking: `Let me think ${k}`, signature: 'x' },
-          `a${k}`
-        );
-        ev(w, { type: 'content_block_stop', index });
-        item.st = 'thought';
-        yield;
-      } else if (kind === 'text') {
-        const item = note(
-          w,
-          { what: 'words', id: `x${k}`, st: 'empty', h: 40 },
-          () =>
-            ev(w, {
-              type: 'content_block_start',
-              index,
-              content_block: { type: 'text', text: '' },
-            })
-        );
-        yield;
+      if (kind === 'thinking')
+        return { kind, id: `h${k}`, uuid: `a${k}`, pieces: ['Let me ', `think ${k}`] };
+      if (kind === 'text') {
         const text = `Answer ${k}. It goes on for a while, word by word.`;
-        const cuts = [0, 7, 20, text.length];
-        for (let c = 1; c < cuts.length; c += 1) {
-          ev(w, {
-            type: 'content_block_delta',
-            index,
-            delta: {
-              type: 'text_delta',
-              text: text.slice(cuts[c - 1], cuts[c]),
-            },
-          });
-          item.st = 'said';
-          item.h += 20;
-          yield;
-        }
-        whole(w, msg, { type: 'text', text }, `a${k}`);
-        ev(w, { type: 'content_block_stop', index });
-        yield;
-      } else {
-        const id = `c${k}`;
-        const input = inputOf(kind, id);
-        const json = JSON.stringify(input);
-        const item = note(w, { what: 'call', id, name: kind, st: 'open' }, () =>
-          ev(w, {
-            type: 'content_block_start',
-            index,
-            content_block: { type: 'tool_use', id, name: kind, input: {} },
-          })
-        );
-        yield;
-        ev(w, {
-          type: 'content_block_delta',
-          index,
-          delta: { type: 'input_json_delta', partial_json: json.slice(0, 9) },
-        });
-        if (mid && calls.length) {
-          LOG.answered(w, calls.shift(), bad());
-          yield;
-        }
-        ev(w, {
-          type: 'content_block_delta',
-          index,
-          delta: { type: 'input_json_delta', partial_json: json.slice(9) },
-        });
-        whole(w, msg, { type: 'tool_use', id, name: kind, input }, `a${k}`);
-        ev(w, { type: 'content_block_stop', index });
-        item.whole = true;
-        calls.push(id);
-        yield;
+        return {
+          kind,
+          id: `x${k}`,
+          uuid: `a${k}`,
+          pieces: [text.slice(0, 7), text.slice(7, 20), text.slice(20)],
+        };
       }
-    }
-    ev(w, {
-      type: 'message_delta',
-      delta: { stop_reason: calls.length ? 'tool_use' : 'end_turn' },
-      usage: { output_tokens: 5 },
+      const id = `c${k}`;
+      return { kind: 'tool', id, name: kind, input: inputOf(kind, id), uuid: `a${k}` };
     });
-    ev(w, { type: 'message_stop' });
-    for (const id of calls) {
-      LOG.answered(w, id, bad());
-      yield;
+    const made = new Map(); // what he knows of each block, by its id
+    for (const step of stream.message(msg, blocks, { mid })) {
+      if (step.rest) yield;
+      else if (step.result) LOG.answered(w, step.result, bad());
+      else if (step.after)
+        for (const id of step.after) {
+          LOG.answered(w, id, bad());
+          yield;
+        }
+      else {
+        const [what, id, name] = step.m ?? [];
+        const item =
+          what === 'thought'
+            ? { what: 'thought', id, st: 'thinking' }
+            : what === 'answer'
+              ? { what: 'words', id, st: 'empty', h: 40 }
+              : what === 'call'
+                ? { what: 'call', id, name, st: 'open' }
+                : null;
+        if (item) made.set(id, note(w, item, () => write(w, step)));
+        else write(w, step);
+        if (what === 'thought-done') made.get(id).st = 'thought';
+        else if (what === 'words') {
+          made.get(id).st = 'said';
+          made.get(id).h += 20;
+        } else if (what === 'call-whole') made.get(id).whole = true;
+      }
     }
   },
 };
@@ -582,11 +507,81 @@ function before(w, rand) {
 const doneWith = x =>
   x.what === 'call' ? x.st === 'done' : x.st === 'thought';
 const byHand = (w, x) => x.what === 'call' && w.heads.get(x.id) === true;
+// Whether a call shows what it did: as he left it by a click on its head; else with
+// everything open (Ctrl+O), and in the look before where it opens by itself
+// (mod/tools.js `describe`, `open`: an Edit; a Bash that printed or failed; not a Read
+// nor a Grep). (The walk took every call for open in that look: a click on a Read's
+// head was then "folded", where the pane had unfolded it, and the row stood under
+// its run's line in the other look.)
+const opened = (w, x) =>
+  w.heads.get(x.id) ??
+  (w.all ||
+    (w.look === 'open' && (x.name === 'Edit' || (x.name === 'Bash' && x.st !== 'open'))));
+
+// The look before ("/tools open"): which rows fold, as mod/transcript.js OPEN has it. Of
+// the walk's tools Read and Grep are quiet steps; so is a thought that was thought. A
+// run: quiet steps in a row, three and more, among the rows before his last message.
+// Its fold is kept under the first row of its STRETCH (the thoughts and the Read and
+// Grep calls in a row, whatever state each is in); a run that does not begin its
+// stretch has a line named by both. Folded, nothing of it stands under its line but
+// what he unfolded himself. Ctrl+O unfolds no run there.
+const QUIET = new Set(['Read', 'Grep']);
+const quiet = x =>
+  x.what === 'thought' ? x.st === 'thought' : x.what === 'call' && QUIET.has(x.name) && x.st === 'done';
+const kin = x => x.what === 'thought' || (x.what === 'call' && QUIET.has(x.name));
+// → Map: an item of a run that folds → { id, name, open, n }.
+function runsOpen(w) {
+  const { items } = w;
+  const runs = new Map();
+  let last = -1;
+  items.forEach((x, i) => {
+    if (x.what === 'user') last = i;
+  });
+  let stretch = -1;
+  let start = -1;
+  const close = end => {
+    if (start >= 0 && end - start + 1 >= 3) {
+      const id = `fold:${items[stretch].row}`;
+      const name = stretch < start ? `${id}+${items[start].row}` : id;
+      const run = { id, name, open: w.said.get(id) === true, n: end - start + 1 };
+      for (let k = start; k <= end; k += 1) runs.set(items[k], run);
+    }
+    start = -1;
+  };
+  for (let i = 0; i < last; i += 1) {
+    const akin = kin(items[i]);
+    if (akin && stretch < 0) stretch = i;
+    if (quiet(items[i])) {
+      if (start < 0) start = i;
+    } else close(i - 1);
+    if (!akin) stretch = -1;
+  }
+  close(last - 1);
+  return runs;
+}
+function linesOpen(w) {
+  const runs = runsOpen(w);
+  const L = [];
+  let at = null;
+  for (const x of w.items) {
+    const run = runs.get(x) ?? null;
+    if (run) {
+      if (run !== at) L.push({ name: run.name, line: true, run, item: x });
+      if (run.open || byHand(w, x)) L.push({ name: x.row, run, item: x });
+    } else if (x.what !== 'silent' && x.st !== 'empty')
+      L.push({ name: x.row, run: null, item: x });
+    at = run;
+  }
+  return L;
+}
+// What a run's fold is kept under, by its line's name.
+const foldOf = name => name.split('+')[0];
 
 // [{ name, line: a run's line, run, item }]: every call folds (the default look). A run:
 // the calls and thoughts between two of anything else; it folds from three rows done
 // with, two of them calls that ended well; its line is named by its first call.
 function linesOf(w) {
+  if (w.look !== 'folded') return linesOpen(w);
   const L = [];
   let S = [];
   const close = () => {
@@ -620,6 +615,7 @@ function linesOf(w) {
 
 // The line of the run a call is of, where its run folds; else null.
 function lineOver(w, item) {
+  if (w.look !== 'folded') return runsOpen(w).get(item)?.name ?? null;
   let S = [];
   let name = null;
   const close = () => {
@@ -648,8 +644,9 @@ function found(w, item) {
     if (had.was === undefined) w.said.delete(had.name);
     else w.said.set(had.name, had.was);
   }
-  const name = item ? lineOver(w, item) : null;
-  if (!name) return;
+  const line = item ? lineOver(w, item) : null;
+  if (!line) return;
+  const name = foldOf(line);
   w.found = { name, was: w.said.get(name) };
   w.said.set(name, true);
 }
@@ -662,8 +659,7 @@ function sizes(w) {
     if (x.what === 'user') h = 50;
     else if (x.what === 'words') h = x.h;
     else if (x.what === 'thought') h = 24;
-    else if (x.what === 'call')
-      h = (w.heads.get(x.id) ?? (w.all || w.look === 'open')) ? 150 : 30;
+    else if (x.what === 'call') h = opened(w, x) ? 150 : 30;
     heights.set(x.row, h);
   }
 }
@@ -757,16 +753,6 @@ function judge(w, why) {
     flags.push(
       `B the pane shows ${now.kids.length} lines, ${Math.round(now.filled)} px of them, over "Show earlier (${now.earlier} more)" (${why})`
     );
-  if (w.look !== 'folded') {
-    // (Every run is open: its line stands over its first row; where the page begins
-    // inside the run, over a later one, and it is no place in the conversation.)
-    const k = now.kids;
-    if (k.length > 1 && k[0].startsWith('fold:') && k[1] !== k[0].slice(5)) {
-      page.edge = true;
-      if (page.eye?.name === k[0]) page.eye = eyeOf(d, k[0]);
-    }
-    return { flags, page };
-  }
   const L = linesOf(w);
   page.L = L;
   const at = new Map(L.map((x, i) => [x.name, i]));
@@ -848,26 +834,99 @@ const drawn = w => {
 
 const FULL = 80; // lines: what one page holds at most
 
-// The acts, as numbers a replay reads the same way.
-function draw(rand) {
+// The acts, as numbers a replay reads the same way: each mix says up to which number an
+// act is drawn, and which message keys a 'key' act presses. "first" is never changed:
+// its seeds are named (test/scroll26b-walk.test.mjs).
+const MIXES = {
+  first: {
+    upTo: [
+      ['log', 0.3], ['burst', 0.36], ['wheel', 0.5], ['far', 0.54], ['page', 0.66],
+      ['line', 0.76], ['head', 0.8], ['key', 0.86], ['ctrlo', 0.9], ['tools', 0.92],
+      ['find', 0.96], ['unfind', 0.975], ['reload', 0.985], ['prevs', 0.99], ['latest', 1],
+    ],
+    keys: ['prev', 'prev', 'next', 'top', 'bottom'],
+    openClicks: false, // in "/tools open" the clicks on lines and heads rest
+  },
+  keys: {
+    upTo: [
+      ['log', 0.2], ['burst', 0.24], ['wheel', 0.37], ['far', 0.4], ['page', 0.47],
+      ['line', 0.52], ['head', 0.54], ['key', 0.78], ['ctrlo', 0.8], ['tools', 0.82],
+      ['find', 0.9], ['unfind', 0.925], ['reload', 0.935], ['prevs', 0.975], ['latest', 1],
+    ],
+    keys: ['prev', 'prev', 'prev', 'next', 'next', 'next', 'top', 'bottom'],
+    openClicks: true,
+  },
+};
+function draw(rand, mix) {
   const r = rand();
   const x = rand();
   const y = rand();
-  if (r < 0.3) return { t: 'log', x, y };
-  if (r < 0.36) return { t: 'burst', x, y };
-  if (r < 0.5) return { t: 'wheel', x };
-  if (r < 0.54) return { t: 'far', x };
-  if (r < 0.66) return { t: 'page', x, y };
-  if (r < 0.76) return { t: 'line', x };
-  if (r < 0.8) return { t: 'head', x };
-  if (r < 0.86) return { t: 'key', x };
-  if (r < 0.9) return { t: 'ctrlo' };
-  if (r < 0.92) return { t: 'tools' };
-  if (r < 0.96) return { t: 'find', x, y };
-  if (r < 0.975) return { t: 'unfind' };
-  if (r < 0.985) return { t: 'reload' };
-  if (r < 0.99) return { t: 'prevs' };
-  return { t: 'latest' };
+  const [t] = mix.upTo.find(([, upTo]) => r < upTo);
+  return { t, x, y };
+}
+
+// Where a message key goes, as he sees it (KN): { to: the message of his that is to
+// stand at the top edge, null where there is none that way; drawn: it is on the page;
+// here: where he reads, among everything said; from: the line at the top edge }.
+// Null where he cannot say (nothing is drawn).
+// (A run's line: where its run begins; in the look before a line may be named by its
+// stretch's first row and its own.)
+const placeOf = (order, name) => order.get(name.replace(/^fold:/, '').split('+').at(-1));
+function keyGoes(w, b, what) {
+  const eye = b.eye;
+  if (!eye) return null;
+  const mine = w.items.filter(x => x.what === 'user').map(x => x.row);
+  const order = new Map(w.items.map((x, i) => [x.row, i]));
+  const here = placeOf(order, eye.name);
+  if (here === undefined) return null;
+  const up = what === 'prev';
+  let to;
+  if (mine.includes(eye.name) && Math.abs(eye.y) <= 1)
+    to = mine[mine.indexOf(eye.name) + (up ? -1 : 1)];
+  else if (b.atEnd) to = up ? mine.at(-1) : null;
+  else if (up)
+    to = mine.filter(row => order.get(row) < here || (row === eye.name && eye.y < -1)).at(-1);
+  else to = mine.find(row => order.get(row) > here || (row === eye.name && eye.y > 1));
+  to ??= null;
+  return { what, to, here, from: eye, drawn: to !== null && b.kids.includes(to), earlier: b.earlier, later: b.later };
+}
+
+// What is wrong with where the key went: `p` is the page after it.
+function landed(w, want, p) {
+  if (!want) return [];
+  const { d } = w;
+  const order = new Map(w.items.map((x, i) => [x.row, i]));
+  const up = want.what === 'prev';
+  const key = up ? 'previous' : 'next';
+  const now = p.eye ? placeOf(order, p.eye.name) : undefined;
+  const read = `${want.from.name}, ${Math.round(want.from.y)} px under the top edge`;
+  if (want.to !== null) {
+    const y = yOf(d, want.to);
+    if (y !== null && Math.abs(y) <= 1) return [];
+    // (It is the first line of the page, and the view is as far up as it goes: under
+    // "Show earlier", or under the room over the conversation's first row.)
+    if (d.area.top < 2 && p.eye?.name === want.to) return [];
+    // (A page away: the press turned the page that way and passed none of his.)
+    const to = order.get(want.to);
+    const between = now !== undefined && (up ? now > to && now <= want.here : now < to && now >= want.here);
+    if (!want.drawn && between) return [];
+    return [
+      `KN the ${key}-message key: the nearest of his messages ${up ? 'above' : 'below'} where he read (${read}) is ${want.to}, and it ${y === null ? 'is not drawn' : `stands ${Math.round(y)} px under the top edge`} (at the top edge: ${p.eye?.name}; that message was ${want.drawn ? 'on the page' : 'a page away'})`,
+    ];
+  }
+  if (up) {
+    // None of his above: the conversation's start, or a page turned towards it.
+    if (d.area.top < 2 && !d.seen.earlier) return [];
+    if (want.earlier > 0 && now !== undefined && now <= want.here) return [];
+    return [
+      `KN the previous-message key with none of his messages above where he read (${read}): the conversation's start is not in view ("Show earlier" ${d.seen.earlier}, ${Math.round(d.area.top)} px down)`,
+    ];
+  }
+  if (d.atEnd()) return [];
+  if (want.later > 0 && now !== undefined && now >= want.here) return [];
+  return [
+    `KN the next-message key with none of his messages below where he read (${read}): the end is not in view (${Math.round(d.away())} px away, "Show later" ${d.seen.later})`,
+  ];
 }
 
 // The rows that hold a find's words, in the conversation's order, as he can count them.
@@ -883,10 +942,12 @@ function holding(w, query) {
 // One walk: null, or { seed, step, acts, flags }.
 export async function walk(
   seed,
-  { acts = 60, only = null, trace = false, through = false } = {}
+  { acts = 60, only = null, trace = false, through = false, mix = 'first' } = {}
 ) {
   const rand = rng(seed);
   const lots = rng(seed * 7919 + 13);
+  const mixed = MIXES[mix];
+  if (!mixed) throw new Error(`no such mix: ${mix}`);
   const w = world();
   const done = [];
   const raised = [];
@@ -900,7 +961,7 @@ export async function walk(
     settle(w.d);
     tell(judge(w, 'at the start').flags);
     for (let step = 0; step < acts && (through || !raised.length); step += 1) {
-      const a = draw(lots);
+      const a = draw(lots, mixed);
       const { d } = w;
       const was = judge(w, 'before');
       const b = was.page;
@@ -912,6 +973,7 @@ export async function walk(
       let did = a.t;
       let his = true; // an act of his that moves the view
       let isLog = false;
+      let going = null; // a message key: where it is to go (KN)
       const flags = [];
       const first = []; // what the frame right after the act showed
       const peek = why => {
@@ -1066,7 +1128,7 @@ export async function walk(
           const lines = b.kids.filter(
             id => id.startsWith('fold:') && clickable(d, id)
           );
-          if (!lines.length || w.look !== 'folded') {
+          if (!lines.length || (w.look !== 'folded' && !mixed.openClicks)) {
             did = 'none';
             break;
           }
@@ -1076,11 +1138,13 @@ export async function walk(
           // (The line over the page's first row: the page is kept at it, under his
           // pointer, as at a find's row.)
           if (w.keyed || (b.edge && name === b.kids[0])) w.keyed = null;
+          if (b.edge && name === b.kids[0]) w.lined = true;
           const y = yOf(d, name);
           const i = b.kids.indexOf(name);
           const over = i > 0 ? b.kids[i - 1] : null;
-          const open = w.said.get(name) ?? w.all;
-          w.said.set(name, !open);
+          // (Ctrl+O unfolds every run where every call folds, and none in the look before.)
+          const open = w.said.get(foldOf(name)) ?? (w.look === 'folded' ? w.all : false);
+          w.said.set(foldOf(name), !open);
           sizes(w);
           d.click(name);
           peek('the frame after a click on a line');
@@ -1105,7 +1169,7 @@ export async function walk(
           const heads = b.kids.filter(
             id => id.startsWith('tool:') && clickable(d, id)
           );
-          if (!heads.length || w.look !== 'folded') {
+          if (!heads.length || (w.look !== 'folded' && !mixed.openClicks)) {
             did = 'none';
             break;
           }
@@ -1113,7 +1177,7 @@ export async function walk(
           const row = heads[Math.floor(a.x * heads.length)];
           const item = w.items.find(x => x.row === row);
           const y = yOf(d, row);
-          const open = w.heads.get(item.id) ?? (w.all || w.look === 'open');
+          const open = opened(w, item);
           w.heads.set(item.id, !open);
           sizes(w);
           did = `head ${row}`;
@@ -1143,11 +1207,10 @@ export async function walk(
           break;
         }
         case 'key': {
-          const what = ['prev', 'prev', 'next', 'top', 'bottom'][
-            Math.floor(a.x * 5)
-          ];
+          const what = mixed.keys[Math.floor(a.x * mixed.keys.length)];
           did = `key ${what}`;
           const screen = `${b.kids.join(' ')}@${Math.round(b.top)}`;
+          if (what === 'prev' || what === 'next') going = keyGoes(w, b, what);
           d.v.scrollKey(what, d.cx);
           d.draw();
           settle(d);
@@ -1156,8 +1219,7 @@ export async function walk(
           // or after it.)
           const mine = w.items.filter(x => x.what === 'user').map(x => x.row);
           const order = new Map(w.items.map((x, i) => [x.row, i]));
-          const eyeRow = b.eye?.name.replace(/^fold:/, '');
-          const here = order.get(eyeRow);
+          const here = b.eye ? placeOf(order, b.eye.name) : undefined;
           const more =
             here === undefined
               ? false
@@ -1173,16 +1235,26 @@ export async function walk(
           // The keys hold the view where they put one of his messages at the top edge.
           // (The end key lets go of everything; so does the next-message key past his
           // last message. The others, while a find holds the view: he cannot say.)
+          // (26T6, strict again. It was "cannot say" after every key that put none of
+          // his messages at the edge once anything had held the view, and after
+          // every key with the end in view: a key that left the keys' hold in place
+          // was let pass. He CAN say: the key put his message at the top edge, and
+          // holds the view there, the end in view or not; the next-message key with
+          // none of his below went to the end and let go of everything; any other
+          // key that put none there holds nothing, unless the find bar is open or a
+          // run's line keeps the page.)
+          const put =
+            going !== null &&
+            going.to !== null &&
+            Math.abs(yOf(d, going.to) ?? VIEW) <= 1;
+          const toEnd = what === 'next' && going !== null && going.to === null && d.atEnd();
+          if (what === 'bottom' || toEnd) w.lined = false;
           w.keyed =
-            what === 'bottom'
+            what === 'bottom' || toEnd
               ? false
-              : what !== 'top' && keyedNow(w)
-                ? // (With the end in view he cannot say: the next-message key past
-                  // his last message goes to the end, where one may stand so.)
-                  d.atEnd()
-                  ? null
-                  : true
-                : w.finding || w.keyed !== false
+              : put
+                ? true
+                : w.finding || w.lined || (going === null && what !== 'top')
                   ? null
                   : false;
           break;
@@ -1195,12 +1267,16 @@ export async function walk(
           const most = mine + Math.ceil(w.items.length / (PAGE / 2)) + 6;
           let reached = false;
           for (let i = 0; i < most && !reached; i += 1) {
+            // (Each press goes to the nearest of his messages above: KN.)
+            const want = keyGoes(w, judge(w, 'before a press').page, 'prev');
             d.v.scrollKey('prev', d.cx);
             d.draw();
             settle(d);
+            if (flags.length < 2)
+              flags.push(...landed(w, want, judge(w, 'after a press').page));
             reached = !d.seen.earlier && d.area.top < 2;
           }
-          w.keyed = keyedNow(w) ? true : w.finding ? null : false;
+          w.keyed = keyedNow(w) ? true : w.finding || w.lined ? null : false;
           if (!reached)
             flags.push(
               `KR ${most} presses of the previous-message key did not reach the conversation's start ("Show earlier" ${d.seen.earlier}, ${Math.round(d.area.top)} px down)`
@@ -1253,7 +1329,7 @@ export async function walk(
           settle(d);
           const says = barSays(d);
           const rows = holding(w, w.finding.query);
-          found(w, says && w.look === 'folded' ? rows[says[0] - 1] : null);
+          found(w, says ? rows[says[0] - 1] : null);
           if (!says && !rows.length) void says;
           else if (!says)
             flags.push(
@@ -1296,6 +1372,7 @@ export async function walk(
             break;
           }
           w.keyed = false;
+          w.lined = false;
           d.click('latest');
           settle(d);
           if (!d.atEnd())
@@ -1313,6 +1390,7 @@ export async function walk(
           w.finding = null;
           w.found = null;
           w.keyed = false;
+          w.lined = false;
           w.open();
           for (const env of w.lines) apply(w.d.state, env);
           drawn(w);
@@ -1326,9 +1404,10 @@ export async function walk(
       settle(w.d);
       // (At the end by his own move: nothing holds the view any more.)
       if (down) w.keyed = w.d.atEnd() ? false : w.keyed ? null : w.keyed;
+      if (down && w.d.atEnd()) w.lined = false;
       const after = judge(w, `after ${did}`);
       const p = after.page;
-      flags.push(...first, ...after.flags);
+      flags.push(...first, ...after.flags, ...landed(w, going, p));
       const at = w.d;
       // M: what he reads does not move at an act that is no move of his.
       if (!his && a.t !== 'reload' && b.eye) {
@@ -1353,10 +1432,15 @@ export async function walk(
             b.kids.indexOf(b.eye.name) > b.kids.indexOf(did.slice(5));
           // (A page that holds all a frame can draw, and he read its last line: a
           // line that comes over it leaves it out, behind "Show later".)
+          // (26T6, strict again: it is AFTER the page now, by the list. It was "the
+          // line 'Show later' is there", which is there too where the page moved
+          // on past the line he read.)
+          const placed = p.L ? p.L.findIndex(x => x.name === b.eye.name) : -1;
+          const behind = p.L && p.last !== null ? placed > p.last : p.later > 0;
           const pushed =
             b.kids.length >= FULL &&
             b.kids.indexOf(b.eye.name) >= b.kids.length - 2 &&
-            p.later > 0;
+            behind;
           if (under || (y1 === null && pushed)) void y1;
           else if (y1 === null && p.L?.some(x => x.name === b.eye.name))
             flags.push(
@@ -1369,7 +1453,7 @@ export async function walk(
             const i = b.kids.indexOf(b.eye.name);
             const beside = [...b.kids.slice(Math.max(0, i - 3), i + 4)];
             const order = new Map(w.items.map((x, n) => [x.row, n]));
-            const mine = order.get(b.eye.name.replace(/^fold:/, ''));
+            const mine = placeOf(order, b.eye.name);
             // (The line of the run it is of now.)
             const its = w.items.find(x => x.row === b.eye.name);
             const line = its ? lineOver(w, its) : null;
@@ -1385,7 +1469,7 @@ export async function walk(
               // (In the look before the list is not kept: a row that stands within
               // three rows of it in the conversation.)
               for (const name of p.kids) {
-                const n = order.get(name.replace(/^fold:/, ''));
+                const n = placeOf(order, name);
                 if (n !== undefined && Math.abs(n - mine) <= 3)
                   beside.push(name);
               }
@@ -1393,6 +1477,18 @@ export async function walk(
             if (!beside.some(name => inView(at, name)))
               flags.push(
                 `M${how} ${did}: the line he read (${b.eye.name}) folded away, and no line that stood beside it is in view (first on screen: ${eyeOf(at)?.name})`
+              );
+            // ML: it went behind its run's line as the log went on (the run formed
+            // over it, or took it in): the line stands at the top edge, where the
+            // row did, unless the view can go no further down.
+            const yLine = isLog && line && p.L ? yOf(at, line) : null;
+            if (
+              yLine !== null &&
+              !(yLine <= 1 && yLine + tallOf(at, line) > 1) &&
+              !(Math.abs(at.area.top - at.area.most) < 2 && yLine > 0)
+            )
+              flags.push(
+                `ML ${did}: the row he read (${b.eye.name}) went behind its run's line (${line}) as the log went on, and the line stands ${Math.round(yLine)} px under the top edge (at the top edge: ${eyeOf(at)?.name})`
               );
           } else if (Math.abs(y1 - b.eye.y) > 1) {
             // (A row that is less tall now than what of it was above the edge: its
@@ -1478,18 +1574,28 @@ export async function walk(
   }
 }
 
+// A walk is over: the job it ran in ends here. (A walk awaits only what is answered
+// already, so many of them in a row are ONE job of the engine, and what a WeakRef was
+// made of or asked for in a job is held until that job ends: test/stubs/ends.mjs
+// notes every session by one. Every pane of every walk stayed, with its rows: about
+// 2 MB a walk, and a run of 480 seeds ended at 768 MB: 26T9.)
+export const over = () => new Promise(done => setImmediate(done));
+
 // Many walks: { ran, failures, kinds: how many walks each sentence flagged }.
 export async function walks(from, seeds, how = {}) {
   const failures = [];
-  for (let seed = from; seed < from + seeds; seed += 1) {
+  // (`these`: those seeds and no others.)
+  const all = how.these ?? Array.from({ length: seeds }, (_, i) => from + i);
+  for (const seed of all) {
     const f = await walk(seed, how);
     if (f) failures.push(f);
+    await over();
   }
   const kinds = {};
   for (const f of failures)
     for (const kind of new Set(f.flags.map(flag => flag.split(' ')[0])))
       kinds[kind] = (kinds[kind] ?? 0) + 1;
-  return { ran: seeds, failures, kinds };
+  return { ran: all.length, failures, kinds };
 }
 
 // What a test says of walks that failed: the seeds, and the first of each kind whole.
@@ -1527,6 +1633,8 @@ if (
     through: said.through === '1',
     acts: Number(said.acts ?? 60),
     only: said.only ? said.only.split(',') : null,
+    mix: said.mix ?? 'first',
+    these: said.these ? said.these.split(',').map(Number) : undefined,
   };
   if (said.show) {
     console.log(await walk(Number(said.show), { ...how, trace: true }));

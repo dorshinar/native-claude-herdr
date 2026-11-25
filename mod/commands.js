@@ -18,7 +18,7 @@
 // on it, and the rows /help draws of them.
 import { focused, readTextFile, run as runApp, terminals } from 'herdr';
 
-import { handOverBegins, handOverOf, heldThere, hurryBack, listedBy, paneNow, typeThere, unfit } from './builtins.js';
+import { askedBack, handOverBegins, handOverOf, heldThere, hurryBack, listedBy, paneNow, typeThere, unfit } from './builtins.js';
 import { closeFind, findCommand, findTyped, openFind, stepFind } from './findbar.js';
 import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
@@ -158,10 +158,13 @@ const ALREADY_THERE =
 // or nowhere: he typed only /terminal, and the box is empty. (`box`: the box as he
 // pressed Enter on it, null for plain /terminal. It said "Try /terminal again" of
 // "/terminal /doctor now": a bare /terminal types nothing.) `soon`: not at once.
+// (…and where it is kept for ↑: said by `again`, and by composer.js `lineBack` under
+// every sentence that does not say where his line is.)
+export const LINE_KEPT = 'Your line is kept: ↑ in an empty box brings it back.';
 function again(v, box, soon) {
   const when = soon ? ' in a moment' : '';
   if (!box) return `Run /terminal again${when}.`;
-  return v.composer.free() ? `Press Enter again${when}.` : 'Your line is kept: ↑ in an empty box brings it back.';
+  return v.composer.free() ? `Press Enter again${when}.` : LINE_KEPT;
 }
 const FOCUS_NAP_MS = 40; // between two looks for the keyboard back in this pane (a pause ends with the pane's clock: a second at most)
 const FOCUS_LOOKS = 3; // …and how many
@@ -251,8 +254,10 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
   };
   // (But where this pane's own hand-over ended Claude Code here and asked for no
   // terminal, HandOver `bare`: the stop was answered early, or the keyboard did not
-  // come back, and the pane told him to press Enter again.)
-  const bare = Boolean(under?.bare());
+  // come back, and the pane told him to press Enter again. Until the way back has
+  // asked the daemon for the conversation, builtins.js `askedBack`: what that came
+  // to is the fact from then on, and a refusal says that a Claude Code has it.)
+  const bare = Boolean(under?.bare()) && !askedBack(v);
   if (v.session.handedOff && !bare) return notHere();
   if (line !== null && unfit(line)) {
     v.error = NOT_ONE_LINE;
@@ -282,10 +287,11 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
         // sentence, "… send that again", is for a message.)
         // Three things a failed stop can be. The daemon refused (`answered`: its
         // own word, transport.js `send`): Claude Code runs here as before. No answer
-        // came in time (`unanswered`), or the asking itself failed (the link, the
-        // helper): the stop may have arrived all the same, and the pane goes by
-        // what it finds next: the log's word that the conversation left, and no
-        // terminal with it in the list (builtins.js `back`).
+        // came (`unanswered`: none in time, or the daemon was reached and gave no
+        // word, which the sender says in its place), or the asking itself failed
+        // (the link, the helper): the stop may have arrived all the same, and the
+        // pane goes by what it finds next: the log's word that the conversation
+        // left, and no terminal with it in the list (builtins.js `back`).
         v.error = going(e)
           ? `Not opened in a terminal: this conversation is being put to sleep here. ${again(v, box, true)}`
           : e?.answered

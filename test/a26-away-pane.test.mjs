@@ -6,9 +6,9 @@
 // while a terminal's Claude Code is the conversation's agent: nothing, or a sidebar
 // has two rows for one conversation again.
 //
-// The stand-in app (stubs/term24.mjs) lists the terminal it opens with a state at
-// once; the app was seen to list none until Claude Code's prompt is up (the ledger,
-// pass 25's live facts): the tests here set the state themselves.
+// The stand-in app (stubs/term24.mjs) lists the terminal it opens with no status
+// until Claude Code's prompt is up (`m.idle()`), as the app was seen to (the ledger,
+// pass 25's live facts).
 import './stubs/register-tree.mjs';
 
 import assert from 'node:assert/strict';
@@ -35,7 +35,7 @@ async function handed(t) {
   await m.over();
   assert.equal(m.v.session.handedOff, true);
   assert.equal(m.terminals.length, 1);
-  delete m.terminals[0].status;
+  assert.equal('status' in m.terminals[0], false, 'no status before the prompt');
   return m;
 }
 
@@ -45,7 +45,6 @@ test('where the conversation is, as the pane tells its Agent: null here, "going"
   m.type('/terminal');
   await m.enter();
   await m.over();
-  delete m.terminals[0].status;
   assert.equal(m.v.report().away, 'going');
   m.idle();
   assert.equal(m.v.report().away, 'there');

@@ -2273,7 +2273,9 @@ class Send(unittest.TestCase):
     def test_a_daemon_that_says_nothing_is_not_taken_for_gone(self):
         self.daemon("s4", None)
         code, reply = self.send("s4", self.packed({"op": "status"}))
-        self.assertEqual((code, reply), (0, {"ok": False, "error": "no answer"}))
+        # (26T1: marked as the sender's own word, which the pane tells from a daemon's
+        # refusal by this field: test/test_term26b_send.py.)
+        self.assertEqual((code, reply), (0, {"ok": False, "error": "no answer", "unanswered": True}))
 
     def test_a_slot_name_cannot_leave_the_state_folder(self):
         for name in ("../x", "a/b", "Upper", "x" * 29, ""):

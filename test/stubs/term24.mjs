@@ -5,8 +5,7 @@
 // The clock is held (pane.mjs `holdClock`): `m.seconds(n)` is the pane's clock.
 // What this app does NOT do, each of which the real one does: it lists a terminal in the
 // tick it is asked for, its daemon answers a stop at once, a terminal ends only when a
-// test empties the list, the split is beside no pane in particular, and nothing refuses
-// a start beside a terminal's Claude Code. A test of the hand-over's timing, of where
+// test empties the list, and the split is beside no pane in particular. A test of the hand-over's timing, of where
 // the terminal opens or of the way back stands on term25.mjs (`world`), which is this
 // pane over an app and a daemon that take their time. (25R1 and 25R2 lived here.)
 // What its daemon does as bridge.py's does (pass 26: it answered a restart "ok" and
@@ -14,6 +13,15 @@
 // and it answered `status` with no word of its Claude Code): a restart is told in the
 // log (`spawn`), and `status` says whether its Claude Code runs (`meta.claude_pid`:
 // gone after a stop, there again after a restart).
+// And what the app does as it was SEEN to (pass 25's live facts; 26C3: it listed the
+// terminal with `status: 'working'` from the tick of `terminal.open`, and its daemon
+// answered a restart beside a terminal's Claude Code with "ok"):
+//   - a terminal the app opens has NO `status` until its Claude Code's prompt is up
+//     (`m.idle()`): a question of Claude Code's own before the prompt gives none either;
+//   - a restart beside a terminal that has the conversation is REFUSED, in the
+//     daemon's sentence, and its log says where the conversation is (bridge.py
+//     `start`: `holder_of`, `elsewhere`, the `handed_off` line with the holder's pid),
+//     as stubs/term25.mjs answers it.
 import './register-tree.mjs';
 
 import { onMac } from './mac.mjs';
@@ -23,6 +31,25 @@ await import('../../mod/main.js');
 const { builtinsOf, scanned, switchedOff } =
   await import('../../mod/builtins.js');
 holdClock();
+
+// Whether a terminal's words pick the conversation up, as the daemon reads them
+// (bridge.py `names_session`), a copy aside.
+export const picksUp = (argv, id) =>
+  Boolean(id) &&
+  Array.isArray(argv) &&
+  !argv.includes('--fork-session') &&
+  argv.some(
+    (word, i) =>
+      (['--resume', '-r', '--session-id'].includes(word) &&
+        argv[i + 1] === id) ||
+      word === `--resume=${id}` ||
+      word === `--session-id=${id}`
+  );
+// What a daemon answers whose start found the conversation in a terminal's Claude Code
+// (bridge.py `start`, `elsewhere`).
+export const elsewhere = pid =>
+  `this conversation is open in a terminal (claude, pid ${pid}): quit Claude Code there, then send that again`;
+const HOLDER_PID = 4009;
 
 export const GONE = {
   ok: true,
@@ -121,6 +148,22 @@ export async function terminalPane(
       ops: {
         user: { ok: true },
         restart: () => {
+          // (Beside a Claude Code that has the conversation nothing is started.)
+          const at = daemon.pane;
+          const held = at?.terminals.some(
+            term => term.state === 'live' && picksUp(term.argv, id)
+          );
+          if (held) {
+            Promise.resolve().then(() =>
+              logged(at.v, at.cx, 'b', {
+                type: 'handed_off',
+                to: 'terminal',
+                session_id: id,
+                pid: HOLDER_PID,
+              })
+            );
+            return { ok: false, error: elsewhere(HOLDER_PID) };
+          }
           spawned();
           return { ok: true };
         },
@@ -161,7 +204,6 @@ export async function terminalPane(
         address: 't9',
         state: 'live',
         argv: args.argv,
-        status: 'working',
       });
       m.panes.push({ pane: 'p9', terminal: 't9', zoomed: false });
       return app;

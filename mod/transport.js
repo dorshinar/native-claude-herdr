@@ -62,8 +62,9 @@ const GOING = /being put to sleep/;
 // Whether a send failed with that word still standing: the daemon was on its last
 // word for longer than `send` waits (`untilGone`). Its own sentence ends "send that
 // again": who sent no message says what to do in its own words (commands.js
-// `openInTerminal`, main.js `addFolder`).
-export const going = e => GOING.test(String(e?.message ?? e ?? ''));
+// `openInTerminal`, main.js `addFolder`). (The daemon's own word alone: never the
+// sender's in its place, nor a call that got no answer, whatever their words hold.)
+export const going = e => e?.unanswered !== true && GOING.test(String(e?.message ?? e ?? ''));
 let tailSource = null; // tail.py, read once: copied to the far machine, and run from here where the copy is not
 let sendSource = null; // send.py, the same: one command to a daemon's socket
 const BIG_ARG = 60000; // a command longer than this goes as a file (one argument holds 128 KiB)
@@ -514,7 +515,9 @@ export async function sendTo(machine, slot, cmd, { timeout = 30000, waitSock = 0
   // The daemon's answer, or the sender's in its place, says whether the command was
   // taken (`ok`, true or false: bridge.py `handle`, send.py `say`). One that does not
   // is no word that it was: the message is not sent, and stays the person's (see
-  // `record`).
+  // `record`). (Whose `{ ok: false }` it is, the sender marks: `dead` where nobody
+  // was there, `unanswered` where a daemon was reached and gave no word. `Session.send`
+  // reads the two fields, and nothing reads the sentence.)
   if (!record(said) || typeof said.ok !== 'boolean') throw new Error(unexpected("the pane's helper", quoted(result.stdout)));
   return said;
 }
@@ -2696,7 +2699,7 @@ export class Session extends Deadlines {
     // Once it is gone the same command starts a new one: it is sent again from here,
     // once, instead of being left to the person.
     let ended = false;
-    if (reply.ok === false && GOING.test(reply.error ?? '')) {
+    if (reply.ok === false && !reply.unanswered && GOING.test(reply.error ?? '')) {
       const left = await this.untilGone();
       // It ended for a terminal (the log's word of that may not be read yet).
       if (inTerminal(left)) this.wentToTerminal();
@@ -2730,8 +2733,17 @@ export class Session extends Deadlines {
     }
     if (reply.ok === false) {
       const refused = new Error(reply.error ?? 'Claude Code refused it');
-      // (The daemon's own word, as against an asking that failed or got no answer.)
-      refused.answered = true;
+      // Whose "no" it is, by the answer's own field. The daemon's own word
+      // (`answered`): it did not do it. Or the sender's in the daemon's place
+      // (send.py `say`, `unanswered`: the daemon was reached, and its socket closed
+      // with no word or failed): nobody answered, and the command may have been
+      // taken, as with a call that ended at its deadline (`Deadlines.tick`). An
+      // asking that failed outright (the link, the helper) is neither. (Every
+      // `{ ok: false }` was the daemon's own word: a stop it took and never answered
+      // read "Claude Code could not be stopped here (no answer)", and the way back
+      // then waited as after a refusal, up to an hour.)
+      if (reply.unanswered === true) refused.unanswered = true;
+      else refused.answered = true;
       // (The daemon's word for an answer to a question that waits no more, which is no
       // send that failed: bridge.py `handle`, "respond"; asks.js `respond`.)
       if (reply.over) refused.over = true;

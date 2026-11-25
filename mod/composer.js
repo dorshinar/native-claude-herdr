@@ -22,6 +22,7 @@ import {
   keyedOn,
   keysOn,
   namesCommand,
+  LINE_KEPT,
   openInTerminal,
   reads,
   runsHere,
@@ -1931,8 +1932,14 @@ export class Composer {
       this.picks.closed = `slash|${put}`;
       if (why) this.v.errorWhile(why, () => this.text() === put);
     } else if (why) {
+      // (Where the line is, in every sentence that does not say it: the ONE place.
+      // The door's sentences that come at once never met a box he had typed in; one
+      // that waited for the slot's answer over a link that hangs did, and "Not
+      // opened in a terminal: no answer (status)" stood over other words with his
+      // line nowhere he could see.)
+      const said = /Your line/.test(why) ? why : `${why}${/[.!?]$/.test(why) ? '' : '.'} ${LINE_KEPT}`;
       const until = Date.now() + OVER_WORDS_MS;
-      this.v.errorWhile(why, () => Date.now() < until);
+      this.v.errorWhile(said, () => Date.now() < until);
     }
     cx.notify();
   }
@@ -2141,7 +2148,7 @@ export class Composer {
 
   // Whether Enter on the picked row only writes its name, for what the command takes:
   // one that takes arguments and is not typed whole (one of the pane's only where it
-  // must have them: "<folder>"). `submitText` asks the same of the row it takes.
+  // must have them: "<folder>"). `submitText` asks this of the row it takes.
   completes(picked, typed) {
     return Boolean(
       picked.hint &&
@@ -2957,13 +2964,9 @@ export class Composer {
     const s = this.slash(pressed);
     if (s && s.pick >= 0) {
       const picked = s.items[s.pick];
-      // A command that takes arguments is completed for them; one that takes none runs.
-      if (
-        picked.hint &&
-        (picked.source !== 'pane' || picked.hint.startsWith('<')) &&
-        text.trim() !== `/${picked.name}`
-      )
-        return this.complete(picked, cx);
+      // A command that takes arguments is completed for them; one that takes none runs
+      // (`completes`: the one rule, which the footer's word for Enter asks too).
+      if (this.completes(picked, text)) return this.complete(picked, cx);
       text = `/${picked.name}`;
     }
     const files = this.files;

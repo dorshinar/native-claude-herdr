@@ -73,7 +73,9 @@ class Daemon:
         self.thread.join(20)
 
 
-class TheSendersOwnWords(unittest.TestCase):
+class Sends:
+    """A state folder of the test's own, the real sender run in it, a daemon's socket."""
+
     maxDiff = None
 
     def setUp(self):
@@ -92,6 +94,8 @@ class TheSendersOwnWords(unittest.TestCase):
         self.addCleanup(daemon.close)
         return daemon
 
+
+class TheSendersOwnWords(Sends, unittest.TestCase):
     def test_a_socket_that_closes_with_no_word_is_the_senders_no_answer_and_marked(self):
         daemon = self.served("t26b1", lambda d, conn: d.read(conn))
         code, out = self.sent("t26b1", {"op": "stop", "wait": True, "handoff": "terminal"})
@@ -160,6 +164,43 @@ class TheSendersOwnWords(unittest.TestCase):
         self.served("t26b7", serve)
         code, out = self.sent("t26b7")
         self.assertEqual((code, out), (0, '{"ok": tr\n'))
+
+
+@unittest.skipUnless(shutil.which("node"), "no node here")
+class TheWorldSaysTheSame(Sends, unittest.TestCase):
+    """What the walk's world answers in the sender's place (test/stubs/term25.mjs: a stop
+    lost as `closed`, a daemon that is gone), against what the real send.py prints in
+    the same states. And what it answers in the link's place, which nothing here can
+    run (no ssh in the tests): held to ssh's shape alone, said in the ledger."""
+
+    @classmethod
+    def setUpClass(cls):
+        out = subprocess.run(["node", os.path.join(HERE, "term26b-says.mjs")], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        assert out.returncode == 0, out.stderr[-600:]
+        cls.world = json.loads(out.stdout)
+
+    def test_a_daemon_that_closes_its_socket_with_no_word(self):
+        self.served("t26b8", lambda d, conn: d.read(conn))
+        code, out = self.sent("t26b8")
+        world = self.world["closed"]
+        self.assertEqual((world["code"], world["stderr"]), (code, ""))
+        self.assertEqual(json.loads(world["stdout"]), json.loads(out))
+        # (In the world the stop was done before the socket closed: nobody can say it was not.)
+        self.assertEqual(self.world["closedDone"], {"stops": 1, "here": False})
+
+    def test_a_daemon_that_is_gone(self):
+        code, out = self.sent("t26b9")
+        world = self.world["dead"]
+        self.assertEqual((world["code"], world["stderr"]), (code, ""))
+        self.assertEqual(json.loads(world["stdout"]), json.loads(out))
+
+    def test_a_link_that_is_down_is_sshs_shape_and_no_word_of_the_senders(self):
+        for how in ("refused", "dropped"):
+            world = self.world[how]
+            self.assertEqual((world["code"], world["stdout"]), (255, ""), how)
+            self.assertEqual(len(world["stderr"].strip().splitlines()), 1, how)
+        self.assertRegex(self.world["refused"]["stderr"], r"^ssh: connect to host \S+ port 22: ")
+        self.assertRegex(self.world["unreachable"]["rejected"], r"^ssh: connect to host ")
 
 
 if __name__ == "__main__":

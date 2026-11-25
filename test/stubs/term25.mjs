@@ -56,6 +56,59 @@
 // isn't selected); on the zoomed pane it unzooms and focus stays"; 25T8: this app left
 // the keyboard where it was).
 //
+// PASS 26, SECOND WAVE (26T1, 26T3, 26T4, 26T5, 26C1: the world was kinder than the
+// real thing in five places, and a walk cannot meet what its world never does):
+//   the link  failed in one way only: a daemon's command "never answered", a one-shot
+//             command threw. An ssh that cannot connect ends AT ONCE with 255 and its
+//             own words, for every call alike, and one whose connection dies under a
+//             call ends so after the call was done there. `w.link` / `w.lose[name]`
+//             now also: 'refused' (nothing arrives: 255 at once), 'dropped' (it
+//             arrives and is done there, and the call ends with 255 at once: the
+//             connection died under it), 'hung' (nothing arrives and no call ever
+//             answers, a one-shot command neither), 'unreachable' (nothing arrives,
+//             and the app's `exec` REJECTS with ssh's words: ref/herdr.d.ts "Rejects
+//             when … the machine is unreachable"). The answers come from `exec`
+//             itself (`wire`), in ssh's shape: { code: 255, stdout: '', stderr }.
+//   the sender  mod/send.py answers in the daemon's place where the daemon was
+//             reached and gave no word: `w.lose[name] = 'closed'` (the command
+//             arrives and is done, the socket closes with nothing on it: a daemon
+//             that ended under its caller): SENDER_NO_ANSWER, with send.py's own mark.
+//             (Held against the real send.py by test/test_term26b_send.py.)
+//   a start   was done in the tick it was asked. `takes(n)`: how long the n-th takes
+//             (the daemon reads the conversation back, then looks for a holder:
+//             bridge.py `start`). Meanwhile the daemon lives, its `status` says
+//             `state: 'starting'` and no `claude_pid` (bridge.py `meta`), a restart is
+//             answered at the start's end, an `ensure` beside it says "starting" and
+//             starts nothing (bridge.py `cmd_ensure`), and at its end Claude Code runs
+//             here or the start is refused beside a holder. `status` says a `state`
+//             always ('starting' | 'idle' | 'stopped') and `stopping`.
+//   the program's commands  were handed to every pane as read. `scan`: 'read' (so),
+//             'answers' (the pane asks, builtins.js `look`, and is answered after
+//             `scanMs`), 'hangs' (never answered), 'fails' (the helper ends with 1).
+//   a holder the list does not show  (`w.holder()`: his own `claude --resume` in a
+//             terminal that is not the app's) could only be put there by a test.
+//             `w.taking`: he takes the conversation in such a terminal at the first
+//             moment nothing has it; `w.quit()`: he quits there.
+// And the oracle holds five more things a person (or whoever watches Claude's
+// machine) would say:
+//   untrue    what the pane says of a stop is so: "could not be stopped here" and "is
+//             still running here" only while Claude Code runs here
+//   ghost     a pane that opens says "waited to be typed in a terminal" of no line
+//             that WAS typed; token: and such a line stands in a free box as he typed
+//             it, not as a paste's token
+//   twice     the pane asks the daemon nothing while its own asking is under way, and
+//             tells it no start while it is starting
+//   nag       the pane's own askings for the conversation come ever more rarely: the
+//             k-th no sooner than 10 s, doubled each time, after the one before (a
+//             minute at most where that one never reached the daemon's refusal); one
+//             asking may come 10 s after the last for an Enter of his at the door
+//   slow      a pane that says "in a terminal" with none listed, looked at, the link
+//             up, has asked the daemon within 25 s (its own wait is twenty)
+// What nothing in ref/ backs of these: how the app's `exec` ends when ssh ends with
+// 255 (ref/herdr.d.ts says it "rejects when … the machine is unreachable": a test of
+// the real sender holds both shapes, test/term26b-sender.test.mjs), and that a daemon
+// ever ends under a caller it has taken.
+//
 // The clock is the pane's (pane.mjs `holdClock`, held by term24.mjs): `w.passes(ms)`
 // moves it a tenth of a second at a time, and the world's lists are read at the
 // clock's own moment, whoever asks.
@@ -90,6 +143,29 @@ const START = {
 // What a daemon that is being stopped answers (bridge.py GOING). (One whose start
 // found the conversation in a terminal's Claude Code: term24.mjs `elsewhere`.)
 const GOING = 'this conversation is being put to sleep: send that again';
+// What mod/send.py prints itself where the daemon's socket closed with no word (its
+// `say("no answer", unanswered=True)`), and ssh's own words where it cannot connect
+// and where its connection died under a call.
+export const SENDER_NO_ANSWER = {
+  ok: false,
+  error: 'no answer',
+  unanswered: true,
+};
+export const SSH_REFUSED =
+  'ssh: connect to host far port 22: Connection refused';
+export const SSH_DROPPED = 'Connection to far closed by remote host.';
+// What `ensure` answers beside a daemon that is starting (bridge.py `cmd_ensure`).
+const STARTING = { started: false, starting: true, meta: {} };
+// The ways the link fails that `exec` itself answers (`wire`).
+const AT_ONCE = new Set([
+  'refused',
+  'unreachable',
+  'dropped',
+  'hung',
+  'closed',
+]);
+const SLOW_MS = 25000; // the oracle's "slow": the pane's own wait is LISTED_MS, 20 s
+const RETAKE_MS = 10000; // …and its "nag": the pane's first wait between two askings
 const KEY = { space: ' ' };
 const spelled = keys =>
   keys
@@ -132,6 +208,9 @@ const list = (name, get) =>
 //             as it does: what a pane kept is there for the pane after it (`reload`).
 //             Without it nothing is kept under a key, as in every test that does not
 //             ask (keeps.mjs).
+//   takes(n)  how long the n-th start of Claude Code here takes (0)
+//   scan      the reading of the program's commands: 'read' (handed to every pane as
+//             read, the default) | 'answers' | 'hangs' | 'fails'; scanMs (2000)
 // Answers the pane of term24.mjs (`w.m`) and what a person does and sees, below.
 export async function world(t, how = {}) {
   const {
@@ -144,6 +223,9 @@ export async function world(t, how = {}) {
     olds = [],
     keys = null,
     keeps = false,
+    takes = () => 0,
+    scan = 'read',
+    scanMs = 2000,
   } = how;
   const w = {
     id,
@@ -174,6 +256,16 @@ export async function world(t, how = {}) {
     second: { zoomed: false, tab: TAB, address: null }, // the second pane, as the app has it
     doors: [], // the panes he pressed Enter on a "/" line in, since the last terminal was asked for
     marks: new Set(), // what the link lost, by the call's name: "stop-after", "ensure-before" (to read a walk by)
+    starting: null, // a start of Claude Code here that is under way: { at, up, finish }
+    begun: 0, // starts that were begun
+    asks: [], // the way back's askings, as they left a pane: { at, pane: 'A' | 'B' }
+    ranAt: -1, // when the daemon was last asked whether its Claude Code runs
+    scans: 0, // readings of the program's commands that were asked for
+    timers: [], // what the far side answers later: { at, done }
+    taking: false, // he takes the conversation in a terminal of his own when nothing has it
+    freeAt: null, // since when nothing has the conversation
+    turned: 0, // starts the daemon refused since Claude Code last ran here
+    acting: 0, // he is doing something right now (an Enter, "Continue here")
   };
   olds.forEach((old, i) =>
     w.others.push({
@@ -329,7 +421,12 @@ export async function world(t, how = {}) {
   const stop = () => {
     w.stops += 1;
     if (!w.stopping) {
-      const ms = typeof stopMs === 'function' ? stopMs(w.stops) : stopMs;
+      // (p26b: a daemon with no Claude Code to end is gone at once, bridge.py `stop`:
+      // `gone: not self.running()`. This one took its time over nothing, and one stop
+      // in five was answered "still running here" of a Claude Code that was not.)
+      const runs = w.here || Boolean(w.starting);
+      const drawn = typeof stopMs === 'function' ? stopMs(w.stops) : stopMs;
+      const ms = runs ? drawn : 0;
       const stopping = { at: now() + ms };
       stopping.gone = new Promise(resolve => {
         stopping.finish = () => {
@@ -341,6 +438,13 @@ export async function world(t, how = {}) {
         };
       });
       w.stopping = stopping;
+      // (Told to end while a start was under way: that start comes to nothing, and
+      // whoever waits for it is told to come again. bridge.py `start`, `starts`.)
+      if (w.starting) {
+        const abandoned = w.starting;
+        w.starting = null;
+        abandoned.done({ ok: false, error: GOING });
+      }
       if (ms <= 0) stopping.finish();
       else if (refuses(w.stops)) {
         noted(stopping);
@@ -360,12 +464,19 @@ export async function world(t, how = {}) {
   // one that lives, 'restart'). Beside a Claude Code that has the conversation open it
   // is refused: the daemon lives on with nothing started, and its log says where the
   // conversation is.
-  const start = by => {
+  // What a start comes to, at its end: Claude Code runs here, or the start is refused
+  // beside a holder. What a living daemon answers the command that asked for it.
+  const started = () => {
     sync();
-    w.m.side.daemon = 'live';
     const holder = holders(now())[0];
     if (holder) {
       w.refused += 1;
+      w.turned += 1;
+      // (Whose asking the daemon refused: the pane whose asking is out now.)
+      for (const pv of [w.m?.v, w.b?.v]) {
+        const st = pv ? watches.get(pv) : null;
+        if (st?.out > 0 && st.seq.length) st.seq.at(-1).refused = true;
+      }
       w.note = 'terminal';
       w.lines.push({
         at: now() + GRAIN,
@@ -376,26 +487,58 @@ export async function world(t, how = {}) {
           pid: 4000 + (holder.n ?? 0),
         },
       });
-    } else {
-      w.starts += 1;
-      w.here = true;
-      w.note = null;
-      // (Its log says so: until then a pane that asked a living daemon knows nothing.)
-      w.lines.push({
-        at: now() + GRAIN,
-        d: { type: 'spawn', argv: ['--resume', id], cwd: '/w', resume: id },
-      });
+      return { ok: false, error: elsewhere(4000 + (holder.n ?? 0)) };
     }
-    if (by === 'ensure') return START;
-    return holder
-      ? { ok: false, error: elsewhere(4000 + (holder.n ?? 0)) }
-      : { ok: true };
+    w.starts += 1;
+    w.turned = 0;
+    w.here = true;
+    w.note = null;
+    // (Its log says so: until then a pane that asked a living daemon knows nothing.)
+    w.lines.push({
+      at: now() + GRAIN,
+      d: { type: 'spawn', argv: ['--resume', id], cwd: '/w', resume: id },
+    });
+    return { ok: true };
+  };
+  const start = by => {
+    sync();
+    w.m.side.daemon = 'live';
+    const ms = takes((w.begun += 1));
+    // (A start that takes no time is over in the tick it was asked, as it always was
+    // in this world.)
+    if (ms <= 0 && !w.starting) {
+      const said = started();
+      return by === 'ensure' ? START : said;
+    }
+    // A start under way. Told to start again meanwhile, the daemon ends the Claude
+    // Code it was starting and starts over (bridge.py `start_over`): the one start
+    // takes that much longer.
+    const starting = w.starting ?? {};
+    if (!w.starting) {
+      starting.up = new Promise(resolve => {
+        starting.done = resolve;
+      });
+      starting.finish = () => {
+        w.starting = null;
+        starting.done(started());
+      };
+      w.starting = starting;
+    }
+    starting.at = now() + ms;
+    return by === 'ensure' ? START : starting.up;
   };
   // What a daemon answers to a word that needs Claude Code here (bridge.py `starts`):
   // being stopped, to come again; with Claude Code gone, it is started for it, or the
   // start is refused.
   const taken = () => {
     if (w.stopping) return { ok: false, error: GOING };
+    // (A word that comes while a start is under way waits for that start, and is
+    // taken by the Claude Code it brought or refused as the start was: bridge.py
+    // `starts`, under the one lock every start takes.)
+    if (w.starting)
+      return w.starting.up.then(said =>
+        said.ok === false ? said : { ok: true }
+      );
     return w.here ? { ok: true } : start('restart');
   };
   // (p26) The ssh link: 'up'; 'before': what is asked of the far side never arrives and
@@ -466,27 +609,46 @@ export async function world(t, how = {}) {
     },
     ops: {
       stop: linked(stop, 'stop'),
-      restart: linked(
-        () => (w.stopping ? { ok: false, error: GOING } : start('restart')),
-        'restart'
-      ),
+      restart: linked(() => {
+        if (w.stopping) return { ok: false, error: GOING };
+        // (The way back's own: it asks `status` first, in the same moment. Told to
+        // start while it is starting, the daemon ends that Claude Code and starts
+        // over: nobody asks that of it unless he pressed for it.)
+        if (w.starting && !w.acting && now() === w.ranAt)
+          flag(
+            'twice',
+            'the daemon was told to start Claude Code while it was starting it: it ends that one and starts again'
+          );
+        return start('restart');
+      }, 'restart'),
       user: linked(cmd => {
         const reply = taken();
-        w.told.push({ text: cmd.text, ok: reply.ok !== false });
+        const told = { text: cmd.text, ok: reply.ok !== false };
+        w.told.push(told);
+        // (Answered at the end of a start that is under way: taken, or refused.)
+        if (typeof reply?.then === 'function')
+          return reply.then(said => {
+            told.ok = said.ok !== false;
+            return said;
+          });
         return reply;
       }, 'user'),
-      // (bridge.py `meta`: `claude_pid` where its Claude Code runs, `handed_off`.)
-      status: linked(
-        () => ({
+      // (bridge.py `meta`: `claude_pid` where its Claude Code runs, `handed_off`, and
+      // how it stands, `state`: "starting" from the start's first moment, before
+      // there is a process to name; `stopping` while it is being ended.)
+      status: linked(() => {
+        w.ranAt = now();
+        return {
           ok: true,
           meta: {
             session_id: id,
             claude_pid: w.here ? 4242 : null,
+            state: w.starting ? 'starting' : w.here ? 'idle' : 'stopped',
             handed_off: w.note,
+            stopping: Boolean(w.stopping),
           },
-        }),
-        'runs'
-      ),
+        };
+      }, 'runs'),
       ...how.far?.ops,
     },
     bridge: {
@@ -500,7 +662,12 @@ export async function world(t, how = {}) {
         'status',
         true
       ),
-      ensure: linked(() => start('ensure'), 'ensure', true),
+      // (Beside a daemon that is starting nothing is started: bridge.py `cmd_ensure`.)
+      ensure: linked(
+        () => (w.starting ? STARTING : start('ensure')),
+        'ensure',
+        true
+      ),
       handed: linked({ ok: true }, 'handed', true),
       ...how.far?.bridge,
     },
@@ -516,11 +683,181 @@ export async function world(t, how = {}) {
     for (const name of ['send.py', 'bridge.py', 'tail.py', 'builtins.py'])
       globalThis.__disk.files.set(`${home}/mods/my-claude/${name}`, 'pass');
   }
-  let m = await terminalPane(t, { id, far: farOf() });
+  // (p26b) What the far side answers later, by the world's clock (`due`).
+  const later = (ms, value) =>
+    new Promise(resolve => {
+      w.timers.push({ at: now() + ms, done: () => resolve(value) });
+    });
+  // (p26b) The link, beneath EVERY call to Claude's machine: `exec` itself answers
+  // where ssh would (`AT_ONCE`), for a daemon's command, a one-shot command of the
+  // bridge's and the reading of the program's commands alike. (A read of the log is
+  // never answered in this world: its lines arrive by `due`.)
+  const calls = args => {
+    if (args[3] === 'scan') return { kind: 'scan', name: 'scan' };
+    if (args.includes('-S')) {
+      if (args.includes('--wait')) return { kind: 'tail', name: 'tail' };
+      let op = '?';
+      try {
+        op = JSON.parse(Buffer.from(args[5], 'base64').toString()).op ?? '?';
+      } catch {
+        // (A command that came as a file: by no name.)
+      }
+      return { kind: 'op', name: op === 'status' ? 'runs' : op };
+    }
+    if (String(args[3] ?? '').endsWith('.py'))
+      return { kind: 'verb', name: args[4] };
+    return { kind: 'other', name: 'other' };
+  };
+  const ssh = words => ({ code: 255, stdout: '', stderr: `${words}\n` });
+  const wire = () => {
+    const far = globalThis.__exec;
+    const linkOver = (program, args, options) => {
+      const { kind, name } = program === 'python3' ? calls(args) : {};
+      if (!kind || kind === 'tail' || kind === 'other')
+        return far(program, args, options);
+      if (kind === 'scan') {
+        w.scans += 1;
+        if (w.link === 'refused') return Promise.resolve(ssh(SSH_REFUSED));
+        if (w.link === 'unreachable')
+          return Promise.reject(new Error(SSH_REFUSED));
+        if (w.link !== 'up' || scan === 'hangs') return new Promise(() => {});
+        if (scan === 'fails')
+          return Promise.resolve({
+            code: 1,
+            stdout: '',
+            stderr: "python3: can't find the program\n",
+          });
+        return later(scanMs, {
+          code: 0,
+          stdout: JSON.stringify(PROGRAM),
+          stderr: '',
+        });
+      }
+      const how = w.lose[name] ?? w.link;
+      if (!AT_ONCE.has(how)) return far(program, args, options);
+      delete w.lose[name];
+      w.marks.add(`${name}-${how}`);
+      if (how === 'hung') return new Promise(() => {});
+      if (how === 'refused') return Promise.resolve(ssh(SSH_REFUSED));
+      if (how === 'unreachable') return Promise.reject(new Error(SSH_REFUSED));
+      // It arrives and is done there (or goes on being done). The connection dies
+      // under it, and the call ends at once ('dropped'); or the daemon's socket
+      // closes with no word when the daemon is through with it, and the sender
+      // says so ('closed').
+      const done = Promise.resolve(far(program, args, options));
+      // (A message the daemon took, whose answer never came: the pane cannot know.)
+      if (name === 'user' && w.told.length) w.told.at(-1).heard = false;
+      if (how === 'dropped' || kind !== 'op') {
+        done.catch(() => {});
+        return Promise.resolve(ssh(SSH_DROPPED));
+      }
+      const said = {
+        code: 0,
+        stdout: JSON.stringify(SENDER_NO_ANSWER),
+        stderr: '',
+      };
+      return done.then(
+        () => said,
+        () => said
+      );
+    };
+    globalThis.__exec = (program, args, options) => {
+      const answer = linkOver(program, args, options);
+      // (A stop that is out: the pane that asked waits for its answer, or for the
+      // call's own deadline, before it concludes anything. `stopOut`: since when.)
+      if (program === 'python3' && calls(args).name === 'stop') {
+        const mine = { at: now() };
+        w.stopOut = mine;
+        const over = () => {
+          if (w.stopOut === mine) w.stopOut = null;
+        };
+        Promise.resolve(answer).then(over, over);
+      }
+      return answer;
+    };
+  };
+  // (p26b) What a pane asks by itself for the conversation (builtins.js `back`: the
+  // daemon's `status`, then the start), noted as it leaves the pane, and held: never
+  // while its own asking is under way, and ever more rarely.
+  const watches = new WeakMap(); // a pane's view → { name, out, seq, hurry, since, asked, line }
+  const watchOf = (pv, name = 'A') => {
+    if (!watches.has(pv))
+      watches.set(pv, {
+        name,
+        out: 0,
+        seq: [],
+        hurry: false,
+        since: null,
+        asked: false,
+        line: null,
+      });
+    return watches.get(pv);
+  };
+  const asking = pv => {
+    const st = watchOf(pv);
+    const at = now();
+    w.asks.push({ at, pane: st.name });
+    if (st.out > 0)
+      flag(
+        'twice',
+        `pane ${st.name} asked the daemon whether Claude Code runs while its own asking before was still under way`
+      );
+    const before = st.seq.at(-1);
+    if (before) {
+      const k = st.seq.length;
+      // (An hour at most after the daemon's own refusal of that asking; a minute
+      // where it came to none: the link, or a start whose end the pane only reads
+      // of in the log.)
+      const most = before.refused ? 3600000 : 60000;
+      const need = Math.min(RETAKE_MS * 2 ** (k - 1), most) - 1000;
+      const gap = at - before.at;
+      if (gap < need) {
+        if (st.hurry && gap >= RETAKE_MS - 1000) st.hurry = false;
+        else
+          flag(
+            'nag',
+            `pane ${st.name} asked the daemon for the conversation ${gap / 1000} s after its asking before, the ${k + 1}th in a row: no sooner than ${need / 1000} s`
+          );
+      }
+    }
+    st.hurry = false;
+    st.seq.push({ at, refused: false });
+    st.asked = true;
+  };
+  const watched = (pv, name = 'A') => {
+    const s = pv.session;
+    const st = watchOf(pv, name);
+    const out = promise => {
+      st.out += 1;
+      const over = () => {
+        st.out -= 1;
+      };
+      Promise.resolve(promise).then(over, over);
+      return promise;
+    };
+    const send = s.send.bind(s);
+    s.send = (cmd, ms, told) => {
+      if (cmd?.op !== 'status') return send(cmd, ms, told);
+      asking(pv);
+      return out(send(cmd, ms, told));
+    };
+    const wake = s.wakeHere.bind(s);
+    // (His own "Continue here" is no asking of the pane's.)
+    s.wakeHere = () => (w.acting ? wake() : out(wake()));
+  };
+  let m = await terminalPane(t, {
+    id,
+    far: farOf(),
+    known: scan === 'read' ? PROGRAM : null,
+  });
   if (home) globalThis.__appHome = home;
+  wire();
   w.m = m;
   let { v, cx, c } = m;
+  // (Claude Code said which version it is: the pane asks for that one's commands.)
+  if (scan !== 'read') v.session.state.session.version = PROGRAM.version;
   mortal(v);
+  watched(v);
   // (Looked at only where it is drawn: its tab is the one shown, and no terminal
   // fills the tab. main.js `looking` goes by the pane's last frame.)
   const looking = () =>
@@ -647,9 +984,12 @@ export async function world(t, how = {}) {
     if (id) pv.session.state.session.id = id;
     const of = builtinsOf(pv);
     pv.session.state.session.version = PROGRAM.version;
-    of.commands = scanned(PROGRAM);
-    of.askedFor = PROGRAM.version;
-    of.known = true;
+    // (Handed to it as read only in a world that says so: `scan`. Else it asks.)
+    if (scan === 'read') {
+      of.commands = scanned(PROGRAM);
+      of.askedFor = PROGRAM.version;
+      of.known = true;
+    }
     if (!id || w.note !== 'terminal') return;
     const d = { type: 'handed_off', to: 'terminal', session_id: id };
     // (With the link down it reads nothing: the log's word comes when the link does.)
@@ -663,6 +1003,52 @@ export async function world(t, how = {}) {
     sync();
     const at = now();
     if (w.stopping && at >= w.stopping.at) w.stopping.finish();
+    if (w.starting && at >= w.starting.at) w.starting.finish();
+    for (const timer of w.timers.filter(each => at >= each.at)) {
+      w.timers.splice(w.timers.indexOf(timer), 1);
+      timer.done();
+    }
+    // (He takes the conversation in a terminal of his own, which the app does not
+    // list, once nothing has had it for five seconds: a person, not a race with the
+    // terminal the pane asks for in the moments after Claude Code ended here (up to
+    // three looks for the keyboard). And not once a pane has told him to press Enter
+    // "again in a moment", until the conversation has come to be somewhere since: he
+    // does as he was told, and does not take it elsewhere in between. (The door goes
+    // on by memory for a conversation whose stop was answered early, builtins.js
+    // `bare`, until the way back has asked the daemon; nothing the pane can ask
+    // before that says that a Claude Code elsewhere took it meanwhile: left, known,
+    // in the ledger.)
+    const free =
+      Boolean(id) &&
+      w.note === 'terminal' &&
+      !w.here &&
+      !w.starting &&
+      !w.stopping &&
+      !holders(at).length &&
+      !w.terms.some(x => alive(x, at) && has(x));
+    if (!free) w.freeAt = null;
+    else w.freeAt ??= at;
+    const told = [v, w.b?.v].some(
+      pv =>
+        pv &&
+        !pv.session.closed &&
+        /again in a moment/.test(pv.error ?? pv.composer.error ?? '')
+    );
+    const somewhere = !free;
+    if (told && !w.toldBefore) w.promised = true;
+    else if (somewhere && !w.somewhereBefore) w.promised = false;
+    w.toldBefore = told;
+    w.somewhereBefore = somewhere;
+    if (
+      w.taking &&
+      w.freeAt !== null &&
+      at - w.freeAt >= 5000 &&
+      !told &&
+      !w.promised
+    ) {
+      w.taking = false;
+      w.holder();
+    }
     for (const ask of w.focusing.filter(f => at >= f.at)) {
       w.focusing.splice(w.focusing.indexOf(ask), 1);
       const pane = paneNamed(ask.pane);
@@ -842,6 +1228,91 @@ export async function world(t, how = {}) {
         `${where}: the "/" list is open over the line (${JSON.stringify(said())})`
       );
     seen.box = box();
+    // (p26b) What the pane says of a stop is so, when it says it: "could not be
+    // stopped" is the daemon's refusal, and Claude Code runs here as before; "is
+    // still running here" likewise. (Said of a stop that had arrived, its answer lost
+    // or never given, the conversation was nowhere under a sentence that said "here".)
+    for (const pv of [v, w.b?.v])
+      if (pv && !pv.session.closed) {
+        const st = watchOf(pv);
+        const line = pv.error ?? pv.composer.error ?? null;
+        if (line !== st.line) {
+          st.line = line;
+          if (
+            /Claude Code (could not be stopped here|is still running here)/.test(
+              line ?? ''
+            ) &&
+            !w.here
+          )
+            flag(
+              'untrue',
+              `${where}: pane ${st.name} says ${JSON.stringify(line)}, and no Claude Code runs here (stops ${w.stops}, lost ${[...w.marks].join(' ')})`
+            );
+          // What a pane that opened says of a line that "waited to be typed in a
+          // terminal": never of one that WAS typed (it stayed kept beside the draft
+          // after its typing), and where the box holds nothing else the line stands
+          // in it as he typed it, for his Enter to run: not as a paste's token,
+          // which Enter says to Claude as words.
+          const waited =
+            /waited to be typed in a terminal: (.*)\. Look there before you run it again/.exec(
+              line ?? ''
+            );
+          if (waited) {
+            const open = w.his.filter(
+              each => each.text !== null && each.fate !== 'typed'
+            );
+            if (
+              w.his.some(
+                each =>
+                  each.fate === 'typed' &&
+                  waited[1].includes(each.text) &&
+                  !open.some(other => other.text === each.text)
+              )
+            )
+              flag(
+                'ghost',
+                `${where}: pane ${st.name} says ${JSON.stringify(line)} of a line that was typed into its terminal`
+              );
+            if (
+              /^Back in the box/.test(line) &&
+              /^\[Pasted text #\d+[^\]]*\]$/.test(pv.composer.text().trim()) &&
+              open.some(each => waited[1].includes(each.text))
+            )
+              flag(
+                'token',
+                `${where}: his line came back as a paste's token (${JSON.stringify(pv.composer.text())}) under ${JSON.stringify(line)}: Enter says it to Claude as words`
+              );
+          }
+        }
+        // (p26b) "In a terminal", none with the conversation in the app's list, the
+        // pane looked at, the link up, nothing under way: it asks the daemon, within
+        // its own twenty seconds (and has asked nothing since the conversation was
+        // last here or in the list: later askings are the ever rarer ones).
+        const listed = terminals().some(term => picksUp(term.argv, id));
+        const asked = w.terms.at(-1);
+        if (w.here || listed) {
+          st.asked = false;
+          st.since = null;
+          st.seq.length = 0;
+        } else {
+          const quiet =
+            Boolean(id) &&
+            pv.session.handedOff &&
+            looking() &&
+            w.link === 'up' &&
+            !w.stopping &&
+            !w.starting &&
+            !(w.stopOut && at - w.stopOut.at < 37000) &&
+            !(asked && at - asked.openedAt < 21000);
+          if (!quiet) st.since = null;
+          else st.since ??= at;
+          if (st.since !== null && !st.asked && at - st.since > SLOW_MS)
+            flag(
+              'slow',
+              `${where}: pane ${st.name} has said "in a terminal" for ${(at - st.since) / 1000} s with none listed, looked at, the link up, and has not asked the daemon for the conversation`
+            );
+        }
+      }
     // Every line he entered for a terminal comes to an end he can see: typed there
     // (once: `typed`, above), or in the box again, or said in a sentence of the
     // pane's that names it. Looked at from his Enter on, whenever anything changed;
@@ -991,12 +1462,20 @@ export async function world(t, how = {}) {
     async enter() {
       if (!w.home()) return false;
       const before = box();
-      if (before.startsWith('/')) w.doors.push(NATIVE);
+      if (before.startsWith('/')) {
+        w.doors.push(NATIVE);
+        watchOf(v).hurry = true;
+      }
       const folded =
         pasteTokens(before).length > 0 && !deadTokens(before, c.pastes).length;
       const asked = m.side.asked.length + m.app.length + m.hc().length;
-      await m.enter();
-      await w.over('Enter', true);
+      w.acting += 1;
+      try {
+        await m.enter();
+        await w.over('Enter', true);
+      } finally {
+        w.acting -= 1;
+      }
       const after = box();
       if (folded) {
         const out = m.side.asked.some(a =>
@@ -1045,8 +1524,13 @@ export async function world(t, how = {}) {
     // "Continue here", where the pane shows it.
     async continueHere() {
       if (covered() || away() || !v.session.handedOff) return false;
-      v.attempt('Could not start', () => v.session.wakeHere(), cx);
-      await w.over('Continue here');
+      w.acting += 1;
+      try {
+        v.attempt('Could not start', () => v.session.wakeHere(), cx);
+        await w.over('Continue here');
+      } finally {
+        w.acting -= 1;
+      }
       return true;
     },
     // The newest terminal's Claude Code is at its prompt now; it ends now; all end.
@@ -1097,11 +1581,14 @@ export async function world(t, how = {}) {
         id,
         far: { ...farOf(), daemon },
         pane: { slot },
+        known: scan === 'read' ? PROGRAM : null,
       });
       if (home) globalThis.__appHome = home;
+      wire();
       w.m = m;
       ({ v, cx, c } = m);
       mortal(v);
+      watched(v);
       v.looking = looking;
       list('__terminals', terminals);
       list('__panes', panes);
@@ -1120,6 +1607,7 @@ export async function world(t, how = {}) {
       if (w.b && !w.b.v.session.closed) return false;
       const made = await realPane({ slot: v.session.slot });
       mortal(made.v);
+      watched(made.v, 'B');
       made.v.looking = looking;
       learns(made.v, made.cx);
       w.b = made;
@@ -1147,12 +1635,21 @@ export async function world(t, how = {}) {
         status: 'idle',
         listAt: Infinity,
         old: true,
+        held: true,
         openedAt: -Infinity,
         endAt: Infinity,
         ended: null,
       };
       w.others.push(held);
+      w.heldOnce = true;
       return { quit: () => void (held.endAt = now()) };
+    },
+    // (p26b) He quits Claude Code in every terminal of his own that the app does not
+    // list. Whether one of them had the conversation.
+    quit() {
+      const mine = w.others.filter(o => o.held && alive(o));
+      for (const each of mine) each.endAt = now();
+      return mine.length > 0;
     },
     // He presses Enter on a terminal's line in the second pane.
     async bLine(text, line) {
@@ -1163,12 +1660,18 @@ export async function world(t, how = {}) {
       w.focus = { pane: SECOND, tab: TAB, terminal: null };
       b.v.composer.input.focus();
       w.doors.push(SECOND);
+      watchOf(b.v, 'B').hurry = true;
       entering(text, line);
       b.v.composer.setText(text, b.cx);
-      b.v.composer
-        .submit(b.cx, { person: true })
-        .catch(e => flag('threw', `B submit: ${e?.message ?? e}`));
-      await w.over('Enter in B');
+      w.acting += 1;
+      try {
+        b.v.composer
+          .submit(b.cx, { person: true })
+          .catch(e => flag('threw', `B submit: ${e?.message ?? e}`));
+        await w.over('Enter in B');
+      } finally {
+        w.acting -= 1;
+      }
       return true;
     },
     async bContinue() {
@@ -1183,8 +1686,13 @@ export async function world(t, how = {}) {
         return false;
       w.focus = { pane: SECOND, tab: TAB, terminal: null };
       b.v.composer.input.focus();
-      b.v.attempt('Could not start', () => b.v.session.wakeHere(), b.cx);
-      await w.over('Continue here in B');
+      w.acting += 1;
+      try {
+        b.v.attempt('Could not start', () => b.v.session.wakeHere(), b.cx);
+        await w.over('Continue here in B');
+      } finally {
+        w.acting -= 1;
+      }
       return true;
     },
     bSaid: () => (w.b ? (w.b.v.error ?? w.b.v.composer.error ?? null) : null),
@@ -1204,8 +1712,18 @@ export async function world(t, how = {}) {
       const was = w.link;
       w.link = 'up';
       w.lose = {};
-      if (was !== 'up' || w.cuts) await w.seconds(70);
+      // (p26b: a one-shot command that never answers ends at its own deadline, the
+      // start's after 81 s.)
+      if (was !== 'up' || w.cuts) await w.seconds(w.hangs ? 100 : 70);
       await w.over('the end');
+      // (p26b) A Claude Code the app does not list still has the conversation: he
+      // leaves it so for a while (the pane asks, is refused, asks again ever more
+      // rarely), then quits there.
+      w.taking = false;
+      if (w.others.some(o => o.held && alive(o))) {
+        await w.seconds(100);
+        w.quit();
+      }
       for (let quiet = 0, turn = 0; quiet < 3 && turn < 20; turn += 1) {
         quiet = lives().length || w.stopping ? 0 : quiet + 1;
         w.release();
@@ -1214,7 +1732,14 @@ export async function world(t, how = {}) {
       }
       w.unzoom();
       w.home();
+      // (p26b) The daemon refused the pane's last start beside a Claude Code the list
+      // never showed: the next asking is the pane's ever rarer one, minutes away. He
+      // quit there, as the pane's line told him, and says so: "Continue here".
+      if (w.heldOnce && w.turned > 0 && v.session.handedOff)
+        await w.continueHere();
       await w.seconds(30);
+      // (p26b: a start that is under way has its time, 15 s at the most here.)
+      if (w.starting) await w.seconds(16);
       await w.over('the end');
       if (id && (v.session.handedOff || !w.here))
         flag(
@@ -1375,6 +1900,56 @@ export function planWith(seed, mode = 'all') {
   return { ...plan, acts };
 }
 
+// PASS 26, SECOND WAVE: the same walk again (with the three acts as `planWith`
+// draws them), in a world that is no kinder than the real thing where this file's
+// head says so, drawn by a stream of its own:
+//   link      it fails at once in ssh's words, for every call ('cutrefused'), dies
+//             under a call that was done ('cutdropped'), or hangs for every call
+//             ('cuthung'); one stop alone is refused, dropped, or taken by a daemon
+//             that closes its socket with no word ('closestop': send.py's "no answer")
+//   held      he takes the conversation in a terminal of his own that the app does not
+//             list as soon as nothing has it ('takes'), quits there ('quits'), and
+//             lets time pass ('sec30', 'long')
+//   the world a start of Claude Code here takes 0 to 15 s (`takes`), and the reading
+//             of the program's commands is handed over as read, answers after two
+//             seconds, hangs or fails (`scan`)
+const WAVE2 = [
+  'cutrefused',
+  'cutdropped',
+  'cuthung',
+  'linkup',
+  'linkup',
+  'linkup',
+  'refusestop',
+  'dropstop',
+  'dropstop',
+  'closestop',
+  'closestop',
+  'takes',
+  'takes',
+  'takes',
+  'quits',
+  'sec30',
+  'sec30',
+  'long',
+];
+export function planMore(seed) {
+  const drawn = planWith(seed);
+  const r = rng(seed ^ 0x7f4a7c15);
+  const acts = [];
+  // (He means to take the conversation himself from the start, in one walk in four.)
+  if (r() < 0.25) acts.push('takes');
+  for (const act of drawn.acts) {
+    acts.push(act);
+    if (r() < 0.3) acts.push(WAVE2[Math.floor(r() * WAVE2.length)]);
+  }
+  const takes = Array.from({ length: 8 }, () =>
+    pick(r, [0, 0, 300, 2000, 15000])
+  );
+  const scan = pick(r, ['read', 'read', 'answers', 'hangs', 'fails']);
+  return { ...drawn, acts, world: { ...drawn.world, takes, scan } };
+}
+
 // One walk: the flags a person would raise, by name ([{ name, what, step }]).
 // `plant(w)`: a fault put into the pane before the walk, for the oracle to find.
 export async function walk({ world: how, acts }, plant = null) {
@@ -1391,17 +1966,25 @@ export async function walk({ world: how, acts }, plant = null) {
       refuses: n => how.refused?.[(n - 1) % how.refused.length] ?? false,
       plan: n => how.terms[(n - 1) % how.terms.length],
       keeps: how.keeps ?? false,
+      takes: n => how.takes?.[(n - 1) % how.takes.length] ?? 0,
+      scan: how.scan ?? 'read',
     });
     plant?.(w);
     // (The pane has had two looks of its clock before he acts.)
     await w.seconds(2);
+    // (p26b) Where the program's commands are not handed over as read, the lines of
+    // this walk are of a command that is the terminal's by the table of before too
+    // (commands.js TERMINAL_ONLY: "/ship" is none of them, and goes to Claude Code as
+    // typed until the program is read, 26H11): what Enter does with it is the same
+    // whether the reading has answered or not.
+    const SHIP = (how.scan ?? 'read') === 'read' ? '/ship' : '/theme';
     const does = {
-      ship: () => w.line('/ship high', '/ship high'),
+      ship: () => w.line(`${SHIP} high`, `${SHIP} high`),
       theme: () => w.line('/theme', '/theme'),
       terminal: () => w.line('/terminal'),
       doctor: () => w.line('/terminal /doctor', '/doctor'),
       // (A character herdr-core cannot press: opened, not typed, on the clipboard.)
-      odd: () => w.line('/ship +bot', '/ship +bot'),
+      odd: () => w.line(`${SHIP} +bot`, `${SHIP} +bot`),
       // "/bug " and a pasted log: more than one line, refused, and his again whole.
       pasted: async () => {
         if (!w.wipe()) return;
@@ -1467,13 +2050,23 @@ export async function walk({ world: how, acts }, plant = null) {
       second: async () => {
         if (await w.second()) await w.seconds(2);
       },
-      bship: () => w.bLine('/ship high', '/ship high'),
+      bship: () => w.bLine(`${SHIP} high`, `${SHIP} high`),
       bcontinue: () => w.bContinue(),
       bclose: () => w.closeB(),
       cutbefore: () => void ((w.cuts = true), (w.link = 'before')),
       cutafter: () => void ((w.cuts = true), (w.link = 'after')),
       linkup: () => void (w.link = 'up'),
       losestop: () => void ((w.cuts = true), (w.lose.stop = 'after')),
+      // (p26b) The link as ssh fails; one stop alone; a holder the list does not show.
+      cutrefused: () => void ((w.cuts = true), (w.link = 'refused')),
+      cutdropped: () => void ((w.cuts = true), (w.link = 'dropped')),
+      cuthung: () => void ((w.cuts = w.hangs = true), (w.link = 'hung')),
+      refusestop: () => void ((w.cuts = true), (w.lose.stop = 'refused')),
+      dropstop: () => void ((w.cuts = true), (w.lose.stop = 'dropped')),
+      closestop: () => void ((w.cuts = true), (w.lose.stop = 'closed')),
+      takes: () => void (w.taking = true),
+      quits: () => void w.quit(),
+      sec30: () => w.seconds(30),
     };
     for (const [i, act] of acts.entries()) {
       w.step = i;

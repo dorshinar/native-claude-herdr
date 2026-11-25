@@ -1,5 +1,5 @@
 {
-  "about": "26Q2: the words of a start and the permission mode Claude Code takes from them, or null (it names none, or does not start). ONE table for the two functions that read such words: the daemon's (bridge.py mode_given: test_d26_modes.py) and the pane's (store.js modeGiven: d26-modes.test.mjs). `by`: 'read' = the protocol lens read it in 2.1.331's own text (ledger 26Q2, /tmp/mc-p26-q/modes.py: its nine); 'rule' = by the same rules and commander's (an option with a value takes the next word, whatever it looks like; what stands behind -- is the prompt), not run against the program.",
+  "about": "26Q2: the words of a start and the permission mode Claude Code takes from them, or null (it names none, or does not start). ONE table for the two functions that read such words: the daemon's (bridge.py mode_given: test_d26_modes.py) and the pane's (store.js modeGiven: d26-modes.test.mjs). `by`: 'read' = the protocol lens read it in 2.1.331's own text (ledger 26Q2, /tmp/mc-p26-q/modes.py: its nine); 'rule' = by the same rules and commander's (an option with a value takes the next word, whatever it looks like; what stands behind -- is the prompt), not run against the program; 'parser' = by the program's own parser of its options, read in 2.1.331's text (d26b, 26T22: `parseOptions`: an option that needs a value takes the next word whatever it is; one that may take a value takes none that begins with '-'; a flag that takes none, written with one, is an unknown option: no start). `daemon`: rows the daemon's function reads so and the pane's not yet (store.js modeGiven has no word for a flag written with a value: ledger, Left by d26b); they move into `rows` with that line.",
   "rows": [
     {
       "words": [
@@ -278,6 +278,129 @@
       "mode": "plan",
       "by": "rule",
       "why": "a start as the daemon writes it: the options' mode, then his own argument behind it"
+    },
+    {
+      "words": ["--dangerously-skip-permissions=false"],
+      "mode": null,
+      "by": "parser",
+      "why": "the flag takes no value: written with one it is an option the program does not know, and it does not start"
+    },
+    {
+      "words": ["--dangerously-skip-permissions=true"],
+      "mode": null,
+      "by": "parser",
+      "why": "the same, whatever the value says"
+    },
+    {
+      "words": ["--", "--permission-mode", "plan"],
+      "mode": null,
+      "by": "parser",
+      "why": "a -- before the arguments: all of them are the prompt"
+    },
+    {
+      "words": ["--", "--dangerously-skip-permissions"],
+      "mode": null,
+      "by": "parser",
+      "why": "a -- before the flag: the prompt"
+    },
+    {
+      "words": [
+        "--output-format",
+        "stream-json",
+        "--permission-mode",
+        "acceptEdits",
+        "--",
+        "--dangerously-skip-permissions"
+      ],
+      "mode": "acceptEdits",
+      "by": "parser",
+      "why": "the daemon's own words, then his arguments that begin with --: the options' mode stands"
+    },
+    {
+      "words": ["--permission-mode"],
+      "mode": null,
+      "by": "parser",
+      "why": "--permission-mode as the last word: argument missing, no start"
+    },
+    {
+      "words": ["--permission-mode", "plan", "--permission-mode"],
+      "mode": null,
+      "by": "parser",
+      "why": "the last one has no value: no start, whatever stood before"
+    },
+    {
+      "words": ["--append-system-prompt", "--permission-mode", "plan"],
+      "mode": null,
+      "by": "parser",
+      "why": "a prompt of one word, --permission-mode; plan is the message"
+    },
+    {
+      "words": ["--append-system-prompt", "--dangerously-skip-permissions"],
+      "mode": null,
+      "by": "parser",
+      "why": "the flag is what --append-system-prompt takes"
+    },
+    {
+      "words": [
+        "--agent",
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "plan"
+      ],
+      "mode": "plan",
+      "by": "parser",
+      "why": "the flag is the agent's name; the mode behind it stands"
+    },
+    {
+      "words": ["--mcp-config", "--", "--permission-mode", "plan"],
+      "mode": "plan",
+      "by": "parser",
+      "why": "-- is what --mcp-config takes, and no word behind it that begins with -"
+    },
+    {
+      "words": ["--max-turns", "--", "--dangerously-skip-permissions"],
+      "mode": "bypassPermissions",
+      "by": "parser",
+      "why": "-- is what --max-turns takes: the flag behind it is read"
+    },
+    {
+      "words": ["--resume", "--", "--permission-mode", "plan"],
+      "mode": null,
+      "by": "parser",
+      "why": "--resume may take a word and takes none that begins with -: the -- ends the options"
+    },
+    {
+      "words": ["--resume", "--permission-mode", "plan"],
+      "mode": "plan",
+      "by": "parser",
+      "why": "--resume takes no word that begins with -"
+    },
+    {
+      "words": ["--prompt-suggestions", "--dangerously-skip-permissions"],
+      "mode": "bypassPermissions",
+      "by": "parser",
+      "why": "--prompt-suggestions takes no word that begins with -"
+    }
+  ],
+  "daemon": [
+    {
+      "words": [
+        "--permission-mode",
+        "plan",
+        "--dangerously-skip-permissions=false"
+      ],
+      "mode": null,
+      "by": "parser",
+      "why": "no start: the mode before it is not what runs (the pane's function: plan)"
+    },
+    {
+      "words": [
+        "--dangerously-skip-permissions",
+        "--allow-dangerously-skip-permissions=true"
+      ],
+      "mode": null,
+      "by": "parser",
+      "why": "no start (the pane's function: bypassPermissions)"
     }
   ]
 }

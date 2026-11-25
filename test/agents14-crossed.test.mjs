@@ -312,8 +312,9 @@ test('8A1: a name a press gave that is no pane of this conversation in any layou
   assert.equal(inLeft.agent.speaks, true);
   assert.equal(world.count('hc kill'), 0);
   // Looked for once, not at every tick of the clock.
+  // (Two of them the looks into the first order of the tab it is in now: agent.js `astray`.)
   assert.ok(
-    world.count('doc.get') - gets <= 3,
+    world.count('doc.get') - gets <= 5,
     `${world.count('doc.get') - gets} reads`
   );
 });

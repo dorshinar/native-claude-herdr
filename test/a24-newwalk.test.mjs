@@ -44,9 +44,14 @@ const NAMED = {
   // 24A21, 24A20: started in another folder than the key's (311 to 361: a reload
   // between the key and the ask; the 14,000s to 17,000s: two keys seen by one
   // document, the lens' fourth oracle).
+  // 73660281 (26A11, a fresh seed's, met in a run of these tests: a key in a
+  // conversation, that conversation closed 47 ms later, and two keys more, each in
+  // the pane the key before it made: the first key's pane took the third key's word,
+  // "the nearest behind it", and the words went round by one. A pane's own word is
+  // older than every key pressed in it: newpane.js `wantFor`.)
   where: [
     311, 315, 318, 351, 357, 361, 14107, 14312, 14238, 15130, 15176, 16033,
-    16063, 16312, 16330, 17068, 17106, 17162, 17238, 17328, 17412,
+    16063, 16312, 16330, 17068, 17106, 17162, 17238, 17328, 17412, 73660281,
   ],
   // What the fixer's first tries of 24A20 broke, each a rule that was too simple (a
   // word of a key pressed in a pane to replace is a word; the pane before a key's pane

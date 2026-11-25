@@ -72,7 +72,7 @@ import {
   bare,
   atItsEnd,
   belongsFirst,
-  isFirst,
+  breaches,
   isPaneId,
   linesFor,
   machineOf,
@@ -83,6 +83,7 @@ import {
   placeOf,
   roomless,
   stateOf,
+  stranded,
   takesBlock,
   terminalsOf,
   traded,
@@ -345,12 +346,11 @@ export class Agent {
     this.sweepAt = 0;
     this.missAt = 0; // while the app's list has not this pane itself: when that is next looked into (see missing)
     this.missed = 0; // …and how often in a row it was
-    this.order = null; // the tab's panes in order, when their order was last looked into
-    this.front = false; // the stand-in's block was put first in its tab, not last
+    this.order = null; // the tab's panes in order, when their order was last looked into (null: none was, see astray)
     this.movedAt = 0; // when its block was last moved to the tab's other end (see settle)
     this.met = 0; // how often in a row that move met another writer's change of the document
     this.settles = 0; // looks into the order it has now (see settle)
-    this.places = null; // the tab's panes as they were when their order was last looked into: [{ pane, terminal }]
+    this.toldFirst = false; // a new state was told ahead of a look into the order that was due (see tick)
     this.cramped = 0; // how many looks in a row found the pane itself in a stand-in's place (see settle)
     this.settleAt = 0; // when that order is looked into once more
     this.absentAt = 0; // when panes that do not run are next looked for (agentabsent.js)
@@ -505,16 +505,29 @@ export class Agent {
       }
       if (this.missing(all, now) || (now >= this.sweepAt && this.sweep(all)))
         return this.work(() => this.left());
-      if (this.astray(all)) return this.work(() => this.settle());
     } else if (now >= this.lookAt) return this.work(() => this.attach());
     if (!this.address) return;
     // (With the list this tick read: asked of the app again here, it was a third
     // reading of all the panes each second for every pane at rest.)
     const said = this.say(all, report);
+    const news = said.lines.join('\n') !== this.told;
+    // The order of the tab's panes is looked into where that is due (astray), by the
+    // document. A new state is told first, and the look is the next tick's: a look
+    // waits for the core's answer, 24 seconds where the core hangs, and a card that
+    // waits is not kept from Herdr that long for a pane opened beside this one.
+    // Once: a state that changes at every tick does not keep the pane's place from
+    // being looked into, nor does a telling that is tried again after a failure.
+    const first = news && !this.failures && !this.toldFirst;
+    if (seen && !first && this.astray(all, now)) {
+      this.toldFirst = false;
+      return this.work(() => this.settle());
+    }
     // After a failure it is told again even with nothing new to say: the telling that
     // works is what shows the way to it is open again (see speaks).
-    if (said.lines.join('\n') !== this.told || this.failures)
+    if (news || this.failures) {
+      this.toldFirst = first;
       return this.work(() => this.tell(said));
+    }
     // Nothing of its own to do: a pane that does not run and has no stand-in gets one.
     // (By the clock only: it reads the mod's storage, which a task that has waited
     // cannot be sure to read as this mod's.)
@@ -688,9 +701,14 @@ export class Agent {
     // put its stand-in in front, agentkeys.js `from`, as the terminal's prompt came
     // up): the keyboard is handed to the pane first, as after any such key (`frame`:
     // this copy still answers for the stand-in it holds). Looked at again in a
-    // moment, for AWAY_HELD at most.
+    // moment, for AWAY_HELD at most. Only the one this copy holds: for any other of
+    // them nobody hands the keyboard on (a copy that is away answers for no stand-in
+    // by its labels, agentkeys.js `standsFor`): one this copy let go of with its pane
+    // a moment ago, one of a pane it came by while away. Those waited out the three
+    // seconds all the same, the keyboard in a terminal that draws nothing; they end
+    // at once, and the app has the keyboard.
     const front = theirs ? (focused()?.terminal ?? null) : null;
-    if (front && theirs.includes(front) && now - this.awaySince < AWAY_HELD)
+    if (front && front === this.address && now - this.awaySince < AWAY_HELD)
       this.awayAt = now + 250;
     else if (theirs) {
       for (const address of theirs) void this.end(address);
@@ -719,20 +737,18 @@ export class Agent {
     const all = panes();
     if (now >= this.sweepAt && this.sweep(all))
       return this.work(() => this.left());
-    if (all.some(p => p.pane === this.paneId) && this.astray(all))
+    if (all.some(p => p.pane === this.paneId) && this.astray(all, now))
       return this.work(() => this.settle());
     if (clock && this.seenAt) standForAbsent(this, now);
   }
 
-  // Which pane this copy is, and nothing else (see keepAway). (And the pane's own
-  // place, while its document is at hand, as attach has it: one that sits in a
-  // stand-in's place came there before this copy began.)
+  // Which pane this copy is, and nothing else (see keepAway). (The pane's own place
+  // is looked into with the first order of its tab this copy sees: astray.)
   async place() {
     const found = await this.locate();
     if (this.closed) return;
     if (!found) throw new Error('the pane is not in a layout document');
     this.at = found.at;
-    if (roomless(found.doc.value, this.at.tab, this.at.pane)) this.cramped ||= 1;
   }
 
   // Not wanted (any more): the switch went off, or `agent: false` came into the pane's
@@ -1302,10 +1318,6 @@ export class Agent {
     this.at = found.at;
     const { machine, tab } = this.at;
     const doc = found.doc;
-    // The pane's own place, while its document is at hand: one that sits in a
-    // stand-in's place came there before this copy began (it saw no order before
-    // this one), and is looked into once its stand-in is shown (see astray, settle).
-    if (roomless(doc.value, tab, this.at.pane)) this.cramped ||= 1;
     const listed = await this.standIn(doc.value);
     let address = listed?.address ?? null;
     if (this.closed) return this.leave(address);
@@ -1393,17 +1405,9 @@ export class Agent {
           if (!this.due()) return gone(this.unwanted(address));
         }
         const place = placeOf(doc.value, terminal);
-        if (place?.tab === tab) {
-          this.front = isFirst(doc.value, tab, place.block.id);
-          // Its block in a place that is not sized as its own (it traded places with a
-          // pane before this copy began, and that pane was closed there: nobody is left
-          // to trade back with): looked into once it is shown, as the pane's own place
-          // above (settle: `atItsEnd` puts it at its end, sized as its own again). This
-          // copy saw no order before this one, and with the block at its own end of the
-          // tab nothing had "moved": it kept a pane's place for good.
-          if (typeof place.block.size?.px !== 'number') this.cramped ||= 1;
-          return true;
-        }
+        // (There already. Where and how it stands there, and the pane's own place, are
+        // looked into once it is shown, with the first order this copy sees: astray.)
+        if (place?.tab === tab) return true;
         if (place) {
           // A block in another tab names this address (an address given again after the
           // core started anew, or the pane was moved): the agent would be listed there.
@@ -1414,7 +1418,6 @@ export class Agent {
         try {
           const written = await this.placeBlock(doc, this.at, terminal);
           this.wrote(machine, tab, written.id);
-          this.front = written.first;
           return true;
         } catch (error) {
           if (this.closed) return gone(this.leave(address));
@@ -1548,7 +1551,9 @@ export class Agent {
       w.reached = 0;
       return;
     }
-    if (this.written !== w || layoutOf(w.machine) !== 'unavailable') return;
+    // (Nor by a copy that closed while the read was out: see settle.)
+    if (this.closed || this.written !== w || layoutOf(w.machine) !== 'unavailable')
+      return;
     const next = withoutBlock(doc.value, bare(w.block));
     // The block is not in it: whatever keeps the app from reading, it is not this. (Or
     // it is all its tab holds: not taken out, see withoutBlock.)
@@ -1771,71 +1776,78 @@ export class Agent {
     await Promise.all([...new Set(theirs)].map(address => this.end(address)));
   }
 
-  // True when the order of the tab's panes is to be looked into: something moved. A pane
-  // that is no stand-in is beyond this pane's stand-in, whose block was put at one end
-  // of the tab (see standin.js): pane.swap moves a pane into the stand-in's place of no
-  // room. Or the native pane is the first of the tab's panes now, or no longer, and the
-  // block's end is the other one (see settle). Once for an order, and once more when
-  // settle asks for it.
-  astray(all) {
+  // ---- The layout: a stand-in's block and its pane's place ----
+  //
+  // THE RULE, of a machine's layout document, for a pane whose copy runs (standin.js
+  // `breaches` is the one function that asks it of a document):
+  //   1. its stand-in's block has no room (`size: { px: 0 }`, `max: 0`), and is in the
+  //      document once, in the pane's tab;
+  //   2. the block stands at its end of the tab: before every pane where the native
+  //      pane is the first of the tab's panes and not the only one, else after every
+  //      pane; only other stand-ins' blocks are beyond it;
+  //   3. the pane stands in a place with room: none sized `px: 0`, no `max: 0` on it.
+  //      And so does every pane of its tab that is nobody's to look after (his
+  //      terminal): no pane is left in a stand-in's place.
+  // It holds at every rest: once nothing this copy asked is out and every wait of its
+  // own is over. In between it is broken by the person (pane.swap trades two blocks
+  // and the size stays with the place; a pane closed in a stand-in's place; a pane
+  // opened or closed that changes which end is the block's), by the app (it takes a
+  // dead terminal's block out, and reads a write a moment late) and by nobody else:
+  // every write of the mod's own leaves the document no worse by 1 and 3 (the block
+  // written at its end, `placeBlock`; the three of `settle`: a trade, a move, the
+  // size of a place of no room given up; `probe`, which takes the block out whole). A trade back
+  // may give the tab another first pane, and so a block another end (2): the block
+  // follows, once a minute at most (MOVE_EVERY), and not while its conversation is
+  // on its way to a terminal (`heldMove`).
+  // WHO LOOKS, AND WHEN: the pane's own copy, at EVERY order of its tab's panes in
+  // the app's list that it has not looked into (the first it sees among them: it
+  // knows nothing of what was done before), by the document (`settle`); once more
+  // two seconds later (the app shows panes in their new places before it has saved
+  // them, and reads a write of the mod's a moment after it); and then for as long
+  // as the document breaks the rule for this pane, ever more rarely. Nothing else
+  // changes a block's room or place without changing that order: sizes stay with
+  // places, `max` with blocks, and a drag of a divider gives weights (a stand-in's
+  // block dragged so has `max: 0` and still no room: left as it is until the order
+  // next changes).
+  // (The order was looked into only where the list itself showed that "something
+  // moved": a pane beyond the block, another end, a pane traded with a terminal's
+  // block, a terminal's block gone, a look at the document when the copy began. Each
+  // was a guess at what the document says, from a list that has no sizes, and each
+  // was added after a walk found a pane or a block left in the wrong place for
+  // good: a swap and a close in one moment, the mod loaded anew just after, two
+  // swaps on end, a swap in the second after a move; and last, a swap and a close
+  // between a copy's look for its stand-in and the first order it saw. The document
+  // is asked instead: one read for a change of the tab, and one more.)
+  //
+  // True when the order of the tab's panes is to be looked into now (settle): it is
+  // not the order this copy last looked into, or settle asked for one more look and
+  // the time of that look has come. The look is the caller's to make: the order
+  // counts as looked into from here.
+  astray(all, now) {
     const tab = named(this.at.machine, this.at.tab);
-    const inTab = all.filter(p => p.tab === tab);
-    const order = inTab.map(p => p.pane).join(' ');
+    const order = all
+      .filter(p => p.tab === tab)
+      .map(p => p.pane)
+      .join(' ');
     if (order === this.order) {
-      if (!this.settleAt || Date.now() < this.settleAt) return false;
+      if (!this.settleAt || now < this.settleAt) return false;
       this.settleAt = 0;
       return true;
     }
-    // The pane itself may sit in a stand-in's place now (see settle), which the app's
-    // list does not say (it has no sizes): looked into where that can have come about
-    // since the last order this copy saw. The pane traded places with the block of a
-    // terminal that is not its own stand-in (pane.swap: the two stand where the other
-    // stood, and the rest as they did); a terminal's block left the tab (a stand-in
-    // that had the pane's place ended); or the last look found it so. (Its own
-    // stand-in, traded with or moved to its end, is looked into as before, below.)
-    const was = this.places ?? [];
-    const here = inTab.findIndex(p => p.pane === this.paneId);
-    const there = was.findIndex(p => p.pane === this.paneId);
-    const swapped =
-      was.length === inTab.length &&
-      here >= 0 &&
-      there >= 0 &&
-      here !== there &&
-      Boolean(inTab[there].terminal) &&
-      inTab[there].terminal !== this.address &&
-      was.every(
-        (p, i) => p.pane === inTab[i === here ? there : i === there ? here : i].pane
-      );
-    const unplaced =
-      this.cramped > 0 ||
-      swapped ||
-      was.some(p => p.terminal && !inTab.some(q => q.pane === p.pane));
-    this.places = inTab.map(p => ({ pane: p.pane, terminal: p.terminal }));
     this.order = order;
     this.settles = 0;
     this.settleAt = 0;
-    // (No stand-in of its own, while its conversation is in a terminal: no block to
-    // have at an end of the tab. The pane's own room is looked into as ever.)
-    if (!this.address) return unplaced;
-    const theirs = new Set(
-      standIns({ machine: this.at.machine }).map(s => s.address)
-    );
-    const isStandIn = p => Boolean(p.terminal) && theirs.has(p.terminal);
-    const at = inTab.findIndex(p => p.terminal === this.address);
-    const others = inTab.filter(p => !isStandIn(p));
-    const first = others.length > 1 && others[0].pane === this.paneId;
-    const beyond = this.front ? inTab.slice(0, Math.max(at, 0)) : inTab.slice(at + 1);
-    const moved = first !== this.front || !beyond.every(isStandIn);
-    // (Nothing to move in this order: a row of writes that met another writer's change
-    // is over, see settle.)
-    if (!moved && !unplaced) this.met = 0;
-    return moved || unplaced;
+    return true;
   }
 
-  // A pane traded places with the stand-in (pane.swap toward the tab's edge): it has no
-  // room now and cannot be seen, and the stand-in has its place. The app trades them
-  // back, by its own command. Or the stand-in is in its own place, at what is no longer
-  // its end of the tab: then its block is written to that end, once a minute at most.
+  // One look into the tab's order, by the document. A pane traded places with the
+  // stand-in (pane.swap toward the tab's edge): it has no room now and cannot be seen,
+  // and the stand-in has its place. The app trades them back, by its own command. Or
+  // the stand-in is in its own place, at what is no longer its end of the tab: then
+  // its block is written to that end, once a minute at most. And where nothing is to
+  // be done now, the rule has the last word (`breaches`): an order is fine once the
+  // document obeys it for this pane and its stand-in, and is looked into again until
+  // then.
   async settle() {
     const { machine, tab } = this.at;
     // The writes that met another writer's change are counted in a row: a look that
@@ -1851,6 +1863,14 @@ export class Agent {
       this.order = null;
       throw error;
     }
+    // The pane closed (or the mod was loaded anew) while the read was out: nothing is
+    // traded or written by a copy that is gone, as attach and left let go of their
+    // answers. (It went on: the stand-in's copy and the copy of the pane in its place,
+    // both closed with their reads out, each asked for the same trade when the
+    // answers came. The one swap for a document is counted by the copy that asked,
+    // and one that is gone counts no more, see `trades`: the second swap traded the
+    // two the wrong way again, and no copy that had seen that order was left.)
+    if (this.closed) return;
     const theirs = standIns({ machine }).map(s => bare(s.address));
     const back = traded(
       doc.value,
@@ -1877,25 +1897,35 @@ export class Agent {
           run('pane.swap', { pane: block, target: this.paneId });
         return;
       }
-      // (Only into a layout the app reads, as every write here.)
-      if (lost.doc && layoutOf(machine) === 'ready') {
-        try {
-          await this.core('doc.set', {
-            name: DOC,
-            on: machine,
-            value: lost.doc,
-            version: doc.version,
-          });
-        } catch (error) {
-          // Another writer came first: read again at the next tick, a few times in a
-          // row, as below. (The pane is still found so: an order that changes under
-          // this is looked into for that alone, see astray.)
-          if (!readAgain(error, met)) throw error;
-          this.met = met + 1;
-          this.settleAt = Date.now();
-        }
-        return;
+    }
+    // And a pane of the tab that is nobody's to look after (his terminal: a shell, the
+    // one his conversation went to) in a stand-in's place, with no stand-in left to
+    // trade with (standin.js `stranded`): the same, by whichever copy of the tab
+    // looks. (He handed the conversation over and traded the terminal's pane with
+    // the block in the second in which its prompt came up: the stand-in was retired
+    // there, and the terminal he was to type in had no room for good.) Looked into
+    // once more after it: which end is the block's may have changed with it.
+    const others = back || lost ? null : stranded(doc.value, tab, theirs);
+    if (others) this.settleAt = backoff(2000, this.settles - 1, 4);
+    const given = lost?.doc ?? others?.doc ?? null;
+    // (Only into a layout the app reads, as every write here.)
+    if (given && layoutOf(machine) === 'ready') {
+      try {
+        await this.core('doc.set', {
+          name: DOC,
+          on: machine,
+          value: given,
+          version: doc.version,
+        });
+      } catch (error) {
+        // Another writer came first: read again at the next tick, a few times in a
+        // row, as below. (The pane is still found so: an order that changes under
+        // this is looked into for that alone, see astray.)
+        if (!readAgain(error, met)) throw error;
+        this.met = met + 1;
+        this.settleAt = Date.now();
       }
+      return;
     }
     const moved = back
       ? null
@@ -1906,8 +1936,12 @@ export class Agent {
       // stand-in ends as soon as that terminal's Claude Code is listed (elsewhere), a
       // second or a few later. Moved there first, each hand-over cost a write of the
       // whole layout, and a second one when the terminal had ended. Looked into again
-      // when the conversation is here again (tick).
-      if (this.view.report().away) {
+      // when the conversation is here again (tick). (A block that only stands at the
+      // wrong end. One in a pane's place, sized as a pane, is put right whatever the
+      // conversation does: left so, it broke the rule's first clause for as long as
+      // the conversation was on its way, which is for good where no terminal comes.)
+      const sized = placeOf(doc.value, bare(this.address))?.block.size;
+      if (typeof sized?.px === 'number' && this.view.report().away) {
         this.heldMove = true;
         return;
       }
@@ -1940,7 +1974,6 @@ export class Agent {
       }
       this.movedAt = Date.now();
       this.wrote(machine, tab, moved.block);
-      this.front = moved.first;
       // Looked into once more when the app has read that: what he does to the tab
       // before it has (a pane traded with the block, within the app's second) gives
       // the app's list the order it had before the move, nothing has "moved" for
@@ -1949,9 +1982,21 @@ export class Agent {
       return;
     }
     if (!back) {
+      // Nothing to do by this document. Where it breaks the rule for this pane or
+      // its stand-in all the same (it is not clear who has whose place; whoever is
+      // to act has not yet, or his write is not in it), it is looked into again,
+      // ever more rarely, until it obeys: "nothing to do now" was "fine" after two
+      // looks, for good.
+      const amiss = breaches(doc.value, MOD, {
+        standIns: this.address
+          ? [{ terminal: bare(this.address), pane: this.at.pane }]
+          : [],
+        panes: [this.at.pane],
+      });
+      if (amiss.length) this.settleAt = backoff(2000, this.settles - 1, 4);
       // One read is not the last word: the app shows panes in their new places before
       // it has saved them. Once more, a moment later; after that this order is fine.
-      if (this.settles === 1) this.settleAt = Date.now() + 2000;
+      else if (this.settles === 1) this.settleAt = Date.now() + 2000;
       return;
     }
     // (Once for this document, among the copies: see `trades`.)

@@ -467,12 +467,16 @@ test('the person swaps the native pane with its neighbour: the block follows to 
   assert.equal(standIn(p).address, first, 'the same stand-in');
   assert.equal(writes(), 2, 'one write put it there, one moved it');
   assert.equal(p.agent.speaks, true);
+  // (It was "which end it is at now is known: the new order is not read again", no
+  // read at all. The order the move made is looked into as any order is: twice, and
+  // nothing is written. What the copy "knows" of an order was a guess: agent.js,
+  // "the layout".)
   assert.equal(
     world.log
       .slice(world.log.findLastIndex(e => e.what === 'doc.set'))
       .filter(e => e.what === 'doc.get').length,
-    0,
-    'which end it is at now is known: the new order is not read again'
+    2,
+    'the order the move made is looked into, twice'
   );
   // Back at once: a block moves once a minute at most.
   world.swap(p.pane, ids.pane(41));

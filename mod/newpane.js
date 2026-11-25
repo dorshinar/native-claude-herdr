@@ -264,10 +264,25 @@ function taken(machine, doc, now, asked) {
 // pane that he closed himself left its word to the next key's.)
 // With no such word: the eldest of the tab that names no pane of the document, of the
 // same props where there is one (a held key's are all alike), as before.
+// Never a key's word that is younger than a key pressed IN this pane: he could press
+// a key in it only once its own key had made it. (A key in a conversation, that
+// conversation closed in the same moment, and two keys more, each in the pane the
+// key before it made: the first key's pane has no pane before it any more, and took
+// the word of the "nearest behind it", which is the third key's, said in the second
+// key's pane. The words went round by one: two of the three conversations started
+// in the terminal's folder, and the third key's in the folder of the conversation
+// he had pressed the first key in.)
 function wantFor(job, props, row) {
+  const pressedIn = WANTS.filter(
+    want => !want.anew && want.from.pane === job.pane
+  ).map(want => want.at);
+  const until = pressedIn.length ? Math.min(...pressedIn) : Infinity;
   const free = WANTS.filter(
     want =>
-      !want.used && want.from.tab === job.tab && want.from.pane !== job.pane
+      !want.used &&
+      want.from.tab === job.tab &&
+      want.from.pane !== job.pane &&
+      (Boolean(want.anew) || want.at < until)
   );
   const here = row.indexOf(job.pane);
   const far = want => {

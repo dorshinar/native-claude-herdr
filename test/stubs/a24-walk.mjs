@@ -20,7 +20,12 @@
 //   block lives on beside it);
 // - the state it was last told is the conversation's (a pane whose copy runs);
 // - nothing stands for a pane he closed;
-// - every pane is in the layout once, with room; a stand-in's block has none;
+// - every pane is in the layout once, with room; a stand-in's block has none, and
+//   stands at its end of the tab: THE LAYOUT'S RULE (agent.js has it in words, above
+//   `astray`), asked by the one function that asks it of a document, standin.js
+//   `breaches`, for the panes whose copies run. And every write of the layout by the
+//   mod itself goes through that rule as it is made (`scene`: "write"); with
+//   `restAt` the world rests, and is judged, once more in the middle of a walk (`once`);
 // - no call at rest; with every pane closed no stand-in, no call, no timer;
 // - (pass 26, the tables "p26" and "twins26") ONE agent for a conversation: while a
 //   terminal's Claude Code has it and Herdr lists that terminal (it reports a state
@@ -50,7 +55,7 @@ import { ids, world } from './core.mjs';
 const { Agent, forgetAll, whichPanes } = await import('../../mod/agent.js');
 const { awayIn, byAge, standIns } = await import('../../mod/agentlists.js');
 const { keepTabRecord } = await import('../../mod/kept.js');
-const { LABEL } = await import('../../mod/standin.js');
+const { LABEL, breaches } = await import('../../mod/standin.js');
 const SLOT = 'my-claude.slot';
 
 // Faults for the tests of the oracle: each is the real method with one thing left out.
@@ -152,6 +157,35 @@ export const PLANTS = {
     };
     return () => {
       Agent.prototype.sweep = real;
+    };
+  },
+  // `first` (26A7): the first order of its tab that a copy sees is not looked into by
+  // the document (as it was: an order was looked into where the app's list showed
+  // that something had moved since the order before, and a copy that begins has
+  // seen none).
+  first: () => {
+    const real = Agent.prototype.astray;
+    Agent.prototype.astray = function (...given) {
+      const begins = this.order === null;
+      const asked = real.apply(this, given);
+      return begins ? false : asked;
+    };
+    return () => {
+      Agent.prototype.astray = real;
+    };
+  },
+  // `twice`: a trade is asked of the app twice for one document (agent.js `trades`:
+  // "one swap, and a second would trade them the wrong way again").
+  twice: () => {
+    const real = Agent.prototype.settle;
+    Agent.prototype.settle = async function () {
+      const before = world.ran.length;
+      await real.call(this);
+      for (const [name, args] of world.ran.slice(before))
+        if (name === 'pane.swap') world.run(name, args);
+    };
+    return () => {
+      Agent.prototype.settle = real;
     };
   },
   // `alone`: the oldest of several stand-ins is not told anew once it is alone.
@@ -281,6 +315,88 @@ function scene(drop, lag) {
     );
   };
   S.there = there;
+  // What the layout's rule is asked of (standin.js `breaches`, the one function that
+  // asks it of a document; agent.js has the rule in words): the stand-ins that live
+  // for a pane whose copy runs, and those panes. (A pane's place and its stand-in's
+  // are looked into by the pane's own copy: for a pane that does not run, a swap made
+  // before that waits until its tab is shown, and nobody sees it meanwhile.
+  // test/a24-room.test.mjs: the copies that begin after the swap trade the two back.)
+  // And the panes of the terminals he has (the one his conversation went to) in a
+  // tab where a copy runs: no pane of his is left in a stand-in's place, whoever's
+  // it is (the copies of its tab look into every order of it).
+  S.asked = () => {
+    const runs = new Set(S.open.filter(p => p.copy).map(p => bare(p.pane)));
+    const tabs = new Set(S.open.filter(p => p.copy).map(p => bare(p.tab)));
+    const his = [];
+    for (const space of world.machine(null).doc.value.spaces)
+      for (const tab of space.tabs)
+        for (const block of tab.root.children) {
+          const terminal = world.terms.get(block.content?.terminal);
+          if (tabs.has(tab.id) && terminal?.state === 'live' && !terminal.labels[LABEL])
+            his.push(block.id);
+        }
+    return {
+      standIns: world
+        .live(null)
+        .filter(t => runs.has(t.labels[LABEL]))
+        .map(t => ({ terminal: bare(t.address), pane: t.labels[LABEL] })),
+      panes: [...runs, ...his],
+    };
+  };
+  // (The rule's clauses of ROOM, 1 and 3: which end of the tab is a block's, 2, may
+  // change by a trade back that gives the tab another first pane, and the block
+  // follows once a minute at most, agent.js MOVE_EVERY: held at the rests.)
+  const amiss = () =>
+    breaches(world.machine(null).doc.value, 'my-claude', S.asked())
+      .filter(b => b.rule !== 2)
+      .map(b => `${b.words} [block ${b.block.slice(-3)}]`);
+  // EVERY WRITE OF THE LAYOUT BY THE MOD ITSELF goes through the rule (the stand-in
+  // app refuses nothing): a write of the document (`doc.set`) or a trade asked of
+  // the app (`pane.swap`) after which a pane has no room or a stand-in's block has
+  // some, where it was not so before, and still is WRITE_LOOKS looks of the clock
+  // later, is flagged ("write"): the mod's own write made it worse, and the mod
+  // left it so. (Not at once: the app carries a trade out on the layout as it is by
+  // then, which he may have changed since the mod read it; that is the mod's to
+  // mend at its next looks. Nor while calls are held: it cannot look.)
+  S.owed = [];
+  const through = (what, write) => {
+    const before = new Set(amiss());
+    const got = write();
+    const added = amiss().filter(words => !before.has(words));
+    if (added.length) S.owed.push({ what, added, looks: 0 });
+    return got;
+  };
+  const rpc = world.rpc;
+  world.rpc = function (asked) {
+    return asked.method === 'doc.set' && asked.params?.name === 'herdr-app'
+      ? through('doc.set', () => rpc.call(this, asked))
+      : rpc.call(this, asked);
+  };
+  const run = world.run;
+  world.run = function (name, args) {
+    return name === 'pane.swap'
+      ? through('pane.swap', () => run.call(this, name, args))
+      : run.call(this, name, args);
+  };
+  world.agents.push({
+    tick() {
+      // (A step of the clock in which no copy looks, `beat`, is no look.)
+      if (S.still) return;
+      S.unlooked = 0;
+      if (!S.owed.length) return;
+      const now = new Set(amiss());
+      for (const owed of S.owed.splice(0)) {
+        owed.added = owed.added.filter(words => now.has(words));
+        owed.looks += 1;
+        if (!owed.added.length) continue;
+        if (owed.looks <= WRITE_LOOKS || world.held.size) S.owed.push(owed);
+        else
+          S.fails.push(
+            `write: the mod's own ${owed.what} left the layout breaking its rule, ${owed.looks} looks on: ${owed.added.join('; ')}`
+          );
+      }
+    },
+  });
   const keyboards = () =>
     S.open.filter(p => p.copy).map(p => p.copy.view.keyboard);
 
@@ -332,6 +448,9 @@ function scene(drop, lag) {
     const readAt = world.now + (readIn ?? 150 + ((p.n * 7919) % 1400));
     const cx = world.cx();
     const agent = new Agent(view, cx);
+    // (Its clock is held for the time of a `beat`.)
+    const tick = agent.tick.bind(agent);
+    agent.tick = clock => (S.still ? undefined : tick(clock));
     view.agent = agent;
     const ask = { out: false, over: false };
     const whoAmI = () => {
@@ -782,9 +901,32 @@ function scene(drop, lag) {
       ];
       await world.advance(ms, ms < 500 ? 20 : ms < 5000 ? 250 : 1000);
     },
+    // A moment in which no copy looks. The pane's clock comes once a second (main.js
+    // `everySecond`: the one caller of `agent.tick(true)`), and this walk's waits
+    // tick every copy at each step of the clock, 20 ms apart at the shortest: nothing
+    // ever happened BETWEEN two looks of a copy but what two acts on end did. Here
+    // the app does what it does by itself for under a second (it reads a write of the
+    // layout, takes a dead terminal's block out, lists a terminal), the frames go on
+    // (the keyboard's way), and no copy's clock comes. Never a second without a look:
+    // several of these on end have one look between them.
+    async beat(r) {
+      const ms = [40, 120, 300, 500, 700, 900][Math.floor(r() * 6)];
+      if ((S.unlooked ?? 0) + ms > 950) await world.advance(20, 20);
+      S.unlooked = (S.unlooked ?? 0) + ms;
+      S.still = true;
+      try {
+        await world.advance(ms, 50);
+      } finally {
+        S.still = false;
+      }
+    },
   };
   return { S, acts, conv };
 }
+
+// How many looks of the clock the mod has to mend what a write of its own made worse
+// (see `scene`: every write of the layout by the mod goes through the rule).
+const WRITE_LOOKS = Number(process.env.A24_WRITE_LOOKS ?? 3);
 
 const WEIGHTS = [
   ['newTab', 3],
@@ -838,10 +980,43 @@ const PASS26 = [
   ['closeLost', 2],
   ['strand', 2],
 ];
+// "burst" (pass 26, the ledger's "Left by a26b"): what the fresh walks of three
+// passes found in the layout were all two or three acts within a moment (a swap and
+// a close; those and the mod loaded anew; two swaps on end; a swap in the second
+// after a move; a swap and a close between a copy's look for its stand-in and the
+// first order it saw), and the tables above draw such a moment once in thousands of
+// walks: a third of their acts are waits of up to 70 s, a fifth changes of a state.
+// Here: acts on the layout, with moments between them in which no copy looks
+// (`beat`) or one does (the short waits).
+const BURST = [
+  ['swap', 9],
+  ['close', 4],
+  ['split', 4],
+  ['pair', 2],
+  ['reload', 3],
+  ['reloadLate', 1],
+  ['restart', 1],
+  ['press', 4],
+  ['jump', 2],
+  ['kill', 2],
+  ['showTab', 1],
+  ['newTab', 1],
+  ['touch', 1],
+  ['hold', 1],
+  ['release', 2],
+  ['status', 1],
+  ['toTerminal', 2],
+  ['fromTerminal', 2],
+  ['takeBack', 1],
+  ['closeLost', 1],
+  ['beat', 10],
+  ['wait', 4],
+];
 const TABLES = {
   twins: TWINS,
   p26: [...WEIGHTS, ...PASS26],
   twins26: [...TWINS, ...PASS26],
+  burst: BURST,
 };
 const total = weights => weights.reduce((s, [, w]) => s + w, 0);
 // A walk drawn from a seed: `length` acts after the first tab. (`mode` undefined: the
@@ -928,34 +1103,31 @@ function judge(S) {
         `left: a stand-in lives for pane ${t.labels[LABEL].slice(-3)}, which he ${S.closed.includes(t.labels[LABEL]) ? 'closed' : 'never had'}`
       );
   }
-  // The layout: every pane he has is there once, as he made it; a stand-in's block has no room.
-  // (A pane's place and its stand-in's are looked into by the pane's own copy: for a
-  // pane that does not run (its tab was not shown since the mod was loaded) a swap
-  // made before that waits until the tab is shown, and nobody sees it meanwhile.
-  // test/a24-room.test.mjs: the copies that begin after the swap trade the two back.)
-  const runs = new Set(S.open.filter(p => p.copy).map(p => bare(p.pane)));
+  // The layout: every pane he has is there once, as he made it.
   for (const p of S.open) {
     const there = blocks.filter(b => b.block.id === bare(p.pane));
     if (there.length !== 1 || there[0].block.content?.mod !== 'my-claude')
       fails.push(
         `layout: pane ${p.n} is in the document ${there.length} times`
       );
-    else if (
-      p.copy &&
-      (there[0].block.size?.px === 0 || there[0].block.max === 0)
-    )
-      fails.push(
-        `layout: pane ${p.n} has no room (it sits in a stand-in's place)`
-      );
   }
-  for (const b of blocks) {
-    if (!b.block.content?.terminal) continue;
-    const stands = live.find(t => bare(t.address) === b.block.content.terminal);
-    if (!runs.has(stands?.labels[LABEL])) continue;
-    if (b.block.size?.px !== 0 || b.block.max !== 0)
+  // And the layout's rule, by the one function that asks it of a document
+  // (standin.js `breaches`), for the panes whose copies run (`asked`): a stand-in's
+  // block has no room, a pane has room ("layout"), and the block stands at its end
+  // of the tab ("place").
+  for (const b of breaches(doc, 'my-claude', S.asked())) {
+    const p = S.open.find(x => bare(x.pane) === b.pane);
+    if (b.rule === 3)
       fails.push(
-        `layout: a stand-in's block has room (${JSON.stringify(b.block.size)}, max ${b.block.max})`
+        `layout: ${p ? `pane ${p.n}` : "a terminal's pane"} has no room (it sits in a stand-in's place)`
       );
+    else if (b.rule === 1) fails.push(`layout: ${b.words}`);
+    // (Its end of the tab is not held while its conversation is on its way to a
+    // terminal: the terminal's pane beside it is what made the block belong at the
+    // other end, and the move is left until the conversation is here again, on
+    // purpose: agent.js `heldMove`, a write of the layout saved per hand-over.)
+    else if (!S.convs.get(p.slot)?.handed)
+      fails.push(`place: pane ${p.n}: ${b.words}`);
   }
   return fails;
 }
@@ -986,15 +1158,39 @@ function ended(S) {
 }
 
 // `tell`: given what the walk ended with (`ended`), in words, before it is judged.
-export async function once(list, { drop = false, lag = null, plant = null, tell = null, late = 0 } = {}) {
+// `restAt`: the world rests once more, after the act of that index (0: the first
+// tab), as it does at the walk's end (every backoff has had its time), and is judged
+// there: a flag ends the walk. The rule holds at every rest, not at the last alone:
+// what some acts leave wrong for good, the acts after them may hide (he closes the
+// pane, opens another). One rest in a walk: with one after every act, every act
+// began at rest, and nothing was left of "within a moment". While calls are held
+// nothing rests: then after the first act that finds none held.
+export async function once(list, { drop = false, lag = null, plant = null, tell = null, late = 0, restAt = null } = {}) {
   // (Several at once, "told+other": each undone after the walk, the last first.)
   const undo = (plant ? plant.split('+') : []).map(name => PLANTS[name]());
   const unplant = () => undo.reverse().forEach(back => back());
   const { S, acts } = scene(drop, lag);
   world.readLate = late;
   try {
-    for (const [name, seed] of list) {
+    let rested = restAt === null;
+    for (const [i, [name, seed]] of list.entries()) {
       await acts[name](rng(seed));
+      if (rested || i < restAt || S.held.length || i === list.length - 1)
+        continue;
+      rested = true;
+      await world.advance(700000, 1000);
+      const before = world.log.length;
+      await world.advance(180000, 1000);
+      const fails = judge(S);
+      const calls = world.log.slice(before);
+      if (calls.length)
+        fails.push(
+          `rest: ${calls.length} calls in three minutes at rest (${[...new Set(calls.map(c => c.what))].join(', ')})`
+        );
+      if (fails.length) {
+        tell?.(ended(S));
+        return fails.map(f => `${f} [at the rest after act ${i}, ${name}]`);
+      }
     }
     acts.release();
     // At rest: every backoff has had its time (five minutes at most, twice).
@@ -1036,6 +1232,8 @@ export async function once(list, { drop = false, lag = null, plant = null, tell 
   } finally {
     unplant();
     delete world.hc; // (the scene's own, see `scene`)
+    delete world.rpc;
+    delete world.run;
   }
 }
 

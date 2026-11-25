@@ -539,6 +539,109 @@ export function roomless(doc, tab, pane, standIns = []) {
   return { doc: next };
 }
 
+// The same for the panes of a tab that are nobody's to look after: a terminal's (his
+// shell, the terminal his conversation went to), another mod's, a native pane with no
+// copy. Such a one that traded places with a stand-in's block is traded back by the
+// stand-in's own copy (`traded`). Where that stand-in ended first (it was retired as
+// the terminal's Claude Code came up; its pane was closed) nothing is left to trade
+// with, and the pane had no room for good: then { doc }, the document with the `size`
+// of every such pane of the tab gone, for whichever copy of the tab looks. Only a
+// place of no room at all (`px: 0`), as for the pane's own. Null while a stand-in's
+// block of the tab is in a place not sized in px (a trade is due), where no pane is
+// so, and for a tree that is not of the known make.
+export function stranded(doc, tab, standIns = []) {
+  const at = [...tabsOf(doc)].find(a => a.tab?.id === bare(tab));
+  if (!at || !knownDoc(doc)) return null;
+  const isStandIn = b =>
+    typeof b.content?.terminal === 'string' &&
+    (b.max === 0 || standIns.includes(b.content.terminal));
+  const noRoom = b => !isStandIn(b) && b.size?.px === 0 && b.max !== 0;
+  const blocks = [...blocksOf(at.tab.root)];
+  if (blocks.some(b => isStandIn(b) && !inPx(b))) return null;
+  // (Each once in the tab: a block that stands twice for a moment is left alone.)
+  const lost = blocks.filter(
+    b =>
+      noRoom(b) &&
+      typeof b.id === 'string' &&
+      blocks.filter(o => o.id === b.id).length === 1
+  );
+  if (!lost.length) return null;
+  const next = JSON.parse(JSON.stringify(doc));
+  const into = writableTab(next, tab);
+  if (!into) return null;
+  const ids = new Set(lost.map(b => b.id));
+  for (const block of blocksOf(into.root))
+    if (ids.has(block.id) && noRoom(block)) delete block.size;
+  return { doc: next };
+}
+
+// THE LAYOUT'S RULE, asked of a machine's document: agent.js has it in words, above
+// `astray`, and this is the one function that says whether a document obeys it. It
+// answers what breaks it, [{ rule, block, pane, words }] (none: the document obeys;
+// `pane`: the native pane it is about):
+// 1. a stand-in's block has no room (`size: { px: 0 }` and `max: 0`), and is in the
+//    document once, in its native pane's tab;
+// 2. it stands at its end of the tab (`belongsFirst`), only stand-ins' blocks beyond it;
+// 3. a pane has room: its place is not sized `px: 0`, and it carries no `max: 0`.
+//    A pane of the mod, and any other that is no stand-in's block (his terminal,
+//    traded into a stand-in's place).
+// `standIns`: the stand-ins asked after with the native pane each stands for,
+// [{ terminal, pane }] as that machine names them; `panes`: the panes asked after
+// (their blocks' ids). Whoever asks says which: a copy its own two (agent.js
+// `settle`), a test's world those of the tabs where a copy runs. A stand-in with no block, or one
+// whose pane the document has no more, breaks nothing here: that is not the layout's
+// to say (agent.js `attach`, `left`).
+export function breaches(doc, mod, { standIns = [], panes = [] } = {}) {
+  const said = [];
+  const all = [...tabsOf(doc)].flatMap(at =>
+    [...blocksOf(at.tab?.root)].map(block => ({ tab: at.tab, block }))
+  );
+  for (const { terminal, pane } of standIns) {
+    const shown = all.filter(b => b.block.content?.terminal === bare(terminal));
+    const home = paneAt(doc, mod, pane);
+    if (!shown.length || !home) continue;
+    const [{ tab, block }] = shown;
+    const say = (rule, words) =>
+      said.push({ rule, block: block.id, pane: bare(pane), words });
+    if (shown.length > 1 || tab.id !== home.tab) {
+      say(
+        1,
+        shown.length > 1
+          ? `the block of ${bare(terminal)} is in the document ${shown.length} times`
+          : `the block of ${bare(terminal)} is in another tab than its pane`
+      );
+      continue;
+    }
+    if (block.size?.px !== 0 || block.max !== 0)
+      say(
+        1,
+        `a stand-in's block has room (${JSON.stringify(block.size)}, max ${block.max})`
+      );
+    const kids = Array.isArray(tab.root?.children) ? tab.root.children : [];
+    const at = kids.indexOf(block);
+    const first = belongsFirst(doc, tab.id, pane);
+    const beyond = first ? kids.slice(0, Math.max(at, 0)) : kids.slice(at + 1);
+    if (at < 0 || !beyond.every(isStandInBlock))
+      say(
+        2,
+        `the block of ${bare(terminal)} is not at its end of the tab (the ${first ? 'first' : 'last'})`
+      );
+  }
+  for (const pane of panes)
+    for (const { block } of all)
+      if (
+        block.id === bare(pane) &&
+        (block.size?.px === 0 || block.max === 0)
+      )
+        said.push({
+          rule: 3,
+          block: block.id,
+          pane: bare(pane),
+          words: `pane ${bare(pane).slice(-3)} has no room (it sits in a stand-in's place)`,
+        });
+  return said;
+}
+
 // Stand-ins whose native pane is gone. `panes`: the ids of the mod's panes on a machine;
 // `standIns`: [{ address, pane }] of that machine. Their addresses come back.
 export function orphans(panes, standIns) {

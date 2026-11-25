@@ -363,8 +363,11 @@ test('and when that write fails, the stand-in ends all the same', async () => {
 
 // The order of a tab's panes.
 
-// G33b
-test("another pane's stand-in beyond the block is no reason to read the layout", async () => {
+// G33b. (It was "no reason to read the layout": the list showed nothing of this
+// pane's that moved. Every order of the tab that a copy has not looked into is
+// looked into by the document now, once and once more two seconds later: what the
+// list shows was a guess at what the document says, agent.js "the layout".)
+test("another pane's stand-in beyond the block: the new order is looked into twice, and nothing is written or ended", async () => {
   const p = pane(null, 1, { open: { blocks: [shell(41, 't41'), native(1)] } });
   // Another native pane, in a tab not shown: its stand-in's block was put into this tab.
   world.open(null, 7);
@@ -387,6 +390,6 @@ test("another pane's stand-in beyond the block is no reason to read the layout",
   world.changed(world.machine(null), true);
   await world.advance(600000);
   assert.equal(world.terms.get('t77').state, 'live');
-  assert.equal(world.count('doc.get'), reads);
+  assert.equal(world.count('doc.get'), reads + 2);
   assert.equal(layoutWrites(), 1);
 });

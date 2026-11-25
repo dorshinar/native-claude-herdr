@@ -88,7 +88,9 @@ test('a native pane alone in its tab has its block last, at the right edge', asy
   await world.advance(3000);
   assert.deepEqual(order(p), ['native', 'stand-in']);
   assert.equal(p.agent.speaks, true);
-  // And nothing is read or written while it stays alone.
+  // And nothing is read or written while it stays alone, once the first order of its
+  // tab was looked into (twice, two seconds apart: agent.js `astray`).
+  await world.advance(3000);
   const calls = world.count('doc.get') + world.count('doc.set');
   await world.advance(600000);
   assert.equal(world.count('doc.get') + world.count('doc.set'), calls);

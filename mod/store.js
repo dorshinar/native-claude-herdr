@@ -3045,19 +3045,54 @@ function gone(state, at, unseen = false) {
 
 const COPIED = 'From here on you are in a copy of the conversation. The original stays in /resume.';
 
-// The mode a start of Claude Code was given, by the arguments its line names (`spawn`:
-// bridge.py `argv`, `--permission-mode acceptEdits`; the last of two is the one Claude
-// Code takes), or null: given none, or what is no mode.
+// The program's own word for a mode this pane knows by another name (2.1.331).
+const MODE_WORDS = new Map([['manual', 'default']]);
+// The options of a start that take a value, as the daemon writes them (bridge.py
+// `VALUED`): what stands behind one is its value, whatever it looks like.
+const VALUED = new Set([
+  '--input-format',
+  '--output-format',
+  '--permission-prompt-tool',
+  '--prompt-suggestions',
+  '--resume',
+  '--resume-session-at',
+  '--model',
+  '--effort',
+  '--name',
+  '--add-dir',
+  '--settings',
+]);
+
+// The mode Claude Code takes from the arguments its start's line names (`spawn`:
+// bridge.py `argv`), or null: by the program's own rules, as the daemon reads them
+// (bridge.py `mode_given`; the two are held to one table, test/d26-modes.json).
+// `--dangerously-skip-permissions` is bypass and wins over any `--permission-mode`
+// (the program tries the flag first: beside `--permission-mode plan` the box said
+// "plan" over a conversation that ran in bypass); else the last `--permission-mode`,
+// `manual` being the program's word for "default"; a value that is no mode, or none:
+// the program does not start, and no mode is named; behind `--` is the prompt.
 function modeGiven(argv) {
   if (!Array.isArray(argv)) return null;
   let given = null;
+  let skips = false;
   for (let i = 0; i < argv.length; i += 1) {
     const word = argv[i];
-    if (typeof word !== 'string' || !word.startsWith('--permission-mode')) continue;
-    const mode = word === '--permission-mode' ? argv[i + 1] : word.startsWith('--permission-mode=') ? word.slice(18) : null;
-    if (typeof mode === 'string' && PERMISSION_MODES.has(mode)) given = mode;
+    if (word === '--') break;
+    if (word === '--dangerously-skip-permissions') skips = true;
+    else if (VALUED.has(word)) i += 1;
+    else if (typeof word === 'string' && (word === '--permission-mode' || word.startsWith('--permission-mode='))) {
+      let said;
+      if (word !== '--permission-mode') said = word.slice(18);
+      else if (i + 1 < argv.length) {
+        i += 1;
+        said = argv[i];
+      } else return null;
+      const mode = MODE_WORDS.get(said) ?? said;
+      if (typeof mode !== 'string' || !PERMISSION_MODES.has(mode)) return null;
+      given = mode;
+    }
   }
-  return given;
+  return skips ? 'bypassPermissions' : given;
 }
 
 // The state starts over for a log read from its beginning: at a new daemon's first
@@ -3086,6 +3121,12 @@ function fromBridge(state, d, at) {
       // first, when it resumes one), so what was here before must not be shown twice.
       // (But for what the pane itself said this start is given: `startOver`.)
       startOver(state);
+      // (`mode`: the one the start that follows is given, where the daemon's first line
+      // names it, as its `reset` does. The daemon's word over the pane's own: the pane
+      // says `asleep` only where it saw the conversation asleep, and a daemon that ended
+      // under a connected pane and was woken showed "ask" while the history was read
+      // back. A line that names none, an older daemon's too, leaves the pane's word.)
+      if (typeof d.mode === 'string' && PERMISSION_MODES.has(d.mode)) state.session.startMode = d.mode;
       // (A copy that has not had its first turn is a copy still, and its daemon says so
       // again: the line that says it here went with the rows, and comes with the start.)
       state.copied = d.copy === true;

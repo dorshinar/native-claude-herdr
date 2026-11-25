@@ -197,12 +197,14 @@ class ASocketThatFailsForAMoment(unittest.TestCase):
             if self.fails:
                 error = self.fails.pop(0)
                 if error is STOPPED:
-                    # The daemon ends and closes the socket under the one that waits on it.
-                    self.daemon.stopping = True
+                    # The daemon has ended and closes the socket under the one that waits on
+                    # it. (Since 26D3 the loop takes callers while the daemon ends, until
+                    # the door is shut: `stopping` alone no longer ends it.)
+                    self.daemon.stopping = self.daemon.door_shut = True
                     raise OSError(errno.EBADF, "Bad file descriptor")
                 raise error
             if len(self.given) >= 2:
-                self.daemon.stopping = True
+                self.daemon.stopping = self.daemon.door_shut = True
                 raise socket.timeout()
             ours, theirs = socket.socketpair()
             self.given.append(theirs)
@@ -226,7 +228,7 @@ class ASocketThatFailsForAMoment(unittest.TestCase):
         self.assertTrue(tb.until(lambda: len(served) == 2))
         self.assertEqual((server.fails, naps), ([], [bridge.ACCEPT_AGAIN_S] * 2))
 
-    def test_it_ends_at_once_when_the_daemon_stops(self):
+    def test_it_ends_at_once_when_the_daemon_has_ended(self):
         d, server, served = self.served("l11r4b", STOPPED)
         naps = []
         with mock.patch.object(bridge.time, "sleep", naps.append):

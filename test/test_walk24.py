@@ -264,8 +264,9 @@ SEEN_TOO = {
     # save's rule out (a save behind the last word).
     "silent": ([("        self.note(\"error\", text=\"%s was not run: %s\" % (fenced(command), why))", "        pass")],
                {"notrun": HELD["notrun"]}, None, "NOT RUN AND NOTHING SAYS SO"),
-    "rowless": ([("            self.log.append(\"u\", {\"type\": \"user\", \"uuid\": uuid, \"text\": Said(cmd.get(\"text\") or \"\"), \"images\": cmd.get(\"images\") or [],\n"
-                  "                                  \"files\": [path for path in files if named_whole(path)], \"local\": cmd.get(\"local\") or None})\n", "            pass\n")],
+    "rowless": ([("            row = self.log.append(\"u\", {\"type\": \"user\", \"uuid\": uuid, \"text\": Said(cmd.get(\"text\") or \"\"), \"images\": cmd.get(\"images\") or [],\n"
+                  "                                        \"files\": [path for path in files if named_whole(path)], \"local\": cmd.get(\"local\") or None})\n",
+                  "            row = 0\n")],
                 {"taken": HELD["taken"]}, None, "TAKEN AND NO ROW"),
     "unsaid": ([("            if self.goes_to and not self.handed_off:\n", "            if False:\n")],
                {"handed": HELD["handed"]}, None, "HANDED OVER"),

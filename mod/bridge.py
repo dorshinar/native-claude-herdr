@@ -3289,25 +3289,53 @@ def with_denial(args):
 MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk")
 
 
+# The program's own word for a mode that the pane knows by another name (2.1.331).
+MODE_WORDS = {"manual": "default"}
+# The options of a start that take a value, as the daemon writes them (see Daemon.argv,
+# Cut.flags, with_denial): what stands behind one is its value, whatever it looks like
+# (a conversation named "--", a folder named as an option).
+VALUED = ("--input-format", "--output-format", "--permission-prompt-tool", "--prompt-suggestions", "--resume", "--resume-session-at",
+          "--model", "--effort", "--name", "--add-dir", "--settings")
+
+
 def mode_given(words):
-    """The permission mode that the words of a start name: what stands behind the last
-    `--permission-mode` that names one (also written as one word,
-    `--permission-mode=plan`: of two, Claude Code takes the last), or None. The pane
-    reads a start's line by the same rule (store.js `modeGiven`), word for word: a
-    last one of his own that is no mode was said in the `reset` line, the pane took
-    none from it, and the box said "ask" until the start's line, where the pane
-    read the last one that is a mode."""
-    given = None
-    for n, word in enumerate(words):
-        if word == "--permission-mode":
-            mode = words[n + 1] if n + 1 < len(words) else None
-        elif word.startswith("--permission-mode="):
-            mode = word[len("--permission-mode="):]
-        else:
-            continue
-        if mode in MODES:
+    """The permission mode Claude Code takes from the words of a start, or None: by the
+    program's own rules (2.1.331, read from its text: ledger 26Q2), not by what the
+    words look like. `--dangerously-skip-permissions` is "bypass permissions" and
+    wins over any `--permission-mode` (the program tries the flag first): beside
+    `--permission-mode plan` the daemon and the pane said plan, and the program ran
+    in bypass. Else what stands behind the last `--permission-mode` (also written
+    as one word, `--permission-mode=plan`), `manual` being the program's word for
+    "default". A value that is no mode, or none at all: the program does not start,
+    and no mode is named (the pane showed the last one that WAS a mode for a start
+    that never came). What stands behind `--` is the prompt.
+    The pane reads a start's own line by the same rules (store.js `modeGiven`): the
+    two are held to ONE table of argument lists (test/d26-modes.json), each in a test
+    file of its own."""
+    given, skips = None, False
+    n = 0
+    while n < len(words):
+        word = words[n]
+        n += 1
+        if word == "--":
+            break
+        if word == "--dangerously-skip-permissions":
+            skips = True
+        elif word in VALUED:
+            n += 1
+        elif word == "--permission-mode" or word.startswith("--permission-mode="):
+            if word != "--permission-mode":
+                mode = word[len("--permission-mode="):]
+            elif n < len(words):
+                mode = words[n]
+                n += 1
+            else:
+                return None
+            mode = MODE_WORDS.get(mode, mode)
+            if mode not in MODES:
+                return None
             given = mode
-    return given
+    return "bypassPermissions" if skips else given
 
 
 def pane_daemon(args):
@@ -3439,10 +3467,15 @@ def stop_other_holders(session_id, keep):
     except OSError:
         return
     for name in names:
-        if name == keep:
+        # Whether a daemon lives there is asked first, and the slot's meta is read only
+        # then: every slot there ever was is looked at, at every start that resumes, and
+        # nearly all of them hold no daemon (no pid file: one name asked after, where
+        # a file was read and parsed). A name that is no slot's is nobody's: asked
+        # after as a slot it would end this start (see tidy_state).
+        if name == keep or not slot_named(name) or not daemon_pid(name):
             continue
         meta = read_json(os.path.join(root, name, "meta.json"), {}) or {}
-        if meta.get("session_id") != session_id or not daemon_pid(name):
+        if meta.get("session_id") != session_id:
             continue
         # A copy that has not had its first turn still goes by the name of the
         # conversation it copies, and writes a file of its own: it holds nothing.
@@ -4899,14 +4932,16 @@ class Log:
         written under, because the threads that read Claude Code and the commands'
         own write their lines here without asking whether the daemon has ended. (One
         that is still to be made is not made either: a long one writes its pictures
-        beside the log. The same for `owed` and `again`.)"""
+        beside the log. The same for `owed` and `again`.) None is answered for such a
+        line: a command that answers by its row (a message, a "!" line) then says that
+        it was not taken (see Daemon.user_message, Daemon.shell)."""
         at = t or now_ms()
         if self.last:
-            return at
+            return None
         line = self.line(kind, data, limit, at)
         with self.lock:
             if self.last:
-                return at
+                return None
             self.owed()
             self.seq += 1
             raw = line.replace(b'{"s":0,', b'{"s":%d,' % self.seq, 1) + b"\n"
@@ -5040,6 +5075,9 @@ LATE = (("c", "control_request"), ("b", "exit"))
 
 LOCK_WAIT_S = 1.0  # a daemon tries this long for its slot's lock: readers hold it for a moment to ask
 ACCEPT_AGAIN_S = 0.2  # a socket that could not take a command is asked again after this long
+LOOK_S = 1.0  # the daemon's own clock: its look at what is over, what was left and who reads comes this often (see Daemon.run)
+DOOR_S = 0.05  # a daemon that has taken its socket's name away takes whoever had connected before, until nobody came for this long (see Daemon.last_callers)
+DOOR_MOST = 64  # …and no more callers than this (the socket holds sixteen that wait)
 LOG_MOST = 30 * 1024 * 1024  # a log that grew by more than this starts over the next time Claude Code rests
 LOG_QUIET_S = 2.0  # …and nothing was written to it for this long: Claude Code writes its session file a moment after it speaks
 LOG_SHORT_S = 10.0  # a log that is short of lines it could not write: how long between two tries to start it over
@@ -5724,6 +5762,7 @@ class Daemon:
         self.over_lock = threading.Lock()  # held to look at that and mark it: an end is said once
         self.not_found = None  # the entry a Claude Code said it does not have, when told to end the conversation there
         self.replaced = False  # it ends so that this build's daemon takes its place (see `stop`, cmd_ensure)
+        self.door_shut = False  # the socket's name is gone: nobody new is taken (see run, serve_socket)
         self.news = []  # the task news written into the log, by uuid (the last few): see news_once
         self.news_lock = threading.Lock()
         self.flows = {}  # the workflows this Claude Code started: task id → the run's id, or None until the call's answer names it (see flow_known)
@@ -5768,6 +5807,8 @@ class Daemon:
         self.serving = set()  # the threads that are answering a command right now
         self.reported = None
         self.shells = set()  # the threads that run a "!" command of the person right now
+        self.shell_asked = {}  # …and the line each was answered yes for, from its answer on (see handle, last_look)
+        self.lines_said = set()  # those of them that have their row, or the line that says they were not run (under `last_word`)
         self.shell_procs = set()  # …the shell of each
         self.shell_by = {}  # …and the line of each shell (see end_shells)
         self.lines_met = set()  # the threads of the lines that the daemon's end waits for, until each is over (see lines_say)
@@ -5991,6 +6032,28 @@ class Daemon:
         self.keep("b", data, at)
         return at
 
+    def keeps(self, change, line=None):
+        """What a command changes of what the slot's file says (a folder added, the
+        mode, the model, where the conversation works), kept in one step with the look
+        at the daemon's last word, and whether it was: `change` is run and `line` (a
+        note's kind and what it says) is written with it, or behind that word neither
+        is. The one door for whoever then ANSWERS by it: kept before the last word, the
+        daemon's closing save has it (see run) and the answer is yes; behind it nothing
+        of it is held and the command is told to come again (GOING), which the pane
+        does once this daemon is gone. Kept first and looked at afterwards, a folder of
+        /add-dir stood in the file under an answer that said it did not (the closing
+        save came between the keeping and the line), and a mode, a model or a move
+        that Claude Code took a moment before its end was answered as taken and stood
+        in no file. (The save itself is outside the lock, as every save: see save.)"""
+        with self.last_word:
+            if self.said_last:
+                return False
+            change()
+            if line:
+                self.note(line[0], **line[1])
+        self.save()
+        return True
+
     def keep(self, kind, line, at):
         """What a line written to the log leaves with the daemon for when the log starts
         over (see KEPT): one that is kept each time goes with how the turns ended, to be
@@ -6044,7 +6107,8 @@ class Daemon:
     def mode_next(self):
         """The permission mode the next start is given, as its own line will name it
         (see argv, and the conversation's own arguments, which stand behind: start),
-        or None: said in the `reset` line. Between that line and the start's the
+        or None: said in the `reset` line, and in a daemon's first (`bridge`: see
+        run). Between that line and the start's the
         history is read back and the person's shell may be asked, a second or more,
         and the pane, which starts its picture over at `reset`, said "ask" under the
         box of a conversation that goes on in "accept edits" (/clear, /restart, a
@@ -6709,19 +6773,25 @@ class Daemon:
             self.moved_to(where, worktree=True)
 
     def moved_to(self, cwd, noted=True, **how):
-        """The session works in another folder from now on, and so do later starts."""
-        self.cwd = cwd
-        self.opts["cwd"] = cwd
-        self.opts["moved"] = True
-        self.save()
-        self.since_init.add("moved")
-        if noted:
-            self.note("moved", cwd=cwd, **how)
+        """The session works in another folder from now on, and so do later starts.
+        Whether that is kept: behind the daemon's last word it is not (see keeps)."""
+
+        def moved():
+            self.cwd = cwd
+            self.opts["cwd"] = cwd
+            self.opts["moved"] = True
+            self.since_init.add("moved")
+
+        if not self.keeps(moved, ("moved", dict(cwd=cwd, **how)) if noted else None):
+            return False
         threading.Thread(target=self.note_branch, daemon=True).start()
+        return True
 
     def model_chosen(self, model, resp):
         """A model the person chose stays chosen when Claude Code is started again, once
-        Claude Code took it: one it refused would be handed to every later start."""
+        Claude Code took it: one it refused would be handed to every later start.
+        False where Claude Code took it and the daemon keeps it no more (behind its last
+        word: see keeps); whoever asked is then told to come again (see handle)."""
         self.said_since_model = False
         if resp.get("subtype") != "success":
             # "set_model failed" can follow a switch that applied all the same, so the
@@ -6730,24 +6800,34 @@ class Daemon:
             now = resp.get("model")
             asked = str(model or "").split("[")[0].lower()
             if isinstance(now, str) and now and now != self.model and (self.model or (asked and asked in now.lower())):
-                self.model = now
-                self.opts["model"] = now
-                self.save()
-            return
-        if model and model != "default":
-            self.opts["model"] = model
-        else:
-            self.opts.pop("model", None)
-        self.save()
+
+                def moved():
+                    self.model = now
+                    self.opts["model"] = now
+
+                self.keeps(moved)
+            return True  # (Claude Code's own "no" is the answer, whatever is kept)
+
+        def chosen():
+            if model and model != "default":
+                self.opts["model"] = model
+            else:
+                self.opts.pop("model", None)
+
+        return self.keeps(chosen)
 
     def mode_chosen(self, resp):
         """The same for a mode. (A mode that changes by itself is kept from the `status`
         event; one asked for while it already stood brings no such event.)"""
         inner = resp.get("response") if resp.get("subtype") == "success" else None
         if isinstance(inner, dict) and inner.get("mode"):
-            self.mode = inner["mode"]
-            self.opts["mode"] = inner["mode"]
-            self.save()
+
+            def chosen():
+                self.mode = inner["mode"]
+                self.opts["mode"] = inner["mode"]
+
+            return self.keeps(chosen)
+        return True
 
     def behind(self):
         """What the log alone knows of the conversation's course, by the message each
@@ -7284,7 +7364,9 @@ class Daemon:
         again, finds what was asked still true: the same Claude Code, the same
         folders (the layer is written whole: of two folders added at once the second
         took the first out). Else that is asked anew: of the Claude Code a start
-        brought meanwhile, which has not got the folder from its arguments."""
+        brought meanwhile, which has not got the folder from its arguments.
+        Kept and said (the `dirs` line) in one step with the look at the daemon's last
+        word (see keeps): behind it the folder is not kept, and the reason is GOING."""
         not_taken = "Claude Code did not take the folder"
         asked = None
         while True:
@@ -7292,8 +7374,12 @@ class Daemon:
                 dirs = [d for d in (self.opts.get("add_dirs") or []) if d != path] + [path]
                 claude = self.proc if self.running() else None
                 if claude is None or asked == (claude, dirs):
-                    self.opts["add_dirs"] = dirs
-                    return dirs, None
+
+                    def added(dirs=dirs):
+                        self.opts["add_dirs"] = dirs
+                        self.since_init.add("dirs")
+
+                    return (dirs, None) if self.keeps(added, ("dirs", {"dirs": dirs, "added": path})) else (None, GOING)
             asked = (claude, dirs)
             none, why = object(), not_taken  # in place of a reason: no answer came; and what is said of that
             try:
@@ -8265,8 +8351,16 @@ class Daemon:
                     self.written.remove(uuid)
                 raise
             self.at_rest = False  # a turn will begin
-            self.log.append("u", {"type": "user", "uuid": uuid, "text": Said(cmd.get("text") or ""), "images": cmd.get("images") or [],
-                                  "files": [path for path in files if named_whole(path)], "local": cmd.get("local") or None})
+            row = self.log.append("u", {"type": "user", "uuid": uuid, "text": Said(cmd.get("text") or ""), "images": cmd.get("images") or [],
+                                        "files": [path for path in files if named_whole(path)], "local": cmd.get("local") or None})
+            if row is None:
+                # No row behind the daemon's last word (see Log.append): the Claude Code
+                # that was handed the message is ended, and "ok" was answered for a
+                # message that stands nowhere in the slot. Told to come again, and not
+                # known as taken: the pane sends it once more when this daemon is gone.
+                if uuid in self.written:
+                    self.written.remove(uuid)
+                return {"ok": False, "error": GOING}
             if self.state in ("idle", "starting"):
                 self.state = "running"
             if uuid:
@@ -8474,6 +8568,8 @@ class Daemon:
             self.run_shell(cmd)
         finally:
             self.shells.discard(threading.current_thread())
+            self.shell_asked.pop(threading.current_thread(), None)
+            self.lines_said.discard(threading.current_thread())
 
     def run_shell(self, cmd):
         """A "!" command of the person: run here, shown in the pane, and told to Claude in
@@ -8528,7 +8624,28 @@ class Daemon:
         with self.sending:
             if cmd.get("uuid") in self.written:
                 self.written.remove(cmd.get("uuid"))
-        self.note("error", text="%s was not run: %s" % (fenced(command), why))
+        # (Once: the daemon's last word may have said it for this line: see last_look.)
+        with self.last_word:
+            me = threading.current_thread()
+            if me in self.lines_said:
+                return
+            if me in self.shell_asked:
+                self.lines_said.add(me)
+            self.note("error", text="%s was not run: %s" % (fenced(command), why))
+
+    def last_look(self):
+        """With the lock of the last word held, right before it is said: every "!" line
+        that was answered yes and has neither its row nor the line that says it was
+        not run gets that line now, from here. Its own thread says it otherwise
+        (run_shell, shell), and the daemon's end waits for that thread a while
+        (lines_say): one that had not begun by then, or that stood somewhere for
+        longer, said it behind the last word, to nobody: "ok" was answered for a
+        line that is nowhere in the log. And such a line does not run afterwards:
+        its row is written in one step with the look at this word (see shell)."""
+        for line, command in list(self.shell_asked.items()):
+            if line in self.shells and line not in self.lines_said:
+                self.lines_said.add(line)
+                self.note("error", text="%s was not run: %s" % (fenced(command), GOING))
 
     def end_shells(self):
         """The daemon ends, and what still runs of the person's "!" commands with it, each
@@ -8726,7 +8843,16 @@ class Daemon:
             with self.shell_starts:
                 if self.stopping:
                     raise NotRun(GOING)
-                self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+                # (The row in one step with the look at the last word, which says
+                # "was not run" for a line without one: see last_look. Behind that
+                # word there is no row, and no shell is started under none.)
+                with self.last_word:
+                    me = threading.current_thread()
+                    if self.said_last or me in self.lines_said:
+                        raise NotRun(GOING)
+                    self.log.append("u", {"type": "bash", "uuid": uid, "out": out_uuid, "command": command})
+                    if me in self.shell_asked:
+                        self.lines_said.add(me)
                 mine.append(start())
                 self.shell_by[mine[0]] = command
                 self.shell_procs.add(mine[0])
@@ -8866,22 +8992,48 @@ class Daemon:
                 refused = self.woken()
                 if refused:
                     return refused
-                if uuid:
-                    self.written.append(uuid)
-                    del self.written[:-200]
                 shell = threading.Thread(target=self.answered_shell, args=(cmd,), daemon=True)
-                self.shells.add(shell)
-            shell.start()
+                # Counted in one step with the look at the daemon's last word: a line
+                # that is counted before that word has its row or the line that says it
+                # was not run, from its own thread or from the last word itself (see
+                # last_look); behind it the line is not taken (GOING). Looked at in
+                # `woken` alone, a line whose answer was "ok" began behind that word
+                # and said nothing.
+                with self.last_word:
+                    if self.said_last:
+                        return {"ok": False, "error": GOING}
+                    if uuid:
+                        self.written.append(uuid)
+                        del self.written[:-200]
+                    self.shells.add(shell)
+                    self.shell_asked[shell] = cmd.get("command") or ""
+            try:
+                shell.start()
+            except Exception:
+                # (Counted no more: it held the daemon awake for good, and the last
+                # word would say of it what whoever asked is told right here.)
+                self.shells.discard(shell)
+                self.shell_asked.pop(shell, None)
+                with self.sending:
+                    if uuid in self.written:
+                        self.written.remove(uuid)
+                raise
             return {"ok": True}
         if op == "control":
             req = cmd.get("request") or {}
             then = None
+            kept = []  # whether what Claude Code took is kept for later starts (see keeps)
             if req.get("subtype") == "set_permission_mode":
-                then = self.mode_chosen
+                then = lambda resp: kept.append(self.mode_chosen(resp))  # noqa: E731
             elif req.get("subtype") == "set_model":
                 model = req.get("model")
-                then = lambda resp: self.model_chosen(model, resp)  # noqa: E731
-            return dict(self.control(req, wait=float(cmd.get("wait") or 0), then=then), ok=True)
+                then = lambda resp: kept.append(self.model_chosen(model, resp))  # noqa: E731
+            answer = self.control(req, wait=float(cmd.get("wait") or 0), then=then)
+            if False in kept:
+                # Claude Code took it a moment before it was ended, and its answer came
+                # behind the daemon's last word: in no file, so not answered as taken.
+                return {"ok": False, "error": GOING}
+            return dict(answer, ok=True)
         if op == "respond":
             return self.op_respond(cmd)
         if op == "interrupt":
@@ -8914,10 +9066,16 @@ class Daemon:
             here = os.path.realpath(self.cwd)
             if not named or named not in (here, repository_of(here)):
                 return {"ok": False, "error": "that is not this conversation's folder"}
-            if not trust_folder(named):
-                self.trust_held = named
 
             def trusted():
+                # The yes is kept here, under the lock every start takes and behind
+                # that lock's look at whether the daemon is ending (see starts): a
+                # daemon that is told GOING before it comes here has written nothing,
+                # and its end waits for a yes that is being written. Kept before
+                # that look, a yes whose thread was slow was written behind the
+                # daemon's last word.
+                if not trust_folder(named):
+                    self.trust_held = named
                 # Taken by one answer: the same answer come twice starts nothing more.
                 waiting, self.wants_trust = self.wants_trust, None
                 return not waiting or self.spawn(waiting if isinstance(waiting, str) else self.session_id)
@@ -8934,8 +9092,10 @@ class Daemon:
             if error:
                 return {"ok": False, "error": error}
             inner = inner or {}
-            if inner.get("status") == "ok" and inner.get("cwd"):
-                self.moved_to(inner["cwd"], noted=bool(inner.get("changed")))
+            if inner.get("status") == "ok" and inner.get("cwd") and not self.moved_to(inner["cwd"], noted=bool(inner.get("changed"))):
+                # (Claude Code moved, a moment before it was ended, and this daemon
+                # keeps the folder no more: see keeps.)
+                return {"ok": False, "error": GOING}
             return {"ok": True, "result": inner}
         if op == "adddir":
             # /add-dir has no headless twin: the folder goes into the session's flag settings
@@ -8943,18 +9103,16 @@ class Daemon:
             path = os.path.realpath(os.path.join(self.cwd, os.path.expanduser(cmd.get("path") or "")))
             if not os.path.isdir(path):
                 return {"ok": False, "error": "no such folder: %s" % path}
-            dirs, error = self.add_dir(path)
-            if error:
-                return {"ok": False, "error": error}
-            self.save()
-            self.since_init.add("dirs")
             # Behind the daemon's last word nothing is written (see save, note): the
             # folder was in no file and no line, and "ok" was answered with it. Told to
             # come again, as what would start Claude Code is (GOING): the pane sends it
-            # once more when this daemon is gone. By the line itself, which is written
-            # or not in one step with the look at the last word.
-            if self.note("dirs", dirs=dirs, added=path) is None:
-                return {"ok": False, "error": GOING}
+            # once more when this daemon is gone. And the folder is kept, its line
+            # written and "ok" answered, or none of the three (see add_dir, keeps):
+            # kept first and said afterwards, the daemon's closing save wrote a folder
+            # whose line then came behind the last word, under the answer GOING.
+            dirs, error = self.add_dir(path)
+            if error:
+                return {"ok": False, "error": error}
             return {"ok": True, "dirs": dirs, "path": path}
         if op == "detach":
             self.detached_at = time.time()
@@ -9201,27 +9359,53 @@ class Daemon:
         numbers or of memory for a moment) ended this loop, and so did a thread that
         could not be started: the daemon lived on, deaf to every message, Stop and
         answer to a card, and nothing replaced it. It goes on after a moment; the
-        caller that got no thread is let go."""
-        while not self.stopping:
+        caller that got no thread is let go.
+        And while the daemon ENDS, until it shuts its door (see run): the loop left at
+        `stopping`, and the socket stood there for the second or two that Claude Code
+        takes to leave, taking nobody. A message sent in that time connected, waited,
+        and was reset when the socket was closed ("the pane's helper did not answer:
+        [Errno 104] Connection reset by peer", which is neither the daemon's word that
+        it is going nor the sender's that nobody is there: the pane showed that line
+        raw). Each is answered now as `handle` answers a daemon that ends: a message is
+        told to come again (GOING), `status` says how things stand."""
+        while not self.door_shut:
             try:
                 conn, _ = server.accept()
             except socket.timeout:
                 continue
             except OSError:
-                if self.stopping:
-                    break  # (the socket was closed: the daemon ends)
+                if self.door_shut:
+                    break  # (the socket was closed: the daemon has ended)
                 time.sleep(ACCEPT_AGAIN_S)
                 continue
+            self.take(conn)
+
+    def take(self, conn):
+        """A caller's command, on a thread of its own (see serve_socket)."""
+        try:
+            threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
+        except Exception as e:
+            self.say("a command could not be taken: %r" % (e,))
+            self.traced(e)
             try:
-                threading.Thread(target=self.serve_one, args=(conn,), daemon=True).start()
-            except Exception as e:
-                self.say("a command could not be taken: %r" % (e,))
-                self.traced(e)
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-                time.sleep(ACCEPT_AGAIN_S)
+                conn.close()
+            except Exception:
+                pass
+            time.sleep(ACCEPT_AGAIN_S)
+
+    def last_callers(self, server):
+        """The socket's name is gone (see run): whoever connected before that and was
+        not taken yet is taken and answered, until nobody came for a moment (DOOR_S),
+        and no more of them than DOOR_MOST. Closed with one of them still waiting, the
+        socket reset that caller. (The loop that takes callers may be at the socket
+        too: each caller comes to one of the two.)"""
+        try:
+            server.settimeout(DOOR_S)
+            for _ in range(DOOR_MOST):
+                conn, _ = server.accept()
+                self.take(conn)
+        except OSError:
+            pass  # (nobody more: a wait that ended is one)
 
     def from_claude(self, conn):
         """Whether the process on the other end was started by this session's Claude Code
@@ -9339,6 +9523,13 @@ class Daemon:
                 else:
                     reply = self.handle(cmd)
                     unstarted = self.came_to_nothing(cmd, reply)
+            except Shut as e:
+                # Nobody to write to, in a daemon that is ending: it ended Claude Code
+                # itself, and says what such a daemon says (GOING: the pane sends the
+                # command again when it is gone). Callers are taken through the whole
+                # end now (see serve_socket), and "/cd" in that second was answered
+                # "Claude Code is not running".
+                reply = self.going() or {"ok": False, "error": str(e)}
             except Exception as e:
                 reply = {"ok": False, "error": str(e)}
             conn.sendall((as_json(reply) + "\n").encode("utf-8"))
@@ -9373,7 +9564,13 @@ class Daemon:
                         os.unlink(os.path.join(self.dir, name))
                 except OSError:
                     pass
-        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd, **self.copy_said())
+        # (`mode`: the one the start that follows is given, where it is given one, as a
+        # `reset` says it: see mode_next. The pane starts its picture over at this line
+        # and has a word of its own for the mode only where it saw the conversation
+        # asleep first: a daemon that ended under a connected pane and was woken showed
+        # "ask" while the history was read back.)
+        mode = self.mode_next()
+        self.note("bridge", version=VERSION, pid=os.getpid(), cwd=self.cwd, **self.copy_said(), **({"mode": mode} if mode else {}))
         # The slot's state is this daemon's from here on: what the one before left in the
         # file (stopped, handed over) is not read as how things stand while this one starts.
         self.save()
@@ -9405,7 +9602,7 @@ class Daemon:
             else:
                 self.spawn(self.session_id)
         while not self.stopping:
-            self.ending.wait(1.0)
+            self.ending.wait(LOOK_S)
             if self.stopping:
                 break
             if self.adopts:
@@ -9426,12 +9623,22 @@ class Daemon:
         self.shells_ended = True  # (in the slot's file with the save below: see jobs_orphaned)
         self.state = "stopped"
         with self.last_word:
+            self.last_look()
             self.note("bridge_exit")
             self.said_last = True
         self.save(last=True)  # (the slot's file as the daemon leaves it: no save follows, see save)
+        # The door is shut in three steps: nobody new is taken (the name is gone: a
+        # sender finds no socket and says that nobody is there, `dead`), whoever had
+        # connected before is answered (last_callers), and only then is the socket
+        # closed: closed first, it reset every caller that still waited in it.
+        self.door_shut = True
+        try:
+            os.unlink(sock_path)
+        except OSError:
+            pass
+        self.last_callers(server)
         try:
             server.close()
-            os.unlink(sock_path)
         except OSError:
             pass
         try:

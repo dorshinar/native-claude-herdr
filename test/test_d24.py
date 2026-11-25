@@ -21,6 +21,15 @@ puts the pane's state back to `running` or `requires_action`.
 that says a line into the dead Claude Code's output more often than every LAST_WORDS_S
 kept the state `running` for as long as it spoke. The wait has an end no line moves:
 LAST_WORDS_MOST_S from when the process was first seen over.
+
+Pass 26 (the performance lens): these two classes waited 47 s on real seconds (the
+daemon's look once a second, three seconds of last words, a holder that speaks for
+three more). The waits are patched down here (LOOK, and each class's own), each kept
+apart from the next by what a loaded machine adds: a holder that speaks every tenth of a
+second against a wait of six tenths (it was every half second against one second: the
+same half second of slack), the bound that no line moves three times the wait as before.
+What each test holds is what it held (the tests lens' mutants G01 to G13 against this
+file: see the ledger, "Left by d26").
 Run: timeout 200 python3 -m unittest discover -s test -p 'test_d24.py' -v
 """
 import os
@@ -35,6 +44,7 @@ from unittest import mock
 import test_bridge as tb
 
 bridge = tb.bridge
+LOOK = 0.25  # the daemon's own clock in these tests (bridge.LOOK_S: a second)
 
 # Claude Code as a process of its own (the daemon reads a real pipe, which stays open
 # while anybody holds it). It answers what it is asked; at the first message of the
@@ -44,7 +54,7 @@ bridge = tb.bridge
 #   feeds:S   the same, and the child says a line every S seconds (for 25 s at most):
 #             a message of Claude's, "fed 1", "fed 2", …, which the daemon writes as it
 #             comes and the pane reads as a turn under way
-#   slow      LIVES, says eight lines 0.4 s apart, and ends (exit 0)
+#   slow      LIVES, says eight lines 0.25 s apart, and ends (exit 0)
 #   dies      dies (exit 1)
 #   stays     stays
 STAND_IN = r"""
@@ -79,7 +89,7 @@ for line in sys.stdin:
             os.rename(pidfile + '.tmp', pidfile)
         if how == 'slow':
             for n in range(8):
-                time.sleep(0.4)
+                time.sleep(0.25)
                 say({'type': 'system', 'subtype': 'status', 'status': 'word %d' % n})
             os._exit(0)
         if how != 'stays':
@@ -101,6 +111,9 @@ class Held(unittest.TestCase):
 
     def setUp(self):
         self.pids = []
+        look = mock.patch.object(bridge, "LOOK_S", LOOK)
+        look.start()
+        self.addCleanup(look.stop)  # (behind the daemon's end: what is added later is done first)
         self.addCleanup(self.end_mine)
 
     def end_mine(self):
@@ -211,14 +224,19 @@ class Held(unittest.TestCase):
 
 
 class TheEndOfOneGivenUpOn(Held):
-    """24D1. LAST_WORDS_S is a second here: `kill_claude` waits that long for the reader,
-    and the look (`end_unsaid`) does not come while an end or a start is under way."""
+    """24D1. LAST_WORDS_S is four tenths of a second here (WAIT): `kill_claude` waits
+    that long for the reader, and the look (`end_unsaid`) does not come while an end or
+    a start is under way (it comes after LAST_WORDS_S at the earliest, at the daemon's
+    next look: the end is told right behind the message)."""
+
+    WAIT = 0.4
 
     def ended(self, slot, end):
         d, thread = self.serves(slot, "holds")
-        holder, _died = self.dies_held(d)
-        self.assertEqual((d.state, self.exits(d)), ("running", []))
-        with mock.patch.object(bridge, "LAST_WORDS_S", 1.0):
+        with mock.patch.object(bridge, "LAST_WORDS_S", 30.0):  # (the look says nothing before the end is told)
+            holder, _died = self.dies_held(d)
+            self.assertEqual((d.state, self.exits(d)), ("running", []))
+        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT):
             end(d)
             thread.join(25)
         self.assertFalse(thread.is_alive())
@@ -264,8 +282,9 @@ class TheEndOfOneGivenUpOn(Held):
 
     def started_over(self, slot, cmd, reason):
         d, thread = self.serves(slot, "holds", "stays")
-        holder, _died = self.dies_held(d)
-        with mock.patch.object(bridge, "LAST_WORDS_S", 1.0):
+        with mock.patch.object(bridge, "LAST_WORDS_S", 30.0):  # (the look says nothing before the command comes)
+            holder, _died = self.dies_held(d)
+        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT):
             answer = d.handle(cmd)
         self.assertEqual(answer.get("ok"), True, answer)
         self.rests(d, 2)
@@ -277,8 +296,12 @@ class TheEndOfOneGivenUpOn(Held):
         self.assertNotEqual(d.state, "exited")
         # The look, two rounds of it with nothing to wait for: the end that was said
         # is not said again, and is not the next one's.
-        with mock.patch.object(bridge, "LAST_WORDS_S", 0.2), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 0.4, create=True):
-            time.sleep(2.3)
+        looks = []
+        real = d.end_unsaid
+        d.end_unsaid = lambda: (looks.append(1), real())[1]
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.1), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 0.2, create=True):
+            self.assertTrue(tb.until(lambda: len(looks) >= 4, 20))
+        d.end_unsaid = real
         self.assertEqual(self.exits(d), [(1, None)])
         # The pipe is let go while the next one runs: the old reader's own end.
         self.assertEqual(len(self.readers(d)), 2)
@@ -382,7 +405,7 @@ class TheEndOfOneGivenUpOn(Held):
         self.dies_held(d)
         self.assertTrue(tb.until(lambda: len(at) >= 1, 10))
         began = time.time()
-        with mock.patch.object(bridge, "LAST_WORDS_S", 1.0):
+        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT), mock.patch.object(bridge, "GIVEN_UP_S", 0.4):
             self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
             thread.join(25)
         self.assertFalse(thread.is_alive())
@@ -398,10 +421,10 @@ class TheEndOfOneGivenUpOn(Held):
 
 
 class TheHolderSpeaks(Held):
-    """24D2. LAST_WORDS_S is a second here and LAST_WORDS_MOST_S three: the look comes
-    once a second."""
+    """24D2. LAST_WORDS_S is six tenths of a second here and LAST_WORDS_MOST_S three
+    times that: the look comes four times a second (LOOK)."""
 
-    WAIT, MOST = 1.0, 3.0
+    WAIT, MOST = 0.6, 1.8
 
     def said_within_the_bound(self, slot, every, again=False):
         d, thread = self.serves(slot, "feeds:%s" % every, "feeds:%s" % every, "stays")
@@ -420,7 +443,7 @@ class TheHolderSpeaks(Held):
             # What the holder says from here on is read and dropped.
             self.assertTrue(bridge.alive(holder))
             heard, lines = d.lines_heard, len(tb.log_of(d))
-            time.sleep(1.2)
+            time.sleep(0.6)
             self.assertEqual((d.lines_heard, len(tb.log_of(d))), (heard, lines))
             self.in_order(d, over=False)
             if again:
@@ -438,8 +461,10 @@ class TheHolderSpeaks(Held):
         self.assertFalse(thread.is_alive())
         self.in_order(d, ends=2 if again else 1)
 
-    def test_a_line_every_half_second(self):
-        self.said_within_the_bound("d24d2a", 0.5, again=True)
+    def test_a_line_every_tenth_of_a_second(self):
+        # (Less often than the look comes, more often than the wait: it was every half
+        # second against a look once a second and a wait of one.)
+        self.said_within_the_bound("d24d2a", 0.1, again=True)
 
     def test_a_line_every_hundredth_of_a_second(self):
         # (A line between the look's two steps too: there is no step a line moves.)
@@ -471,10 +496,16 @@ class TheHolderSpeaks(Held):
             return real(msg)
 
         d.on_message = on_message
-        with mock.patch.object(bridge, "LAST_WORDS_S", 0.3), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 1.0, create=True):
+        looks = []
+        look = d.end_unsaid
+        d.end_unsaid = lambda: (looks.append(1), look())[1]
+        # (Eight lines a quarter of a second apart: longer between two than the wait, longer in all than the bound.)
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.15), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 0.6, create=True):
             self.assertEqual(d.handle({"op": "user", "text": "hello", "uuid": "m1"}).get("ok"), True)
             self.assertTrue(tb.until(lambda: self.exits(d), 20))
-            time.sleep(2.2)
+            behind = len(looks)
+            self.assertTrue(tb.until(lambda: len(looks) >= behind + 3, 20))
+        d.end_unsaid = look
         self.assertEqual(seen, [("word %d" % n, 0, None) for n in range(8)])
         self.assertEqual((self.exits(d), d.unheard, d.state), ([(0, None)], None, "exited"))
         self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
@@ -485,8 +516,8 @@ class TheHolderSpeaks(Held):
     def test_last_words_longer_than_the_wait_are_taken_whole(self):
         # d23's twin with both waits: a dead Claude Code's last words, taken slowly
         # (three seconds in all), end before the bound that no line moves.
-        d, thread = self.serves("d24d2e", "feeds:0.25")
-        with mock.patch.object(bridge, "LAST_WORDS_S", 0.5), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 30.0, create=True):
+        d, thread = self.serves("d24d2e", "feeds:0.1")
+        with mock.patch.object(bridge, "LAST_WORDS_S", 0.6), mock.patch.object(bridge, "LAST_WORDS_MOST_S", 30.0, create=True):
             holder, _died = self.dies_held(d)
             self.assertTrue(tb.until(lambda: d.lines_heard >= 12, 10))
             self.assertEqual((self.exits(d), d.unheard), ([], None))

@@ -160,7 +160,12 @@ class NothingIsWrittenBehindTheLastWord(unittest.TestCase):
                 early.join(10)
                 run[0].join(20)
             self.assertFalse(run[0].is_alive())
-        self.assertEqual(order[0][0], "early")
+        # (Not "the first of all": on a loaded machine the daemon's own save behind its
+        # start of Claude Code may come after this test's hand is on write_json, and
+        # before `early`: seen once in pass 26, in a whole run.)
+        who = [name for name, _state in order]
+        self.assertEqual(who.count("early"), 1)
+        self.assertLess(who.index("early"), len(who) - 1)
         self.assertEqual(order[-1][1], "stopped")
         self.assertEqual(bridge.read_json(slot_file(d), {})["state"], "stopped")
         self.assertEqual(half_written(d), [])

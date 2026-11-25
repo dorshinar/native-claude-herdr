@@ -77,6 +77,9 @@ class AShellATestLeftWaiting(unittest.TestCase):
             ("test_daemon9a.py", "while [ -d %s ] && [ ! -e %s ] && [ $n -lt %d ]; do"),
             # Over its own arguments, one fewer at each round.
             ("test_daemon9a.py", 'while [ $# -gt 0 ] && [ "$1" != "--" ]; do'),
+            # Until the sleeping test has said its number, or six hundred looks (a line
+            # planted in the copy of tools/test.sh: a signal at that very line).
+            ("test_d25_sh.py", 'while [ ! -e "$D25_PID" ] && [ "$n" -lt 600 ]; do'),
         }
         loops = set()
         for path in sorted(glob.glob(os.path.join(tb.HERE, "test_*.py"))):

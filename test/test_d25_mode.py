@@ -29,15 +29,11 @@ MODES = re.findall(r"'([A-Za-z]+)'", re.search(r"const PERMISSION_MODES = new Se
 
 
 def as_the_pane_reads(argv):
-    """store.js `modeGiven`, word for word: the mode a start's line names."""
-    given = None
-    for n, word in enumerate(argv):
-        if not isinstance(word, str) or not word.startswith("--permission-mode"):
-            continue
-        mode = (argv[n + 1] if n + 1 < len(argv) else None) if word == "--permission-mode" else word[18:] if word.startswith("--permission-mode=") else None
-        if isinstance(mode, str) and mode in MODES:
-            given = mode
-    return given
+    """The mode a start's line names, as the pane reads it (store.js `modeGiven`). Since
+    26Q2 no port of the pane's rule stands here: it and the daemon's `mode_given` are
+    held to ONE table of argument lists (test/d26-modes.json: test_d26_modes.py,
+    d26-modes.test.mjs), and the daemon's function reads for both."""
+    return bridge.mode_given(argv)
 
 
 def lines(d, since=0):
@@ -131,7 +127,9 @@ class TheResetLineNamesTheModeOfTheNextStart(unittest.TestCase):
                 said = [one for one in lines(d) if one[0] in ("reset", "spawn")][-2:]
                 self.assertEqual([kind for kind, _mode in said], ["reset", "spawn"], opts)
                 self.assertEqual(said[0][1], said[1][1], opts)
-                want = "auto" if "--permission-mode=auto" in args else "dontAsk" if "dontAsk" in args else "plan" if any("plan" in a for a in args) else mode
+                # (26Q2: an option without its value, and the program does not start: no mode is named.)
+                want = None if args == ["--permission-mode"] else \
+                    "auto" if "--permission-mode=auto" in args else "dontAsk" if "dontAsk" in args else "plan" if any("plan" in a for a in args) else mode
                 self.assertEqual(said[0][1], want, opts)
 
     def test_the_words_of_a_start_and_the_mode_they_name(self):

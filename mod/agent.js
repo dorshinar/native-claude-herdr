@@ -83,6 +83,7 @@ import {
   placeOf,
   roomless,
   stateOf,
+  stranded,
   takesBlock,
   terminalsOf,
   traded,
@@ -1778,6 +1779,8 @@ export class Agent {
   //      pane is the first of the tab's panes and not the only one, else after every
   //      pane; only other stand-ins' blocks are beyond it;
   //   3. the pane stands in a place with room: none sized `px: 0`, no `max: 0` on it.
+  //      And so does every pane of its tab that is nobody's to look after (his
+  //      terminal): no pane is left in a stand-in's place.
   // It holds at every rest: once nothing this copy asked is out and every wait of its
   // own is over. In between it is broken by the person (pane.swap trades two blocks
   // and the size stays with the place; a pane closed in a stand-in's place; a pane
@@ -1785,7 +1788,7 @@ export class Agent {
   // dead terminal's block out, and reads a write a moment late) and by nobody else:
   // every write of the mod's own leaves the document no worse by 1 and 3 (the block
   // written at its end, `placeBlock`; the three of `settle`: a trade, a move, the
-  // pane's size given up; `probe`, which takes the block out whole). A trade back
+  // size of a place of no room given up; `probe`, which takes the block out whole). A trade back
   // may give the tab another first pane, and so a block another end (2): the block
   // follows, once a minute at most (MOVE_EVERY), and not while its conversation is
   // on its way to a terminal (`heldMove`).
@@ -1879,25 +1882,35 @@ export class Agent {
           run('pane.swap', { pane: block, target: this.paneId });
         return;
       }
-      // (Only into a layout the app reads, as every write here.)
-      if (lost.doc && layoutOf(machine) === 'ready') {
-        try {
-          await this.core('doc.set', {
-            name: DOC,
-            on: machine,
-            value: lost.doc,
-            version: doc.version,
-          });
-        } catch (error) {
-          // Another writer came first: read again at the next tick, a few times in a
-          // row, as below. (The pane is still found so: an order that changes under
-          // this is looked into for that alone, see astray.)
-          if (!readAgain(error, met)) throw error;
-          this.met = met + 1;
-          this.settleAt = Date.now();
-        }
-        return;
+    }
+    // And a pane of the tab that is nobody's to look after (his terminal: a shell, the
+    // one his conversation went to) in a stand-in's place, with no stand-in left to
+    // trade with (standin.js `stranded`): the same, by whichever copy of the tab
+    // looks. (He handed the conversation over and traded the terminal's pane with
+    // the block in the second in which its prompt came up: the stand-in was retired
+    // there, and the terminal he was to type in had no room for good.) Looked into
+    // once more after it: which end is the block's may have changed with it.
+    const others = back || lost ? null : stranded(doc.value, tab, theirs);
+    if (others) this.settleAt = backoff(2000, this.settles - 1, 4);
+    const given = lost?.doc ?? others?.doc ?? null;
+    // (Only into a layout the app reads, as every write here.)
+    if (given && layoutOf(machine) === 'ready') {
+      try {
+        await this.core('doc.set', {
+          name: DOC,
+          on: machine,
+          value: given,
+          version: doc.version,
+        });
+      } catch (error) {
+        // Another writer came first: read again at the next tick, a few times in a
+        // row, as below. (The pane is still found so: an order that changes under
+        // this is looked into for that alone, see astray.)
+        if (!readAgain(error, met)) throw error;
+        this.met = met + 1;
+        this.settleAt = Date.now();
       }
+      return;
     }
     const moved = back
       ? null

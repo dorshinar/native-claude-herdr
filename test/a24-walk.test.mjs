@@ -43,6 +43,8 @@
 // layout's clauses are asked by ONE function, standin.js `breaches` (the rule that
 // agent.js has in words, above `astray`), and the walk holds three things more:
 // - "place": the block stands at its end of the tab (the rule's second clause);
+// - a pane has room whoever's it is: the terminals he has, in a tab where a copy
+//   runs, are asked after too (26A8: the terminal his conversation went to);
 // - "write": every write of the layout by the mod itself goes through the rule as
 //   it is made: one after which a pane has no room, or a stand-in's block has some,
 //   where it was not so before, and still is three looks later;
@@ -112,6 +114,11 @@ const NAMED = {
     29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571, 26900230,
     26900754, 67103061,
   ],
+  // 26A8, the table "p26" (the layout's rule asked of the terminals he has too): the
+  // terminal his conversation went to, traded with the stand-in's block in the
+  // second in which the stand-in was retired, left with no room (agent.js `settle`,
+  // standin.js `stranded`).
+  his: [81100149],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.A24_SEEDS) || 0;
@@ -464,6 +471,7 @@ test(
   'the layout’s rule: the first seeds of the table "burst" (acts on the layout a moment apart, moments in which no copy looks), and of every table with one rest more in the middle of the walk',
   { timeout: LIMIT },
   async t => {
+    await walked(t, NAMED.his, P26);
     await walked(t, range(1, 400), BURST, 6000, 40);
     await walked(t, range(1, 200), { ...BURST, acts: 14 }, 3000, 10);
     for (const how of [
@@ -482,7 +490,9 @@ test(
   { timeout: LIMIT },
   async () => {
     for (const [plant, seeds, how, kind] of [
-      ['first', [72, 92, 111], { acts: 16, mode: 'twins' }, 'layout'],
+      // (Not twins seed 72, which flagged it too: the pane it left without room gets
+      // its room from another copy of the tab since 26A8.)
+      ['first', [92, 111, 153], { acts: 16, mode: 'twins' }, 'layout'],
       ['first', [19, 169, 178], BURST, 'layout'],
       ['twice', [9, 30, 45], { acts: 16, mode: 'twins' }, 'write'],
       ['twice', [111, 136, 156], BURST, 'write'],

@@ -321,14 +321,26 @@ function scene(drop, lag) {
   // are looked into by the pane's own copy: for a pane that does not run, a swap made
   // before that waits until its tab is shown, and nobody sees it meanwhile.
   // test/a24-room.test.mjs: the copies that begin after the swap trade the two back.)
+  // And the panes of the terminals he has (the one his conversation went to) in a
+  // tab where a copy runs: no pane of his is left in a stand-in's place, whoever's
+  // it is (the copies of its tab look into every order of it).
   S.asked = () => {
     const runs = new Set(S.open.filter(p => p.copy).map(p => bare(p.pane)));
+    const tabs = new Set(S.open.filter(p => p.copy).map(p => bare(p.tab)));
+    const his = [];
+    for (const space of world.machine(null).doc.value.spaces)
+      for (const tab of space.tabs)
+        for (const block of tab.root.children) {
+          const terminal = world.terms.get(block.content?.terminal);
+          if (tabs.has(tab.id) && terminal?.state === 'live' && !terminal.labels[LABEL])
+            his.push(block.id);
+        }
     return {
       standIns: world
         .live(null)
         .filter(t => runs.has(t.labels[LABEL]))
         .map(t => ({ terminal: bare(t.address), pane: t.labels[LABEL] })),
-      panes: [...runs],
+      panes: [...runs, ...his],
     };
   };
   // (The rule's clauses of ROOM, 1 and 3: which end of the tab is a block's, 2, may
@@ -1105,7 +1117,7 @@ function judge(S) {
     const p = S.open.find(x => bare(x.pane) === b.pane);
     if (b.rule === 3)
       fails.push(
-        `layout: pane ${p.n} has no room (it sits in a stand-in's place)`
+        `layout: ${p ? `pane ${p.n}` : "a terminal's pane"} has no room (it sits in a stand-in's place)`
       );
     else if (b.rule === 1) fails.push(`layout: ${b.words}`);
     // (Its end of the tab is not held while its conversation is on its way to a

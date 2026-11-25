@@ -2141,7 +2141,7 @@ export class Composer {
 
   // Whether Enter on the picked row only writes its name, for what the command takes:
   // one that takes arguments and is not typed whole (one of the pane's only where it
-  // must have them: "<folder>"). `submitText` asks the same of the row it takes.
+  // must have them: "<folder>"). `submitText` asks this of the row it takes.
   completes(picked, typed) {
     return Boolean(
       picked.hint &&
@@ -2957,13 +2957,9 @@ export class Composer {
     const s = this.slash(pressed);
     if (s && s.pick >= 0) {
       const picked = s.items[s.pick];
-      // A command that takes arguments is completed for them; one that takes none runs.
-      if (
-        picked.hint &&
-        (picked.source !== 'pane' || picked.hint.startsWith('<')) &&
-        text.trim() !== `/${picked.name}`
-      )
-        return this.complete(picked, cx);
+      // A command that takes arguments is completed for them; one that takes none runs
+      // (`completes`: the one rule, which the footer's word for Enter asks too).
+      if (this.completes(picked, text)) return this.complete(picked, cx);
       text = `/${picked.name}`;
     }
     const files = this.files;

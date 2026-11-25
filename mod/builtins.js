@@ -1036,7 +1036,8 @@ class Builtins {
             await s.wakeHere();
           } catch (e) {
             // (`answered`: the daemon's own word, transport.js `send`. Any other
-            // failure started nothing as far as anybody knows: the link, the helper.)
+            // failure started nothing as far as anybody knows: the link, the helper,
+            // a daemon that was reached and gave no word.)
             this.byLink = e?.answered !== true;
             throw e;
           }

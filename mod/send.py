@@ -2,6 +2,11 @@
 
 One command to a slot's daemon over its socket; prints the daemon's answer (one JSON line).
 What it says itself is shown in the pane, so in the pane's word for the daemon: its helper.
+Its OWN answers in the daemon's place are marked by a field, never by their sentence (the
+pane tells "the daemon said no" from "nobody answered" by it: transport.js `send`):
+`dead` where no daemon was there to take the command, `unanswered` where one was reached
+and gave no word (its socket closed with nothing on it, or failed): the command may have
+been taken all the same. A daemon's own answer, a refusal too, passes as it is.
 Kept tiny on purpose, like tail.py: the pane runs it for every message and every request,
 and starting the whole bridge for that costs five times as long (so it imports next to
 nothing, and passes the JSON through without reading it). `@file` names a file that holds
@@ -13,9 +18,10 @@ import sys
 import time
 
 
-def say(error, dead=False):
+def say(error, dead=False, unanswered=False):
     text = str(error).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
-    print('{"ok": false, "error": "%s"%s}' % (text, ', "dead": true' if dead else ""))
+    mark = (', "dead": true' if dead else "") + (', "unanswered": true' if unanswered else "")
+    print('{"ok": false, "error": "%s"%s}' % (text, mark))
 
 
 def main(argv):
@@ -73,9 +79,9 @@ def main(argv):
         if buf:
             sys.stdout.write(buf.decode("utf-8", "replace").strip() + "\n")
         else:
-            say("no answer")
+            say("no answer", unanswered=True)
     except Exception as e:
-        say("the pane's helper did not answer: %s" % e)
+        say("the pane's helper did not answer: %s" % e, unanswered=True)
     finally:
         s.close()
     return 0

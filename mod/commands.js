@@ -282,10 +282,11 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
         // sentence, "… send that again", is for a message.)
         // Three things a failed stop can be. The daemon refused (`answered`: its
         // own word, transport.js `send`): Claude Code runs here as before. No answer
-        // came in time (`unanswered`), or the asking itself failed (the link, the
-        // helper): the stop may have arrived all the same, and the pane goes by
-        // what it finds next: the log's word that the conversation left, and no
-        // terminal with it in the list (builtins.js `back`).
+        // came (`unanswered`: none in time, or the daemon was reached and gave no
+        // word, which the sender says in its place), or the asking itself failed
+        // (the link, the helper): the stop may have arrived all the same, and the
+        // pane goes by what it finds next: the log's word that the conversation
+        // left, and no terminal with it in the list (builtins.js `back`).
         v.error = going(e)
           ? `Not opened in a terminal: this conversation is being put to sleep here. ${again(v, box, true)}`
           : e?.answered

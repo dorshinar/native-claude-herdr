@@ -18,7 +18,7 @@
 // on it, and the rows /help draws of them.
 import { focused, readTextFile, run as runApp, terminals } from 'herdr';
 
-import { handOverBegins, handOverOf, heldThere, listedBy, paneNow, typeThere, unfit } from './builtins.js';
+import { handOverBegins, handOverOf, heldThere, hurryBack, listedBy, paneNow, typeThere, unfit } from './builtins.js';
 import { closeFind, findCommand, findTyped, openFind, stepFind } from './findbar.js';
 import { joined, plural } from './format.js';
 import { MODES, commandOf, modeOf } from './input.js';
@@ -141,6 +141,15 @@ export const BESIDE = 'right';
 export const NOT_ONE_LINE =
   'Not opened in a terminal: what is typed there is one line, and this has a line break or a character that does not show.';
 
+// …where the conversation is in a terminal as far as the pane knows, and the app
+// lists none with it. ("Tries": the daemon refuses the start beside a Claude Code
+// that has the conversation.)
+const NOT_HERE =
+  "Not opened in a terminal: this conversation went to a terminal, and none with it is in the app's list. The pane tries to take the conversation back.";
+// …and where the stop got no answer at all: nobody knows whether Claude Code ended
+// here. (It said "could not be stopped" of a stop that had arrived, its answer lost.)
+const NO_ANSWER =
+  'Not opened in a terminal: no answer came when Claude Code was asked to end here. If it has ended, the pane tries to take the conversation back.';
 const ALREADY_THERE =
   'Not opened in a terminal: this conversation is in one already, and Claude Code still runs there. Go on there, or quit Claude Code there first.';
 // What he can do after a refusal that the next try may get past, by where his line is
@@ -191,6 +200,13 @@ async function besideThis(v, from) {
 // Not while a hand-over of this slot is under way (builtins.js HandOver, the one
 // record of it): his second Enter, or /terminal, while Claude Code is still ending
 // here opens nothing and ends nothing.
+// And only for a conversation that is HERE (or asleep and never handed off): one the
+// pane says is in a terminal, with none in the app's list, may be in a terminal the
+// list does not show yet, or nowhere. This pane cannot tell, whatever it remembers
+// (a pane loaded anew remembers nothing): the daemon can, by the start the way back
+// asks of it (builtins.js `back`, hurried from here), and nothing opens meanwhile.
+// (The record decided it: Enter, the mod loaded anew before the terminal was listed,
+// Enter on the line again: a second terminal.)
 // `line`: what is typed into the new Claude Code's prompt once it is up, and not
 // submitted (builtins.js `typeThere`); null: nothing, the terminal stays beside the
 // pane. A line that cannot stand in a prompt as one line of his is refused before
@@ -219,17 +235,25 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       : `Not opened in a terminal: one is being opened ${whose}.`;
     return false;
   }
-  // The terminal asked for before never was in the app's list, and the conversation
-  // is not here again: its Claude Code may run all the same (a list that is late),
-  // and only the daemon can tell, by the start the pane's clock asks of it
-  // (builtins.js `back`, within a second where nothing has the conversation).
-  // (His line had come back with "no terminal … appeared", he pressed Enter on it,
-  // and a second terminal opened beside the first: two Claude Codes on one
-  // conversation.)
-  if (under?.unseen() && v.session.handedOff) {
-    v.error = `Not opened in a terminal: the one asked for before is not in the app's list, and the pane has not got the conversation back. ${again(v, box, true)}`;
+  // The conversation is not here: it went to a terminal, and none with it is in the
+  // app's list. Its Claude Code may run all the same (a list that is late, a
+  // terminal that is not the app's), and only the daemon can tell, by the start the
+  // way back asks of it: sooner for this Enter. In the record's words where this
+  // pane asked for that terminal itself (his line had come back with "no terminal …
+  // appeared", he pressed Enter on it, and a second terminal opened beside the
+  // first: two Claude Codes on one conversation).
+  const notHere = () => {
+    hurryBack(v);
+    v.error = under?.unseen()
+      ? `Not opened in a terminal: the one asked for before is not in the app's list, and the pane has not got the conversation back. ${again(v, box, true)}`
+      : `${NOT_HERE} ${again(v, box, true)}`;
     return false;
-  }
+  };
+  // (But where this pane's own hand-over ended Claude Code here and asked for no
+  // terminal, HandOver `bare`: the stop was answered early, or the keyboard did not
+  // come back, and the pane told him to press Enter again.)
+  const bare = Boolean(under?.bare());
+  if (v.session.handedOff && !bare) return notHere();
   if (line !== null && unfit(line)) {
     v.error = NOT_ONE_LINE;
     return false;
@@ -246,6 +270,9 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       v.error = `Not opened in a terminal: ${e?.message ?? e}`;
       return false;
     }
+    // (The slot said, in that answer, that the conversation went to a terminal: this
+    // pane had not read it. Another pane's hand-over, another computer's.)
+    if (v.session.handedOff && !bare) return resumedIn(id) ? ((v.error = ALREADY_THERE), false) : notHere();
     if (id) {
       let gone;
       try {
@@ -253,9 +280,19 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
       } catch (e) {
         // (The daemon was on its last word for longer than the send waits: its own
         // sentence, "… send that again", is for a message.)
+        // Three things a failed stop can be. The daemon refused (`answered`: its
+        // own word, transport.js `send`): Claude Code runs here as before. No answer
+        // came in time (`unanswered`), or the asking itself failed (the link, the
+        // helper): the stop may have arrived all the same, and the pane goes by
+        // what it finds next: the log's word that the conversation left, and no
+        // terminal with it in the list (builtins.js `back`).
         v.error = going(e)
           ? `Not opened in a terminal: this conversation is being put to sleep here. ${again(v, box, true)}`
-          : `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`;
+          : e?.answered
+            ? `Not opened in a terminal: Claude Code could not be stopped here (${e?.message ?? e})`
+            : e?.unanswered
+              ? `${NO_ANSWER} ${again(v, box, true)}`
+              : `Not opened in a terminal: Claude Code could not be asked to end here (${e?.message ?? e}). If it has ended all the same, the pane tries to take the conversation back. ${again(v, box, true)}`;
         return false;
       }
       if (!gone) {
@@ -307,6 +344,9 @@ export async function openInTerminal(v, cx, line = null, own = false, box = null
           await typeThere(v, cx, record, opened, said);
         } finally {
           record.end();
+          // (His line is typed, or in the box again, or said: no longer kept beside
+          // the draft, composer.js `toTerminal`.)
+          box?.release?.();
         }
       });
     }
@@ -900,16 +940,19 @@ export function saidHere(text) {
 // tables answered the same Enter, by whichever had spoken: before the list was read
 // the pane said "/theme opens a screen in the terminal. /terminal continues this
 // conversation there." and cleared the box; after it, the terminal opened.)
+// ONLY THE NAMES THAT ARE A TERMINAL'S IN EVERY VERSION SEEN (2.1.327 and 2.1.331):
+// Enter on one ends Claude Code here, which a guess does not pay for. A name the
+// versions differ on goes to Claude Code as typed, and what it answers says where the
+// command runs (builtins.js `hint`): "doctor" and its "checkup" (2.1.331 runs it
+// headless, as a skill) and "vim" (2.1.331 has no such command) are not here.
 export const TERMINAL_ONLY = new Set([
   'android',
   'app',
   'artifacts',
   'bug',
-  'checkup',
   'cloud-plugins',
   'daemon',
   'desktop',
-  'doctor',
   'feedback',
   'ide',
   'install-github-app',
@@ -938,7 +981,6 @@ export const TERMINAL_ONLY = new Set([
   'tui',
   'ultraplan',
   'upgrade',
-  'vim',
   'voice',
   'web-setup',
   'workflows',

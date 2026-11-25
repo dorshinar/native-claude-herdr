@@ -181,7 +181,8 @@ test('a name nobody knows goes to Claude Code as before; where it answers "doesn
   await m.seconds(1);
   assert.equal(
     m.line(),
-    "/later runs only in a terminal's Claude Code. /terminal /later now please opens one on this conversation with that typed, for you to press Enter there."
+    // ("may run", 26Q1: a name the pane has no row of.)
+    "/later may run in a terminal's Claude Code. /terminal /later now please opens one on this conversation with that typed, for you to press Enter there."
   );
   assert.equal(m.v.failed.news, true, 'news, not a failure');
   // Said once.

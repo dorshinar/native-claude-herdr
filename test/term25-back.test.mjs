@@ -139,17 +139,22 @@ test('not looked at: it waits, and takes the conversation back when it is looked
 
 // (It asked once: seed 2269 of the walk, a terminal listed late that ended before a
 // look found it, and the pane said "in a terminal" for good. w25.)
-test('a Claude Code the app does not list still has the conversation: the pane asks six times, ten seconds apart, the daemon refuses, and it is asked no oftener', async t => {
+// (26R4: by the fact. Six times, ten seconds apart, and then never again: a Claude
+// Code the list never shows that outlived the minute left the pane "in a terminal"
+// until his word. Now for as long as the pane is looked at, ever more rarely.)
+test('a Claude Code the app does not list still has the conversation: the pane asks again ten seconds later, then twice as long each time, the daemon refuses, and it is asked no oftener', async t => {
   // (Nothing shows the app failing to list a terminal that runs; where it does, the
-  // record's word is taken so often, HandOver `wasOpened`.)
+  // daemon is asked so often: builtins.js `Builtins.wait`.)
   const w = await world(t, { plan: () => ({ listMs: 600000 }) });
   await w.line('/terminal');
   await w.seconds(12);
   assert.equal(w.refused, 1, 'one start asked for, and refused');
   await w.seconds(92);
-  assert.equal(w.refused, 6);
+  assert.equal(w.refused, 4, 'again after 10, 20 and 40 seconds');
+  await w.seconds(60);
+  assert.equal(w.refused, 5, 'and after 80');
   await w.seconds(120);
-  assert.equal(w.refused, 6, 'and no oftener');
+  assert.equal(w.refused, 5, 'and no oftener');
   assert.equal(w.starts, 0);
   assert.equal(
     w.m.v.session.handedOff,

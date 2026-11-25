@@ -230,7 +230,7 @@ class WhoACommandIsOfferedTo(Scratch):
         self.assertEqual(offered(one(',availability:["claude-ai"]') + one(',availability:["console","claude-ai"]')), {"cmd": ["claude-ai", "console"]})
 
     def test_what_was_kept_before_the_field_is_read_fresh(self):
-        self.assertEqual(helper.SCAN, 2)
+        self.assertEqual(helper.SCAN, 3)  # (26Q1 took it up once more: test_term26_scan.py)
         path = self.made(os.path.join(self.tmp, "claude"), one(',availability:["claude-ai"]'))
         about = os.stat(path)
         old = {"commands": [{"name": "cmd", "aliases": [], "kind": "local-jsx", "description": "D", "hint": ""}], "marks": 1, "left_out": 0, "version": None}
@@ -290,7 +290,8 @@ class TheKeptAnswerOfTheRealProgram(unittest.TestCase):
         done = subprocess.run([sys.executable, "-I", HELPER, "scan", "--bin", path, "--state", tmp, "--version", "2.1.331"], capture_output=True, text=True, timeout=120)
         said = json.loads(done.stdout)
         self.assertNotIn("reason", said)
-        self.assertEqual({key: said[key] for key in ("version", "commands", "marks", "left_out")}, self.golden)
+        # (26Q1: with the names it switches off, and each command's "gated".)
+        self.assertEqual({key: said[key] for key in ("version", "commands", "off", "marks", "left_out")}, self.golden)
 
 
 class TheRealProgram(unittest.TestCase):

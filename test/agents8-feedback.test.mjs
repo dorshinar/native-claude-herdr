@@ -100,6 +100,10 @@ test('6C7: answered again with other words, the row says those; and words that g
   const going = c.submit(cx, { person: true });
   await pane.answer(REFUSED);
   await going;
+  // (The card is back, and its first moment starts again: 26H3, Enter with words
+  // answers no card in it.)
+  pane.draw();
+  cx.elapse(1000);
   c.setText('no: ask me first', cx);
   c.submit(cx, { person: true });
   await pane.answer({ ok: true });

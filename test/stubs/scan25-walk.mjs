@@ -140,7 +140,9 @@ export function expected(name, start, account) {
 // What a picked row of the "/" list says Enter will do.
 function rowSays(row, account) {
   if (row.source === 'pane') return 'pane';
-  if (row.source !== 'terminal') return 'claude';
+  // ("terminal?", 26Q1: a command the program gates by a function the reading
+  // cannot evaluate. The mark promises less; Enter opens a terminal all the same.)
+  if (row.source !== 'terminal' && row.source !== 'terminal?') return 'claude';
   const command = commandOf(row.name);
   return command && !offeredTo(command, account) ? 'refused' : 'terminal';
 }

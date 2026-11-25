@@ -157,13 +157,15 @@ test('/fork and /background keep the words typed after them in the box, as /plan
 });
 
 test("the terminal's own screens are known by their other names too", async () => {
-  for (const name of ['android', 'ios', 'app', 'share', 'checkup'])
+  for (const name of ['android', 'ios', 'app', 'share'])
     assert.equal(TERMINAL_ONLY.has(name), true, name);
+  // (26H11: not /doctor's "checkup": 2.1.331 runs that one headless.)
+  assert.equal(TERMINAL_ONLY.has('checkup'), false);
   // (24C2: a send nobody pressed for goes as typed; his Enter on one opens a
-  // terminal: test/term24b-one.test.mjs. The pane said "/checkup opens a screen in
+  // terminal: test/term24b-one.test.mjs. The pane said "/share opens a screen in
   // the terminal. /terminal continues this conversation there.")
-  const { far, v } = await typed('/checkup');
-  assert.deepEqual(far.sent(), ['user /checkup']);
+  const { far, v } = await typed('/share');
+  assert.deepEqual(far.sent(), ['user /share']);
   assert.equal(v.composer.error, null);
   // /app is /desktop: it needs the same login.
   assert.equal(

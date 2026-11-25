@@ -144,6 +144,8 @@ test('at a card, a paste that begins with "/" is the words of the answer, not a 
   const pane = await askingPane();
   const { v, cx } = pane;
   const ran = commands(v);
+  pane.draw();
+  cx.elapse(1000); // (the card was drawn, and its first moment is over: 26H3)
   types(v, cx, NAMED);
   await enter(v, cx);
   assert.deepEqual(ran, []);

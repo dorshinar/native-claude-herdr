@@ -159,7 +159,8 @@ test('24W6: a line with a character the pane cannot type there: the hint says so
     const name = typed.slice(1).split(' ')[0];
     assert.equal(
       m.line(),
-      `/${name} runs only in a terminal's Claude Code. /terminal ${typed} opens one on this conversation; the line has a character the pane cannot type there (${odd}): type it there yourself.`
+      // ("may run", 26Q1: a name the pane has no row of.)
+      `/${name} may run in a terminal's Claude Code. /terminal ${typed} opens one on this conversation; the line has a character the pane cannot type there (${odd}): type it there yourself.`
     );
     assert.equal(m.v.failed.news, true);
   }

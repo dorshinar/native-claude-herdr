@@ -208,11 +208,14 @@ test('`route`: while the terminal is coming up, a word that would start Claude C
       route(cmd, how, at),
       JSON.stringify(cmd)
     );
-  // …and a conversation that is not in a terminal is not held by it.
+  // …and whatever the asking pane says of where the conversation is (26R5: the
+  // other pane of the slot handed it over, and this one had not read the log's line:
+  // `handedOff` is a pane's own reading, the record is the slot's).
   assert.equal(
     route({ op: 'user' }, own, { dead: true, coming: true }),
-    'wake'
+    'again'
   );
+  assert.equal(route({ op: 'user' }, own, { dead: true }), 'wake');
 });
 
 test('`coming`: from the ask until the terminal was in the list, or its time to be listed is over', () => {

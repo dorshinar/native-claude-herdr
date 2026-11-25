@@ -7,10 +7,18 @@ machine as it runs send.py: the source in one argument (builtins.js `scan`).
 
 Prints one JSON object and ends with 0, whatever happened:
   {"version", "binary", "commands": [{"name", "aliases", "kind", "description", "hint",
-   "availability"}], "marks", "left_out", "ms", "cached"}, and "reason" where it has no
-commands to say. "availability": the logins Claude Code offers the command to, as its
-literal says (["claude-ai", "console-profile"]: a login that has one of them); null
+   "availability"}], "off", "marks", "left_out", "ms", "cached"}, and "reason" where it
+has no commands to say. "availability": the logins Claude Code offers the command to, as
+its literal says (["claude-ai", "console-profile"]: a login that has one of them); null
 where the literal has no such field (every login) or it is no list of plain words.
+"gated": true (and only then there) on a command whose literal has an `isEnabled` or an
+`isHidden` that is a function or an expression: whether this Claude Code offers it is
+not read here, and the pane promises no more of it than "may". "off": the names (and
+other names) of the commands the program switches off for everybody in the literal
+itself (`isEnabled:()=>!1`: 2.1.331's "version", "wellbeing", "pause-memory"), OFF at
+most: no command of the list, and the program's own set of names still holds them, so
+Claude Code answers each as "not available here"; the pane says nothing of a terminal
+for them.
 `--bin`: the program the daemon said it started (the pane hands it on); `--version`: what
 that Claude Code said it is. A program that names another version is not this
 conversation's: a reason, no command, nothing kept.
@@ -46,7 +54,7 @@ import stat
 import sys
 import time
 
-SCAN = 2  # the reading's rules and the cache's layout: what another number kept is not read
+SCAN = 3  # the reading's rules and the cache's layout: what another number kept is not read
 BLOCK = 8 << 20  # bytes read at a time while the marks are looked for
 BACK = 12000  # how far before a mark its literal may begin
 LITERAL = 48000  # how long a literal may be
@@ -55,6 +63,7 @@ OPENERS = 64  # braces tried as a literal's beginning, the nearest first
 SECONDS = 8.0  # the whole reading
 MOST = 400  # commands said at most
 KEPT = 4  # programs whose commands are kept
+OFF = 64  # names said as switched off at most
 
 KINDS = ("local-jsx", "local", "prompt")
 # What is looked for: a command's `type`, and the fields only a command has.
@@ -80,6 +89,10 @@ HOLE = re.compile(r"\$\{[^{}`]*\}")
 RETURNS = re.compile(rb"\(\)\s*(?:=>\s*|\{\s*return\b)(.*?)\}?", re.S)
 # A tool's literal has some of a command's fields too: these say it is one.
 OF_A_TOOL = ("registryToolId", "inputSchema", "inputJSONSchema", "mcpInfo", "isMcp")
+# `isEnabled` written so that it holds for everybody (blanks taken out), and `isHidden`
+# so that it holds for nobody: neither is a gate.
+ALWAYS_ON = (b"()=>!0", b"()=>true", b"(){return!0}", b"(){returntrue}")
+NEVER_HIDDEN = (b"!1", b"false")
 
 
 def template(buf, pos, end, stack):
@@ -253,8 +266,9 @@ def offered(value):
 
 
 def command(buf, fields):
-    """The command a literal's fields are, None where they are none, or "unnamed" where
-    they are one whose name stands nowhere as a string."""
+    """The command a literal's fields are, None where they are none, "unnamed" where
+    they are one whose name stands nowhere as a string, or {"off": [its names]} where
+    they are one the literal switches off for everybody."""
     value = lambda key: buf[fields[key][0] : fields[key][1]] if key in fields else b""
     kind = said(value("type")) if fields.get("type", (0, 0, b"("))[2] == b":" else None
     kind = kind if kind in KINDS else ""
@@ -263,9 +277,11 @@ def command(buf, fields):
         return None
     if any(key in fields for key in OF_A_TOOL):
         return None
-    # (Hidden or off for everybody, said in the literal itself.)
-    if value("isHidden").strip() in (b"!0", b"true") or value("isEnabled").replace(b" ", b"") in (b"()=>!1", b"()=>false"):
+    # (Hidden for everybody, said in the literal itself: no row, and nothing said.)
+    if value("isHidden").strip() in (b"!0", b"true"):
         return None
+    # (Off for everybody, said there too: no row, and its names are said as off.)
+    off = value("isEnabled").replace(b" ", b"") in (b"()=>!1", b"()=>false")
     # (A field written as a function says its one `return`: `returned`.)
     plain = lambda key: ((said(value(key)) or returned(value(key))) if fields.get(key, (0, 0, b"("))[2] == b":" else returned(value(key))) or ""
     description = plain("menuDescription") or plain("description")
@@ -281,13 +297,19 @@ def command(buf, fields):
             return None  # (a name in quotes that no command has: "Bash", "my server")
         name = facing[-1] if facing else aliases[0] if aliases else None
         if name is None:
-            return "unnamed"
+            return None if off else "unnamed"
     others = []
     for other in facing + aliases:
         if other != name and other not in others:
             others.append(other)
+    if off:
+        return {"off": [name] + others[:8]}
+    gated = ("isEnabled" in fields and value("isEnabled").replace(b" ", b"") not in ALWAYS_ON) or ("isHidden" in fields and value("isHidden").strip() not in NEVER_HIDDEN)
     availability = offered(value("availability")) if fields.get("availability", (0, 0, b"("))[2] == b":" else None
-    return {"name": name, "aliases": others[:8], "kind": kind, "description": " ".join(description.split())[:400], "hint": " ".join(plain("argumentHint").split())[:160], "availability": availability}
+    one = {"name": name, "aliases": others[:8], "kind": kind, "description": " ".join(description.split())[:400], "hint": " ".join(plain("argumentHint").split())[:160], "availability": availability}
+    if gated:
+        one["gated"] = True
+    return one
 
 
 def marks(fd, size, until):
@@ -349,14 +371,15 @@ def regular(path):
 
 
 def read(path, until=None):
-    """The commands in the program at `path`: {"commands", "marks", "left_out", "version"},
-    with "reason" where something kept it from reading all of it."""
+    """The commands in the program at `path`: {"commands", "off", "marks", "left_out",
+    "version"}, with "reason" where something kept it from reading all of it."""
     until = time.time() + SECONDS if until is None else until
     fd = regular(path)
     try:
         size = os.fstat(fd).st_size
         where, version, cut = marks(fd, size, until)
         by_name = {}
+        off = []
         seen = set()
         left = 0
         walked = 0
@@ -395,6 +418,8 @@ def read(path, until=None):
                 one = command(buf, fields)
                 if one == "unnamed":
                     left += 1
+                elif one and "off" in one:
+                    off += [name for name in one["off"] if name not in off][: 4 * OFF - len(off)]
                 elif one:
                     had = by_name.get(one["name"])
                     if had is None:
@@ -404,6 +429,9 @@ def read(path, until=None):
                         for key in ("description", "hint", "kind"):
                             had[key] = had[key] or one[key]
                         had["aliases"] = (had["aliases"] + [a for a in one["aliases"] if a not in had["aliases"]])[:8]
+                        # (Gated in either literal: no more than "may" is promised.)
+                        if one.get("gated"):
+                            had["gated"] = True
                         # (Offered as either literal says: the one that names logins
                         # where the other names none, a login that either names.)
                         if had["availability"] is None or one["availability"] is None:
@@ -422,7 +450,9 @@ def read(path, until=None):
             # LOGINS, a login that only a later word names was refused by the pane.
             if each["availability"] is not None and len(each["availability"]) > LOGINS:
                 each["availability"] = None
-        out = {"commands": commands, "marks": walked, "left_out": left, "version": version}
+        # (Not a name another literal of the program gives as a command that is on.)
+        on = {name for each in commands for name in [each["name"]] + each["aliases"]}
+        out = {"commands": commands, "off": sorted(name for name in off if name not in on)[:OFF], "marks": walked, "left_out": left, "version": version}
         if reason or not commands:
             out["reason"] = reason or ("no command found in %s" % path if where else "no command table in %s (%d bytes)" % (path, size))
         return out

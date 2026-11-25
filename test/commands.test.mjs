@@ -833,7 +833,10 @@ test('a terminal screen that exists only with a claude.ai login says so, where t
   await pane.v.composer.submit(pane.cx, { person: true });
   await pane.cx.settle();
   assert.deepEqual(far.sent(), []);
-  assert.match(pane.v.composer.error, /^\/teleport needs a claude\.ai login; this conversation has none/);
+  // (26H4: in the pane's line, for as long as his line stands in the box as it was:
+  // as every other refusal of a line for the terminal says its reason.)
+  assert.match(pane.v.error, /^\/teleport needs a claude\.ai login; this conversation has none/);
+  assert.equal(pane.v.composer.text(), '/teleport');
 });
 
 test('the names that are only screens of the terminal are not the pane\'s', () => {

@@ -44,7 +44,15 @@ test('6Q5 a daemon that was there after all (the far side started none) is asked
   const t = new Session({ slot: 't', cwd: '/w' });
   t.link = 'live';
   await t.restart({ resume: true, reason: 'restart' });
-  assert.deepEqual(asked(there), ['restart', 'ensure --wake', 'restart (waits for the socket)']);
+  // (26R5: the daemon is gone and this pane has read no word of where the conversation
+  // is: the slot's status is asked first, since a conversation that went to a terminal
+  // takes another way. It says nothing of a terminal here: the start, as before.)
+  assert.deepEqual(asked(there), [
+    'restart',
+    'status',
+    'ensure --wake',
+    'restart (waits for the socket)',
+  ]);
 });
 
 test('6Q6 "Continue here" over a daemon of an earlier build: one start, by this build’s daemon', async () => {

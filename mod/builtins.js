@@ -62,16 +62,25 @@ const LISTED_MS = 20000;
 //   - the terminal's pane has so long once the terminal is known (without the pane
 //     the line is typed all the same);
 //   - from so long after the ask, a terminal that is not listed as it was asked for
-//     is taken by the conversation and the program (`pickedUp`).
+//     is taken by the conversation and the program (`pickedUp`): not any more, that
+//     one is asked at the last look alone;
+//   - the way back, hurried by his Enter at the door (`Builtins.sooner`).
 const SOON_MS = 5000;
 const LIST_NAP_MS = 100; // …between two looks at its lists
-// A terminal the app never listed: how soon `back` is told again that one was opened
-// from here (the start it asked for was refused: a Claude Code the list does not
-// show had the conversation, or this pane's own was still ending), and how often in
-// all. (Once: the pane stayed "in a terminal" for good after a terminal that was
-// listed later than the wait and ended before a look found it.)
+// The way back asks the daemon for the start (`Builtins.back`), and where that did
+// not bring the conversation here it asks again: RETAKE_MS later, then twice as long
+// each time. Up to RETAKE_MOST_MS where the daemon was asked (it refused: a Claude
+// Code has the conversation, and for as long as that one runs every asking starts a
+// daemon that reads the conversation back and ends); up to LINK_MOST_MS where the
+// asking itself failed (the link: nothing was started, and nothing says for how
+// long). (It was six times, ten seconds apart, and then never again: a Claude Code
+// the list never shows that outlived the minute left the pane "in a terminal" until
+// his word.)
 const RETAKE_MS = 10000;
-const RETAKES = 6;
+const STATUS_MS = 4000; // what the daemon is given to say whether its Claude Code runs
+const RETAKE_MOST_MS = 3600000;
+const LINK_MOST_MS = 60000;
+const DOUBLINGS = 16; // (the wait is doubled so often at the most, whatever the count)
 const LATE_MS = 120000; // how long after its time a terminal that appears is still said to be late
 const SAID_MS = 60000; // how long his "/" line waits for Claude Code's word that it does not start here
 const GONE_LOOKS = 2; // looks in a row without the terminal before the conversation is taken back
@@ -79,6 +88,12 @@ const NAP_MS = 500; // between two looks for the prompt of the terminal's Claude
 const DRAW_MS = 3000; // a pane at rest asks to be drawn, to learn whether it is looked at: how often
 // The word on a row of the "/" list, where a skill says "skill" and a plugin its name.
 export const IN_TERMINAL = 'terminal';
+// …and on the row of a command the program gates by a function the reading cannot
+// evaluate (builtins.py "gated": an `isEnabled` or `isHidden` that is no constant;
+// 27 of 2.1.331's 45 terminal names, /update among them): whether the terminal's
+// Claude Code offers it is not known here, and the mark promises no more.
+export const MAY_BE_TERMINAL = 'terminal?';
+const OFF = 64; // names the helper says the program switched off, at most
 // Claude Code's own word for a command this kind of session cannot run and its
 // terminal can (`local_command_outcome.kind`, kept on the note: store.js). By the word,
 // not by the words: 2.1.331 says "doesn't start in this kind of session" of four names
@@ -95,6 +110,7 @@ const TURNED_OFF = / is turned off while /;
 // `availability`: the logins the program offers the command to (commands.js
 // `needsLogin`), a list of at most eight plain words, or null: every login, and
 // whatever else stands there (nothing is refused by what the pane cannot read).
+// `gated`: true where the helper said so, and only then there (MAY_BE_TERMINAL).
 export function scanned(said) {
   const out = [];
   const seen = new Set();
@@ -123,9 +139,19 @@ export function scanned(said) {
         Array.isArray(c.availability) && c.availability.length <= 8 && c.availability.every(word => typeof word === 'string' && LOGIN.test(word))
           ? [...c.availability]
           : null,
+      ...(c.gated === true ? { gated: true } : {}),
     });
   }
   return out;
+}
+
+// The names the helper said the program switches off for everybody (builtins.py
+// "off"): names a person can type, OFF at most. No rows: Claude Code answers such a
+// name as "not available here", a terminal's has no such command either, and the pane
+// says nothing of a terminal for it (`hint`).
+export function switchedOff(said) {
+  const list = Array.isArray(said?.off) ? said.off : [];
+  return [...new Set(list.filter(name => typeof name === 'string' && NAMED.test(name)))].slice(0, OFF);
 }
 
 // One asking of Claude's machine: the commands of the program this conversation runs.
@@ -164,7 +190,7 @@ async function scan(session, version) {
   // command it is an asking that failed, and with some it is what there is until a
   // whole one comes (`look` asks again either way).
   if (said?.reason && !rows.length) throw new Error(String(said.reason));
-  return { rows, whole: !said?.reason };
+  return { rows, whole: !said?.reason, off: switchedOff(said) };
 }
 
 // What `hc keys` presses, one word a character (seen with Herdr 0.1.17): a small letter,
@@ -192,11 +218,73 @@ export function unfit(line) {
   return /[\u0000-\u001F\u007F]/.test(text) || unhidden(text) !== text;
 }
 
-// -- the hand-over, while it is under way ------------------------------------------------------
+// -- the hand-over ---------------------------------------------------------------------------
+//
+// BY THE FACT, NOT THE MEMORY. Where a conversation is has two facts, and both outlive
+// a pane:
+//   the app's list of terminals   whether one that has this conversation is in it
+//                                 (commands.js `resumedIn`);
+//   the daemon                    whether it handed the conversation off (its log's
+//                                 word, `session.handedOff`: every pane of the slot
+//                                 reads it, a pane loaded anew too), and whether a
+//                                 Claude Code holds the conversation (bridge.py
+//                                 `holder_of`, asked by a start: beside a holder the
+//                                 start is refused, and the log says so again).
+// What a pane remembers of a hand-over (the record below, the watch of `Builtins`) is
+// lost when the mod is loaded anew, unknown to a second pane's module, and wrong after
+// an answer the link lost. It used to decide: a pane loaded anew while Claude Code
+// ended here, a stop whose answer was lost, a second Enter over a stop that was
+// answered early, the pane that pressed Enter closing in the middle: each left "in a
+// terminal" for good with none opened; a reload before the terminal was listed let a
+// second one open. So the two rules that keep a conversation in one place go by the
+// facts:
+//   THE WAY BACK (`Builtins.back`). A pane that says "in a terminal" while NO terminal
+//     with the conversation is in the app's list asks the daemon for the start,
+//     whatever it remembers: once the list has had the time it can be late (LISTED_MS,
+//     from this pane's first look that found it so), and only while it is looked at.
+//     The daemon judges. Beside a Claude Code that has the conversation the start is
+//     refused: the pane says so in the daemon's words and asks again, ever more rarely
+//     (RETAKE_MS, doubled each time). An asking the link lost is asked again too.
+//   THE DOOR (commands.js `openInTerminal`). A terminal is opened only for a
+//     conversation that is here (or asleep and never handed off). One the pane says is
+//     in a terminal has a terminal in the list ("in one already"), or has none: the
+//     door opens nothing then, and the way back is hurried (`sooner`): the daemon's
+//     answer to that start is what says whether a Claude Code still has it. (One
+//     exception, by memory: `bare`, below.) Before it opens anything it asks the slot
+//     where the conversation is (transport.js `startedWith`): a pane that has not read
+//     the log's line of another pane's hand-over learns it there.
+//   A MESSAGE (transport.js `route`, `send`) goes by the same word: before anything
+//     is started for a daemon that is gone, a pane that has read no word of a hand-over
+//     asks the slot (26R5: `handedOff` of the asking pane alone let a message start
+//     Claude Code here beside the terminal another pane had opened).
+// What the memory still decides, each with the fact that corrects it:
+//   - HIS LINE and the box it stood in: what is typed into the terminal, and what
+//     comes back. Nothing else holds it, so it is kept beside the draft from his Enter
+//     until it is typed or his again (composer.js `toTerminal`): a pane loaded anew
+//     has it in its box.
+//   - "A TERMINAL WAS ASKED FOR A MOMENT AGO" (`asked`, until `settled`): the list may
+//     not have it yet and its program may be no process yet, so neither fact can say
+//     it. For that time nothing else opens (`underWay`), nothing starts Claude Code
+//     here (`coming`: transport.js `route`), and the way back waits. Corrected by the
+//     list within LISTED_MS, and after that by the daemon's refusal of the start.
+//   - which terminal is the one asked for (`asked.argv`, `asked.listed`): for the
+//     typing alone. Forgotten, nothing is typed, and the line is in the box.
+//   - "a terminal with it was in the list" (`Builtins.there`): the daemon is asked two
+//     looks after it left the list, not LISTED_MS after. Corrected by its answer.
+//   - "Claude Code was told to end here, and the terminal asked for is not there"
+//     (`early`: none was asked for, or its time is over): the same, sooner. Corrected
+//     by the daemon's answer.
+//   - "this pane's own hand-over ended Claude Code here and asked for NO terminal"
+//     (`bare`: the stop was answered early, the keyboard did not come back): the one
+//     conversation "in a terminal" that the door goes on with, since the pane told
+//     him to press Enter again. Corrected by the list (a terminal with it: "in one
+//     already", looked at again once Claude Code has ended here); a Claude Code
+//     started on it meanwhile from elsewhere that the list does not show is not seen.
+//   - that the pane said "no terminal appeared" (`said`, `missed`, `here`): only to
+//     say of one that appears afterwards that it is late.
 //
 // ONE record for a slot, from his Enter (or /terminal) until the terminal is in the
-// app's list and has his line, or the hand-over failed. Every part asks it, and nothing
-// of a hand-over under way is noted in a second place:
+// app's list and has his line, or the hand-over failed:
 //   - commands.js `openInTerminal` makes it, and opens nothing while one is under way.
 //     (Enter on "/ship high" clears the box and shows nothing while Claude Code ends
 //     here, a second or more over ssh. He pressed Enter again, or typed /terminal: a
@@ -205,14 +293,10 @@ export function unfit(line) {
 //   - `typeThere` finds the terminal by what the record says was asked, and which
 //     terminals were listed then (`openedFor`); `typeInto` types nothing while the
 //     conversation is here again.
-//   - `back` learns from it that a terminal was opened from here: also where that
-//     terminal's Claude Code ended before `back`'s own look found it in the list, and
-//     where the app never listed one. (Two watchers of one terminal: the typing said
-//     "Not typed: Claude Code ended…", `back` had never seen the terminal, and the pane
-//     stayed "in a terminal" for good; after a plain /terminal it said nothing at all.)
-// For a slot, not a pane: two panes may show one conversation. Kept in this module: a
-// pane that was loaded anew in the middle of one knows nothing of it and waits for his
-// word, as it did before.
+//   - `back` learns from it that a terminal was opened from here whose time is over:
+//     it need not wait for the list.
+// For a slot, not a pane: two panes may show one conversation. Kept in this module:
+// a pane that was loaded anew knows nothing of it, and goes by the facts.
 const HANDOVERS = new Map(); // the slot (`slotKey`) → its HandOver
 const slotKey = session => JSON.stringify([session.machine ?? null, session.slot ?? null]);
 
@@ -227,9 +311,8 @@ export class HandOver {
     this.asked = null; // what the app was asked to open: { argv, listed, at } (the terminals listed then; when)
     this.seen = false; // its terminal was in the app's list
     this.over = false; // nothing more is done for it: typed, or beside, or failed
-    this.heard = new WeakMap(); // who took its word that a terminal was opened from here (`back`) → { n, at }: how often, when last
-    this.said = false; // …and that the app never listed one has been said
-    this.notBefore = 0; // that word is not given before (`stillEnding`)
+    this.said = false; // that the app never listed one has been said
+    this.notBefore = 0; // the daemon is not asked for the start before (`stillEnding`)
     this.here = false; // the conversation was here again since its terminal was missed (kept only to say a late one: `kept`)
   }
 
@@ -249,29 +332,32 @@ export class HandOver {
     return !this.over || !this.settled();
   }
 
-  // What `back` asks once (`who`: the asker): whether a terminal was opened from here
-  // for a conversation that left this pane, as far as anybody can know. It was in the
-  // list, or the app never listed one: either way, where no terminal has the
-  // conversation now, nothing has it. Said once to each where the terminal was in the
-  // list (the list says the rest); where it never was, again every RETAKE_MS, RETAKES
-  // times in all: a start the daemon refused (bridge.py `holder_of`: a Claude Code
-  // the list does not show still has it) is asked again so, and no oftener.
-  wasOpened(who) {
-    if (!this.left || this.here || !this.settled() || Date.now() < this.notBefore) return false;
-    const had = this.heard.get(who) ?? { n: 0, at: -Infinity };
-    if (had.n >= (this.seen ? 1 : RETAKES) || Date.now() - had.at < RETAKE_MS) return false;
-    this.heard.set(who, { n: had.n + 1, at: Date.now() });
-    return true;
+  // What `back` asks: whether, as far as this record knows, the conversation left
+  // this pane for a terminal that the list need not be waited for: none was asked
+  // for (the stop was answered early, the keyboard did not come back), or the one
+  // asked for has had its time (it was in the list, or the look for it is over).
+  // Either way, where no terminal has the conversation now, nothing has it, and the
+  // daemon is asked two looks later. (Memory: without it the pane asks all the same,
+  // LISTED_MS after it first found no terminal in the list.)
+  early() {
+    return this.left && !this.here && this.settled() && Date.now() >= this.notBefore;
   }
 
   // The stop was answered with Claude Code still running here (commands.js
   // `openInTerminal` opens nothing then). The daemon goes on ending it, and its log
   // says "terminal" already (bridge.py `put_down`): the conversation left this pane
   // for a terminal nobody asked for, and `back` takes it back, not at once (the
-  // daemon is still ending, and he was told to press Enter again in a moment).
+  // daemon is still ending).
   stillEnding() {
     this.left = true;
     this.notBefore = Date.now() + RETAKE_MS;
+  }
+
+  // Whether Claude Code ended here for it and no terminal was asked for: the
+  // conversation is "in a terminal" by the daemon's word, and by this record nothing
+  // has it. The door goes on with such a one (commands.js `openInTerminal`).
+  bare() {
+    return this.left && !this.asked && !this.here;
   }
 
   // Whether the pane said that the app listed no terminal, and none has been in the
@@ -282,9 +368,8 @@ export class HandOver {
 
   // Whether the terminal asked for a conversation that left this pane has never been
   // in the app's list though its time is over: its Claude Code may run all the same.
-  // Nothing else is opened for the conversation until it is here again (commands.js
-  // `openInTerminal`): the daemon, which finds a Claude Code among the processes, is
-  // asked first, by the start `back` asks for.
+  // (For the door's sentence alone, commands.js `openInTerminal`: that nothing opens
+  // for a conversation that is not here is the door's rule, with a record or none.)
   unseen() {
     return this.left && Boolean(this.asked) && this.over && !this.seen && !this.here;
   }
@@ -311,11 +396,14 @@ export class HandOver {
     return this.left && Boolean(this.asked) && !this.settled();
   }
 
-  // It is over. What it knows stays for `back` where a conversation left this pane,
-  // until that is here again (`forget`).
+  // It is over. What it knows stays where a conversation left this pane, until that
+  // is here again, and where the terminal asked for has not had its time (`back`
+  // forgets it then). (With no conversation yet it was forgotten at once: /terminal,
+  // and Enter on a line for the terminal before the app had listed the first one,
+  // opened a second, and the line was typed into the first.)
   end() {
     this.over = true;
-    if (!this.left) this.forget();
+    if (!this.left && this.settled()) this.forget();
   }
 
   forget() {
@@ -465,8 +553,11 @@ function programOf(argv) {
 // is over: the live one that was not listed before the ask, picks the conversation up
 // (`resumedIn`) and has the asked program among its words. Nothing has shown the app
 // listing a terminal's words other than as they were asked; this is for an app that
-// does, and it is asked late (from SOON_MS after the ask), never first: see
-// `openedFor`.
+// does, and it is asked at the LAST look alone, never first: see `openedFor`. (The
+// twenty seconds are for the terminal that was ASKED for. Asked at every look from
+// the fifth second on, this took whatever picked the conversation up meanwhile: his
+// own `claude -r ID`, typed in a shell beside the pane fifteen seconds after his
+// Enter, got the line.)
 function pickedUp(id, asked) {
   if (!id || !asked) return null;
   const program = programOf(asked.argv);
@@ -544,14 +635,12 @@ export async function typeThere(v, cx, record, opened, said = null) {
   let pane = typeof opened?.pane === 'string' ? opened.pane : null;
   // (An address the app answered has not been seen in its list yet.)
   let seen = false;
-  const began = Date.now();
-  const until = began + LISTED_MS;
+  const until = Date.now() + LISTED_MS;
   let known = null; // the terminal is known since: { look, at }
   for (let look = 0; ; look += 1) {
     const last = look >= LISTED_MS / LIST_NAP_MS || Date.now() >= until;
-    const late = last || look >= SOON_MS / LIST_NAP_MS || Date.now() - began >= SOON_MS;
     if (!address) {
-      address = (openedFor(record.asked) ?? (late ? pickedUp(id, record.asked) : null))?.address ?? null;
+      address = (openedFor(record.asked) ?? (last ? pickedUp(id, record.asked) : null))?.address ?? null;
       seen = Boolean(address);
       if (seen) sawThere(v, record);
     }
@@ -609,6 +698,7 @@ export async function typeThere(v, cx, record, opened, said = null) {
 class Builtins {
   constructor() {
     this.commands = []; // what the program defines: [{ name, aliases, description, hint }]
+    this.off = new Set(); // …and the names it switches off for everybody (`switchedOff`)
     this.askedFor = null; // the version the program's commands were last asked for (no terminal: `openedFor`)
     this.known = false; // …and that asking was answered
     this.asking = false;
@@ -620,6 +710,14 @@ class Builtins {
     this.of = null; // the conversation the watch below is of
     this.there = false; // a terminal that has the conversation was there (in the list, or opened from here)
     this.gone = 0; // looks in a row that found no such terminal since
+    this.none = null; // since when the pane says "in a terminal" with no such terminal in the list
+    this.asks = 0; // how often the daemon was asked for the start since (`back`)
+    this.askedAt = 0; // …and when last
+    this.asking = false; // …and one asking is under way
+    this.byLink = false; // …and the last one failed with no word of the daemon's
+    this.hurried = null; // the conversation he pressed Enter at the door for meanwhile (`sooner`)
+    this.spawned = null; // the last start of Claude Code here that the log told of
+    this.told = null; // the hand-over whose word "opened from here" was taken (HandOver `early`)
     this.drawAsked = 0;
     this.slash = null; // his last "/" line that went to Claude Code: { name, text, from, at }
   }
@@ -664,8 +762,10 @@ class Builtins {
         }
         // (A reading that was cut short is not known: asked again as one that failed.
         // Its rows stand meanwhile, unless one that came further stands already.)
-        if (found.whole || found.rows.length >= this.commands.length)
+        if (found.whole || found.rows.length >= this.commands.length) {
           this.commands = found.rows;
+          this.off = new Set(found.off);
+        }
         this.known = found.whole;
         cx.notify();
       } catch {
@@ -712,15 +812,16 @@ class Builtins {
     const others = c => c.aliases.filter(a => free(a) && !own.has(a));
     const rows = [];
     for (const c of this.commands) {
+      const source = c.gated ? MAY_BE_TERMINAL : IN_TERMINAL;
       if (free(c.name)) {
-        rows.push({ ...c, aliases: others(c), source: IN_TERMINAL, order: 9 });
+        rows.push({ ...c, aliases: others(c), source, order: 9 });
         continue;
       }
       if (taken.has(c.name)) continue;
       const [name, ...aliases] = others(c);
       if (!name) continue;
       const description = plainLine(`Claude Code's own /${c.name}${c.description ? `: ${c.description}` : ''}`, 200);
-      rows.push({ ...c, name, aliases, description, source: IN_TERMINAL, order: 9 });
+      rows.push({ ...c, name, aliases, description, source, order: 9 });
     }
     const byName = new Map(
       rows.flatMap(row => [row.name, ...row.aliases].map(name => [name, row]))
@@ -742,6 +843,9 @@ class Builtins {
     let row = this.kept.byName.get(name) ?? null;
     if (!row && !(this.known && this.commands.length) && TERMINAL_ONLY.has(name) && this.free(name))
       row = { name, aliases: [], description: '', hint: '', source: IN_TERMINAL, order: 9 };
+    // (The table holds only what is a terminal's in every version seen: a name one
+    // version runs headless, "/doctor", goes to Claude Code as typed, and its answer
+    // says where it runs: `hint`.)
     // (What the command needs of a login is asked of this row: commands.js `needsLogin`.
     // The table's row says nothing of it.)
     return row;
@@ -758,7 +862,14 @@ class Builtins {
   // (For a name the program's text did not give, or while that text is not read: the
   // others never get here, Enter on them opens the terminal.) News, not a failure.
   // Not where the answer says a setting turned the command off: Claude Code's own
-  // sentence stands, and the pane promises nothing of a terminal.
+  // sentence stands, and the pane promises nothing of a terminal. Nor for a name the
+  // program itself switches off for everybody (`off`: "/version" in 2.1.331; Claude
+  // Code says the same word of it, and its terminal has no such command: following
+  // the hint ended Claude Code here for nothing).
+  // WHAT THE SENTENCE SAYS IS WHAT THE PANE KNOWS: "runs only in a terminal's Claude
+  // Code" where the program's text, read since, gives the name as a command that
+  // nothing gates; for every other name (no row: the answer is all the pane has; a
+  // gated row) "may run" there, and no more.
   hint(v, cx) {
     const sent = this.slash;
     if (!sent) return;
@@ -774,42 +885,66 @@ class Builtins {
       );
     if (!said) return;
     this.slash = null;
-    if (unfit(sent.text)) return;
+    if (unfit(sent.text) || this.off.has(sent.name)) return;
+    this.rows(v.session.state);
+    const row = this.kept.byName.get(sent.name);
+    const runs = row && !row.gated ? 'runs only' : 'may run';
     // (A line with a character the pane cannot type there is opened and not typed:
     // "/ship:steward" is a real command. The hint promises no more than that.)
     const { odd } = keysFor(sent.text);
     v.error = odd
-      ? `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation; the line has a character the pane cannot type there (${unhidden(odd)}): type it there yourself.`
-      : `/${sent.name} runs only in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
+      ? `/${sent.name} ${runs} in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation; the line has a character the pane cannot type there (${unhidden(odd)}): type it there yourself.`
+      : `/${sent.name} ${runs} in a terminal's Claude Code. /terminal ${sent.text} opens one on this conversation with that typed, for you to press Enter there.`;
     v.failed.news = true;
     cx.notify();
   }
 
-  // The conversation went to a terminal, and that terminal's Claude Code has ended:
-  // the pane takes it back by itself, as its "Continue here" does, once it is looked
-  // at. By the app's list of terminals (commands.js `resumedIn`): one that has the
-  // conversation was there, and has been gone for two looks (a list that is empty for
-  // a moment is no end). "Was there": a look found one, or the pane's own hand-over
-  // says that one was opened from here (HandOver, above: its terminal may have ended
-  // before a look of this clock, or never have been listed).
+  // The way back, BY THE FACT (the head of the hand-over's part): the pane says "in a
+  // terminal", and no terminal with the conversation is in the app's list (commands.js
+  // `resumedIn`). Then nothing may have it, and the pane asks the daemon for the
+  // start, as its "Continue here" does, once it is looked at. The daemon judges: it
+  // starts no Claude Code beside one that has the conversation (bridge.py `held_by`),
+  // lists it or not, and says so. (The lines said in the terminal are read back from
+  // the conversation's file by the start, as a resumed conversation's are: bridge.py
+  // `replay_history`.)
+  // When: two looks after a terminal that was there left the list (a list that is
+  // empty for a moment is no end; "was there": a look found one, or the pane's own
+  // hand-over says one was opened from here whose time is over: HandOver `early`);
+  // else LISTED_MS after this pane first found it so, whatever it remembers: a pane
+  // that was loaded anew, a second pane, one whose stop was never answered. (It
+  // waited for a memory that such a pane does not have, and said "in a terminal"
+  // for good.) Asked again where that did not bring the conversation here, ever more
+  // rarely (`wait`); sooner where he pressed Enter at the door (`sooner`).
   // The watch is kept at every look, whether the conversation is here or there: the
   // door asks it too (`has`), and what a look knew is not forgotten in the moment
   // between his "Continue here" and the daemon's word that a terminal still has it.
-  // A pane at rest draws nothing and so does not know whether it
-  // is looked at: it asks to be drawn, now and then. No terminal is closed from here.
-  // (The daemon starts no Claude Code beside one a terminal still runs: bridge.py
-  // `held_by`. The lines said in the terminal are read back from the conversation's
-  // file by the start, as a resumed conversation's are: bridge.py `replay_history`.)
+  // A pane at rest draws nothing and so does not know whether it is looked at: it
+  // asks to be drawn, now and then. No terminal is closed from here.
   back(v, looking, cx) {
     const s = v.session;
     const forget = () => {
       this.there = false;
       this.gone = 0;
     };
-    if (v.p?.fixture || s.recorded || s.closed) return void forget();
+    // (Nothing is asked of the daemon, and nothing counted: the conversation is
+    // here by the daemon's word, or a terminal has it by the list's.)
+    const rest = () => {
+      this.none = null;
+      this.asks = 0;
+      this.askedAt = 0;
+      this.byLink = false;
+      this.hurried = null;
+    };
+    if (v.p?.fixture || s.recorded || s.closed) return void (forget(), rest());
     const id = s.state.session.id;
-    // (Another conversation: nothing was seen of it.)
-    if (id !== this.of) forget();
+    // (Another conversation: nothing was seen of it. But his Enter at the door for
+    // this one, before the pane's first look, is still his word.)
+    if (id !== this.of) {
+      const hurried = this.hurried === id ? id : null;
+      forget();
+      rest();
+      this.hurried = hurried;
+    }
     this.of = id;
     const record = handOverOf(s);
     const listed = Boolean(resumedIn(id));
@@ -820,6 +955,14 @@ class Builtins {
     if (!s.handedOff) {
       // (`endedBy`: this object is the watch. Here there is nothing to take back.)
       if (endedBy(this, listed, GONE_LOOKS)) forget();
+      // A start of Claude Code here that the log tells of (the daemon's `spawn`)
+      // ends the asking. Not the pane's own word that it asked (`taken_back`, which
+      // says "here" from the asking to the daemon's answer): where the answer is a
+      // refusal the next asking is later still, not as soon as the first.
+      const spawned = s.state.run.spawnedAt ?? null;
+      if (spawned !== null && spawned !== this.spawned) rest();
+      this.spawned = spawned ?? this.spawned;
+      this.none = null;
       // (Here again: what a hand-over that is over knew is the past, but for a
       // terminal that may still appear: HandOver `kept`.)
       if (record?.over && record.settled()) {
@@ -828,13 +971,26 @@ class Builtins {
       }
       return;
     }
+    if (listed) {
+      // A terminal has it: there is nothing to ask.
+      endedBy(this, true, GONE_LOOKS);
+      rest();
+      return;
+    }
+    this.none ??= Date.now();
     if (record) {
       // A hand-over of this slot still looks for the terminal it asked for: the app
       // has its time to list one, and nothing is concluded before.
       if (!record.settled()) return void (this.gone = 0);
       // …and from then on a terminal was opened from here, whether a look ever found
-      // it in the list or not (HandOver `wasOpened`).
-      if (record.wasOpened(this)) this.there = true;
+      // it in the list or not (HandOver `early`). Taken once: said at every look,
+      // the watch held "a terminal has it" (`has`) through every later asking, and
+      // the door said "in one already, and Claude Code still runs there" of a
+      // terminal nobody had seen.
+      if (record.early() && this.told !== record) {
+        this.told = record;
+        this.there = true;
+      }
       // (None ever was in the list, and no typing said so: plain /terminal. Said once,
       // for a minute: the pane's next start is seconds away, and takes a plain line.)
       if (record.asked && !record.seen && !record.said) {
@@ -846,16 +1002,74 @@ class Builtins {
         cx.notify();
       }
     }
-    if (!endedBy(this, listed, GONE_LOOKS)) return;
+    if (this.asking) return;
+    const now = Date.now();
+    const ended = endedBy(this, false, GONE_LOOKS);
+    const due =
+      this.asks === 0
+        ? ended || now - this.none >= (this.hurried ? SOON_MS : LISTED_MS)
+        : now - this.askedAt >= (this.hurried ? RETAKE_MS : this.wait());
+    if (!due) return;
     if (!looking) {
-      if (Date.now() - this.drawAsked >= DRAW_MS) {
-        this.drawAsked = Date.now();
+      if (now - this.drawAsked >= DRAW_MS) {
+        this.drawAsked = now;
         cx.notify();
       }
       return;
     }
     forget();
-    cx.spawn(async cx => v.attempt('Could not start', () => s.wakeHere(), cx));
+    this.asks += 1;
+    this.askedAt = now;
+    this.hurried = null;
+    this.byLink = false;
+    this.asking = true;
+    cx.spawn(async cx => {
+      try {
+        const start = async () => {
+          try {
+            // A daemon whose Claude Code runs, or is being started, is not told to
+            // start it: it would end that one first (bridge.py `start_over`). What
+            // this pane says of the conversation is behind the log then (an asking
+            // before this one arrived and its answer was lost; another pane woke
+            // the conversation): the log says so once it is read.
+            if (await this.runsHere(s)) return;
+            await s.wakeHere();
+          } catch (e) {
+            // (`answered`: the daemon's own word, transport.js `send`. Any other
+            // failure started nothing as far as anybody knows: the link, the helper.)
+            this.byLink = e?.answered !== true;
+            throw e;
+          }
+        };
+        await v.attempt('Could not start', start, cx);
+      } finally {
+        this.asking = false;
+      }
+    });
+  }
+
+  // Whether the slot's daemon says that its Claude Code runs or is being started (its
+  // `status`: bridge.py `meta`, `claude_pid`, `state`). Nobody there: no. No answer:
+  // it throws, and nothing is started on a guess.
+  async runsHere(session) {
+    const said = await session.send({ op: 'status' }, STATUS_MS);
+    return Boolean(said?.meta?.claude_pid) || said?.meta?.state === 'starting';
+  }
+
+  // How long after an asking that did not bring the conversation here the next one
+  // comes: RETAKE_MS, twice as long each time (the constants say up to what).
+  wait() {
+    const most = this.byLink ? LINK_MOST_MS : RETAKE_MOST_MS;
+    return Math.min(RETAKE_MS * 2 ** Math.min(this.asks - 1, DOUBLINGS), most);
+  }
+
+  // He pressed Enter at the door for a conversation that is in a terminal with none
+  // in the list (commands.js `openInTerminal`): his word that he wants it here. The
+  // next asking comes SOON_MS after the pane first found it so (a terminal asked for
+  // by a pane that is gone has become a process by then, and the daemon finds it),
+  // or RETAKE_MS after the last asking.
+  sooner(id) {
+    this.hurried = id;
   }
 
   // A terminal with the conversation is in the app's list after the pane said that
@@ -893,6 +1107,10 @@ export function builtinsOf(v) {
   if (!had) OF.set(v, (had = new Builtins()));
   return had;
 }
+
+// The door met a conversation that is in a terminal with none in the app's list: the
+// way back is hurried (`Builtins.sooner`).
+export const hurryBack = v => builtinsOf(v).sooner(v.session.state.session.id);
 
 // Whether a terminal has this pane's conversation by the pane's own watch, whatever the
 // app's list says at this very look (commands.js `openInTerminal` asks both): a list

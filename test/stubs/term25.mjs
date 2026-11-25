@@ -59,13 +59,17 @@
 // The clock is the pane's (pane.mjs `holdClock`, held by term24.mjs): `w.passes(ms)`
 // moves it a tenth of a second at a time, and the world's lists are read at the
 // clock's own moment, whoever asks.
-import { logged, settled } from './pane.mjs';
-import { GONE, terminalPane } from './term24.mjs';
+import { LOST } from './far.mjs';
+import { logged, realPane, settled, storage } from './pane.mjs';
+import { GONE, PROGRAM, terminalPane } from './term24.mjs';
+
+const { builtinsOf, scanned } = await import('../../mod/builtins.js');
 
 const { deadTokens, pasteTokens } = await import('../../mod/input.js');
 
 const GRAIN = 100; // the clock's step
 const NATIVE = 'p0';
+const SECOND = 'pb'; // a second pane on the slot, beside the first in its tab
 const TAB = 'tab1';
 export const LONG = Array.from({ length: 14 }, (_, i) => `log line ${i}`).join(
   '\n'
@@ -133,6 +137,10 @@ const list = (name, get) =>
 //   carries   a terminal split off a zoomed pane is shown zoomed in its place
 //   olds      terminals listed from the start: [{ argv, status }]
 //   keys(args) what herdr-core answers to `hc keys` (default: done)
+//   keeps     the app keeps the mod's files (a draft, a message on its way: kept.js),
+//             as it does: what a pane kept is there for the pane after it (`reload`).
+//             Without it nothing is kept under a key, as in every test that does not
+//             ask (keeps.mjs).
 // Answers the pane of term24.mjs (`w.m`) and what a person does and sees, below.
 export async function world(t, how = {}) {
   const {
@@ -144,6 +152,7 @@ export async function world(t, how = {}) {
     carries = true,
     olds = [],
     keys = null,
+    keeps = false,
   } = how;
   const w = {
     id,
@@ -171,6 +180,9 @@ export async function world(t, how = {}) {
     flags: [],
     step: 0,
     unzoomed: 0, // when he last showed both panes himself
+    second: { zoomed: false, tab: TAB, address: null }, // the second pane, as the app has it
+    doors: [], // the panes he pressed Enter on a "/" line in, since the last terminal was asked for
+    marks: new Set(), // what the link lost, by the call's name: "stop-after", "ensure-before" (to read a walk by)
   };
   olds.forEach((old, i) =>
     w.others.push({
@@ -186,6 +198,7 @@ export async function world(t, how = {}) {
     })
   );
   const now = () => Date.now();
+  const bOpen = () => Boolean(w.b && !w.b.v.session.closed);
   const alive = (x, at = now()) =>
     !x.failed &&
     at >= x.openedAt &&
@@ -205,8 +218,13 @@ export async function world(t, how = {}) {
       if (x.failed || x.ended !== null || at < x.endAt) continue;
       x.ended = x.endAt;
       x.zoomed = false;
+      // (The native pane it was split from is named again, where that is still there.)
       if (w.focus.pane === x.pane)
-        w.focus = { pane: NATIVE, tab: TAB, terminal: null };
+        w.focus = {
+          pane: x.beside === SECOND && bOpen() ? SECOND : NATIVE,
+          tab: TAB,
+          terminal: null,
+        };
     }
   };
   const statusOf = (x, at) => (at >= x.idleAt ? 'idle' : x.before);
@@ -248,6 +266,18 @@ export async function world(t, how = {}) {
         focused: named(NATIVE),
         zoomed: w.native.zoomed,
       },
+      ...(bOpen()
+        ? [
+            {
+              pane: SECOND,
+              terminal: null,
+              mod: 'my-claude',
+              tab: TAB,
+              focused: named(SECOND),
+              zoomed: w.second.zoomed,
+            },
+          ]
+        : []),
       {
         pane: 'q1',
         terminal: 'tq',
@@ -377,60 +407,138 @@ export async function world(t, how = {}) {
     if (w.stopping) return { ok: false, error: GOING };
     return w.here ? { ok: true } : start('restart');
   };
-  const m = await terminalPane(t, {
-    id,
-    far: {
-      hc: args => {
-        if (args[0] !== 'keys' && args[0] !== 'send') return undefined;
-        sync();
-        const at = now();
-        const [verb, address, ...pressed] = args;
-        const term = w.terms.find(x => x.address === address) ?? null;
-        const other = w.others.find(o => o.address === address) ?? null;
-        w.typed.push({
-          at,
-          verb,
-          address,
-          keys: pressed,
-          text: spelled(pressed),
-          term,
-          other,
-          live: term ? alive(term, at) && at >= term.listAt : Boolean(other),
-          idle: term ? statusOf(term, at) === 'idle' : other?.status === 'idle',
-          here: w.here,
-          zoomed: term?.zoomed ?? null,
-        });
-        return keys?.(args) ?? { code: 0, stdout: '', stderr: '' };
-      },
-      ops: {
-        stop,
-        restart: () =>
-          w.stopping ? { ok: false, error: GOING } : start('restart'),
-        user: cmd => {
-          const reply = taken();
-          w.told.push({ text: cmd.text, ok: reply.ok !== false });
-          return reply;
-        },
-        ...how.far?.ops,
-      },
-      bridge: {
-        status: () => ({
+  // (p26) The ssh link: 'up'; 'before': what is asked of the far side never arrives and
+  // is never answered; 'after': it arrives, is done there, and the answer is lost.
+  w.link = 'up';
+  // `w.lose`: { <name>: 'before' | 'after' }, for the next call of that name alone.
+  // A command for the daemon that is lost never answers (the session's deadline ends
+  // it); a one-shot command of the bridge's fails (ssh says so).
+  w.lose = {};
+  const DOWN = 'ssh: connect to host far port 22: Connection timed out';
+  const linked =
+    (f, name, verb = false) =>
+    arg => {
+      const how = w.lose[name] ?? w.link;
+      delete w.lose[name];
+      if (how !== 'up') w.marks.add(`${name}-${how}`);
+      const lost = () => {
+        if (verb) throw new Error(DOWN);
+        return LOST;
+      };
+      if (how === 'before') return lost();
+      const reply = typeof f === 'function' ? f(arg) : f;
+      // (A message the daemon took, whose answer never came: the pane cannot know.)
+      if (how === 'after' && name === 'user' && w.told.length)
+        w.told.at(-1).heard = false;
+      return how === 'after' ? lost() : reply;
+    };
+  // (p26) A pane of a module that is loaded no more: its calls never answer (LOG.md:
+  // the app cancels a mod's pending calls when the mod is saved).
+  const dead = new WeakSet();
+  const mortal = pv => {
+    const s = pv.session;
+    const guard = s.guard.bind(s);
+    s.guard = (p, ms, what) =>
+      guard(
+        new Promise((resolve, reject) =>
+          Promise.resolve(p).then(
+            x => void (dead.has(pv) || resolve(x)),
+            e => void (dead.has(pv) || reject(e))
+          )
+        ),
+        ms,
+        what
+      );
+  };
+  const farOf = () => ({
+    hc: args => {
+      if (args[0] !== 'keys' && args[0] !== 'send') return undefined;
+      sync();
+      const at = now();
+      const [verb, address, ...pressed] = args;
+      const term = w.terms.find(x => x.address === address) ?? null;
+      const other = w.others.find(o => o.address === address) ?? null;
+      w.typed.push({
+        at,
+        verb,
+        address,
+        keys: pressed,
+        text: spelled(pressed),
+        term,
+        other,
+        live: term ? alive(term, at) && at >= term.listAt : Boolean(other),
+        idle: term ? statusOf(term, at) === 'idle' : other?.status === 'idle',
+        here: w.here,
+        zoomed: term?.zoomed ?? null,
+      });
+      return keys?.(args) ?? { code: 0, stdout: '', stderr: '' };
+    },
+    ops: {
+      stop: linked(stop, 'stop'),
+      restart: linked(
+        () => (w.stopping ? { ok: false, error: GOING } : start('restart')),
+        'restart'
+      ),
+      user: linked(cmd => {
+        const reply = taken();
+        w.told.push({ text: cmd.text, ok: reply.ok !== false });
+        return reply;
+      }, 'user'),
+      // (bridge.py `meta`: `claude_pid` where its Claude Code runs, `handed_off`.)
+      status: linked(
+        () => ({
+          ok: true,
+          meta: {
+            session_id: id,
+            claude_pid: w.here ? 4242 : null,
+            handed_off: w.note,
+          },
+        }),
+        'runs'
+      ),
+      ...how.far?.ops,
+    },
+    bridge: {
+      status: linked(
+        () => ({
           alive: w.m.side.daemon !== 'dead',
           log: true,
           meta: { session_id: id, ...(w.note ? { handed_off: w.note } : {}) },
           start: how.start ?? { cwd: '/w' },
         }),
-        ensure: () => start('ensure'),
-        handed: { ok: true },
-        ...how.far?.bridge,
-      },
+        'status',
+        true
+      ),
+      ensure: linked(() => start('ensure'), 'ensure', true),
+      handed: linked({ ok: true }, 'handed', true),
+      ...how.far?.bridge,
     },
   });
+  // The app's own folder, for every pane of this world: the mod's files are in it,
+  // and what the mod keeps (asked for before the first pane is made: a pane joins
+  // what is kept when it starts). A Mac of the tests makes a folder of its own for
+  // each pane it is asked for: the world's is named again once the pane stands.
+  const kept = keeps ? storage() : null;
+  const home = kept ? kept.app.root : null;
+  if (kept) {
+    t.after(() => kept.end());
+    for (const name of ['send.py', 'bridge.py', 'tail.py', 'builtins.py'])
+      globalThis.__disk.files.set(`${home}/mods/my-claude/${name}`, 'pass');
+  }
+  let m = await terminalPane(t, { id, far: farOf() });
+  if (home) globalThis.__appHome = home;
   w.m = m;
-  const { v, cx, c } = m;
+  let { v, cx, c } = m;
+  mortal(v);
   // (Looked at only where it is drawn: its tab is the one shown, and no terminal
   // fills the tab. main.js `looking` goes by the pane's last frame.)
-  v.looking = () => w.looked && w.focus.tab === TAB && !w.terms.some(x => alive(x) && x.zoomed && x.tab === TAB);
+  const looking = () =>
+    w.looked &&
+    w.focus.tab === TAB &&
+    !w.terms.some(x => alive(x) && x.zoomed && x.tab === TAB);
+  v.looking = looking;
+  // (p26) A second pane on the slot, where the walk makes one: { v, cx }.
+  w.b = null;
 
   // -- the app ------------------------------------------------------------------------
   list('__terminals', terminals);
@@ -442,8 +550,12 @@ export async function world(t, how = {}) {
   const paneNamed = pane =>
     pane === NATIVE
       ? w.native
-      : (w.terms.find(x => x.pane === pane && alive(x)) ?? null);
-  globalThis.__runs = (name, args) => {
+      : pane === SECOND
+        ? bOpen()
+          ? w.second
+          : null
+        : (w.terms.find(x => x.pane === pane && alive(x)) ?? null);
+  const runs = (name, args) => {
     sync();
     const at = now();
     if (name === 'terminal.open') {
@@ -463,6 +575,7 @@ export async function world(t, how = {}) {
           ended: at,
           endAt: at,
           lines: w.entered.splice(0),
+          doors: w.doors.splice(0),
         });
         return null;
       }
@@ -493,6 +606,7 @@ export async function world(t, how = {}) {
         zoomed,
         // (The lines he pressed Enter on since the terminal before: one of them is this one's.)
         lines: w.entered.splice(0),
+        doors: w.doors.splice(0),
       };
       w.terms.push(x);
       if (made.stranger)
@@ -515,7 +629,9 @@ export async function world(t, how = {}) {
       const pane = paneNamed(args?.pane);
       if (!pane) return null;
       const on = !pane.zoomed;
-      if (on) for (const each of [w.native, ...w.terms]) each.zoomed = false;
+      if (on)
+        for (const each of [w.native, w.second, ...w.terms])
+          each.zoomed = false;
       pane.zoomed = on;
       // (Shown alone, it is its tab's focused pane; the tab is not selected for it.
       // Shown with the others again, the keyboard stays where it is.)
@@ -531,6 +647,23 @@ export async function world(t, how = {}) {
     if (name === 'pane.focus')
       w.focusing.push({ at: at + focusMs, pane: args?.pane });
     return null;
+  };
+  globalThis.__runs = runs;
+  // (p26) What a pane that starts learns of the slot: the conversation, the program's
+  // commands as read, and where the conversation is (the log's last word of it, or the
+  // slot's own: transport.js `inTerminal`).
+  const learns = (pv, pcx) => {
+    if (id) pv.session.state.session.id = id;
+    const of = builtinsOf(pv);
+    pv.session.state.session.version = PROGRAM.version;
+    of.commands = scanned(PROGRAM);
+    of.askedFor = PROGRAM.version;
+    of.known = true;
+    if (!id || w.note !== 'terminal') return;
+    const d = { type: 'handed_off', to: 'terminal', session_id: id };
+    // (With the link down it reads nothing: the log's word comes when the link does.)
+    if (w.link === 'up') logged(pv, pcx, 'b', d);
+    else w.lines.push({ at: now(), d });
   };
 
   // What has come due by the clock: a stop is answered, a `pane.focus` lands, a line of
@@ -549,9 +682,12 @@ export async function world(t, how = {}) {
           terminal: pane === w.native ? null : pane.address,
         };
     }
-    for (const line of w.lines.filter(l => at >= l.at)) {
+    // (The log is read over the link: with it down no line arrives, and every line
+    // written meanwhile arrives when it is up again.)
+    for (const line of w.link === 'up' ? w.lines.filter(l => at >= l.at) : []) {
       w.lines.splice(w.lines.indexOf(line), 1);
       logged(v, cx, 'b', line.d);
+      if (w.b && !w.b.v.session.closed) logged(w.b.v, w.b.cx, 'b', line.d);
     }
   };
 
@@ -589,9 +725,10 @@ export async function world(t, how = {}) {
         'two',
         `${where}: ${with_} Claude Codes have the conversation (here: ${w.here}, terminals: ${holders(at).map(x => x.address)})`
       );
-    // The terminal opens beside this pane.
+    // The terminal opens beside the pane he pressed Enter in (the first, where the
+    // walk has one pane).
     for (const x of w.terms)
-      if (x.beside !== NATIVE)
+      if (!(x.doors?.length ? x.doors : [NATIVE]).includes(x.beside))
         flag(
           'elsewhere',
           `${where}: terminal ${x.n} was asked for with the keyboard in ${x.beside ?? 'a terminal block'}`
@@ -687,7 +824,8 @@ export async function world(t, how = {}) {
         : null;
       const owed = text =>
         w.words.filter(word => word === text).length -
-        w.told.filter(m => m.ok && m.text === text).length;
+        w.told.filter(m => m.ok && m.heard !== false && m.text === text)
+          .length;
       const back =
         above !== null &&
         above.every(
@@ -728,8 +866,15 @@ export async function world(t, how = {}) {
       if (key) {
         key.for = line;
         line.fate = 'typed';
-      } else if (box().includes(line.box)) line.fate = 'box';
-      else if (line.text !== null && (said() ?? '').includes(line.text))
+      } else if (box().includes(line.box) || w.bBox().includes(line.box))
+        line.fate = 'box';
+      // (The pane says where it is, and the end of the walk looks there: `ends`.)
+      else if (/Your line is kept: ↑ in an empty box brings it back/.test(`${said() ?? ''} ${w.bSaid() ?? ''}`))
+        line.up = true;
+      else if (
+        line.text !== null &&
+        `${said() ?? ''} ${w.bSaid() ?? ''}`.includes(line.text)
+      )
         line.fate = 'said';
     }
     // The zoom, whenever a terminal of this pane is live. With his line typed into it
@@ -776,6 +921,7 @@ export async function world(t, how = {}) {
     async passes(ms, where = 'time') {
       for (let left = ms; left > 0; left -= GRAIN) {
         cx.elapse(Math.min(GRAIN, left));
+        if (w.b && !w.b.v.session.closed) w.b.cx.elapse(0);
         due();
         await settled(6);
         check(where);
@@ -801,6 +947,8 @@ export async function world(t, how = {}) {
     home() {
       if (covered()) return false;
       w.focus = { pane: NATIVE, tab: TAB, terminal: null };
+      // (One keyboard: the second pane's box may have had it.)
+      if (bOpen()) c.input.focus();
       return true;
     },
     // He goes to another tab; he clicks a terminal block of the layout.
@@ -852,6 +1000,7 @@ export async function world(t, how = {}) {
     async enter() {
       if (!w.home()) return false;
       const before = box();
+      if (before.startsWith('/')) w.doors.push(NATIVE);
       const folded =
         pasteTokens(before).length > 0 && !deadTokens(before, c.pastes).length;
       const asked = m.side.asked.length + m.app.length + m.hc().length;
@@ -859,7 +1008,9 @@ export async function world(t, how = {}) {
       await w.over('Enter', true);
       const after = box();
       if (folded) {
-        const out = m.side.asked.some(a => JSON.stringify(a).includes('log line 13'));
+        const out = m.side.asked.some(a =>
+          JSON.stringify(a).includes('log line 13')
+        );
         const held =
           pasteTokens(after).length > 0 && !deadTokens(after, c.pastes).length;
         if (!out && !held)
@@ -930,6 +1081,123 @@ export async function world(t, how = {}) {
     release() {
       w.stopping?.finish();
     },
+    // (p26) The mod is loaded anew: the pane closes, its calls never answer, and a new
+    // module instance's pane opens over the same slot. (One module here: the record of
+    // a closed pane is none, builtins.js `handOverOf`, which is what a new module knows.)
+    async reload() {
+      const old = m;
+      const daemon = old.side.daemon;
+      const slot = old.v.session.slot;
+      // (Every pane of the mod is loaded anew, the second one too: left open, it kept
+      // the slot, and the first came back on another.)
+      const both = bOpen();
+      dead.add(old.v);
+      old.v.close(old.cx).catch(() => {});
+      if (both) {
+        dead.add(w.b.v);
+        w.b.v.close(w.b.cx).catch(() => {});
+        w.b = null;
+      }
+      await settled();
+      // (A new pane reads the log from its start: what was on its way to the old one
+      // is in what it learns, `learns`.)
+      w.lines.length = 0;
+      m = await terminalPane(t, {
+        id,
+        far: { ...farOf(), daemon },
+        pane: { slot },
+      });
+      if (home) globalThis.__appHome = home;
+      w.m = m;
+      ({ v, cx, c } = m);
+      mortal(v);
+      v.looking = looking;
+      list('__terminals', terminals);
+      list('__panes', panes);
+      list('__focused', focused);
+      globalThis.__runs = runs;
+      learns(v, cx);
+      w.reloads = (w.reloads ?? 0) + 1;
+      seen.clip = cx.clipboard;
+      seen.box = box();
+      seen.put = null;
+      await settled();
+      if (both) await w.second();
+    },
+    // (p26) A second pane on the slot, beside the first in its tab.
+    async second() {
+      if (w.b && !w.b.v.session.closed) return false;
+      const made = await realPane({ slot: v.session.slot });
+      mortal(made.v);
+      made.v.looking = looking;
+      learns(made.v, made.cx);
+      w.b = made;
+      await settled();
+      return true;
+    },
+    closeB() {
+      if (!w.b || w.b.v.session.closed) return;
+      w.b.v.close(w.b.cx).catch(() => {});
+      w.closedB = true;
+    },
+    // The first pane closes (its tab is closed): what it had asked never answers.
+    closeA() {
+      dead.add(v);
+      v.close(cx).catch(() => {});
+    },
+    // A Claude Code that has the conversation and that the app's list does not show
+    // (his own `claude --resume` in a terminal that is not the app's): the daemon
+    // finds it among the processes. `quit()` ends it.
+    holder(argv = ['claude', '--resume', id]) {
+      const held = {
+        address: `h${w.others.length}`,
+        pane: `ph${w.others.length}`,
+        argv,
+        status: 'idle',
+        listAt: Infinity,
+        old: true,
+        openedAt: -Infinity,
+        endAt: Infinity,
+        ended: null,
+      };
+      w.others.push(held);
+      return { quit: () => void (held.endAt = now()) };
+    },
+    // He presses Enter on a terminal's line in the second pane.
+    async bLine(text, line) {
+      const b = w.b;
+      if (!b || b.v.session.closed || covered() || away()) return false;
+      if (b.v.composer.text()) return false;
+      // (He clicked into it: the app names it, and its box has the keyboard.)
+      w.focus = { pane: SECOND, tab: TAB, terminal: null };
+      b.v.composer.input.focus();
+      w.doors.push(SECOND);
+      entering(text, line);
+      b.v.composer.setText(text, b.cx);
+      b.v.composer
+        .submit(b.cx, { person: true })
+        .catch(e => flag('threw', `B submit: ${e?.message ?? e}`));
+      await w.over('Enter in B');
+      return true;
+    },
+    async bContinue() {
+      const b = w.b;
+      if (
+        !b ||
+        b.v.session.closed ||
+        covered() ||
+        away() ||
+        !b.v.session.handedOff
+      )
+        return false;
+      w.focus = { pane: SECOND, tab: TAB, terminal: null };
+      b.v.composer.input.focus();
+      b.v.attempt('Could not start', () => b.v.session.wakeHere(), b.cx);
+      await w.over('Continue here in B');
+      return true;
+    },
+    bSaid: () => (w.b ? (w.b.v.error ?? w.b.v.composer.error ?? null) : null),
+    bBox: () => (w.b ? w.b.v.composer.text() : ''),
     look(yes) {
       w.looked = yes;
     },
@@ -941,6 +1209,11 @@ export async function world(t, how = {}) {
       w.release();
       w.look(true);
       w.missUntil = 0;
+      // (p26) The link is up from here on, and what was out on it has its deadline.
+      const was = w.link;
+      w.link = 'up';
+      w.lose = {};
+      if (was !== 'up' || w.cuts) await w.seconds(70);
       await w.over('the end');
       for (let quiet = 0, turn = 0; quiet < 3 && turn < 20; turn += 1) {
         quiet = lives().length || w.stopping ? 0 : quiet + 1;
@@ -957,6 +1230,24 @@ export async function world(t, how = {}) {
           'back',
           `every terminal ended 30 s ago, the pane is looked at, and ${v.session.handedOff ? 'it still says the conversation is in a terminal' : 'no Claude Code runs here'} (line: ${JSON.stringify(said())})`
         );
+      // A line the pane said is kept for ↑: ↑ in an empty box brings it back.
+      for (const line of w.his.filter(each => !each.fate && each.up)) {
+        w.wipe();
+        for (let press = 0; press < 12 && !line.fate; press += 1) {
+          // (A line that came back opens the "/" list, where ↑ moves the pick: Esc.)
+          if (c.menu()) c.escape(cx);
+          c.listKey('up', cx);
+          await w.over('↑', true);
+          if (box() === line.box) line.fate = 'up';
+        }
+        w.wipe();
+      }
+      // A line he entered in a pane he then closed is kept beside the draft, for
+      // the next pane of the conversation: he opens it again, and it is in the box.
+      if (kept && w.closedB && w.his.some(line => !line.fate)) {
+        await w.reload();
+        await w.seconds(2);
+      }
       for (const line of w.his)
         if (!line.fate)
           flag(
@@ -1062,6 +1353,37 @@ export function planOf(seed, acts = null) {
   return { seed, world, acts: acts ?? drawn };
 }
 
+// The same walk with what pass 26's robustness lens added to the world, drawn between
+// its acts by a stream of its own (a seed's walk is otherwise the one `planOf` draws):
+//   reload   the mod is loaded anew: the pane closes, its calls never answer, a new
+//            pane opens over the slot and knows what the log and the slot say
+//   second   a second pane on the slot, and what he does in it (Enter on a terminal's
+//            line, "Continue here", closing it)
+//   link     the link to Claude's machine drops: what is asked never arrives, or
+//            arrives and its answer is lost; one stop's answer alone is lost
+// `mode`: which of them ('all', or one of the three; 'none': `planOf`'s own).
+const MORE = {
+  reload: ['reload', 'reload', 'reload'],
+  second: ['second', 'second', 'bship', 'bship', 'bcontinue', 'bclose'],
+  link: ['cutbefore', 'cutafter', 'linkup', 'linkup', 'losestop'],
+};
+export function planWith(seed, mode = 'all') {
+  const drawn = planOf(seed);
+  const bag = mode === 'all' ? Object.values(MORE).flat() : (MORE[mode] ?? []);
+  if (!bag.length) return drawn;
+  // (What a pane kept is there for the pane after it: his line, a draft.)
+  const plan = { ...drawn, world: { ...drawn.world, keeps: true } };
+  const r = rng(seed ^ 0x9e3779b9);
+  const acts = [];
+  // (A second pane is there from the start in half the walks that may have one.)
+  if (bag.includes('second') && r() < 0.5) acts.push('second');
+  for (const act of plan.acts) {
+    acts.push(act);
+    if (r() < 0.3) acts.push(bag[Math.floor(r() * bag.length)]);
+  }
+  return { ...plan, acts };
+}
+
 // One walk: the flags a person would raise, by name ([{ name, what, step }]).
 // `plant(w)`: a fault put into the pane before the walk, for the oracle to find.
 export async function walk({ world: how, acts }, plant = null) {
@@ -1077,6 +1399,7 @@ export async function walk({ world: how, acts }, plant = null) {
       stopMs: n => how.stops[(n - 1) % how.stops.length],
       refuses: n => how.refused?.[(n - 1) % how.refused.length] ?? false,
       plan: n => how.terms[(n - 1) % how.terms.length],
+      keeps: how.keeps ?? false,
     });
     plant?.(w);
     // (The pane has had two looks of its clock before he acts.)
@@ -1142,6 +1465,24 @@ export async function walk({ world: how, acts }, plant = null) {
       zoom: () => w.zoomNative(),
       away: () => w.look(false),
       look: () => w.look(true),
+      // (p26) The mod loaded anew; a second pane on the slot and what he does in it;
+      // the link down for a while (lost on the way there, or on the way back).
+      // (A pane that starts has had two looks of its clock before he acts in it,
+      // as the walk's first pane has.)
+      reload: async () => {
+        await w.reload();
+        await w.seconds(2);
+      },
+      second: async () => {
+        if (await w.second()) await w.seconds(2);
+      },
+      bship: () => w.bLine('/ship high', '/ship high'),
+      bcontinue: () => w.bContinue(),
+      bclose: () => w.closeB(),
+      cutbefore: () => void ((w.cuts = true), (w.link = 'before')),
+      cutafter: () => void ((w.cuts = true), (w.link = 'after')),
+      linkup: () => void (w.link = 'up'),
+      losestop: () => void ((w.cuts = true), (w.lose.stop = 'after')),
     };
     for (const [i, act] of acts.entries()) {
       w.step = i;
@@ -1153,7 +1494,9 @@ export async function walk({ world: how, acts }, plant = null) {
           `  ${i} ${act}: box ${JSON.stringify(w.box())}, line ${JSON.stringify(w.said())}, terminals ${w
             .lives()
             .map(x => `${x.address}${x.zoomed ? ' alone' : ''}`)
-            .join(' ')}, here ${w.here}, typed ${JSON.stringify(w.typed.map(k => k.text))}`
+            .join(
+              ' '
+            )}, here ${w.here}, typed ${JSON.stringify(w.typed.map(k => k.text))}`
         );
     }
     w.step = acts.length;
@@ -1177,6 +1520,7 @@ export async function walk({ world: how, acts }, plant = null) {
       }
     }
   }
+  Object.defineProperty(w.flags, 'world', { value: w, enumerable: false });
   return w.flags;
 }
 

@@ -43,7 +43,8 @@ test('an older "Nothing started" note is not the answer to his next "/" line: th
   await m.over();
   logged(m.v, m.cx, 'c', REFUSAL);
   await m.seconds(1);
-  assert.match(m.line(), /^\/ship runs only in a terminal's Claude Code\./);
+  // ("may run", 26Q1: the program's commands are not read in this pane.)
+  assert.match(m.line(), /^\/ship may run in a terminal's Claude Code\./);
   // His next "/" line, one that Claude Code runs: nothing has answered it yet.
   m.v.error = null;
   m.type('/insights');
@@ -55,7 +56,7 @@ test('an older "Nothing started" note is not the answer to his next "/" line: th
   assert.equal(
     m.line(),
     null,
-    'no "/insights runs only in a terminal\'s Claude Code"'
+    'no "/insights may run in a terminal\'s Claude Code"'
   );
 });
 

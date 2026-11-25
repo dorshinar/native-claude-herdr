@@ -289,6 +289,10 @@ test('17H7: the line goes with the card that stands first now, and his next Ente
   mac.takenBack(id);
   await mac.lands();
   assert.equal(v.error, TAKEN);
+  // (The card behind has only now come on show: its first moment is over before his
+  // next Enter answers it, 26H3.)
+  v.render(cx);
+  cx.elapse(1000);
   await mac.enter();
   await cx.settle();
   const [[to, answer], ...more] = mac.answers();

@@ -167,7 +167,9 @@ test('scripted: send and sendnow never answer a card: the words stay in the box'
     assert.deepEqual(toDaemon(far), [], command);
     assert.match(v.error, /answer what Claude asks in the pane first/, command);
     assert.equal(v.composer.text(), 'no, run the tests instead', command);
-    // His own Enter is the card's answer, as before.
+    // His own Enter is the card's answer, as before: once the card's first moment is
+    // over (26H3: in it his words stay, as every other door of an answer keeps them).
+    v.asks.state(v.session.state.asks[0]).shownAt -= 1000;
     v.composer.input.say('submit', {});
     await cx.settle();
     assert.deepEqual(

@@ -56,13 +56,14 @@ const FAULTS = [
     59,
     { O2: 59 },
   ],
+  // (26C5: 53 on the stream this walk had of its own.)
   [
     'kinds',
     'the same in a streamed log read with no act of his',
     6000,
     ['stream=1', 'quiet=1'],
-    53,
-    { O2: 53 },
+    54,
+    { O2: 54 },
   ],
   [
     'later',

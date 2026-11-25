@@ -58,7 +58,7 @@
 // panes' Agents: agentabsent.js `copies`).
 //
 // Run by itself it prints one line of JSON: node test/stubs/fold24-walk.mjs from=1
-// seeds=150 kids=1 wide=0 log=0 long=0 stream=0 quiet=0 [acts=40] [only=P1,P2: the
+// seeds=150 kids=1 wide=0 log=0 long=0 stream=0 quiet=0 apart=0 [acts=40] [only=P1,P2: the
 // oracle's sentences that count]. FOLD24_PLANT names a fault to plant in mod/ before the
 // pane is loaded (PLANTS): a test runs it so to see that the oracle finds the fault.
 import fs from 'node:fs';
@@ -66,6 +66,7 @@ import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 import { call, kids, lineSays, person, thought, words } from './fold24.mjs';
+import * as stream from './stream26.mjs';
 
 // Each: [what stands once in mod/transcript.js, what is put there]; a third names
 // another file of mod/. Or several of these.
@@ -148,6 +149,14 @@ export const PLANTS = {
     "    if (over === 'line') this.floor = row;",
     "    if (over === 'line') void row;",
     'scroll.js',
+  ],
+  // 26C5: a call's result closes what is still being written of its message: the next
+  // call, whose block is open, is "cut short". (Only the recorded order reaches it: a
+  // result while a block of the same message is open.)
+  midends: [
+    "      if (block?.type !== 'tool_result') continue;\n      results += 1;\n",
+    "      if (block?.type !== 'tool_result') continue;\n      results += 1;\n      settle(state, parent, at);\n",
+    'store.js',
   ],
   // 25C1 as it was: the window is counted by rows, whatever they are as a frame's
   // children: "Show earlier", "Show later", what the two count, the rows that come.
@@ -1045,16 +1054,22 @@ const STREAM_TOOLS = [
   'Write',
 ];
 
-// A conversation's log from a seed, as Claude Code and the pane's daemon write it (the
-// shapes of fixtures/permission.jsonl: `stream_event` lines for a message's start, each
-// block's start, pieces and stop, the whole block as an `assistant` line before its
-// stop; a `control_request` and the person's answer for a call that asks; a
-// `tool_result` in a `user` line for each call's end; a `result` line for a turn's), and
-// beside every line what a PERSON knows from it. Returns [{ env, m }]; `m`: [what, id,
-// more], of 'person', 'thought' (it begins), 'thought-over' (it is whole),
-// 'thought-done' (its block ended), 'words', 'call', 'asks', 'ended' (more: 'done',
-// 'failed', 'denied', 'interrupted'), 'break' (a turn's end, a compaction).
-export function streamed(seed, { turns = 3, compact = true } = {}) {
+// A conversation's log from a seed, as Claude Code and the pane's daemon write it: the
+// ONE stream of the walks (stubs/stream26.mjs: the shapes and the ORDER of the
+// recordings), which the window's walk writes by too. So a call's end may come while
+// the next call's block of the same message is still open (half of the results of
+// fixtures/tools.jsonl), as well as after the message's stop; a thought's pieces come with their
+// token lines; a compaction is followed by its `user` line. (This walk had a stream of
+// its own, every result after `message_stop`: 26C5.) What is this walk's: a
+// `control_request` and the person's answer for a call that asks (after the message's
+// stop: no recording has one while a block is open), a call that is refused or cut
+// short, an answer of no word. Beside every line what a PERSON knows from it.
+// Returns [{ env, m }]; `m`: [what, id, more], of 'person', 'thought' (it begins),
+// 'thought-over' (it is whole), 'thought-done' (its block ended), 'words', 'call',
+// 'asks', 'ended' (more: 'done', 'failed', 'denied', 'interrupted'), 'break' (a turn's
+// end, a compaction). `apart`: every result after its message's stop, as this walk's
+// stream had it: for the test that shows what the recorded order finds.
+export function streamed(seed, { turns = 3, compact = true, apart = false } = {}) {
   const rand = rng(seed);
   const pick = list => list[Math.floor(rand() * list.length)];
   const out = [];
@@ -1067,11 +1082,19 @@ export function streamed(seed, { turns = 3, compact = true } = {}) {
     out.push({ env: { s, t, k, d }, m });
   };
   const c = (d, m) => put('c', d, m);
-  const ev = (event, m) =>
-    c(
-      { type: 'stream_event', event, parent_tool_use_id: null, session_id: 'S' },
-      m
-    );
+  // What the stream's notes are to this walk's person; `mute`: the block is an answer
+  // of no word, of which he knows nothing.
+  const known = (m, mute) => {
+    if (!m) return null;
+    const [what, id, more] = m;
+    if (what === 'answer' || what === 'call-whole') return null;
+    if (what === 'words' || what === 'answer-whole')
+      return mute.has(id) ? null : ['words', id];
+    return more === undefined ? [what, id] : [what, id, more];
+  };
+  const write = (lines, mute = new Set()) => {
+    for (const line of [lines].flat()) put(line.k, line.d, known(line.m, mute));
+  };
   const inputOf = (name, id) =>
     name === 'Bash'
       ? { command: `echo ${id}`, description: `Say ${id}` }
@@ -1093,162 +1116,74 @@ export function streamed(seed, { turns = 3, compact = true } = {}) {
   });
   for (let turn = 0; turn < turns; turn += 1) {
     n += 1;
-    const uu = `u${seed}-${n}`;
-    put(
-      'u',
-      {
-        type: 'user',
-        uuid: uu,
-        text: `question ${n}`,
-        images: [],
-        files: [],
-        local: null,
-      },
-      ['person', uu]
-    );
-    c({
-      type: 'user',
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text: `question ${n}` }],
-      },
-      session_id: 'S',
-      parent_tool_use_id: null,
-      uuid: uu,
-      isReplay: true,
-    });
+    write(stream.person(`u${seed}-${n}`, `question ${n}`));
     const messages = 1 + Math.floor(rand() * 7);
     let cut = false; // the person stopped the turn
     for (let mi = 0; mi < messages && !cut; mi += 1) {
       n += 1;
       const msg = `msg_${seed}_${n}`;
-      const blocks = [];
-      if (rand() < 0.35) blocks.push('thinking');
+      const kinds = [];
+      if (rand() < 0.35) kinds.push('thinking');
       const say = rand();
-      if (say < 0.18) blocks.push('text');
-      else if (say < 0.32) blocks.push('blank');
+      if (say < 0.18) kinds.push('text');
+      else if (say < 0.32) kinds.push('blank');
       const last = mi === messages - 1;
       const calls = last && rand() < 0.7 ? 0 : 1 + Math.floor(rand() * 3);
-      for (let i = 0; i < calls; i += 1) blocks.push('tool');
-      if (!blocks.length || (last && !blocks.includes('text') && calls === 0))
-        blocks.push('text');
-      ev({
-        type: 'message_start',
-        message: {
-          model: 'claude-haiku',
-          id: msg,
-          type: 'message',
-          role: 'assistant',
-          content: [],
-          usage: { input_tokens: 1, output_tokens: 1 },
-        },
-      });
-      const made = [];
-      blocks.forEach((kind, index) => {
+      for (let i = 0; i < calls; i += 1) kinds.push('tool');
+      if (!kinds.length || (last && !kinds.includes('text') && calls === 0))
+        kinds.push('text');
+      const mute = new Set(); // the answers of no word
+      const made = new Map(); // the calls of this message, by id
+      const blocks = kinds.map(kind => {
         n += 1;
-        const head = {
-          model: 'claude-haiku',
-          id: msg,
-          type: 'message',
-          role: 'assistant',
-          stop_reason: null,
-          usage: { input_tokens: 1, output_tokens: 1 },
-        };
-        const whole = (content, m) =>
-          c(
-            {
-              type: 'assistant',
-              message: { ...head, content: [content] },
-              parent_tool_use_id: null,
-              session_id: 'S',
-              uuid: `a${n}`,
-            },
-            m
-          );
-        if (kind === 'thinking') {
-          const tid = `th${n}`;
-          ev(
-            {
-              type: 'content_block_start',
-              index,
-              content_block: { type: 'thinking', thinking: '', signature: '' },
-            },
-            ['thought', tid]
-          );
-          ev({
-            type: 'content_block_delta',
-            index,
-            delta: { type: 'thinking_delta', thinking: 'Let me ' },
-          });
-          ev({
-            type: 'content_block_delta',
-            index,
-            delta: { type: 'thinking_delta', thinking: `think ${n}` },
-          });
-          whole(
-            { type: 'thinking', thinking: `Let me think ${n}`, signature: 'x' },
-            ['thought-over', tid]
-          );
-          ev({ type: 'content_block_stop', index }, ['thought-done', tid]);
-        } else if (kind === 'text' || kind === 'blank') {
-          const text =
+        const uuid = `a${n}`;
+        if (kind === 'thinking')
+          return { kind, id: `th${n}`, uuid, pieces: ['Let me ', `think ${n}`] };
+        if (kind === 'text' || kind === 'blank') {
+          const words =
             kind === 'text' ? `Answer ${n} it is.` : pick(['', '\n\n', '\n']);
-          const wid = `w${n}`;
-          const m = kind === 'text' ? ['words', wid] : null;
-          ev({
-            type: 'content_block_start',
-            index,
-            content_block: { type: 'text', text: '' },
-          });
-          if (text) {
-            ev(
-              {
-                type: 'content_block_delta',
-                index,
-                delta: { type: 'text_delta', text: text.slice(0, 3) },
-              },
-              m
-            );
-            ev({
-              type: 'content_block_delta',
-              index,
-              delta: { type: 'text_delta', text: text.slice(3) },
-            });
-          }
-          whole({ type: 'text', text }, m);
-          ev({ type: 'content_block_stop', index });
-        } else {
-          const id = `c${seed}x${n}`;
-          const name = pick(STREAM_TOOLS);
-          const input = inputOf(name, id);
-          const json = JSON.stringify(input);
-          ev(
-            {
-              type: 'content_block_start',
-              index,
-              content_block: { type: 'tool_use', id, name, input: {} },
-            },
-            ['call', id, name]
-          );
-          for (const piece of ['', json.slice(0, 9), json.slice(9)])
-            ev({
-              type: 'content_block_delta',
-              index,
-              delta: { type: 'input_json_delta', partial_json: piece },
-            });
-          whole({ type: 'tool_use', id, name, input });
-          ev({ type: 'content_block_stop', index });
-          made.push({ id, name, input });
+          const id = `w${n}`;
+          if (kind === 'blank') mute.add(id);
+          return {
+            kind: 'text',
+            id,
+            uuid,
+            pieces: [words.slice(0, 3), words.slice(3)].filter(Boolean),
+          };
         }
+        const id = `c${seed}x${n}`;
+        const name = pick(STREAM_TOOLS);
+        const input = inputOf(name, id);
+        made.set(id, { id, name, input });
+        return { kind: 'tool', id, name, input, uuid };
       });
-      ev({
-        type: 'message_delta',
-        delta: { stop_reason: made.length ? 'tool_use' : 'end_turn' },
-        usage: { output_tokens: 5 },
-      });
-      ev({ type: 'message_stop' });
-      // The calls' ends, in an order of the seed's; some ask first.
-      const order = made.slice().sort(() => rand() - 0.5);
+      // (The recorded order, for half of the messages: as the window's walk has it.)
+      const mid = rand() < 0.5 && !apart;
+      let after = [];
+      for (const step of stream.message(msg, blocks, { mid })) {
+        if (step.rest) continue;
+        if (step.after) after = step.after;
+        else if (step.result) {
+          // A call's end while the next call's block is open: it ran, well or not.
+          n += 1;
+          const failed = rand() < 0.12;
+          const id = step.result;
+          put(
+            'c',
+            stream.result(
+              id,
+              failed ? `it broke at ${id}` : `printed ${id}`,
+              failed,
+              `r${n}`
+            ).d,
+            ['ended', id, failed ? 'failed' : 'done']
+          );
+        } else write(step, mute);
+      }
+      // The ends of the others, in an order of the seed's; some ask first.
+      const order = after
+        .map(id => made.get(id))
+        .sort(() => rand() - 0.5);
       for (const made of order) {
         n += 1;
         const how = rand();
@@ -1296,60 +1231,20 @@ export function streamed(seed, { turns = 3, compact = true } = {}) {
               : end === 'failed'
                 ? `it broke at ${made.id}`
                 : `printed ${made.id}`;
-        c(
-          {
-            type: 'user',
-            message: {
-              role: 'user',
-              content: [
-                {
-                  tool_use_id: made.id,
-                  type: 'tool_result',
-                  content,
-                  is_error: end !== 'done',
-                },
-              ],
-            },
-            parent_tool_use_id: null,
-            session_id: 'S',
-            uuid: `r${n}`,
-          },
+        put(
+          'c',
+          stream.result(made.id, content, end !== 'done', `r${n}`).d,
           ['ended', made.id, end]
         );
         if (end === 'interrupted') cut = true;
       }
       if (compact && !cut && rand() < 0.04) {
         n += 1;
-        c(
-          {
-            type: 'system',
-            subtype: 'compact_boundary',
-            compact_metadata: { trigger: 'auto', pre_tokens: 150000 },
-            uuid: `k${n}`,
-            session_id: 'S',
-          },
-          ['break', `k${n}`]
-        );
+        write(stream.compaction(`k${n}`, `ks${n}`));
       }
     }
     n += 1;
-    c(
-      {
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        duration_ms: 900,
-        duration_api_ms: 800,
-        num_turns: 1,
-        result: '',
-        stop_reason: 'end_turn',
-        session_id: 'S',
-        total_cost_usd: 0.01,
-        usage: { input_tokens: 1, output_tokens: 1 },
-        uuid: `e${n}`,
-      },
-      ['break', `e${n}`]
-    );
+    write(stream.turnEnd(`e${n}`));
   }
   return out;
 }
@@ -1403,8 +1298,8 @@ const asHistory = lines =>
 
 // One walk of a streamed log: the lines one by one through the store, a frame after
 // some of them, his acts between (`quiet`: none; then the log is also read anew, E5).
-function streamWalk(seed, { quiet = false } = {}) {
-  const lines = streamed(seed);
+function streamWalk(seed, { quiet = false, apart = false } = {}) {
+  const lines = streamed(seed, { apart });
   const rand = rng(seed * 7919 + 13);
   const pick = list => list[Math.floor(rand() * list.length)];
   const d = drive([]);
@@ -1553,6 +1448,7 @@ if (
     long: said.long === '1',
     stream: said.stream === '1',
     quiet: said.quiet === '1',
+    apart: said.apart === '1',
     only: said.only ? said.only.split(',') : null,
   });
   const firsts = {};

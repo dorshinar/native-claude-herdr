@@ -222,6 +222,7 @@ if (planted) {
 }
 
 const { drive } = await import('../drive.mjs');
+const stream = await import('./stream26.mjs');
 const { apply } = await import('../../mod/store.js');
 
 const VIEW = 500;
@@ -293,19 +294,16 @@ const put = (w, k, d) => {
   w.lines.push(env);
   apply(state, env);
 };
-const ev = (w, event) =>
-  put(w, 'c', {
-    type: 'stream_event',
-    event,
-    parent_tool_use_id: null,
-    session_id: 'S',
-  });
+// A line, or some, of the stream (stubs/stream26.mjs) written to the log.
+const write = (w, lines) => {
+  for (const { k, d } of [lines].flat()) put(w, k, d);
+};
 
 // The rows a line made are the item's.
-function note(w, item, write) {
+function note(w, item, written) {
   const rows = w.d.state.items;
   const had = rows.length;
-  write();
+  written();
   if (item.what === 'call') {
     item.row = `tool:${item.id}`;
     if (!rows.some(r => r.id === item.row))
@@ -330,50 +328,16 @@ const inputOf = (name, id) =>
         old_string: 'a',
         new_string: 'b',
       };
-const head = msg => ({
-  model: 'claude-haiku',
-  id: msg,
-  type: 'message',
-  role: 'assistant',
-  stop_reason: null,
-  usage: { input_tokens: 1, output_tokens: 1 },
-});
-const whole = (w, msg, content, uuid) =>
-  put(w, 'c', {
-    type: 'assistant',
-    message: { ...head(msg), content: [content] },
-    parent_tool_use_id: null,
-    session_id: 'S',
-    uuid,
-  });
 
-// The log's lines, in the shapes of the recordings (fixtures/permission.jsonl,
-// tools.jsonl, twoturns.jsonl, limits.jsonl, auth.jsonl).
+// The log's lines: the ONE stream of the walks (stubs/stream26.mjs: the shapes and the
+// order of the recordings), with what this walk's person knows of each (`items`).
 const LOG = {
   person(w) {
     const n = (w.n += 1);
     const uuid = `u${n}`;
-    note(w, { what: 'user', id: uuid, st: 'said' }, () => {
-      put(w, 'u', {
-        type: 'user',
-        uuid,
-        text: `question ${n}?`,
-        images: [],
-        files: [],
-        local: null,
-      });
-      put(w, 'c', {
-        type: 'user',
-        message: {
-          role: 'user',
-          content: [{ type: 'text', text: `question ${n}?` }],
-        },
-        session_id: 'S',
-        parent_tool_use_id: null,
-        uuid,
-        isReplay: true,
-      });
-    });
+    note(w, { what: 'user', id: uuid, st: 'said' }, () =>
+      write(w, stream.person(uuid, `question ${n}?`))
+    );
   },
   // An answer that came whole.
   words(w) {
@@ -382,17 +346,22 @@ const LOG = {
       w,
       { what: 'words', id: `x${n}`, st: 'said', h: 40 + 20 * (n % 5) },
       () =>
-        whole(w, `msg_x${n}`, { type: 'text', text: `Answer ${n}.` }, `a${n}`)
+        write(
+          w,
+          stream.whole(`msg_x${n}`, { type: 'text', text: `Answer ${n}.` }, `a${n}`)
+        )
     );
   },
   thought(w) {
     const n = (w.n += 1);
     note(w, { what: 'thought', id: `h${n}`, st: 'thought' }, () =>
-      whole(
+      write(
         w,
-        `msg_h${n}`,
-        { type: 'thinking', thinking: `pondering ${n}`, signature: 'x' },
-        `a${n}`
+        stream.whole(
+          `msg_h${n}`,
+          { type: 'thinking', thinking: `pondering ${n}`, signature: 'x' },
+          `a${n}`
+        )
       )
     );
   },
@@ -402,239 +371,93 @@ const LOG = {
     const n = (w.n += 1);
     const id = `c${n}`;
     note(w, { what: 'call', id, name, st: 'open', whole: true }, () =>
-      whole(
+      write(
         w,
-        `msg_c${n}`,
-        { type: 'tool_use', id, name, input: inputOf(name, id) },
-        `a${n}`
+        stream.whole(
+          `msg_c${n}`,
+          { type: 'tool_use', id, name, input: inputOf(name, id) },
+          `a${n}`
+        )
       )
     );
     return id;
   },
   answered(w, id, bad = false) {
-    put(w, 'c', {
-      type: 'user',
-      parent_tool_use_id: null,
-      session_id: 'S',
-      uuid: `r${id}`,
-      message: {
-        role: 'user',
-        content: [
-          {
-            type: 'tool_result',
-            tool_use_id: id,
-            content: bad ? `it broke at ${id}` : `printed ${id}`,
-            is_error: bad,
-          },
-        ],
-      },
-    });
+    write(
+      w,
+      stream.result(id, bad ? `it broke at ${id}` : `printed ${id}`, bad, `r${id}`)
+    );
     w.items.find(i => i.id === id).st = bad ? 'failed' : 'done';
   },
-  // A compaction, and the `user` line Claude Code writes after it (limits.jsonl: the
-  // summary; the store keeps it in the compaction's own row).
   compacted(w) {
     const n = (w.n += 1);
-    note(w, { what: 'note', id: `k${n}`, st: 'said' }, () => {
-      put(w, 'c', {
-        type: 'system',
-        subtype: 'compact_boundary',
-        compact_metadata: {
-          trigger: 'auto',
-          pre_tokens: 168400,
-          post_tokens: 9200,
-        },
-        uuid: `k${n}`,
-        session_id: 'S',
-      });
-      put(w, 'c', {
-        type: 'user',
-        isCompactSummary: true,
-        parent_tool_use_id: null,
-        message: {
-          role: 'user',
-          content:
-            'This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. It went well.',
-        },
-        session_id: 'S',
-        uuid: `ks${n}`,
-      });
-    });
+    note(w, { what: 'note', id: `k${n}`, st: 'said' }, () =>
+      write(w, stream.compaction(`k${n}`, `ks${n}`))
+    );
   },
-  // A turn's end (limits.jsonl): the line that says how long it took.
   ended(w) {
     const n = (w.n += 1);
     note(w, { what: 'note', id: `e${n}`, st: 'said' }, () =>
-      put(w, 'c', {
-        type: 'result',
-        subtype: 'success',
-        is_error: false,
-        duration_ms: 4200,
-        duration_api_ms: 3900,
-        num_turns: 1,
-        result: '',
-        total_cost_usd: 0.116,
-        terminal_reason: 'completed',
-        usage: { input_tokens: 1200, output_tokens: 60 },
-        session_id: 'S',
-        uuid: `e${n}`,
-      })
+      write(w, stream.turnEnd(`e${n}`))
     );
   },
-  // A turn that fails (auth.jsonl, limits.jsonl): the error in Claude's name, then the
-  // turn's end, which says the same words and shows nothing.
   failed(w) {
     const n = (w.n += 1);
     const text = `API Error: it could not be reached (${n})`;
-    note(w, { what: 'note', id: `f${n}`, st: 'said' }, () =>
-      put(w, 'c', {
-        type: 'assistant',
-        parent_tool_use_id: null,
-        message: {
-          ...head(`msg_f${n}`),
-          model: '<synthetic>',
-          content: [{ type: 'text', text }],
-        },
-        error: 'rate_limit',
-        is_api_error_message: true,
-        session_id: 'S',
-        uuid: `f${n}`,
-      })
-    );
-    note(w, { what: 'silent', id: `fe${n}`, st: 'said' }, () =>
-      put(w, 'c', {
-        type: 'result',
-        subtype: 'success',
-        is_error: true,
-        duration_ms: 4200,
-        duration_api_ms: 0,
-        num_turns: 1,
-        result: text,
-        total_cost_usd: 0.01,
-        terminal_reason: 'api_error',
-        usage: { input_tokens: 1200, output_tokens: 60 },
-        session_id: 'S',
-        uuid: `fe${n}`,
-      })
-    );
+    const [said, over] = stream.turnFailed(`msg_f${n}`, `f${n}`, `fe${n}`, text);
+    note(w, { what: 'note', id: `f${n}`, st: 'said' }, () => write(w, said));
+    note(w, { what: 'silent', id: `fe${n}`, st: 'said' }, () => write(w, over));
   },
-  // One message as Claude Code streams it: `blocks` of 'thinking', 'text', or a tool's
+  // One message as Claude Code streams it: `kinds` of 'thinking', 'text', or a tool's
   // name. Yields where a frame may be drawn: what a person knows is then what the notes
   // say. `mid`: a call's result comes while the next call's block is open (the recorded
   // order); else every result after the message's stop.
-  *message(w, blocks, { mid, bad }) {
+  *message(w, kinds, { mid, bad }) {
     const n = (w.n += 1);
     const msg = `msg_s${n}`;
-    ev(w, { type: 'message_start', message: { ...head(msg), content: [] } });
-    const calls = [];
-    for (const [index, kind] of blocks.entries()) {
+    const blocks = kinds.map(kind => {
       const k = (w.n += 1);
-      if (kind === 'thinking') {
-        const item = note(
-          w,
-          { what: 'thought', id: `h${k}`, st: 'thinking' },
-          () =>
-            ev(w, {
-              type: 'content_block_start',
-              index,
-              content_block: { type: 'thinking', thinking: '', signature: '' },
-            })
-        );
-        yield;
-        for (const piece of ['Let me ', `think ${k}`]) {
-          ev(w, {
-            type: 'content_block_delta',
-            index,
-            delta: { type: 'thinking_delta', thinking: piece },
-          });
-          put(w, 'c', {
-            type: 'system',
-            subtype: 'thinking_tokens',
-            estimated_tokens: 9,
-          });
-        }
-        yield;
-        whole(
-          w,
-          msg,
-          { type: 'thinking', thinking: `Let me think ${k}`, signature: 'x' },
-          `a${k}`
-        );
-        ev(w, { type: 'content_block_stop', index });
-        item.st = 'thought';
-        yield;
-      } else if (kind === 'text') {
-        const item = note(
-          w,
-          { what: 'words', id: `x${k}`, st: 'empty', h: 40 },
-          () =>
-            ev(w, {
-              type: 'content_block_start',
-              index,
-              content_block: { type: 'text', text: '' },
-            })
-        );
-        yield;
+      if (kind === 'thinking')
+        return { kind, id: `h${k}`, uuid: `a${k}`, pieces: ['Let me ', `think ${k}`] };
+      if (kind === 'text') {
         const text = `Answer ${k}. It goes on for a while, word by word.`;
-        const cuts = [0, 7, 20, text.length];
-        for (let c = 1; c < cuts.length; c += 1) {
-          ev(w, {
-            type: 'content_block_delta',
-            index,
-            delta: {
-              type: 'text_delta',
-              text: text.slice(cuts[c - 1], cuts[c]),
-            },
-          });
-          item.st = 'said';
-          item.h += 20;
-          yield;
-        }
-        whole(w, msg, { type: 'text', text }, `a${k}`);
-        ev(w, { type: 'content_block_stop', index });
-        yield;
-      } else {
-        const id = `c${k}`;
-        const input = inputOf(kind, id);
-        const json = JSON.stringify(input);
-        const item = note(w, { what: 'call', id, name: kind, st: 'open' }, () =>
-          ev(w, {
-            type: 'content_block_start',
-            index,
-            content_block: { type: 'tool_use', id, name: kind, input: {} },
-          })
-        );
-        yield;
-        ev(w, {
-          type: 'content_block_delta',
-          index,
-          delta: { type: 'input_json_delta', partial_json: json.slice(0, 9) },
-        });
-        if (mid && calls.length) {
-          LOG.answered(w, calls.shift(), bad());
-          yield;
-        }
-        ev(w, {
-          type: 'content_block_delta',
-          index,
-          delta: { type: 'input_json_delta', partial_json: json.slice(9) },
-        });
-        whole(w, msg, { type: 'tool_use', id, name: kind, input }, `a${k}`);
-        ev(w, { type: 'content_block_stop', index });
-        item.whole = true;
-        calls.push(id);
-        yield;
+        return {
+          kind,
+          id: `x${k}`,
+          uuid: `a${k}`,
+          pieces: [text.slice(0, 7), text.slice(7, 20), text.slice(20)],
+        };
       }
-    }
-    ev(w, {
-      type: 'message_delta',
-      delta: { stop_reason: calls.length ? 'tool_use' : 'end_turn' },
-      usage: { output_tokens: 5 },
+      const id = `c${k}`;
+      return { kind: 'tool', id, name: kind, input: inputOf(kind, id), uuid: `a${k}` };
     });
-    ev(w, { type: 'message_stop' });
-    for (const id of calls) {
-      LOG.answered(w, id, bad());
-      yield;
+    const made = new Map(); // what he knows of each block, by its id
+    for (const step of stream.message(msg, blocks, { mid })) {
+      if (step.rest) yield;
+      else if (step.result) LOG.answered(w, step.result, bad());
+      else if (step.after)
+        for (const id of step.after) {
+          LOG.answered(w, id, bad());
+          yield;
+        }
+      else {
+        const [what, id, name] = step.m ?? [];
+        const item =
+          what === 'thought'
+            ? { what: 'thought', id, st: 'thinking' }
+            : what === 'answer'
+              ? { what: 'words', id, st: 'empty', h: 40 }
+              : what === 'call'
+                ? { what: 'call', id, name, st: 'open' }
+                : null;
+        if (item) made.set(id, note(w, item, () => write(w, step)));
+        else write(w, step);
+        if (what === 'thought-done') made.get(id).st = 'thought';
+        else if (what === 'words') {
+          made.get(id).st = 'said';
+          made.get(id).h += 20;
+        } else if (what === 'call-whole') made.get(id).whole = true;
+      }
     }
   },
 };

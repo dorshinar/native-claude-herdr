@@ -1348,7 +1348,12 @@ test('scroll: the keys go by the messages drawn, and on into the rows before and
   assert.equal(step('prev'), 'r290');
   assert.equal(step('top'), 'r260');
   assert.equal(w.area.top, 0);
-  assert.equal(step('next'), 'end'); // "top" is not a place among the messages
+  // (26T2: the next message from the top is his first one under the top edge. It was
+  // the conversation's end: "top" was no place among the messages.)
+  assert.equal(step('next'), 'r260');
+  assert.equal(w.area.top > 0, true);
+  assert.equal(step('next'), 'r270');
+  assert.equal(step('bottom'), 'end');
   for (const id of ['r290', 'r280', 'r270', 'r260']) assert.equal(step('prev'), id);
   // Before the first message drawn: a page of earlier rows, and on.
   assert.equal(step('prev'), 'r250');

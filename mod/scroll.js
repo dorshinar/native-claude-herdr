@@ -144,7 +144,7 @@ export class Scroll {
     this.trail = [];
     this.scale = WHEEL;
     this.keyId = null; // the message of the person the keys are on
-    this.walk = null; // the keys went past the rows drawn: { of, dir }, for the next frame
+    this.walk = null; // the keys went past the rows drawn: { dir, row }, for the next frame
     // The row the next frame brings to the view's top edge, with `into` px of it above
     // the edge: { id, into }. `into` is the one `keyRow` last gave out.
     this.bring = null;
@@ -364,6 +364,18 @@ export class Scroll {
     return row === undefined ? { id, into } : { id, into, row, from: this.before };
   }
 
+  // Whether the place he reads was noted in the window as it is: in a frame that began
+  // where this one does. Or where the window does, while this frame begins before it:
+  // a run that begins before the window's first row and has come to hold every row
+  // from there on is drawn from its own first row, under its line. (Forty calls that
+  // ended in one read of the log, the row he read among them: the frame began at the
+  // run's start, which was taken for a window that had been moved, and the view kept
+  // its offset, 540 px past the run's line.)
+  get here() {
+    const from = this.spot?.from;
+    return from === this.before || (this.before < this.first && from === this.first);
+  }
+
   // How far down the view is to be for the person to read on where they did, were there
   // content enough for it; null when that row is not drawn.
   where() {
@@ -403,7 +415,7 @@ export class Scroll {
     // view kept its offset: in a page that got shorter by a run of forty calls it
     // stood in the empty room under the end.)
     // (Not where the window was moved since: a find on its way put it elsewhere.)
-    if (there === null && typeof this.spot?.row === 'number' && this.spot.from === this.before) {
+    if (there === null && typeof this.spot?.row === 'number' && this.here) {
       if (this.fixes >= FIXES) {
         this.fixes = 0;
         this.mark();
@@ -583,6 +595,19 @@ export class Scroll {
   // Returns "top" when the pane is to send the view to its first child now; a message is
   // brought to the top edge by the next frame (`keyRow`), the end by `follow`. Past the
   // first or last message drawn, the window turns a page first and the walk goes on in it.
+  //
+  // WHICH message: the nearest of his above where he READS, or below it. He reads at the
+  // view's top edge: with one of his messages standing there (the keys put it there, or
+  // the wheel did), the one before it, or after it; with none there, the last one whose
+  // top is above the edge, or the first one under it. With the end in view and none of
+  // his at the edge he reads the END: the previous one is his last, as ever, and there
+  // is no next. (It went by the message the keys were last ON, wherever the view had
+  // gone since: after a turn of the wheel some screens up, "previous" went DOWN to the
+  // message before the keys' one. And with the keys on no message the next one was
+  // "past the last": after the top key or the wheel, "next" went to the conversation's
+  // end, past every message of his under the view. Before that, 2417520: the previous
+  // one was his last one drawn wherever the view stood, and a message already at the
+  // edge was brought there again: a dead key.)
   key(what) {
     if (what === 'bottom') {
       this.follow();
@@ -595,18 +620,12 @@ export class Scroll {
     this.pinned = true;
     const ids = this.userIds;
     const dir = what === 'prev' ? -1 : 1;
-    // (The keys on no message: with the end in view the previous one is his last, as
-    // ever; elsewhere the nearest above the view. It was his last one drawn wherever
-    // the view stood: from the top of a page the keys had turned and found no
-    // message in, the press went back down, and the next one turned that page
-    // again. The next one is past the last.)
-    const none = dir < 0 && !this.atEnd ? this.above(ids) : ids.length;
-    const here = this.keyId === null ? none : ids.indexOf(this.keyId);
-    let at = here + dir;
-    // (The message the key goes to stands at the top edge already, where he wheeled
-    // it or where the end left it: the one after it that way. The press brought the
-    // message that was there, and nothing moved.)
-    if (what !== 'top' && at >= 0 && at < ids.length && this.atEdge(ids[at])) at += dir;
+    const edge = ids.findIndex(id => this.atEdge(id));
+    const above = this.above(ids);
+    let at;
+    if (edge >= 0) at = edge + dir;
+    else if (this.atEnd) at = dir < 0 ? ids.length - 1 : ids.length;
+    else at = dir < 0 ? above - 1 : above;
     if (what === 'top' || (at < 0 && !this.first)) {
       this.keyId = null;
       this.top = 0;
@@ -614,15 +633,25 @@ export class Scroll {
       this.decide();
       return 'top';
     }
+    // Past the page: it turns, and the walk goes on in the page that comes (`keyRow`),
+    // by ROWS: back, to his last message before the rows this page holds; on, to his
+    // first one after them. (It went on from a MESSAGE of this page, by its name: "the
+    // one before his first here", "the one after his last". A page that holds all a
+    // frame can draw loses rows at its other end as it turns, that message among
+    // them: "previous" then went to the top of the page that came, past his nearest
+    // message, and "next" to the conversation's end; and so did "next" from a page
+    // that holds none of his messages.)
     if (at < 0) {
+      const row = this.first;
       this.turn('earlier');
-      this.walk = { of: ids[0] ?? null, dir };
+      this.walk = { dir, row };
     } else if (at < ids.length) {
       this.keyId = ids[at];
       this.bring = { id: this.keyId, into: 0 };
-    } else if (this.skip && ids.length) {
+    } else if (this.skip) {
+      const row = (this.count ?? 0) - this.skip;
       this.turn('later');
-      this.walk = { of: ids[ids.length - 1], dir };
+      this.walk = { dir, row };
     } else this.follow();
     return null;
   }
@@ -893,10 +922,15 @@ export class Scroll {
     }
     const walk = this.walk;
     this.walk = null;
-    if (walk) {
-      const here =
-        walk.of === null ? this.userIds.length : this.userIds.indexOf(walk.of);
-      const id = (here < 0 ? null : this.userIds[here + walk.dir]) ?? null;
+    if (walk && cut && (walk.tries ?? 0) < TRIES) {
+      // (A frame its time cut short has not drawn the page that came: the frames go
+      // on, and so does the walk.)
+      this.walk = { ...walk, tries: (walk.tries ?? 0) + 1 };
+    } else if (walk) {
+      // His messages in the page that came, each by its row (`key`).
+      const rows = users.map(i => (at ? at[i] : from + i));
+      const n = walk.dir < 0 ? rows.findLastIndex(row => row < walk.row) : rows.findIndex(row => row >= walk.row);
+      const id = n < 0 ? null : this.userIds[n];
       this.keyId = id;
       if (id !== null) this.bring = { id, into: 0 };
       else if (walk.dir > 0) {

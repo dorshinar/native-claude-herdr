@@ -27,6 +27,16 @@
 //       P4, P6: the line he read is still there, where it was; P5: no line is on neither
 //       page; KD, KR: a paging key is never dead, and the previous-message key reaches
 //       the conversation's start
+//   KN  after the previous-message key his message at the top edge is the nearest one
+//       ABOVE where he read, after the next-message key the nearest one BELOW (26T2: it
+//       was asked only that a press changed something). He reads at the view's top
+//       edge: with one of his messages standing there, the one before or after it; at
+//       the end with none of his there, he reads the end: the previous one is his
+//       last, and there is no next. Where that message is a page away, a press may
+//       turn the page instead, and passes none of his messages
+//   ML  the row he reads went behind its run's line as the log went on: the line stands
+//       at the top edge, where the row did (26T2: asked only that a line that had
+//       stood beside it was in view)
 //   A1  the page is one piece of the conversation; A2: the two numbers are the lines
 //       before it and after it
 //   K   the line he clicked stays under his pointer, the row over it too; H: so does a
@@ -46,11 +56,27 @@
 // The view is 500 px: "Show earlier" is never in view at the end here (by hand:
 // test/fold25b-click.test.mjs 25C5, test/scroll.test.mjs "Clicked with the end in view").
 //
+// The acts are drawn by one of two MIXES of the same seed: "first", the one every seed
+// up to pass 26's first wave was walked with (its seeds are named in the tests: the
+// same seed is the same walk for as long as that mix stands), and "keys", in which the
+// message keys, the walk by them to the conversation's start and the find bar come four
+// times as often (in "first" the keys are 6 of 100 acts, a press to the start 1).
+//
 //   node test/stubs/scroll26-walk.mjs from=1 seeds=100 [acts=60] [only=M,P1] [show=SEED]
+//     [mix=keys] [these=1794,2240: those seeds and no others]
 // SCROLL26_PLANT names a fault planted in mod/ before the pane is loaded (PLANTS).
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
+
+// (How `key` says which message, as it stands: what `keysback` takes back.)
+const KEYS_NOW = `    const edge = ids.findIndex(id => this.atEdge(id));
+    const above = this.above(ids);
+    let at;
+    if (edge >= 0) at = edge + dir;
+    else if (this.atEnd) at = dir < 0 ? ids.length - 1 : ids.length;
+    else at = dir < 0 ? above - 1 : above;
+`;
 
 // [the file under mod/, the text as it stands, the fault]: one or several.
 export const PLANTS = {
@@ -98,6 +124,58 @@ export const PLANTS = {
   ],
   // "Latest" by the rows left out alone.
   latest: ['scroll.js', '    return !this.following;\n', '    return this.skip > 0;\n'],
+  // 9ad80cf taken back: Ctrl+O in a find's window leaves the window, whichever row of
+  // it he reads.
+  findlook: [
+    'scroll.js',
+    '    if (row !== this.floor) {\n',
+    '    if (this.floor === null) {\n',
+  ],
+  // 2417520 taken back: the keys as they were before it. The previous message is the
+  // one before the message the keys are on, his last one DRAWN where they are on none;
+  // a message that stands at the top edge already is brought there again; the page the
+  // keys turned keeps the row he read before.
+  keysback: [
+    [
+      'scroll.js',
+      KEYS_NOW,
+      `    let here = this.keyId === null ? ids.length : ids.indexOf(this.keyId);
+    if (this.keyId === null && dir < 0 && ids.length && this.atEdge(ids[ids.length - 1])) here = ids.length - 1;
+    const at = here + dir;
+`,
+    ],
+    [
+      'scroll.js',
+      '        // (He reads the top of the page the keys turned, not the row he read before.)\n        this.spot = null;\n',
+      '',
+    ],
+  ],
+  // 26T2, as it was before: the keys go by the message they were last ON, wherever the
+  // view went since.
+  keyon: [
+    'scroll.js',
+    '    if (edge >= 0) at = edge + dir;\n',
+    '    if (this.keyId !== null && ids.includes(this.keyId)) at = ids.indexOf(this.keyId) + dir;\n',
+  ],
+  // 26T2, as it was before: with the keys on no message the next one is past the last.
+  nextend: [
+    'scroll.js',
+    '    else at = dir < 0 ? above - 1 : above;\n',
+    '    else at = dir < 0 ? above - 1 : ids.length;\n',
+  ],
+  // The tests lens' K1 (26T2): away from the end the previous one is his last one drawn.
+  prevlast: [
+    'scroll.js',
+    '    else at = dir < 0 ? above - 1 : above;\n',
+    '    else at = dir < 0 ? ids.length - 1 : above;\n',
+  ],
+  // The tests lens' R4 (26T2): the row he reads is drawn no longer as the log goes on,
+  // and the view keeps its offset.
+  gone: [
+    'scroll.js',
+    "    if (there === null && typeof this.spot?.row === 'number' && this.here) {\n",
+    '    if (false) {\n',
+  ],
 };
 
 const planted = process.env.SCROLL26_PLANT ?? '';
@@ -848,26 +926,95 @@ const drawn = w => {
 
 const FULL = 80; // lines: what one page holds at most
 
-// The acts, as numbers a replay reads the same way.
-function draw(rand) {
+// The acts, as numbers a replay reads the same way: each mix says up to which number an
+// act is drawn, and which message keys a 'key' act presses. "first" is never changed:
+// its seeds are named (test/scroll26b-walk.test.mjs).
+const MIXES = {
+  first: {
+    upTo: [
+      ['log', 0.3], ['burst', 0.36], ['wheel', 0.5], ['far', 0.54], ['page', 0.66],
+      ['line', 0.76], ['head', 0.8], ['key', 0.86], ['ctrlo', 0.9], ['tools', 0.92],
+      ['find', 0.96], ['unfind', 0.975], ['reload', 0.985], ['prevs', 0.99], ['latest', 1],
+    ],
+    keys: ['prev', 'prev', 'next', 'top', 'bottom'],
+  },
+  keys: {
+    upTo: [
+      ['log', 0.2], ['burst', 0.24], ['wheel', 0.37], ['far', 0.4], ['page', 0.47],
+      ['line', 0.52], ['head', 0.54], ['key', 0.78], ['ctrlo', 0.8], ['tools', 0.82],
+      ['find', 0.9], ['unfind', 0.925], ['reload', 0.935], ['prevs', 0.975], ['latest', 1],
+    ],
+    keys: ['prev', 'prev', 'prev', 'next', 'next', 'next', 'top', 'bottom'],
+  },
+};
+function draw(rand, mix) {
   const r = rand();
   const x = rand();
   const y = rand();
-  if (r < 0.3) return { t: 'log', x, y };
-  if (r < 0.36) return { t: 'burst', x, y };
-  if (r < 0.5) return { t: 'wheel', x };
-  if (r < 0.54) return { t: 'far', x };
-  if (r < 0.66) return { t: 'page', x, y };
-  if (r < 0.76) return { t: 'line', x };
-  if (r < 0.8) return { t: 'head', x };
-  if (r < 0.86) return { t: 'key', x };
-  if (r < 0.9) return { t: 'ctrlo' };
-  if (r < 0.92) return { t: 'tools' };
-  if (r < 0.96) return { t: 'find', x, y };
-  if (r < 0.975) return { t: 'unfind' };
-  if (r < 0.985) return { t: 'reload' };
-  if (r < 0.99) return { t: 'prevs' };
-  return { t: 'latest' };
+  const [t] = mix.upTo.find(([, upTo]) => r < upTo);
+  return { t, x, y };
+}
+
+// Where a message key goes, as he sees it (KN): { to: the message of his that is to
+// stand at the top edge, null where there is none that way; drawn: it is on the page;
+// here: where he reads, among everything said; from: the line at the top edge }.
+// Null where he cannot say (nothing is drawn).
+const placeOf = (order, name) => order.get(name.replace(/^fold:/, '').split('+')[0]);
+function keyGoes(w, b, what) {
+  const eye = b.eye;
+  if (!eye) return null;
+  const mine = w.items.filter(x => x.what === 'user').map(x => x.row);
+  const order = new Map(w.items.map((x, i) => [x.row, i]));
+  const here = placeOf(order, eye.name);
+  if (here === undefined) return null;
+  const up = what === 'prev';
+  let to;
+  if (mine.includes(eye.name) && Math.abs(eye.y) <= 1)
+    to = mine[mine.indexOf(eye.name) + (up ? -1 : 1)];
+  else if (b.atEnd) to = up ? mine.at(-1) : null;
+  else if (up)
+    to = mine.filter(row => order.get(row) < here || (row === eye.name && eye.y < -1)).at(-1);
+  else to = mine.find(row => order.get(row) > here || (row === eye.name && eye.y > 1));
+  to ??= null;
+  return { what, to, here, from: eye, drawn: to !== null && b.kids.includes(to), earlier: b.earlier, later: b.later };
+}
+
+// What is wrong with where the key went: `p` is the page after it.
+function landed(w, want, p) {
+  if (!want) return [];
+  const { d } = w;
+  const order = new Map(w.items.map((x, i) => [x.row, i]));
+  const up = want.what === 'prev';
+  const key = up ? 'previous' : 'next';
+  const now = p.eye ? placeOf(order, p.eye.name) : undefined;
+  const read = `${want.from.name}, ${Math.round(want.from.y)} px under the top edge`;
+  if (want.to !== null) {
+    const y = yOf(d, want.to);
+    if (y !== null && Math.abs(y) <= 1) return [];
+    // (It is the first line of the page, and the view is as far up as it goes: under
+    // "Show earlier", or under the room over the conversation's first row.)
+    if (d.area.top < 2 && p.eye?.name === want.to) return [];
+    // (A page away: the press turned the page that way and passed none of his.)
+    const to = order.get(want.to);
+    const between = now !== undefined && (up ? now > to && now <= want.here : now < to && now >= want.here);
+    if (!want.drawn && between) return [];
+    return [
+      `KN the ${key}-message key: the nearest of his messages ${up ? 'above' : 'below'} where he read (${read}) is ${want.to}, and it ${y === null ? 'is not drawn' : `stands ${Math.round(y)} px under the top edge`} (at the top edge: ${p.eye?.name}; that message was ${want.drawn ? 'on the page' : 'a page away'})`,
+    ];
+  }
+  if (up) {
+    // None of his above: the conversation's start, or a page turned towards it.
+    if (d.area.top < 2 && !d.seen.earlier) return [];
+    if (want.earlier > 0 && now !== undefined && now <= want.here) return [];
+    return [
+      `KN the previous-message key with none of his messages above where he read (${read}): the conversation's start is not in view ("Show earlier" ${d.seen.earlier}, ${Math.round(d.area.top)} px down)`,
+    ];
+  }
+  if (d.atEnd()) return [];
+  if (want.later > 0 && now !== undefined && now >= want.here) return [];
+  return [
+    `KN the next-message key with none of his messages below where he read (${read}): the end is not in view (${Math.round(d.away())} px away, "Show later" ${d.seen.later})`,
+  ];
 }
 
 // The rows that hold a find's words, in the conversation's order, as he can count them.
@@ -883,10 +1030,12 @@ function holding(w, query) {
 // One walk: null, or { seed, step, acts, flags }.
 export async function walk(
   seed,
-  { acts = 60, only = null, trace = false, through = false } = {}
+  { acts = 60, only = null, trace = false, through = false, mix = 'first' } = {}
 ) {
   const rand = rng(seed);
   const lots = rng(seed * 7919 + 13);
+  const mixed = MIXES[mix];
+  if (!mixed) throw new Error(`no such mix: ${mix}`);
   const w = world();
   const done = [];
   const raised = [];
@@ -900,7 +1049,7 @@ export async function walk(
     settle(w.d);
     tell(judge(w, 'at the start').flags);
     for (let step = 0; step < acts && (through || !raised.length); step += 1) {
-      const a = draw(lots);
+      const a = draw(lots, mixed);
       const { d } = w;
       const was = judge(w, 'before');
       const b = was.page;
@@ -912,6 +1061,7 @@ export async function walk(
       let did = a.t;
       let his = true; // an act of his that moves the view
       let isLog = false;
+      let going = null; // a message key: where it is to go (KN)
       const flags = [];
       const first = []; // what the frame right after the act showed
       const peek = why => {
@@ -1143,11 +1293,10 @@ export async function walk(
           break;
         }
         case 'key': {
-          const what = ['prev', 'prev', 'next', 'top', 'bottom'][
-            Math.floor(a.x * 5)
-          ];
+          const what = mixed.keys[Math.floor(a.x * mixed.keys.length)];
           did = `key ${what}`;
           const screen = `${b.kids.join(' ')}@${Math.round(b.top)}`;
+          if (what === 'prev' || what === 'next') going = keyGoes(w, b, what);
           d.v.scrollKey(what, d.cx);
           d.draw();
           settle(d);
@@ -1195,9 +1344,13 @@ export async function walk(
           const most = mine + Math.ceil(w.items.length / (PAGE / 2)) + 6;
           let reached = false;
           for (let i = 0; i < most && !reached; i += 1) {
+            // (Each press goes to the nearest of his messages above: KN.)
+            const want = keyGoes(w, judge(w, 'before a press').page, 'prev');
             d.v.scrollKey('prev', d.cx);
             d.draw();
             settle(d);
+            if (flags.length < 2)
+              flags.push(...landed(w, want, judge(w, 'after a press').page));
             reached = !d.seen.earlier && d.area.top < 2;
           }
           w.keyed = keyedNow(w) ? true : w.finding ? null : false;
@@ -1328,7 +1481,7 @@ export async function walk(
       if (down) w.keyed = w.d.atEnd() ? false : w.keyed ? null : w.keyed;
       const after = judge(w, `after ${did}`);
       const p = after.page;
-      flags.push(...first, ...after.flags);
+      flags.push(...first, ...after.flags, ...landed(w, going, p));
       const at = w.d;
       // M: what he reads does not move at an act that is no move of his.
       if (!his && a.t !== 'reload' && b.eye) {
@@ -1393,6 +1546,18 @@ export async function walk(
             if (!beside.some(name => inView(at, name)))
               flags.push(
                 `M${how} ${did}: the line he read (${b.eye.name}) folded away, and no line that stood beside it is in view (first on screen: ${eyeOf(at)?.name})`
+              );
+            // ML: it went behind its run's line as the log went on (the run formed
+            // over it, or took it in): the line stands at the top edge, where the
+            // row did, unless the view can go no further down.
+            const yLine = isLog && line && p.L ? yOf(at, line) : null;
+            if (
+              yLine !== null &&
+              !(yLine <= 1 && yLine + tallOf(at, line) > 1) &&
+              !(Math.abs(at.area.top - at.area.most) < 2 && yLine > 0)
+            )
+              flags.push(
+                `ML ${did}: the row he read (${b.eye.name}) went behind its run's line (${line}) as the log went on, and the line stands ${Math.round(yLine)} px under the top edge (at the top edge: ${eyeOf(at)?.name})`
               );
           } else if (Math.abs(y1 - b.eye.y) > 1) {
             // (A row that is less tall now than what of it was above the edge: its
@@ -1488,7 +1653,9 @@ export const over = () => new Promise(done => setImmediate(done));
 // Many walks: { ran, failures, kinds: how many walks each sentence flagged }.
 export async function walks(from, seeds, how = {}) {
   const failures = [];
-  for (let seed = from; seed < from + seeds; seed += 1) {
+  // (`these`: those seeds and no others.)
+  const all = how.these ?? Array.from({ length: seeds }, (_, i) => from + i);
+  for (const seed of all) {
     const f = await walk(seed, how);
     if (f) failures.push(f);
     await over();
@@ -1497,7 +1664,7 @@ export async function walks(from, seeds, how = {}) {
   for (const f of failures)
     for (const kind of new Set(f.flags.map(flag => flag.split(' ')[0])))
       kinds[kind] = (kinds[kind] ?? 0) + 1;
-  return { ran: seeds, failures, kinds };
+  return { ran: all.length, failures, kinds };
 }
 
 // What a test says of walks that failed: the seeds, and the first of each kind whole.
@@ -1535,6 +1702,8 @@ if (
     through: said.through === '1',
     acts: Number(said.acts ?? 60),
     only: said.only ? said.only.split(',') : null,
+    mix: said.mix ?? 'first',
+    these: said.these ? said.these.split(',').map(Number) : undefined,
   };
   if (said.show) {
     console.log(await walk(Number(said.show), { ...how, trace: true }));

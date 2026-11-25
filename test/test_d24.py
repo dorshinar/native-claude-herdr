@@ -404,12 +404,36 @@ class TheEndOfOneGivenUpOn(Held):
         at = self.slow_reader(d, 0, gate)
         self.dies_held(d)
         self.assertTrue(tb.until(lambda: len(at) >= 1, 10))
+        # The wait for the reader is GIVEN_UP_S and no longer: counted, a hundredth of
+        # a second at a time, so that no load decides it, and the whole end bounded by
+        # the waits as they are patched here. (The bound stood at twelve seconds from
+        # when the wait was a real second: a wait twelve or twenty times as long, and
+        # a constant of fifteen seconds, passed under it. The real constant: see
+        # test_d26b_real.)
+        given, naps, inside, sleeps, gives_up = 0.4, [], threading.local(), time.sleep, d.given_up
+
+        def given_up(proc, reader):
+            inside.here = True
+            try:
+                return gives_up(proc, reader)
+            finally:
+                inside.here = False
+
+        def sleep(seconds):
+            if getattr(inside, "here", False):
+                naps.append(seconds)
+            return sleeps(seconds)
+
+        d.given_up = given_up
         began = time.time()
-        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT), mock.patch.object(bridge, "GIVEN_UP_S", 0.4):
+        with mock.patch.object(bridge, "LAST_WORDS_S", self.WAIT), mock.patch.object(bridge, "GIVEN_UP_S", given), mock.patch.object(time, "sleep", sleep):
             self.assertEqual(d.handle({"op": "stop"}), {"ok": True})
             thread.join(25)
         self.assertFalse(thread.is_alive())
-        self.assertLess(time.time() - began, 12.0)
+        took = time.time() - began
+        self.assertEqual(naps, [0.01] * int(given * 100))
+        self.assertGreaterEqual(took, given)
+        self.assertLess(took, self.WAIT + given + 5.0)
         self.assertEqual(self.exits(d), [(1, None)])
         self.in_order(d)
         # (The line it stood in, let go behind the daemon's last word, is written

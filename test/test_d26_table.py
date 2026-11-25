@@ -197,7 +197,8 @@ OPS = [
     Op("user", lambda w: {"op": "user", "uuid": w.u, "text": "plain " + w.u},
        lambda w: {"its row": bool(rows(w, "user", lambda d: d.get("uuid") == w.u))}),
     Op("bash", lambda w: {"op": "bash", "uuid": w.u, "command": "true # " + w.u, "timeout": 20},
-       # (Its row, or the one line that says it was not run: the id stands in both.)
+       # (Its row, or the one line that says it was not run: the id stands in both.
+       # ONE of the two, once: see `one_of_the_two`.)
        lambda w: {"its row, or 'was not run'": any(w.u in json.dumps(line) for line in w.lines())}),
     Op("adddir", lambda w: {"op": "adddir", "path": w.extra},
        lambda w: {"the file": w.extra in ((w.file().get("opts") or {}).get("add_dirs") or []),
@@ -207,7 +208,8 @@ OPS = [
                   "the line": any(note.get("cwd") == w.other for note in notes(w, "moved"))},
        done=lambda answer: bool(answer.get("ok")) and (answer.get("result") or {}).get("status") == "ok"),
     Op("mode", lambda w: {"op": "control", "request": {"subtype": "set_permission_mode", "mode": "acceptEdits"}, "wait": 20},
-       lambda w: {"the file": (w.file().get("opts") or {}).get("mode") == "acceptEdits"}, done=took),
+       # (For the next start, and as how things stand: what `status` and the pane's rare look read.)
+       lambda w: {"the file": (w.file().get("opts") or {}).get("mode") == "acceptEdits", "the file's own word": w.file().get("mode") == "acceptEdits"}, done=took),
     Op("model", lambda w: {"op": "control", "request": {"subtype": "set_model", "model": "opus-d26"}, "wait": 20},
        lambda w: {"the file": (w.file().get("opts") or {}).get("model") == "opus-d26"}, done=took),
     # (Its answer speaks of the START. The yes is the person's word and is kept whenever
@@ -367,7 +369,22 @@ def judged(w, answer, where):
         bad.append("ANSWERED AS DONE AND NOT WRITTEN: %s" % sorted(name for name, there in marks.items() if not there))
     elif not done and any(marks.values()):
         bad.append("WRITTEN AND NOT ANSWERED AS DONE (%s): %s" % (answer.get("error"), sorted(name for name, there in marks.items() if there)))
+    if op.name == "bash":
+        bad += one_of_the_two(w)
     return ["%s, %s: %s" % (op.name, where, one) for one in bad]
+
+
+def one_of_the_two(w):
+    """A "!" line that was answered yes has its row OR the line that says it was not
+    run, never both and neither twice. "…was not run: … send that again" under a row
+    that is there (a line that still ran when the daemon said its last word) has him
+    send the line again: the command runs twice. The marks above take either for
+    "said", and a last word that said it of every line that still ran passed them."""
+    row = len(rows(w, "bash", lambda d: d.get("uuid") == w.u))
+    not_run = len([1 for note in notes(w, "error") if w.u in str(note.get("text")) and "was not run" in str(note.get("text"))])
+    if (row, not_run) in ((0, 0), (1, 0), (0, 1)):
+        return []
+    return ["ITS ROW %s AND 'was not run' %s" % ("IS THERE" if row == 1 else "%d TIMES" % row, "TOO" if not_run == 1 else "%d TIMES" % not_run)]
 
 
 def said(answer):
@@ -535,6 +552,13 @@ def between(op, target):
     bad = missed + judged(w, answer, where)
     if returned and w.slot_now() != was:
         bad.append("%s, %s: WRITTEN BEHIND THE DAEMON'S END (%s)" % (op.name, where, said(answer)))
+    if op.name in ("user", "bash") and not op.done(answer):
+        # Told to come again, the same one comes again (the pane's second sending, to
+        # this very daemon while it still answers): not known as taken, which would
+        # be "ok" for a message that stands nowhere.
+        again = w.ask(op.cmd(w))
+        if again.get("ok") or again.get("again"):
+            bad.append("%s, %s: TOLD TO COME AGAIN, AND THE SAME ONE SENT AGAIN IS ANSWERED AS TAKEN: %r" % (op.name, where, again))
     table(op, where, answer, w)
     w.away()
     return bad

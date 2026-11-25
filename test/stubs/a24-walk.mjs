@@ -380,7 +380,9 @@ function scene(drop, lag) {
   };
   world.agents.push({
     tick() {
-      if (!S.still) S.unlooked = 0;
+      // (A step of the clock in which no copy looks, `beat`, is no look.)
+      if (S.still) return;
+      S.unlooked = 0;
       if (!S.owed.length) return;
       const now = new Set(amiss());
       for (const owed of S.owed.splice(0)) {

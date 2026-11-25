@@ -1546,7 +1546,9 @@ export class Agent {
       w.reached = 0;
       return;
     }
-    if (this.written !== w || layoutOf(w.machine) !== 'unavailable') return;
+    // (Nor by a copy that closed while the read was out: see settle.)
+    if (this.closed || this.written !== w || layoutOf(w.machine) !== 'unavailable')
+      return;
     const next = withoutBlock(doc.value, bare(w.block));
     // The block is not in it: whatever keeps the app from reading, it is not this. (Or
     // it is all its tab holds: not taken out, see withoutBlock.)
@@ -1856,6 +1858,14 @@ export class Agent {
       this.order = null;
       throw error;
     }
+    // The pane closed (or the mod was loaded anew) while the read was out: nothing is
+    // traded or written by a copy that is gone, as attach and left let go of their
+    // answers. (It went on: the stand-in's copy and the copy of the pane in its place,
+    // both closed with their reads out, each asked for the same trade when the
+    // answers came. The one swap for a document is counted by the copy that asked,
+    // and one that is gone counts no more, see `trades`: the second swap traded the
+    // two the wrong way again, and no copy that had seen that order was left.)
+    if (this.closed) return;
     const theirs = standIns({ machine }).map(s => bare(s.address));
     const back = traded(
       doc.value,

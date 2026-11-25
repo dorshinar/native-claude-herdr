@@ -54,9 +54,10 @@
 // in which no copy looks (`beat`: the pane's clock comes once a second, and the
 // other tables' waits tick every copy at each step). Two plants more: `first` (the
 // first order of its tab a copy sees is not looked into: 26A7's fault; the burst
-// table finds it on 17 seeds of a thousand, the twins' on 21) and `twice` (a trade
-// asked twice for one document: on 43 burst seeds of a thousand; on seeds 111 and
-// 156 the "write" clause alone flags it, the walk's end is clean).
+// table finds it on 15 seeds of a thousand, the twins' on 27, the lens' own on 16)
+// and `twice` (a trade asked twice for one document: on about 40 burst seeds of a
+// thousand; on seeds 111 and 183 the "write" clause alone flags it, the walk's end
+// is clean).
 //
 // More walks than the suite's: A24_SEEDS=3000 tools/test.sh node test/a24-walk.test.mjs
 // (fresh seeds from A24_FROM on; without it the fresh seeds are drawn from the clock,
@@ -110,9 +111,14 @@ const NAMED = {
   // `attach`). 67103061 (26A7, the suite's own fresh seed in a whole run: a swap and
   // a close between a copy's look for its stand-in and the first order of its tab
   // that it saw: agent.js `astray`, every order is looked into by the document).
+  // 82100139 (26A9, a fresh seed's once every order was looked into: calls held, a
+  // swap, the mod loaded anew, the calls let go: two copies that had closed with
+  // their looks out each asked for the same trade: agent.js `settle`, a copy that
+  // is gone does nothing with its answer; the clause "write" found it, the walk's
+  // end was clean).
   twins: [
     29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571, 26900230,
-    26900754, 67103061,
+    26900754, 67103061, 82100139,
   ],
   // 26A8, the table "p26" (the layout's rule asked of the terminals he has too): the
   // terminal his conversation went to, traded with the stand-in's block in the
@@ -495,7 +501,7 @@ test(
       ['first', [92, 111, 153], { acts: 16, mode: 'twins' }, 'layout'],
       ['first', [19, 169, 178], BURST, 'layout'],
       ['twice', [9, 30, 45], { acts: 16, mode: 'twins' }, 'write'],
-      ['twice', [111, 136, 156], BURST, 'write'],
+      ['twice', [111, 136, 157], BURST, 'write'],
     ])
       for (const seed of seeds) {
         const fails = await once(
@@ -513,7 +519,7 @@ test(
         assert.deepEqual(clean, [], `seed ${seed} without the plant`);
       }
     // What the clause "write" alone finds: the walk's end is clean.
-    for (const seed of [111, 156]) {
+    for (const seed of [111, 183]) {
       const fails = await once(
         plan(seed, BURST.acts, BURST.mode),
         howOf(seed, { ...BURST, plant: 'twice' })

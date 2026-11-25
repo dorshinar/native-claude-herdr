@@ -1200,7 +1200,7 @@ export async function walk(
             settle(d);
             reached = !d.seen.earlier && d.area.top < 2;
           }
-          w.keyed = keyedNow(w);
+          w.keyed = keyedNow(w) ? true : w.finding ? null : false;
           if (!reached)
             flags.push(
               `KR ${most} presses of the previous-message key did not reach the conversation's start ("Show earlier" ${d.seen.earlier}, ${Math.round(d.area.top)} px down)`
@@ -1370,6 +1370,10 @@ export async function walk(
             const beside = [...b.kids.slice(Math.max(0, i - 3), i + 4)];
             const order = new Map(w.items.map((x, n) => [x.row, n]));
             const mine = order.get(b.eye.name.replace(/^fold:/, ''));
+            // (The line of the run it is of now.)
+            const its = w.items.find(x => x.row === b.eye.name);
+            const line = its ? lineOver(w, its) : null;
+            if (line) beside.push(line);
             if (p.L && mine !== undefined) {
               let last = -1;
               p.L.forEach((x, n) => {

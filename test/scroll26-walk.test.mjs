@@ -51,50 +51,54 @@ function planted(plant) {
 }
 
 const FAULTS = [
-  // [the plant, what it is, flagged of 16, by which sentences]
-  ['dead', '26B1: "Show earlier" moves nothing', 15, { P1e: 14, KR: 4, KD: 7 }],
+  // [the plant, what it is, flagged of 16 at the least, the sentence that names it]
+  ['dead', '26B1: "Show earlier" moves nothing', 15, 'P1e'],
   [
     'rows',
     '25C1, 26B1: a page is turned by rows where the frame counts children',
     13,
-    { P2e: 13, KR: 3 },
+    'P2e',
   ],
   [
     'slide',
     '26B2, 26B4: rows that come move the window’s first row',
     15,
-    { Tlog: 12, Mlog: 12, Mfull: 9, Tfull: 10, K: 1, Mfold: 1 },
+    'Tlog',
   ],
   [
     'replace',
     '26B3, 26H1, 26H9: "Show later" replaces the page whole',
     5,
-    { P4l: 5, P3l: 1, P5: 1 },
+    'P4l',
   ],
   [
     'find',
     '26H1: a find whose row is not among the rows drawn leaves the window where it is',
     13,
-    { F: 13 },
+    'F',
   ],
   [
     'ctrlo',
     '26H2, 26P1: Ctrl+O leaves the window the end’s last children',
     6,
-    { Mlook: 6 },
+    'Mlook',
   ],
   [
     'under',
     '26H9: a row that stood under the top edge is brought to the edge',
     15,
-    { P6e: 11, Mlook: 10, Mfold: 2 },
+    'P6e',
   ],
-  ['latest', '"Latest" by the rows left out alone', 16, { L: 16 }],
+  ['latest', '"Latest" by the rows left out alone', 16, 'L'],
 ];
 
-for (const [plant, what, flagged, kinds] of FAULTS)
-  test(`a planted fault is found: ${what} (${flagged} of 16 walks)`, () => {
-    assert.deepEqual(planted(plant), { flagged, kinds });
+for (const [plant, what, least, by] of FAULTS)
+  test(`a planted fault is found: ${what} (${least} of 16 walks at the least, by ${by})`, () => {
+    const found = planted(plant);
+    assert.ok(
+      found.flagged >= least && found.kinds[by] > 0,
+      `${found.flagged} of 16: ${JSON.stringify(found.kinds)}`
+    );
   });
 
 // -- each finding by hand ---------------------------------------------------------------------

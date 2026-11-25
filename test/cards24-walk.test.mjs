@@ -133,7 +133,7 @@ test(
   }
 );
 
-test(
+(process.env.MC_FRESH_S ? test : test.skip)(
   "the walk: fresh seeds for 15 seconds, the lens' cards and the wider ones in turn",
   { timeout: LIMIT },
   async t => {

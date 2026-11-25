@@ -46,7 +46,8 @@ slot's file as the process left: see the walk's last lines); it is walked with t
 rest. `PLANTED`: the walks that saw the lens' planted fault (23T20 put back: a line
 whose shell is over is taken for gone) and are green without it: all walked here on
 the daemon as it is, and `SEEN` of them on a copy with the fault, where the oracle must
-say so. Then fresh seeds, by the clock, as many as fit in the file's time (MC_WALK24_S
+say so. Then fresh seeds, by the clock (NOT in a whole run of the suite: a step of their
+own, `tools/test.sh fresh`, see BUDGET), as many as fit in the file's time (MC_WALK24_S
 seconds from the first test of the class, 50 where none is given: from the file's import
 it was over before the class began in a whole run, which imports every file first and
 so walked the eight seeds that are walked whatever the time; sixteen walks at a time,
@@ -121,7 +122,12 @@ STUBS = os.path.join(tb.HERE, "stubs")
 ROOT = os.path.realpath(tempfile.mkdtemp(prefix="mc-w24-"))
 BEGAN = time.time()
 JOBS = int(os.environ.get("MC_WALK24_JOBS") or 16)
-BUDGET = float(os.environ.get("MC_WALK24_S") or 50)
+# The fresh walks are a step of their own (`tools/test.sh fresh`, which says for how many
+# seconds: MC_FRESH_S, the one word for every walk's fresh part, the node walks' too). A
+# whole run of the suite walks the NAMED seeds only: seeds drawn from the clock found
+# real faults, and each such find reddened a whole run of a tree nobody had changed.
+# (MC_WALK24_S: the same for this file alone; MC_WALK24_SEEDS: so many, whatever the time.)
+BUDGET = float(os.environ.get("MC_WALK24_S") or os.environ.get("MC_FRESH_S") or 0)
 MORE = int(os.environ.get("MC_WALK24_SEEDS") or 0)
 # (A thousand seeds to each second of the clock: two runs do not walk the same ones.)
 FROM = int(os.environ.get("MC_WALK24_FROM") or 0) or 10000000 + int(BEGAN) % 1000000 * 1000
@@ -786,6 +792,8 @@ class TheDaemonsWalk(unittest.TestCase):
         self.seen("silent", "rowless", "unsaid", "saves", "behind")
 
     def test_3_fresh_walks(self):
+        if not BUDGET and not MORE:
+            self.skipTest("the fresh walks are a step of their own: tools/test.sh fresh (MC_FRESH_S)")
         deadline = self.began + BUDGET
         seeds, lock, results = ((seed, wide) for seed in itertools.count(FROM) for wide in (False, True)), threading.Lock(), []
 

@@ -3291,11 +3291,9 @@ MODES = ("default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk
 
 # The program's own word for a mode that the pane knows by another name (2.1.331).
 MODE_WORDS = {"manual": "default"}
-# The options of a start that take a value, as the daemon writes them (see Daemon.argv,
-# Cut.flags, with_denial): what stands behind one is its value, whatever it looks like
-# (a conversation named "--", a folder named as an option).
-VALUED = ("--input-format", "--output-format", "--permission-prompt-tool", "--prompt-suggestions", "--resume", "--resume-session-at",
-          "--model", "--effort", "--name", "--add-dir", "--settings")
+# The program's two flags that take no value: written with one (`…=false`), each is an
+# option the program does not know, and it does not start (2.1.331: see mode_given).
+NO_VALUE = ("--dangerously-skip-permissions=", "--allow-dangerously-skip-permissions=")
 
 
 def mode_given(words):
@@ -3309,9 +3307,21 @@ def mode_given(words):
     "default". A value that is no mode, or none at all: the program does not start,
     and no mode is named (the pane showed the last one that WAS a mode for a start
     that never came). What stands behind `--` is the prompt.
+    Which option takes the word behind it, whatever that word looks like, is Claude
+    Code's own table (TAKES_ONE, as settings_named reads it: a conversation named
+    "--", a folder named as an option). The daemon had a list of its own for this,
+    of the eleven it writes itself: `--append-system-prompt --permission-mode plan`
+    (a prompt of one word, and "plan" the message) read as plan, and so did 80 more.
+    The options that MAY take a word (`--resume`, `--prompt-suggestions`) take none
+    that begins with "-", so they change nothing here (the program's parser,
+    2.1.331: `parseOptions`). And the flag written with a value
+    (`--dangerously-skip-permissions=false`) is to that parser an option it does
+    not know: the program does not start, and no mode is named.
     The pane reads a start's own line by the same rules (store.js `modeGiven`): the
     two are held to ONE table of argument lists (test/d26-modes.json), each in a test
     file of its own."""
+    # (Each argument as a word, as a start gives it to the program: see with_denial.)
+    words = [str(word) for word in words] if isinstance(words, (list, tuple)) else []
     given, skips = None, False
     n = 0
     while n < len(words):
@@ -3321,8 +3331,8 @@ def mode_given(words):
             break
         if word == "--dangerously-skip-permissions":
             skips = True
-        elif word in VALUED:
-            n += 1
+        elif word.startswith(NO_VALUE):
+            return None
         elif word == "--permission-mode" or word.startswith("--permission-mode="):
             if word != "--permission-mode":
                 mode = word[len("--permission-mode="):]
@@ -3335,6 +3345,8 @@ def mode_given(words):
             if mode not in MODES:
                 return None
             given = mode
+        elif word in TAKES_ONE:
+            n += 1
     return "bypassPermissions" if skips else given
 
 

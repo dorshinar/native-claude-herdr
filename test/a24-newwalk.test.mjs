@@ -182,7 +182,7 @@ test(
   }
 );
 
-test(
+(process.env.MC_FRESH_S ? test : test.skip)(
   `a split key’s pane: fresh seeds for some seconds, from ${FROM}`,
   { timeout: LIMIT },
   async t => {

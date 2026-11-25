@@ -2,6 +2,7 @@
 // share (agent.js: a pane's own stand-in; agentabsent.js: those of panes that do not run).
 import { machines, panes, terminals } from 'herdr';
 
+import { resumedIn } from './commands.js';
 import { LABEL, MADE, bare, machineOf, stateOf } from './standin.js';
 
 export { MOD } from './transport.js';
@@ -111,6 +112,34 @@ export function daemonsSay(listed = terminals()) {
   }
   return said;
 }
+
+// Where a conversation is while it is not here: null (here), "there" (a terminal's
+// Claude Code has it, and Herdr lists that terminal as an agent), "going" (handed to a
+// terminal, and Herdr lists no such agent: its Claude Code has not come up yet, the
+// terminal never opened, or it has ended and nobody took the conversation back).
+// `handedOff`: the slot's word that the conversation was handed to a terminal: the
+// pane's own session reads it from the log (transport.js `handedOff`), whoever stands
+// for a pane that does not run from the daemon's `status` (`meta.handed_off`:
+// agentabsent.js `daemonSays`); `id`: the conversation's.
+// While it is "there" nothing stands for its panes (agent.js `elsewhere`,
+// agentabsent.js `standFor`): Herdr listed two agents for one conversation, the
+// pane's stand-in ("idle", with the title: true of the pane, where nothing runs) and
+// the terminal's Claude Code, and its protocol has no word for "not here". While it is
+// "going" the stand-in stays: it is the conversation's only agent.
+// "An agent": the terminal reports a state and has a pane (agent.js, its head: what
+// Herdr lists). Which terminal has the conversation is commands.js `resumedIn`'s word,
+// the one the pane's own watch goes by.
+export function awayIn(handedOff, id, listed = terminals()) {
+  if (!handedOff) return null;
+  const terminal = resumedIn(id, listed);
+  return terminal?.status && panes().some(p => p.terminal === terminal.address)
+    ? 'there'
+    : 'going';
+}
+// How long a conversation that was "there" is still taken to be, once the app's list
+// has no such agent: a list that misses a terminal at one look is no end (the two
+// looks of the pane's own watch, a second apart: builtins.js `endedBy`).
+export const BACK_MS = 1000;
 
 // The app's word on a machine's layout: "ready" (read), "loading", "unavailable" (not
 // read: the machine is away, or its document is one the app cannot read).

@@ -28,6 +28,16 @@
 // terminal (agent.js `toldTo`) and `letGo`'s forgetting decides nothing any more: the
 // plant cannot die, and is not walked here. What took its place is walked: `alone`.
 //
+// Pass 26 (the ledger, "Left by a26"): both walks have tables of their own on top of
+// these ("p26", "twins26"; the key walk's `away`), so that every seed named before
+// walks what it walked: the conversation goes to a terminal and comes back (25A6: one
+// agent for a conversation at every rest), the app's list misses a terminal for a
+// look, the logs are read in the other order, one conversation's panes are left
+// alone, a closing pane's last asks do not land (26A2: `strand`). Six plants, each a
+// guard of agent.js made a no-op, are walked on the seeds that find them: `left` (the
+// lens' plant, which lived every walk of pass 25's tables), `crowded`, `misplaced`,
+// `stays`, `blink`, `unswept`.
+//
 // More walks than the suite's: A24_SEEDS=3000 tools/test.sh node test/a24-walk.test.mjs
 // (fresh seeds from A24_FROM on; without it the fresh seeds are drawn from the clock,
 // and a failure names its seed).
@@ -73,7 +83,15 @@ const NAMED = {
   ],
   // …two panes of one conversation, 16 acts: a stand-in told to one that ended (290,
   // 482: agent.js `sweep`), no room (the rest), and the lens' plant's own seed (29).
-  twins: [29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571],
+  // 26900230 (pass 26, a fresh seed's: three panes of the conversation, and a copy
+  // that shared a pane for good while another pane was left to nobody: agent.js
+  // `crowded`). 26900754 (a fresh seed's again: a stand-in's block left in a pane's
+  // place by a swap, a close and the mod loaded anew within a moment: agent.js
+  // `attach`).
+  twins: [
+    29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571, 26900230,
+    26900754,
+  ],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.A24_SEEDS) || 0;
@@ -229,13 +247,13 @@ test(
 
 // -- the keyboard's way -------------------------------------------------------------------
 
-async function keyed(t, seeds, budget = 60000, must = seeds.length) {
+async function keyed(t, seeds, budget = 60000, must = seeds.length, how = {}) {
   const until = performance.now() + budget;
   const bad = [];
   let ran = 0;
   for (const seed of seeds) {
     if (ran >= must && performance.now() > until) break;
-    const got = await keys.once(seed);
+    const got = await keys.once(seed, null, null, how);
     if (got.skip) continue;
     ran += 1;
     if (got.fails.length) bad.push({ seed, ...got });
@@ -244,7 +262,13 @@ async function keyed(t, seeds, budget = 60000, must = seeds.length) {
     t.diagnostic(`${ran} of ${seeds.length} key walks in ${budget / 1000} s`);
   const told = [];
   for (const { seed, fails, acts } of bad.slice(0, 2)) {
-    const less = await keys.shrunk(seed, acts, null, performance.now() + 5000);
+    const less = await keys.shrunk(
+      seed,
+      acts,
+      null,
+      performance.now() + 5000,
+      how
+    );
     told.push(`seed ${seed}: ${fails.join(' ;; ')}\n  ${JSON.stringify(less)}`);
   }
   assert.equal(
@@ -289,6 +313,114 @@ test(
   }
 );
 
+// -- pass 26's tables ---------------------------------------------------------------------
+
+const P26 = { acts: 16, mode: 'p26' };
+const TWINS26 = { acts: 18, mode: 'twins26' };
+// What the walks of these tables failed on while 25A6 was built, shrunk (each was red
+// then; the tables have other acts since, so the lists stand here, not their seeds).
+const BUILT = [
+  // A copy that begins while the app's list misses the terminal at one look: no
+  // stand-in is started beside the terminal's agent (agent.js `attach`, `goingAt`).
+  [
+    ['newTab', 0],
+    ['newTab', 2136013284],
+    ['toTerminal', 844447292],
+    ['wait', 910749298],
+    ['restart', 1943378264],
+    ['blink', 1100811467],
+  ],
+  // A copy that begins while its conversation is away, its pane in a stand-in's
+  // place: the pane gets its room (agent.js `place`).
+  [
+    ['newTab', 0],
+    ['wait', 1063184699],
+    ['swap', 525425039],
+    ['reload', 571515569],
+    ['toTerminal', 1643873429],
+  ],
+  [
+    ['newTab', 0],
+    ['pair', 792336036],
+    ['pair', 1421252599],
+    ['wait', 1027420561],
+    ['toTerminal', 68752738],
+    ['press', 1777849642],
+    ['wait', 2038254137],
+    ['swap', 183566641],
+    ['reloadLate', 1843754704],
+  ],
+  // A jump to the agent of the pane that is left, a moment after the other pane of
+  // its conversation closed: its copy lets go of the closed pane at its next look,
+  // not at its next sweep (agent.js `missing`).
+  [
+    ['newTab', 0],
+    ['pair', 199120407],
+    ['closeLost', 1773909385],
+    ['pair', 1521890273],
+    ['strand', 1802711311],
+    ['jump', 1591966515],
+  ],
+];
+
+test(
+  "pass 26's tables: the conversation goes to a terminal and comes back, the list misses a terminal, the logs are read in the other order, a closing pane's asks do not land: what failed while it was built, and the first seeds of each table",
+  { timeout: LIMIT },
+  async t => {
+    for (const list of BUILT)
+      assert.deepEqual(
+        await once(list, { drop: true, lag: null }),
+        [],
+        JSON.stringify(list.map(a => a[0]))
+      );
+    await walked(t, range(1, 120), P26, 5000, 25);
+    await walked(t, range(1, 120), TWINS26, 5000, 25);
+    await keyed(t, range(1, 400), 3000, 60, { away: true });
+  }
+);
+
+test(
+  "pass 26's plants, each a guard of agent.js made a no-op: a pane that is gone is left alone, a shared pane is never looked for again, a pane taken is never found another's, the stand-in is never retired, a list that misses the terminal is its end, an away copy sweeps nothing",
+  { timeout: LIMIT },
+  async () => {
+    for (const [plant, seeds, how, kind] of [
+      ['left', [11, 31, 85, 149], TWINS26, 'left'],
+      ['crowded', [26900230], { acts: 16, mode: 'twins' }, 'state'],
+      ['misplaced', [115, 182], { acts: 16, mode: 'twins' }, 'jump'],
+      ['stays', [3, 8, 9], TWINS26, 'away'],
+      ['blink', [152, 290], P26, 'away'],
+      ['unswept', [186, 396], P26, 'left'],
+    ])
+      for (const seed of seeds) {
+        const fails = await once(
+          plan(seed, how.acts, how.mode),
+          howOf(seed, { ...how, plant })
+        );
+        assert.ok(
+          fails.some(f => kindOf(f) === kind),
+          `${plant}, seed ${seed}: ${fails.join(' ;; ') || 'no flag'}`
+        );
+        const clean = await once(
+          plan(seed, how.acts, how.mode),
+          howOf(seed, how)
+        );
+        assert.deepEqual(clean, [], `seed ${seed} without the plant`);
+      }
+    for (const seed of [2, 3, 4]) {
+      const got = await keys.once(seed, null, 'stays', { away: true });
+      assert.ok(
+        got.fails.some(f => f.startsWith('one agent:')),
+        `stays, key seed ${seed}: ${got.fails.join(' ;; ') || 'no flag'}`
+      );
+      assert.deepEqual(
+        (await keys.once(seed, null, null, { away: true })).fails,
+        [],
+        `key seed ${seed}`
+      );
+    }
+  }
+);
+
 // -- fresh seeds ----------------------------------------------------------------------------
 
 test(
@@ -307,6 +439,9 @@ test(
     for (const lag of [800, 5000])
       ran += await walked(t, range(FROM + 2000 + lag, 200), { lag }, 1500, 3);
     ran += await keyed(t, range(FROM, 400), 3000, 10);
+    ran += await walked(t, range(FROM + 5000, 400), P26, 2000, 5);
+    ran += await walked(t, range(FROM + 6000, 400), TWINS26, 2000, 5);
+    ran += await keyed(t, range(FROM + 7000, 400), 1500, 10, { away: true });
     t.diagnostic(`${ran} fresh walks from ${FROM}`);
   }
 );
@@ -314,7 +449,7 @@ test(
 if (MORE)
   test(
     `${MORE} fresh walks of each kind from ${FROM}`,
-    { timeout: 900000 },
+    { timeout: 1300000 },
     async t => {
       await walked(t, range(FROM, MORE), {}, 250000, 0);
       await walked(
@@ -326,5 +461,8 @@ if (MORE)
       );
       await walked(t, range(FROM, MORE), { lag: 1100 }, 150000, 0);
       await keyed(t, range(FROM, MORE), 150000, 0);
+      await walked(t, range(FROM, MORE), P26, 150000, 0);
+      await walked(t, range(FROM, MORE), TWINS26, 150000, 0);
+      await keyed(t, range(FROM, MORE), 100000, 0, { away: true });
     }
   );

@@ -12,8 +12,10 @@
 import { panes, terminals } from 'herdr';
 
 import {
+  BACK_MS,
   DOC,
   MOD,
+  awayIn,
   backoff,
   byAge,
   daemonsSay,
@@ -67,6 +69,12 @@ const tried = new Map();
 // pane two or three times until its tab was shown. So what was started is known here,
 // and whether it lives is the core's word (agent.js `unlisted`), not a time.
 const startedFor = new Map();
+// A pane that does not run and whose conversation is in a terminal's Claude Code, by
+// its name → { id: the conversation's, as its daemon said when it was asked; missed:
+// since when the app's list has no such agent any more }. Nothing stands for it
+// (agentlists.js `awayIn`, agent.js `elsewhere`), and while the app's list still has
+// that terminal as an agent its daemon is not asked again: the list alone is read.
+const awayFor = new Map();
 
 // Everything from the start: at once after the switch came on again; and for tests, a new app.
 export function absentAnew() {
@@ -78,6 +86,7 @@ export function absentAnew() {
   makingFor = null;
   tried.clear();
   startedFor.clear();
+  awayFor.clear();
   for (const copy of copies) copy.absentAt = 0;
 }
 
@@ -189,12 +198,20 @@ function differs(has, says) {
 }
 
 // How a conversation stands by its daemon's own word, as a stand-in on `machine` is told
-// it: { status, kind, lines, cwd, cut }. `claude`: the machine its Claude runs on.
+// it: { status, kind, lines, cwd, cut, away }. `claude`: the machine its Claude runs on.
 // `cut`: no daemon is there, and the slot's file still says a turn was under way or a
 // card waited: it was ended from outside in the middle of it (a daemon that ends by
 // itself says "stopped" last). That needs the person, as the pane itself would say it.
 // `kind`: what it waits for, the one word that is told (in `lines`) and gone by; `had`:
 // the word the stand-in has for that now, if any.
+// `away`: the conversation's id where it is in a terminal's Claude Code that Herdr
+// lists as an agent (agentlists.js `awayIn`), else null. That it was handed to a
+// terminal is the slot's own word, in the answer already asked for here: its state
+// file's `handed_off` (bridge.py: the daemon's note at its end, or `handed`'s where no
+// daemon was there; a daemon that lives and starts nothing beside a terminal's Claude
+// Code says it too), which is what the pane's own session reads from the log
+// (transport.js `handedOff`); a copy that stands for a pane that does not run knows
+// the slot and nothing else.
 async function daemonSays(agent, claude, slot, machine, had = null) {
   const got = JSON.parse(
     await agent.guard(
@@ -238,7 +255,10 @@ async function daemonSays(agent, claude, slot, machine, had = null) {
     // Its folder means something only where Claude's folders are.
     cwd: claude === machine ? cwd : null,
   });
-  return { status, kind, lines, cwd, cut };
+  const id = meta.session_id ?? null;
+  const away =
+    awayIn(meta.handed_off === 'terminal', id) === 'there' ? id : null;
+  return { status, kind, lines, cwd, cut, away };
 }
 
 // The two states that differ, in one word, where a stand-in says another thing than its
@@ -329,7 +349,7 @@ export function speakForAbsent(agent, now) {
   if (!absent.length) return;
   speaking = agent;
   const docs = new Map();
-  const one = async ({ machine, pane, slot, status, kind, name, pair }) => {
+  const one = async ({ machine, pane, slot, status, kind, name, pair, address }) => {
     // Its pane has started since the round's list was made (its tab was shown): the
     // pane tells its stand-in itself from then on, and what the daemon said a moment
     // ago must not be told over the pane's newer word (the pane would not say it again).
@@ -352,6 +372,13 @@ export function speakForAbsent(agent, now) {
     if (started()) return;
     const says = await daemonSays(agent, claude, slot, machine, kind);
     if (started()) return;
+    // Its conversation is in a terminal's Claude Code: the stand-in is told nothing
+    // and ends (as the pane's own copy would end it: agent.js `elsewhere`).
+    if (says.away) {
+      awayFor.set(name, { id: says.away, missed: 0 });
+      await agent.end(address);
+      return;
+    }
     if (differs({ status, kind }, says))
       await agent.feed(machine, pane, says.lines);
   };
@@ -405,7 +432,22 @@ export function standForAbsent(agent, now) {
   );
   const own = new Set([...copies].map(c => c.paneId));
   const when = p => tried.get(p.pane)?.at ?? 0;
-  const lacking = panes().filter(
+  const all = panes();
+  // A pane whose conversation is in a terminal's Claude Code (`awayFor`: its daemon
+  // said so when one was last to be made for it) is left without, for as long as the
+  // app's list has that terminal as an agent, and BACK_MS more (a list that misses
+  // a terminal at one look is no end). Then its daemon is asked again (standFor).
+  for (const name of [...awayFor.keys()])
+    if (!all.some(p => p.pane === name) || own.has(name) || have.has(name))
+      awayFor.delete(name);
+  const away = p => {
+    const known = awayFor.get(p.pane);
+    if (!known) return false;
+    if (awayIn(true, known.id, listed) === 'there') known.missed = 0;
+    else known.missed ||= now;
+    return !known.missed || now - known.missed < BACK_MS;
+  };
+  const lacking = all.filter(
     p =>
       p.mod === MOD &&
       isPaneId(bare(p.pane)) &&
@@ -414,10 +456,14 @@ export function standForAbsent(agent, now) {
       !agentSwitch(machineOf(p.pane)) &&
       layoutOf(machineOf(p.pane)) === 'ready' &&
       when(p) !== Infinity &&
-      !tried.get(p.pane)?.not.has(agent)
+      !tried.get(p.pane)?.not.has(agent) &&
+      !away(p)
   );
   // While one is still to be made the look is short (it reads the app's lists alone).
-  agent.absentAt = now + (lacking.length ? MAKE_EVERY : SPEAK_EVERY);
+  // So it is while a pane's conversation is away: its stand-in is made again some
+  // seconds after the terminal's Claude Code ended, not a minute.
+  agent.absentAt =
+    now + (lacking.length || awayFor.size ? MAKE_EVERY : SPEAK_EVERY);
   const without = lacking.find(p => when(p) <= now);
   if (!without) return;
   // What a pane opened without props goes by: as that pane told every copy; from before
@@ -518,6 +564,18 @@ async function standFor(agent, { pane: name, tab }, record) {
   const claude = at.props.machine ?? record?.machine ?? null;
   const says = await daemonSays(agent, claude, slot, machine);
   if (agent.closed) return;
+  // Its conversation is in a terminal's Claude Code, which Herdr lists: nothing
+  // stands for the pane (agent.js `elsewhere` is the same rule for a pane that runs;
+  // Herdr listed two agents for one conversation otherwise, and this is the door a
+  // pane goes through whose tab is not shown). One that lives without a block ends.
+  // No try that failed: looked at again by the app's list alone (standForAbsent).
+  if (says.away) {
+    awayFor.set(name, { id: says.away, missed: 0 });
+    tried.set(name, was);
+    if (address) await agent.end(address);
+    return;
+  }
+  awayFor.delete(name);
   // The switch was asked when this look began, several waits ago, and is asked again
   // after each wait from here on: `/agent off` that came meanwhile ended the stand-ins
   // the app listed then, once for all copies (agent.js `retire`), and one made after

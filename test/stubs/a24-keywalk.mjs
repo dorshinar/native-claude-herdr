@@ -36,10 +36,23 @@
 // waiting, and where the keyboard ends is not the mod's doing: such a walk is judged
 // by the other lines alone (`overtaken`).
 // What it does not draw: two panes of one conversation, a zoomed pane.
-import { pane, shell, shown, standIn } from './agents.mjs';
-import { world } from './core.mjs';
+//
+// Pass 26 (`how.away`, a table of its own on top: the seeds named so far draw what
+// they drew): he sends a pane's conversation to a terminal (`away`: the app opens the
+// terminal beside the pane with the keyboard, its Claude Code's prompt is up a moment
+// later) and quits Claude Code there (`back`: the app unlists the terminal and names
+// the native pane). The oracle then also holds:
+// - ONE agent for a conversation at the walk's rest: no stand-in lives for a pane
+//   while the terminal's Claude Code has its conversation, and one does for every
+//   other pane (25A6);
+// - the keyboard stays in the terminal he went to: neither the stand-in's end nor
+//   anything the mod asks takes it (the lines above, with the terminal's pane as the
+//   place he is).
+import { pane, shell, shown, standIn, standIns, takeOut } from './agents.mjs';
+import { ids, world } from './core.mjs';
 
-const { forgetAll } = await import('../../mod/agent.js');
+const { Agent, forgetAll } = await import('../../mod/agent.js');
+const { awayIn } = await import('../../mod/agentlists.js');
 const { Handover } = await import('../../mod/agentkeys.js');
 
 const rng = seed => {
@@ -90,14 +103,34 @@ export const PLANTS = {
       Handover.prototype.arrived = real;
     };
   },
+  // `stays` (pass 26): the stand-in is never retired while a terminal's Claude Code
+  // has the conversation (25A6).
+  stays: () => {
+    const real = Agent.prototype.elsewhere;
+    Agent.prototype.elsewhere = () => false;
+    return () => {
+      Agent.prototype.elsewhere = real;
+    };
+  },
 };
 
-async function walk(seed, acts) {
+async function walk(seed, acts, how = {}) {
   forgetAll();
   world.reset();
   const r = rng(seed);
   const pick = list => list[Math.floor(r() * list.length)];
   const ps = [1, 2, 3].map(n => pane(null, n));
+  // (What each pane tells its Agent of where its conversation is: main.js `report`.)
+  for (const [at, p] of ps.entries()) {
+    const report = p.view.report;
+    p.conv = `S${at + 1}`;
+    p.terminal = null;
+    p.view.session.handedOff = false;
+    p.view.report = () => ({
+      ...report(),
+      away: awayIn(p.view.session.handedOff, p.conv),
+    });
+  }
   // (The mod's `pane.focus` commands, timed: when each was asked and when it lands,
   // and whether it is the first for that pane since his last act.)
   const ranAt = [];
@@ -151,6 +184,14 @@ async function walk(seed, acts) {
           ['lag', pick([0, 0, 30, 120])],
           ['close', Math.floor(r() * 3)],
           ['typed', Math.floor(r() * 3), pick(['ab', 'abc', 'a'])],
+          ...(how.away
+            ? [
+                ['away', Math.floor(r() * 3)],
+                ['away', Math.floor(r() * 3)],
+                ['back', Math.floor(r() * 3)],
+                ['back', Math.floor(r() * 3)],
+              ]
+            : []),
         ]);
     if (!acts) made.push(act);
     const [what, k, more] = act;
@@ -160,7 +201,7 @@ async function walk(seed, acts) {
       for (let left = k; left > 0; left -= 10) await step(Math.min(10, left));
     // The person acts only once what the app still owes (a pane.focus on its way) has
     // landed: what it owes NOW. (The count is taken before the first step.)
-    if (['jump', 'click', 'shell', 'from'].includes(what)) {
+    if (['jump', 'click', 'shell', 'from', 'away', 'back'].includes(what)) {
       const owed = Math.max(world.focusLag, world.focusLands - world.now);
       for (let j = Math.ceil(owed / 10) + (owed > 0 ? 1 : 0); j > 0; j -= 1)
         await step(10);
@@ -191,9 +232,56 @@ async function walk(seed, acts) {
       // A key of his in the pane: agent.next from the stand-in; the app's command
       // goes nowhere here.
       acts_();
+      // (With no stand-in, while a terminal's Claude Code has its conversation, the
+      // key is the app's own, which goes nowhere here: he stays in the pane, and no
+      // keyboard comes from anywhere.)
+      const stands = Boolean(standIn(p));
       p.agent.keys.from([more]);
-      want = { pane: p.pane, jumped: p };
+      want = stands ? { pane: p.pane, jumped: p } : { pane: p.pane };
       tookWhenLeft = null;
+    }
+    // He is in the pane and sends its conversation to a terminal: Claude Code ends
+    // here, the app opens a terminal beside the pane with the keyboard, and its
+    // Claude Code's prompt is up a moment later (it reports nothing until then).
+    if (what === 'away' && !p.closed && !p.terminal) {
+      acts_();
+      p.view.session.handedOff = true;
+      const n = 70 + i;
+      const block = shell(n, `t7${n}`);
+      const terminal = world.terms.get(`t7${n}`);
+      Object.assign(terminal, {
+        argv: ['claude', '--resume', p.conv],
+        created_ms: world.now,
+      });
+      const kids = world.children(p.tab);
+      kids.splice(kids.findIndex(b => b.id === p.pane) + 1, 0, block);
+      world.changed(world.machine(null), true);
+      world.focus = { pane: ids.pane(n), terminal: terminal.address };
+      world.timers.push({
+        at: world.now + 100,
+        cx: null,
+        fn: () => terminal.heard.push('s state=idle:app=claude-code'),
+      });
+      p.terminal = terminal;
+      want = { pane: ids.pane(n) };
+      tookWhenLeft = tookAt();
+    }
+    // He quits Claude Code there: the app unlists the terminal, closes its pane and
+    // names the native pane (seen live). The slot goes on saying "handed off" until
+    // the pane has taken the conversation back: only the app's list says it is over.
+    if (what === 'back' && p.terminal) {
+      acts_();
+      const block = world
+        .children(p.tab)
+        .find(b => b.content.terminal === p.terminal.address);
+      if (block) takeOut(p, block);
+      world.terms.delete(p.terminal.address);
+      p.terminal = null;
+      if (!p.closed) {
+        world.focus = { pane: p.pane, terminal: null };
+        want = { pane: p.pane };
+        tookWhenLeft = null;
+      }
     }
     if (what === 'typed' && !p.closed) {
       const address = standIn(p)?.address;
@@ -250,6 +338,19 @@ async function walk(seed, acts) {
   for (const p of ps)
     if (p.closed && p.view.took !== p.tookAtClose)
       fails.push('a closed pane took the keyboard');
+  // One agent for a conversation (25A6).
+  if (how.away)
+    for (const [at, p] of ps.entries()) {
+      if (p.closed) continue;
+      const there =
+        Boolean(p.terminal) &&
+        p.terminal.heard.some(line => line.startsWith('s state='));
+      const stand = standIns(p).length;
+      if (stand !== (there ? 0 : 1))
+        fails.push(
+          `one agent: pane ${at + 1} has ${stand} stand-in(s)${there ? " while a terminal's Claude Code has its conversation" : ''}`
+        );
+    }
   for (let i = 0; i + 5 < ranAt.length; i += 1) {
     const same = ranAt
       .slice(i)
@@ -266,11 +367,11 @@ async function walk(seed, acts) {
 
 // One walk: the acts drawn from the seed, or those given. `plant`: a fault of PLANTS
 // put into the real class for this walk.
-export async function once(seed, acts = null, plant = null) {
+export async function once(seed, acts = null, plant = null, how = {}) {
   const unplant = plant ? PLANTS[plant]() : null;
   const run = world.run;
   try {
-    return await walk(seed, acts);
+    return await walk(seed, acts, how);
   } finally {
     world.run = run;
     unplant?.();
@@ -282,14 +383,14 @@ export const kindOf = fail =>
   fail.replace(/pane \d|in \w\w and he is in \w\w|\d+/g, '…');
 
 // The shortest list of acts that still fails, as far as it gets before `until`.
-export async function shrunk(seed, acts, plant, until) {
+export async function shrunk(seed, acts, plant, until, how = {}) {
   let best = acts;
   for (let again = true; again;) {
     again = false;
     for (let i = 0; i < best.length; i += 1) {
       if (performance.now() > until) return best;
       const fewer = best.filter((_, j) => j !== i);
-      const got = await once(seed, fewer, plant);
+      const got = await once(seed, fewer, plant, how);
       if (got.fails?.length) {
         best = fewer;
         again = true;

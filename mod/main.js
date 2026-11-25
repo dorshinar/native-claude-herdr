@@ -39,7 +39,7 @@ import {
 
 import { Agent, Caretaker, whichPanes } from './agent.js';
 import { ownPanes } from './agentabsent.js';
-import { DOC, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
+import { DOC, awayIn, byAge, daemonsSay, layoutOf, leftLooks, standIns } from './agentlists.js';
 import { Asks, askCard } from './asks.js';
 import { escSays, serverAsks } from './askwords.js';
 import { terminalLook } from './builtins.js';
@@ -1261,7 +1261,10 @@ export default class MyClaude extends View {
   publish(status) {
     // As one of Herdr's agents the pane is listed by Herdr itself, which also knows
     // whether a turn's end was seen: a word here would say all of that a second time.
-    if (this.agent?.speaks) status = null;
+    // (Nor while the conversation is in a terminal's Claude Code, which Herdr lists:
+    // agent.js `away`. The pane's "idle" beside it was a second row for one
+    // conversation.)
+    if (this.agent?.speaks || this.agent?.away) status = null;
     // Nothing is said of a conversation whose log is still being read: how it stands
     // there is the past (states.js `readToEnd`). That it has no word any more is said.
     if (status !== null && !readToEnd(this.session)) return;
@@ -1373,6 +1376,10 @@ export default class MyClaude extends View {
       kind: ask ? (ask.kind === 'question' ? 'question' : 'permission') : null,
       title: s.session.title ?? null,
       cwd: this.cwd,
+      // Where the conversation is while it is not here (agentlists.js `awayIn`):
+      // "there" in a terminal's Claude Code that Herdr lists, and then nothing
+      // stands for this pane (agent.js `elsewhere`).
+      away: awayIn(this.session.handedOff, s.session.id),
     };
   }
 

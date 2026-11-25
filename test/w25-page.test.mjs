@@ -154,7 +154,7 @@ function stood(cut, drew = 30) {
   const world = { kids: drew };
   const held = (top, most, upTo) => ({ n: Math.min(most, world.kids), until: upTo });
   pos.window(100);
-  pos.keyRow({ users: [], ids: Array.from({ length: drew }, (_, i) => `r${i}`), from: 70, until: 100, held, cut });
+  pos.keyRow({ users: [], ids: Array.from({ length: drew }, (_, i) => `r${i}`), from: 70, held, cut });
   return { pos, world };
 }
 
@@ -177,7 +177,9 @@ test('left by fold25b: the window stays where it begins until an act moves it: a
     ['put', pos => pos.put(50), 50, MAX_ROWS],
     ['holdAt', pos => pos.holdAt(50, 10), 50, 12],
     ['follow', pos => pos.follow(), null, 40],
-    ['rows', pos => pos.rows(40), null, 40],
+    // (26C2: `rows` is none of them: it says the size of the window at the end, and
+    // the pane follows the end right after it.)
+    ['rows', pos => pos.rows(40), 70, MAX_ROWS],
   ]) {
     const { pos } = stood(false);
     pos.leave();

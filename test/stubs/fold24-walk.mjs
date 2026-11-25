@@ -149,13 +149,6 @@ export const PLANTS = {
     "    if (over === 'line') void row;",
     'scroll.js',
   ],
-  // What "Show later" counts is not held to what the frame holds: the calls that come
-  // into a folded run behind the line drawn are "newer".
-  newer: [
-    '      this.skip = Math.max(0, Math.min(this.skip, this.count - until));',
-    '      void until;',
-    'scroll.js',
-  ],
   // 25C1 as it was: the window is counted by rows, whatever they are as a frame's
   // children: "Show earlier", "Show later", what the two count, the rows that come.
   byrows: [
@@ -172,11 +165,6 @@ export const PLANTS = {
     [
       '      const end = this.held(count - this.skip, WINDOW, count).until;',
       '      const end = Math.min(count, count - this.skip + WINDOW);',
-      'scroll.js',
-    ],
-    [
-      '      this.skip = Math.max(0, Math.min(this.skip, this.count - until));',
-      '      void until;',
       'scroll.js',
     ],
   ],

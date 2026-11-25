@@ -58,7 +58,7 @@ const LISTED_MS = 20000;
 //     for twenty seconds over a terminal that flashed and went. (A look of its own
 //     for that, a tenth of a second apart, kept everything that waits for what the
 //     pane spawned waiting with it.) What a conclusion that comes early costs there
-//     is held another way: `unseen`, `wasOpened`, `Builtins.late`;
+//     is held another way: `unseen`, `Builtins.late`;
 //   - the terminal's pane has so long once the terminal is known (without the pane
 //     the line is typed all the same);
 //   - from so long after the ask, a terminal that is not listed as it was asked for
@@ -278,8 +278,12 @@ export function unfit(line) {
 //     (`bare`: the stop was answered early, the keyboard did not come back): the one
 //     conversation "in a terminal" that the door goes on with, since the pane told
 //     him to press Enter again. Corrected by the list (a terminal with it: "in one
-//     already", looked at again once Claude Code has ended here); a Claude Code
-//     started on it meanwhile from elsewhere that the list does not show is not seen.
+//     already", looked at again once Claude Code has ended here), and by the daemon
+//     once the way back has asked it (`askedBack`: ten seconds and two looks after
+//     the stop's answer): from then on the door is shut as for any conversation
+//     that is not here. (A Claude Code started on it from elsewhere that the list
+//     does not show: the daemon refused the pane's start beside it, the pane said so,
+//     and two minutes later /terminal opened a terminal beside it all the same.)
 //   - that the pane said "no terminal appeared" (`said`, `missed`, `here`): only to
 //     say of one that appears afterwards that it is late.
 //
@@ -421,6 +425,15 @@ export function handOverOf(session) {
 }
 
 terminalComingBy(session => handOverOf(session)?.coming() ?? false);
+
+// The slots whose conversation a pane of this module is asking the daemon for right
+// now (`Builtins.back`): the slot (`slotKey`) → the session that asks. ONE asking at
+// a time for a slot, whichever pane's. (Two panes on one conversation come due in the
+// same second: both saw the terminal leave the list. Each asked the daemon's `status`
+// before the other's start had arrived, and both told it to start: the daemon ended
+// the Claude Code it was starting and started over.) A session that closed asks
+// nothing any more: what it had out never answers.
+const RETAKING = new Map();
 
 // A hand-over begins (commands.js `openInTerminal`, which asked `handOverOf` first).
 export function handOverBegins(session, what) {
@@ -701,7 +714,7 @@ class Builtins {
     this.off = new Set(); // …and the names it switches off for everybody (`switchedOff`)
     this.askedFor = null; // the version the program's commands were last asked for (no terminal: `openedFor`)
     this.known = false; // …and that asking was answered
-    this.asking = false;
+    this.reading = false; // …and one is under way (`look`)
     this.tries = 0;
     this.againAt = 0;
     this.kept = null; // the rows as last made: { key, rows, byName }
@@ -713,7 +726,11 @@ class Builtins {
     this.none = null; // since when the pane says "in a terminal" with no such terminal in the list
     this.asks = 0; // how often the daemon was asked for the start since (`back`)
     this.askedAt = 0; // …and when last
-    this.asking = false; // …and one asking is under way
+    // …and one asking is under way. (A name of its own: this and the reading of the
+    // program's commands were ONE field, `asking`, and each waited for the other. A
+    // pane loaded anew over a link that drops calls: the reading hung for its 26
+    // seconds, and the way back did not ask the daemon meanwhile.)
+    this.retaking = false;
     this.byLink = false; // …and the last one failed with no word of the daemon's
     this.hurried = null; // the conversation he pressed Enter at the door for meanwhile (`sooner`)
     this.spawned = null; // the last start of Claude Code here that the log told of
@@ -735,7 +752,7 @@ class Builtins {
   // they are there.
   look(v, cx) {
     const s = v.session;
-    if (v.p?.fixture || s.recorded || s.closed || checking() || this.asking)
+    if (v.p?.fixture || s.recorded || s.closed || checking() || this.reading)
       return;
     const version = s.state.session.version;
     if (!version) return;
@@ -750,7 +767,7 @@ class Builtins {
     this.known = false;
     this.tries += 1;
     this.againAt = Date.now() + AGAIN_MS;
-    this.asking = true;
+    this.reading = true;
     cx.spawn(async cx => {
       try {
         const found = await scan(s, version);
@@ -771,7 +788,7 @@ class Builtins {
       } catch {
         // (The list goes without them, and it is asked again: above.)
       } finally {
-        this.asking = false;
+        this.reading = false;
       }
     });
   }
@@ -1002,7 +1019,11 @@ class Builtins {
         cx.notify();
       }
     }
-    if (this.asking) return;
+    // (Never a second asking while one is under way: this pane's, or another pane's
+    // of the slot, `RETAKING`.)
+    const key = slotKey(s);
+    const asker = RETAKING.get(key);
+    if (this.retaking || (asker && asker !== s && !asker.closed)) return;
     const now = Date.now();
     const ended = endedBy(this, false, GONE_LOOKS);
     const due =
@@ -1022,7 +1043,8 @@ class Builtins {
     this.askedAt = now;
     this.hurried = null;
     this.byLink = false;
-    this.asking = true;
+    this.retaking = true;
+    RETAKING.set(key, s);
     cx.spawn(async cx => {
       try {
         const start = async () => {
@@ -1044,7 +1066,8 @@ class Builtins {
         };
         await v.attempt('Could not start', start, cx);
       } finally {
-        this.asking = false;
+        this.retaking = false;
+        if (RETAKING.get(key) === s) RETAKING.delete(key);
       }
     });
   }
@@ -1112,6 +1135,11 @@ export function builtinsOf(v) {
 // The door met a conversation that is in a terminal with none in the app's list: the
 // way back is hurried (`Builtins.sooner`).
 export const hurryBack = v => builtinsOf(v).sooner(v.session.state.session.id);
+
+// Whether this pane has asked the daemon for the conversation since it last was here
+// or in the app's list (`Builtins.back`), and it did not come back: from then on the
+// daemon's answer is the fact, for the door too (commands.js `openInTerminal`: `bare`).
+export const askedBack = v => builtinsOf(v).asks > 0;
 
 // Whether a terminal has this pane's conversation by the pane's own watch, whatever the
 // app's list says at this very look (commands.js `openInTerminal` asks both): a list

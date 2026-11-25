@@ -22,6 +22,7 @@ import {
   keyedOn,
   keysOn,
   namesCommand,
+  LINE_KEPT,
   openInTerminal,
   reads,
   runsHere,
@@ -1931,8 +1932,14 @@ export class Composer {
       this.picks.closed = `slash|${put}`;
       if (why) this.v.errorWhile(why, () => this.text() === put);
     } else if (why) {
+      // (Where the line is, in every sentence that does not say it: the ONE place.
+      // The door's sentences that come at once never met a box he had typed in; one
+      // that waited for the slot's answer over a link that hangs did, and "Not
+      // opened in a terminal: no answer (status)" stood over other words with his
+      // line nowhere he could see.)
+      const said = /Your line/.test(why) ? why : `${why}${/[.!?]$/.test(why) ? '' : '.'} ${LINE_KEPT}`;
       const until = Date.now() + OVER_WORDS_MS;
-      this.v.errorWhile(why, () => Date.now() < until);
+      this.v.errorWhile(said, () => Date.now() < until);
     }
     cx.notify();
   }

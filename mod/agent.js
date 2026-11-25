@@ -701,9 +701,14 @@ export class Agent {
     // put its stand-in in front, agentkeys.js `from`, as the terminal's prompt came
     // up): the keyboard is handed to the pane first, as after any such key (`frame`:
     // this copy still answers for the stand-in it holds). Looked at again in a
-    // moment, for AWAY_HELD at most.
+    // moment, for AWAY_HELD at most. Only the one this copy holds: for any other of
+    // them nobody hands the keyboard on (a copy that is away answers for no stand-in
+    // by its labels, agentkeys.js `standsFor`): one this copy let go of with its pane
+    // a moment ago, one of a pane it came by while away. Those waited out the three
+    // seconds all the same, the keyboard in a terminal that draws nothing; they end
+    // at once, and the app has the keyboard.
     const front = theirs ? (focused()?.terminal ?? null) : null;
-    if (front && theirs.includes(front) && now - this.awaySince < AWAY_HELD)
+    if (front && front === this.address && now - this.awaySince < AWAY_HELD)
       this.awayAt = now + 250;
     else if (theirs) {
       for (const address of theirs) void this.end(address);

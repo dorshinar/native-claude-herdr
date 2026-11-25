@@ -125,6 +125,11 @@ const NAMED = {
   // second in which the stand-in was retired, left with no room (agent.js `settle`,
   // standin.js `stranded`).
   his: [81100149],
+  // 26A10, the table "twins26": he went to the agent of a pane as its conversation's
+  // terminal came up, while the two copies of the conversation were trading panes:
+  // the keyboard sat in a stand-in that no copy held, for nearly four seconds
+  // (agent.js `keepAway`: only the copy that holds a stand-in waits for it).
+  front: [82500327],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
 const MORE = Number(process.env.A24_SEEDS) || 0;
@@ -478,6 +483,7 @@ test(
   { timeout: LIMIT },
   async t => {
     await walked(t, NAMED.his, P26);
+    await walked(t, NAMED.front, TWINS26);
     await walked(t, range(1, 400), BURST, 6000, 40);
     await walked(t, range(1, 200), { ...BURST, acts: 14 }, 3000, 10);
     for (const how of [

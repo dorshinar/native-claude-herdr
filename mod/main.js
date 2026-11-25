@@ -1620,9 +1620,14 @@ export default class MyClaude extends View {
   }
 
   // Ctrl+O in the terminal: every tool call and thought unfolded, or back to their own.
+  // What is drawn changes shape everywhere: the window is put around the row he reads
+  // (scroll.js `around`: the rows it held, counted from its end, were other rows after
+  // this, and the one he read was not among them).
   toggleDetails(cx) {
     this.allOpen = !this.allOpen;
-    this.userScrolled();
+    // (What `userScrolled` does, with the window put around the row he reads.)
+    if (!this.sheet) this.pos.around();
+    this.rows.refresh();
     cx.notify();
   }
 
@@ -1631,7 +1636,9 @@ export default class MyClaude extends View {
   // `FOLDED`). The pane's own choice, until it is closed: it is kept nowhere.
   showTools(open, cx) {
     this.toolsOpen = open;
-    this.userScrolled();
+    // (What `userScrolled` does, with the window put around the row he reads.)
+    if (!this.sheet) this.pos.around();
+    this.rows.refresh();
     this.error = null;
     notify({
       title: open ? 'Tool calls show what they did' : 'Tool calls are folded',
@@ -3104,10 +3111,12 @@ export default class MyClaude extends View {
     // height under it, and the kit tells an element by its id when it says its size: one
     // without is told by its place, and a child that took another's place with the same
     // height says nothing); `row` is the id of the row it draws, null for what is no row.
+    // `name`: what it is where the person reads it (scroll.js `spot`): the row's id, a
+    // run's line by its own name; null for what is neither.
     // What scroll.js hears and what the kit is given are both read from this one list.
     const wrap = el => div().w_full().max_w(COLUMN).px(20).child(el);
     const kids = [];
-    const add = (key, el, row = null) => kids.push({ key, row, el });
+    const add = (key, el, row = null, name = row) => kids.push({ key, row, name, el });
     const top = (more = 0) => div().id(`${this.key}-top`).w_full().h(16 + more).flex_none();
     add('top', top());
     // The line over the rows that are drawn and the one under them (`way`: 'earlier' or
@@ -3185,10 +3194,16 @@ export default class MyClaude extends View {
       );
       // (A folded run's line draws no row; it is a child by the run's own name.)
       const key = `row-${view.names[index]}`;
-      if (index !== stretch) return void add(key, box, view.ids[index]);
+      const name = view.marks[index] ?? null;
+      if (index !== stretch) return void add(key, box, view.ids[index], name);
       // With `into` px of the row above the edge (the view goes back to where it was
       // read): the child before it is as much taller for this frame, so the box starts
       // that much lower, and the view stays there when both have their own height back.
+      // With the row `-into` px UNDER the edge (it stood under the room over the page's
+      // first row, and a page was turned): the box is that much less tall than the
+      // view, so the kit, which moves by the least that shows it and comes from above,
+      // puts its bottom at the view's. (It came to the edge itself: the row he read
+      // went up by the height of the line he had clicked and the room over it.)
       const into = index === keyed ? pos.into : 0;
       if (into > 0) {
         const before = kids[kids.length - 1];
@@ -3196,7 +3211,7 @@ export default class MyClaude extends View {
       }
       this.scroll.scroll_to_item(kids.length);
       pos.atTop(kids.length, true);
-      add(key, box.h(tall).flex_none().overflow_hidden(), view.ids[index]);
+      add(key, box.h(tall + Math.min(0, into)).flex_none().overflow_hidden(), view.ids[index], name);
       cx.timer.after(30, cx => cx.notify());
     });
     for (const m of pending)
@@ -3269,7 +3284,8 @@ export default class MyClaude extends View {
     pos.children(
       shownKids.length,
       shownKids.map(kid => kid.row),
-      shownKids.map(kid => kid.key)
+      shownKids.map(kid => kid.key),
+      shownKids.map(kid => kid.name ?? null)
     );
     // What this frame holds, in a word: while the view follows the conversation, a frame
     // that differs from the last one asks for the end again.
@@ -3277,6 +3293,7 @@ export default class MyClaude extends View {
     const drawn = `${shownKids.length}|${from}|${view.cut}|${last?.id}|${last?.rev}|${Boolean(working)}|${s.asks.length}`;
     const end = pos.drew(drawn);
     if (end.ask) this.scroll.scroll_to_item(endIndex);
+    if (end.redraw) cx.timer.after(0, cx => cx.notify());
     if (end.settle) this.settleSoon(cx);
     if (end.check) this.restSoon(cx);
     // Frames are noted once the `stats` command asked for them (how the end was followed).

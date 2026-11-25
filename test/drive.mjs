@@ -29,6 +29,7 @@ const WIDTH = 800;
 export const LONG = 600;
 export const SHORT = 10;
 const WHOLE_MS = 70; // how long the short pass lasts
+const GREETING = 200; // px of the greeting of a pane with nothing said (a claim: not 16)
 const STILL = 200; // timers run at one moment before `due` gives up (the suite's most: 14)
 
 // The kit's scroll area, as a probe in the sandbox showed it to be:
@@ -228,6 +229,10 @@ export function drive(
       if (calls[i][0] === 'on_size_change') box = calls[i][1][0];
     // Each child's size handler, and the id it was given just before (the first and the
     // last child have theirs from the start).
+    // (With nothing said the first child is the greeting, which has no id: the kit
+    // tells it by its place, and it is no 16 px. The room over the first row comes
+    // with the first row, by its own id, and says its height then.)
+    const greeting = v.pos.keys?.[0] === 'empty';
     const sizes = [];
     const ids = [];
     let i = at;
@@ -237,20 +242,29 @@ export function drive(
       if (calls[i][0] === 'id') id = calls[i][1][0];
       else {
         sizes.push(calls[i][1][0]);
-        ids.push(id ?? (sizes.length === 1 ? `${key}-top` : `${key}-end`));
+        ids.push(
+          id ??
+            (sizes.length === 1
+              ? `${key}-${greeting ? 'greeting' : 'top'}`
+              : `${key}-end`)
+        );
         id = null;
       }
     }
     // A child given the view's height for this frame: the kit was sent to it just before.
+    // (Or that height less what the row is to stand under the top edge by: `stretchedH`.)
     let stretched = null;
+    let stretchedH = tall;
     calls.forEach(([name, args], j) => {
-      if (name !== 'h' || args[0] !== tall) return;
+      if (name !== 'h' || !(args[0] <= tall) || args[0] < tall / 2) return;
       if (calls[j + 1]?.[0] !== 'flex_none') return;
       if (calls[j + 2]?.[0] !== 'overflow_hidden') return;
       const to = calls
         .slice(Math.max(0, j - 3), j)
         .find(([n]) => n === 'scroll_to_item');
-      if (to) stretched = to[1][0];
+      if (!to) return;
+      stretched = to[1][0];
+      stretchedH = args[0];
     });
     const label = start => {
       const call = calls.find(
@@ -282,10 +296,10 @@ export function drive(
     // much taller for the frame.
     const into = stretched === null ? 0 : (v.pos.into ?? 0);
     const tallOf = (n, short) => {
-      const more = n === stretched - 1 ? into : 0;
-      if (n === 0) return 16 + more;
+      const more = n === stretched - 1 ? Math.max(0, into) : 0;
+      if (n === 0) return greeting ? GREETING : 16 + more;
       if (n === sizes.length - 1) return end;
-      if (n === stretched) return tall;
+      if (n === stretched) return stretchedH;
       const own = heights.get(names[n]) ?? rowH;
       return (short && names[n] != null && own >= LONG ? SHORT : own) + more;
     };

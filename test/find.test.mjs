@@ -489,13 +489,12 @@ test('find: a window that starts inside a folded run draws its steps from there 
   // nothing from before the floor, no line that would stand for all ten.
   const thought = find(s, 'user wants me to do these steps in order')[0];
   assert.equal(thought.index, 3);
+  // (scroll26: the run is its line there too, as on every page that begins inside a
+  // run: one shape for one page. The bar closed puts the window around the row, and
+  // an open find unfolds the run: test/scroll26-walk.test.mjs, clause F.)
   const part = draw(thought.index);
-  assert.equal(part.from, 3);
-  assert.deepEqual(
-    part.ids.slice(0, 9),
-    s.items.slice(3, 12).map(row => row.id)
-  );
-  assert.equal(part.ids.includes(null), false);
+  assert.equal(part.from, 1);
+  assert.deepEqual(part.ids.slice(0, 2), [null, s.items[11].id]);
   // A window that starts at the run's first row holds all of it: folded; or, once open,
   // its rows under its line.
   const whole = draw(1);

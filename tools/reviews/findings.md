@@ -8053,3 +8053,65 @@ First wave: eight lenses, none clean, NO high. The ground that is older than two
 - With the conversation in a terminal at its prompt the app lists TWO agents for the tab: the pane's stand-in (`claude-code`, idle) and the terminal (`claude-code`, idle); `status.agent` is the terminal; the status bar counts one more agent (at the terminal's trust question, before its prompt, it is no agent yet: 7, then 8).
 - The stand-in ended by hand (`hc kill`) while the terminal is zoomed: the app lists the terminal alone at once; **the zoom and the keyboard stay on the terminal**; within two seconds the mod makes a new stand-in (and writes the layout): the zoom and the keyboard still stay. After `/exit` in the terminal: the native pane focused, the new stand-in the tab's agent, the slot idle.
 - So 25A6 can be built as decided: the stand-in retired while the conversation is in a terminal, made again at the taking back; neither its end nor the layout's write takes the zoom or the keyboard.
+
+## Left by scroll26 (pass 26's fixer of the conversation's window: 26B1, 26B2, 26B3, 26B4, 26B5, 26H1, 26H2, 26H9, 26P1; branch `agent/scroll26`, from main at 13be713: e7690fe (the window: 26B1, 26B2, 26B3, 26B4, 26H1, 26H2, 26H9, 26P1), 9ad80cf (26H2 in a find's window), 2417520 (26B1: the keys), 780b5b1, ca0f229, e53d622 (26B5: the walk); suites: node 5,806 tests, 0 failed, 2 todo; py 1,717 OK, and once of three runs one failure in `test_d25b_lived` (a daemon test under load; this branch changes no `.py`))
+
+The order was the brief's: the walk first, then the design, then the fixes. One commit holds eight of the nine items on purpose: they were nine symptoms of one way of counting, and are fixed in one place (rule EVERY DOOR), not by eight patches.
+
+**1. The walk, and what it found BEFORE any fix** (`test/stubs/scroll26-walk.mjs`, `test/scroll26-walk.test.mjs`; the reviewers' two walks, /tmp/mc-p26-b `p26b-walk` and /tmp/mc-p26-h `p26f-walk`, are one). A real pane, its rows through the store from a log in Claude Code's shapes, and a person who reads, wheels, turns pages by the two lines and by the keys, clicks runs' lines and calls' heads, presses Ctrl+O, says "/tools open|folded", finds and steps, has the pane loaded anew. The oracle knows what he wrote and what he sees (to the px the stand-in knows) and nothing of `limit`, `skip`, `floor`: M, T (what he reads does not move; the page does not begin elsewhere), E, L (the end, "Latest"), P1 to P6, KD, KR (every click and paging key turns a page of about forty lines, the number is what the click brings, the row read stays, no line on neither page), A1, A2 (the page is one piece; the two numbers), K, H (the line clicked stays), F (a find's hit is drawn where the bar says), B (no nearly empty pane over "Show earlier").
+On the tree as it was (13be713; the final walk, each walk to its end): **77 of the suite's 80 seeds flagged, 229 of 240.** By finding (of 80 / of 240):
+   - 26B1: P1e 1 / 2, KD 2 / 2 (a dead click, a dead key)
+   - 26B2: Tlog 51 / 146, Mlog 29 / 89
+   - 26B3: P4l 7 / 18, P6l 13 / 27
+   - 26B4: Tfull 2 / 4 (Mfull 0 / 1)
+   - 26H1: F 3 / 7, P5 1 / 6
+   - 26H2: Mlook 32 / 109
+   - 26H9: P6e 70 / 209, K 5 / 23, Mfold 9 / 27, P3l 7 / 23, A2 26 / 71
+   - 26P1: B **0 of the suite's 80**, 9 of the next 160. The suite's seeds do not find 26P1; its hand test does (below), and the clause stands.
+   After: 0 of the suite's 80. **Fresh seeds: 7,500 in five batches of 1,500 (1000 to 8499), each on the tree as it stood**: 4 flagged (one fault: Ctrl+O in a find's window, 9ad80cf); 2 (both the oracle's: put right); 3 (two faults of the keys, 2417520: a press that moved nothing, and presses that never reached the start past a run of more than eighty calls; one LEFT, below); 2 (both the oracle's: put right); the last, on the tree as it is: **0 of 1,500 (7000 to 8499)**.
+   Planted in the window as it is (16 walks each, all found): `dead` 15, `rows` 13, `slide` 15, `replace` 5, `find` 13, `ctrlo` 6, `under` 15, `latest` 16. **Three faults no walk finds, so they are not kept as plants**: `short` taken out (26P1's second guard: a page a fold click left short), "Show later"'s number one too many, `laid` not asking for the end again. The first has its hand test; the other two have none.
+   By hand, as their reviewers ran them: 26B1 (p26b-dead), 26B2 (p26b-slide), 26B3/26H9 ("Show later" after a find), 26H2 (p26f-ctrlo), 26P1 (doors.mjs): **5 of 5 red before**. 26H1's own (p26f-find) is green on the old tree as its reviewer left it: what found 26H1 there is the walk's F.
+
+**2. The design, in five lines** (the head of `mod/scroll.js` has it whole):
+   - `start` is the ROW the window begins at while the view is not at the end; null: it goes with the end, the last `tail` (+ `more`) children.
+   - `limit` is the CHILDREN it holds at most (what a frame can draw; a find's own few); `skip`, the rows left out after it, is never kept: worked out from the two at every frame (`fit`).
+   - One unit: children wherever the window moves, by the frame's own two counts (`heldFrom`, new `heldBack`); rows and children are never added.
+   - While it stays, nothing but the person moves `start`: rows that come, answers that grow, calls that end, runs that form change what stands under it.
+   - Every act is one rule: a page turned moves `start` or the end by forty children; Ctrl+O and "/tools" put it around the row he reads (`around`); a fold clicked leaves it (`put`); a find puts it at its row; reaching the end lets go (`follow`).
+   Gone: `whole`, `base`, `span`, the shrunk `limit`. New: `more` (the children the end's window is more after "Show earlier" or a run unfolded there, until `follow`). `floor` stays as the mark of a kept window (a find's row; a run folded from a later page of it).
+
+**3. Per item.**
+   - **26B1** done. A page is turned by children both ways. `p26b-dead`: every click brings rows.
+   - **26B2, 26B4** done: there is no count to hold the window by.
+   - **26B3** done. "Show later" ends the window forty children further down and keeps what a frame can still draw of the page; the row read is brought back where it stood. Pins turned as the brief said (`test/scroll.test.mjs`, the two tests that held the page replaced).
+   - **26B5** done: the walk's stream has the recorded order (results while the message's next block is open, after its stop, whole calls), thinking tokens' lines, a compaction and its `user` line, a turn that fails. The fold's own walk (`stubs/fold24-walk.mjs` `streamed`) is as it was.
+   - **26H1** done. A find sets its own `limit` (its row, the rows asked under it, one child for the line of a run it may stand in): nothing shrunk outlives anything. `closeFind` puts the window around the row the find stood on when it folds the run back.
+   - **26H2** done, at the end too. **Decided against my first reading**: with the end in view I had Ctrl+O go on with the end (the frame stays 43 children). F41 (pass 24, `test/fold24-gaps.test.mjs`) holds the opposite and is right: the look changed under his hand, the row at the top edge is the row it was. So the frame after Ctrl+O at the end of a long conversation is a full window (see 5).
+   - **26H9** done, all three: a row that stood under the top edge comes back there (the pane gives it a box that much less tall than the view); "Show later" after a find keeps the page; the two numbers are what a click brings (P3, A2: 0).
+   - **26P1** done: `around` and `short`. No frame of doors.mjs is under 43 children.
+   - **Beyond the items, found by the walk and fixed in the same place**: a frame its time cut short forgot the row read (the view stayed 226 px off after a run of 95 unfolded); a row that left the frame as the log went on left the view in the empty room under the end; a click on the line over a page's first row moved that line (fold: 30 px; unfold: 354); a rewind before `start` drew one row; "Show earlier" with the end in view brought nothing (25C5's loop found it, not the walk: its view is 500 px).
+
+**4. Pins turned** (each with its reason beside it in the test): `scroll.test` (a find's window is 17 children: "Show later" 33, 158, 118; the row read stays to the px under the pad and the button, where it went up to the edge; `drew` says `redraw`; the rewind; the "wrong wheel" test's replaced page is a find's now), `w25-page` (`whole`'s three tests say the same of `start`), `fold25b-click` and `fold25-click` (`span` is `put`; Ctrl+O keeps his message, then "Latest"), `fold24-gaps` F19 and `find.test` (**a folded run a window begins inside is its line**, as on every page since 25B1; it was drawn row by row there, a second shape of one page), `commands.test` (`base` is `tail`: one word in a test that is not mine), the fold's walk's plants (written in the window as it is; counts 31 to 27, 48 to 10, 43 to 41, 24 to 1, 29 to 26, 1 to 34 and 1 to 23).
+
+**5. The frame's numbers** (/tmp/mc-p26-p `doors.mjs`, `blank2.mjs`, 20,000 rows, before / after; fold25's and fold25b's count pins are untouched and green):
+   - at rest: 43 children / 43; pane calls max 1,125 / 1,125; a frame with nothing new 2.16 ms / 1.19 ms (the machine was busier before)
+   - Ctrl+O, 150 ms, Ctrl+O, the frame: **5 / 48**, 200 ms later 43 / 43; Ctrl+O back after a call: 6 / 49
+   - reading further up while calls come and end: 83 children / 44; sent to the kit 39 times / 8
+   - **the one place a frame draws more: "/tools open" or Ctrl+O at the END of a long conversation: 43 / 84**, with 963 rows behind "Show later" and "Latest" showing. Before, those 43 were the conversation's last children and his row was not among them (26H2 at the end). **For the performance lens to decide**: a window put around a row could be `tail` children instead of all a frame can draw.
+
+**6. To look at in the app** (the stand-in is a claim there):
+   - reading further up while an answer streams: the line at the top edge does not move, the page's first row does not change;
+   - Ctrl+O while reading further up, twice: the row read is where it was both times; at the end: the same, "Latest" appears;
+   - a find after wheeling up, then "Show later": the hit is drawn, the page keeps its rows;
+   - "Show earlier" clicked at the page's top: the row under the button stays where it is (it went up to the edge). **Not backed by `ref/`**: the pane gives that row a box less tall than the view and trusts the kit to move by the least that shows it; if the kit puts the box's top at the edge instead, the row jumps up by the pad and the button, as before;
+   - a click on a run's line where it stands over a page's first row;
+   - one frame is a short page before `short` follows the end (a fold click that leaves a few lines under "Show earlier").
+   `test/drive.mjs` had the empty pane's greeting and the top pad under one id and one height: a pane opened empty believed its view 16 px off. The stand-in's fault, put right there.
+
+**7. Left.**
+   - The last line of a page that holds all a frame can draw (80 children) can go behind "Show later" when a run's line comes over it while he reads it (1 of 640 walks; the walk lets it pass, and says so at its head).
+   - Seed 4672 of the walk: after "/tools folded" the row he read stands 2 px lower (76 to 78): 1 of 7,500 walks, not looked into.
+   - The next-message key with the keys on no message (after the top key) goes to the END, past all his messages. As before; not in the items. (The previous-message key is put right: 2417520.)
+   - Whether the keys or a find still hold the view after a page turned, a fold clicked or the bar closed: the walk takes either (he cannot say). The code holds while the message is drawn.
+   - No line was needed in another fixer's file.
+   - For the root documents: FEATURES' sentence on Ctrl+O may say that the row read stays; "Show later" keeps the page.

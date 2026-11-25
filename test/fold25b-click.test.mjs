@@ -111,29 +111,25 @@ test('f17: the window after a click on a run’s line holds what it held, or wha
   s.rows(60);
   s.window(300);
   s.holdAt(100, 49);
+  // (scroll26: the find's window is counted in children, its row, the 49 under it and
+  // one for the line of a run it may stand in; `span` is `put`.)
   assert.deepEqual(s.window(300), {
-    limit: 60,
-    skip: 150,
+    limit: 51,
+    skip: 149,
     floor: 100,
-    until: 150,
+    until: 151,
   });
-  const from = 100;
-  const asRows = (most, upTo) => {
-    const n = Math.max(0, Math.min(most, upTo - from));
-    return { n, until: from + n };
-  };
-  s.span(asRows, 100);
+  s.put(100);
   // (With `held(MAX_ROWS, count)` for what it held: [80, 120], thirty rows from behind
   // "Show later" for a click that unfolded nothing.)
   assert.deepEqual([s.limit, s.skip, s.floor], [60, 140, 100]);
   // What it held is more than a window when following: it holds that, to the row.
   const t = new Scroll();
   t.window(300);
-  t.limit = 70;
   t.holdAt(100, 69);
-  assert.equal(t.window(300).until, 170);
-  t.span(asRows, 100);
-  assert.deepEqual([t.limit, t.skip], [70, 130]);
+  assert.equal(t.window(300).until, 171);
+  t.put(100);
+  assert.deepEqual([t.limit, t.skip], [71, 129]);
   assert.ok(t.limit <= MAX_ROWS);
 });
 
@@ -152,9 +148,11 @@ test('f17: in the page a find left, a click on a run’s line brings the run’s
   d.draw();
   const before = kids(d);
   assert.equal(before[0], 'a6000', 'the window begins at the row found');
-  // (The run's line ends the page: the calls behind it are held by it, and the rows
-  // after the run are left out.)
-  assert.equal(before.at(-1), LINE);
+  // (scroll26: a find's window is counted in children, 17 of them: the run's line is
+  // one, and fourteen rows stand after it. It was counted in rows, and ended inside
+  // the run.)
+  assert.equal(before[2], LINE);
+  assert.equal(before.at(-1), 'ax12');
   const later = d.seen.later;
   assert.ok(later > 100, `${later} newer rows left out`);
   d.click(LINE);
@@ -169,7 +167,7 @@ test('f17: in the page a find left, a click on a run’s line brings the run’s
   ]);
   assert.equal(now.length, before.length + 50, 'the run’s fifty calls came');
   // (With all a frame can draw for what the window held: fourteen rows more under it.)
-  assert.equal(now.at(-1), 'tool:c50', 'the page ends where it ended');
+  assert.equal(now.at(-1), 'ax12', 'the page ends where it ended');
   assert.equal(d.seen.later, later);
 });
 
@@ -258,7 +256,9 @@ test('25C5: the count the window is moved by says what the frame draws: on every
   agree('Ctrl+O');
   turn('later');
   turn('earlier');
-  assert.ok(pages > 25, `${pages} pages`);
+  // (scroll26: 25, where the same clicks were a page or two more: "Show later" ends
+  // the page 40 children further down and keeps what a frame can still draw of it.)
+  assert.ok(pages >= 25, `${pages} pages`);
 });
 
 // One frame of rows that all lost their view (as test/fold24-behind.test.mjs has it):

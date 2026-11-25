@@ -172,16 +172,13 @@ test('F19: a run that begins before the first row a frame may draw is not folded
     return view;
   };
   assert.deepEqual(draw(0).names, ['u0', 'fold:tool:c1', 'a99']);
-  // (Its line would stand before the floor: the rows went with it, and nothing said so.)
+  // (Its line would stand before the floor: the rows went with it, and nothing said so.
+  // Then its rows from the floor on were drawn one by one, a second shape of the same
+  // page. scroll26: the line is drawn, as on every page that begins inside a run
+  // (25B1), and a find unfolds the run its row is in: test/fold24-find.test.mjs.)
   const cut = draw(3);
-  assert.deepEqual(cut.names, [
-    'tool:c3',
-    'tool:c4',
-    'tool:c5',
-    'tool:c6',
-    'a99',
-  ]);
-  assert.equal(cut.from, 3);
+  assert.deepEqual(cut.names, ['fold:tool:c1', 'a99']);
+  assert.equal(cut.from, 1);
   // A run that begins at the floor is folded as ever.
   assert.deepEqual(draw(1).names, ['fold:tool:c1', 'a99']);
 });

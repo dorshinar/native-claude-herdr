@@ -117,9 +117,15 @@ export function openFind(v, cx, text) {
 
 export function closeFind(v, cx) {
   if (!v.find) return;
-  fold(v, v.find); // what the last stop unfolded goes back as it was
+  // What the last stop unfolded goes back as it was. The row the find stood on may
+  // go behind its run's line by that: the window is put around it, and the line
+  // comes to where the row stood (scroll.js `around`). (The view kept its offset
+  // from the content's top: with a run of forty calls folded away under it, it
+  // showed whatever stood that far down then.)
+  const folded = fold(v, v.find);
   v.find = null;
   v.pos.release();
+  if (folded) v.pos.around();
   v.composer.focus();
   cx.notify();
 }

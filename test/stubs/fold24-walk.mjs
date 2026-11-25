@@ -115,7 +115,7 @@ export const PLANTS = {
   ],
   // 25B1 as it was: a run's line is drawn only where the run begins.
   pushed: [
-    'if (over && over.start < from) line(over, unfolded(over));',
+    'if (over && over.start < from) line(over, unfolded(over), from, true);',
     'if (over && over.start < from) void over;',
   ],
   // 25B1 as it was: a click on a run's line leaves the window the conversation's last rows.
@@ -136,14 +136,18 @@ export const PLANTS = {
   ],
   // A click on "Show later" turns no page.
   later: [
-    '      this.skip = Math.max(0, count - this.held(until, WINDOW, count).until);\n      return;',
-    '      return;',
+    '      const end = this.held(count - this.skip, WINDOW, count).until;',
+    '      const end = count - this.skip;',
     'scroll.js',
   ],
-  // A run folded from a later page of it: the window stays inside the folded run.
+  // A run folded from a later page of it: nothing keeps the window at its line with
+  // the end in view, and the end's rows come over the line he clicked. (scroll26: it
+  // was "the window stays inside the folded run": a folded run a window begins inside
+  // is its line now, wherever the window begins.)
   inside: [
-    'if (open && now && top > now.start && top <= now.end) {',
-    'if (open && now && top > now.end) {',
+    "    if (over === 'line') this.floor = row;",
+    "    if (over === 'line') void row;",
+    'scroll.js',
   ],
   // What "Show later" counts is not held to what the frame holds: the calls that come
   // into a folded run behind the line drawn are "newer".
@@ -156,18 +160,18 @@ export const PLANTS = {
   // children: "Show earlier", "Show later", what the two count, the rows that come.
   byrows: [
     [
-      '      const { n, until } = this.held(this.first, MAX_ROWS, count);\n      if (!this.whole) this.limit = Math.max(this.limit, n);\n      else if (came > 0 || n < this.limit) this.limit = Math.max(1, n);\n      if (came > 0) this.skip = count - until;',
-      '      const drawn = Math.min(came, MAX_ROWS - this.limit);\n      this.limit += Math.max(0, drawn);\n      this.skip += came - Math.max(0, drawn);',
+      '    const { until } = this.held(this.start, this.limit, count);',
+      '    const until = Math.min(count, this.start + this.limit);',
       'scroll.js',
     ],
     [
-      '      const kept = this.held(first, MAX_ROWS - WINDOW, until).until;\n      this.skip = Math.max(this.skip, count - kept);',
-      '      this.skip += WINDOW;',
+      '      const more = this.back(this.start, WINDOW);',
+      '      const more = { n: Math.min(WINDOW, this.start), from: Math.max(0, this.start - WINDOW) };',
       'scroll.js',
     ],
     [
-      '      this.skip = Math.max(0, count - this.held(until, WINDOW, count).until);',
-      '      this.skip = Math.max(0, this.skip - WINDOW);',
+      '      const end = this.held(count - this.skip, WINDOW, count).until;',
+      '      const end = Math.min(count, count - this.skip + WINDOW);',
       'scroll.js',
     ],
     [

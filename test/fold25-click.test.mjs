@@ -217,6 +217,13 @@ test('25B1: Ctrl+O over a long run: its line stands over the oldest call drawn, 
   const d = drive(rows);
   d.v.toggleDetails(d.cx);
   settle(d);
+  // (scroll26, 26H2: his message, which he read at the top edge, is on the page still,
+  // with the run's line and its first calls under it, as F41 has it for "/tools
+  // open". The page was the last forty children: the end's page, which is where
+  // "Latest" takes him.)
+  assert.deepEqual(kids(d).slice(0, 3), ['u0', LINE, 'tool:c1']);
+  d.click('latest');
+  settle(d);
   const seen = kids(d);
   // (It was: forty children, the first tool:c64, no line.)
   assert.equal(seen.length, 40);
@@ -372,38 +379,36 @@ test('25B1: a run unfolded where the frame has no room under its line (the line 
   assert.equal(yOf(d, 'fold:tool:c200'), y, 'the line is where he clicked it');
 });
 
-test('25B1: the window after a run folds or unfolds (scroll.js `span`): it begins where it did, as many children as hold what it held, a frame’s most at the most', () => {
-  // `rows`: how many children each row from the window's first on is.
-  const held =
-    rows =>
-    (most, upTo = rows.length) => {
+test('25B1: the window after a run folds or unfolds (scroll.js `put`): it begins where it did and holds what a frame can draw; with rows left out, what it held', () => {
+  // `rows`: how many children each row is.
+  const asDrawn = rows => ({
+    held: (top, most, upTo = rows.length) => {
       let n = 0;
-      let until = 0;
+      let until = top;
       while (until < upTo && n + rows[until] <= most) {
         n += rows[until];
         until += 1;
       }
       return { n, until };
-    };
-  const fresh = count => {
+    },
+  });
+  const fresh = (count, rows) => {
     const pos = new Scroll();
     pos.window(count);
+    pos.asDrawn = asDrawn(rows);
     return pos;
   };
-  // A window of five children, the end followed; a run in it unfolds to a hundred.
-  const big = fresh(104);
-  big.span(held(Array.from({ length: 104 }, () => 1)));
+  // The end followed; a run unfolds to a hundred under the window's first row.
+  const big = fresh(104, Array.from({ length: 104 }, () => 1));
+  big.put(0);
   assert.deepEqual([big.limit, big.skip, big.following], [MAX_ROWS, 24, false]);
   // Folded again: everything from the window's first row on is five children.
-  big.span(held([1, 1, ...Array.from({ length: 99 }, () => 0), 1, 1, 1]));
-  assert.deepEqual([big.limit, big.skip], [big.base, 0]);
-  // A few rows more than the window had: it grows by those, and nothing is left out.
-  const some = fresh(50);
-  some.span(held(Array.from({ length: 45 }, () => 1)));
-  assert.deepEqual([some.limit, some.skip, some.following], [45, 5, false]);
-  // A floor, as a find's: kept until something lets go of it.
-  const kept = fresh(300);
-  kept.span(held(Array.from({ length: 10 }, () => 1)), 120);
-  assert.equal(kept.floor, 120);
-  assert.equal(kept.kept, true);
+  big.asDrawn = asDrawn([1, 1, ...Array.from({ length: 99 }, () => 0), 1, 1, 1]);
+  big.put(0);
+  assert.deepEqual([big.limit, big.skip], [big.tail, 0]);
+  // A find's row: the window is the find's until something lets go of it.
+  const kept = fresh(300, Array.from({ length: 300 }, () => 1));
+  kept.holdAt(120, 8);
+  kept.put(120);
+  assert.deepEqual([kept.floor, kept.kept], [120, true]);
 });

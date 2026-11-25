@@ -1478,12 +1478,20 @@ export async function walk(
   }
 }
 
+// A walk is over: the job it ran in ends here. (A walk awaits only what is answered
+// already, so many of them in a row are ONE job of the engine, and what a WeakRef was
+// made of or asked for in a job is held until that job ends: test/stubs/ends.mjs
+// notes every session by one. Every pane of every walk stayed, with its rows: about
+// 2 MB a walk, and a run of 480 seeds ended at 768 MB: 26T9.)
+export const over = () => new Promise(done => setImmediate(done));
+
 // Many walks: { ran, failures, kinds: how many walks each sentence flagged }.
 export async function walks(from, seeds, how = {}) {
   const failures = [];
   for (let seed = from; seed < from + seeds; seed += 1) {
     const f = await walk(seed, how);
     if (f) failures.push(f);
+    await over();
   }
   const kinds = {};
   for (const f of failures)

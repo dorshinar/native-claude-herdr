@@ -1503,11 +1503,29 @@ export function walks(from, seeds, how = {}) {
     const f = walk(seed, how);
     if (f) failures.push(f);
   }
+  return { ran: seeds, failures, kinds: kindsOf(failures) };
+}
+
+function kindsOf(failures) {
   const kinds = {};
   for (const f of failures)
     for (const kind of new Set(f.flags.map(flag => flag.split(' ')[0])))
       kinds[kind] = (kinds[kind] ?? 0) + 1;
-  return { ran: seeds, failures, kinds };
+  return kinds;
+}
+
+// The same, each walk a job of its own: for a long run by hand. (Walks in a row are
+// ONE job of the engine, and what a WeakRef was made of in a job is held until that job
+// ends: stubs/ends.mjs notes every session by one. 300 long walks kept every pane
+// they had made, 900 MB: 26T9. A test's 25 walks are let go when the test ends.)
+export async function walksApart(from, seeds, how = {}) {
+  const failures = [];
+  for (let seed = from; seed < from + seeds; seed += 1) {
+    const f = walk(seed, how);
+    if (f) failures.push(f);
+    await new Promise(done => setImmediate(done));
+  }
+  return { ran: seeds, failures, kinds: kindsOf(failures) };
 }
 
 // What a test says of walks that failed: the seeds, and the first of each kind whole.
@@ -1539,7 +1557,7 @@ if (
   const said = Object.fromEntries(
     process.argv.slice(2).map(word => word.split('='))
   );
-  const result = walks(Number(said.from ?? 1), Number(said.seeds ?? 100), {
+  const result = await walksApart(Number(said.from ?? 1), Number(said.seeds ?? 100), {
     acts: Number(said.acts ?? 40),
     kids: said.kids === '1',
     wide: said.wide === '1',

@@ -36,10 +36,22 @@ import { afterEach, beforeEach } from 'node:test';
 // not find it kept by this list.
 const frames = [{ slots: new Map(), sessions: [] }];
 const frame = () => frames[frames.length - 1];
-const sessions = () =>
-  frame()
-    .sessions.map(ref => ref.deref())
-    .filter(Boolean);
+// (One that is closed, or gone, is noted no longer. What a WeakRef is asked for is
+// held until the job that asked ends, and every pane made asks all of them (`own`):
+// noted for good, every closed pane of a run of walks was asked for at the start of
+// each walk after it and so held through that walk, with every row it had read:
+// 480 walks of test/stubs/scroll26-walk.mjs ended at 768 MB: 26T9.)
+const sessions = () => {
+  const at = frame();
+  const live = [];
+  at.sessions = at.sessions.filter(ref => {
+    const session = ref.deref();
+    if (!session || session.closed) return false;
+    live.push(session);
+    return true;
+  });
+  return live;
+};
 let given = 0; // slots given out in this file
 
 const fresh = stem => `${stem}-${(given += 1)}`;
@@ -103,3 +115,7 @@ export function allClosed() {
 
 // The sessions of the test that runs that are open: for a test of this module.
 export const open = () => sessions().filter(s => !s.closed);
+
+// How many sessions are noted with the test that runs, closed ones that were not yet
+// looked at among them: for a test of what a run of walks keeps (26T9).
+export const noted = () => frame().sessions.length;

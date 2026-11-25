@@ -80,8 +80,9 @@ test('9R2: a name that no document has at the next look either is dropped, as be
   assert.equal(inRight.agent.speaks, true);
   assert.equal(world.count('hc run'), 1);
   // Looked for twice, not at every tick of the clock.
+  // (Two of them the looks into the first order of the tab it is in now: agent.js `astray`.)
   assert.ok(
-    world.count('doc.get') - gets <= 3,
+    world.count('doc.get') - gets <= 5,
     `${world.count('doc.get') - gets} reads`
   );
 });

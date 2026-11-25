@@ -830,7 +830,9 @@ test('a pane that traded places with the stand-in gets its place back', async ()
     ['native', null],
     ['stand-in', { px: 0 }],
   ]);
-  // And it stays so: the document is not asked for again and again.
+  // And it stays so: the document is not asked for again and again. (Once the order
+  // the trade made was looked into as any order is, twice: agent.js `astray`.)
+  await world.advance(3000);
   const reads = world.count('doc.get');
   await world.advance(60000);
   assert.equal(world.count('doc.get'), reads);
@@ -942,7 +944,9 @@ test('the block goes first where the native pane is the first pane of its tab, a
   assert.deepEqual(places(beside)[0], ['native', { px: 0 }]);
   await world.advance(2000);
   assert.deepEqual(places(beside).map(([what]) => what), ['stand-in', 'native', 't41']);
-  // And nothing is read again while the panes stay as they are.
+  // And nothing is read again while the panes stay as they are. (Once the order the
+  // trade made was looked into as any order is, twice: agent.js `astray`.)
+  await world.advance(3000);
   const reads = world.count('doc.get');
   await world.advance(600000);
   assert.equal(world.count('doc.get'), reads);

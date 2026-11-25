@@ -38,6 +38,24 @@
 // lens' plant, which lived every walk of pass 25's tables), `crowded`, `misplaced`,
 // `stays`, `blink`, `unswept`.
 //
+// Pass 26, second wave (the ledger, "Left by a26b": 26A7, the fourth fresh seed in
+// three passes that found a pane or a block left in the wrong place for good). The
+// layout's clauses are asked by ONE function, standin.js `breaches` (the rule that
+// agent.js has in words, above `astray`), and the walk holds three things more:
+// - "place": the block stands at its end of the tab (the rule's second clause);
+// - "write": every write of the layout by the mod itself goes through the rule as
+//   it is made: one after which a pane has no room, or a stand-in's block has some,
+//   where it was not so before, and still is three looks later;
+// - one rest more in the middle of a walk (`rest`: after an act drawn by the seed),
+//   judged as the last: what some acts leave wrong, the acts after them may hide.
+// And a table of its own, "burst": acts on the layout a moment apart, with moments
+// in which no copy looks (`beat`: the pane's clock comes once a second, and the
+// other tables' waits tick every copy at each step). Two plants more: `first` (the
+// first order of its tab a copy sees is not looked into: 26A7's fault; the burst
+// table finds it on 17 seeds of a thousand, the twins' on 21) and `twice` (a trade
+// asked twice for one document: on 43 burst seeds of a thousand; on seeds 111 and
+// 156 the "write" clause alone flags it, the walk's end is clean).
+//
 // More walks than the suite's: A24_SEEDS=3000 tools/test.sh node test/a24-walk.test.mjs
 // (fresh seeds from A24_FROM on; without it the fresh seeds are drawn from the clock,
 // and a failure names its seed).
@@ -87,10 +105,12 @@ const NAMED = {
   // that shared a pane for good while another pane was left to nobody: agent.js
   // `crowded`). 26900754 (a fresh seed's again: a stand-in's block left in a pane's
   // place by a swap, a close and the mod loaded anew within a moment: agent.js
-  // `attach`).
+  // `attach`). 67103061 (26A7, the suite's own fresh seed in a whole run: a swap and
+  // a close between a copy's look for its stand-in and the first order of its tab
+  // that it saw: agent.js `astray`, every order is looked into by the document).
   twins: [
     29, 290, 482, 72, 92, 188, 204, 252, 403, 516, 541, 544, 571, 26900230,
-    26900754,
+    26900754, 67103061,
   ],
 };
 const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
@@ -102,13 +122,14 @@ const FROM = Number(process.env.A24_FROM) ||
 // seeds well before it (the first `must` of them are walked whatever the time).
 const LIMIT = 170000;
 
-// `how`: { acts, mode, lag, plant }; the calls of a closed pane never answer on even
-// seeds, as in the lens' runs.
+// `how`: { acts, mode, lag, plant, rest }; the calls of a closed pane never answer on
+// even seeds, as in the lens' runs. `rest`: one rest more, after an act the seed draws.
 const howOf = (seed, how) => ({
   drop: seed % 2 === 0,
   lag: how.lag ?? null,
   plant: how.plant ?? null,
   late: how.late ?? 0,
+  restAt: how.rest ? 1 + (seed % (how.acts ?? 14)) : null,
 });
 async function walked(
   t,
@@ -421,6 +442,90 @@ test(
   }
 );
 
+// -- the layout's rule: the table "burst", one rest more, two plants ------------------------
+
+const BURST = { acts: 8, mode: 'burst' };
+// 26A7's walk with one act more, a pane opened beside: the copy looks into the order
+// that makes, and puts the block right. With the plant `first` the walk's end is
+// clean, and the rest after the close (act 7) is not.
+const HIDDEN = [
+  ['newTab', 0],
+  ['pair', 1146492645],
+  ['wait', 133102393],
+  ['wait', 1390384580],
+  ['press', 1174036316],
+  ['press', 521264958],
+  ['swap', 467527553],
+  ['close', 559946345],
+  ['split', 12345],
+];
+
+test(
+  'the layout’s rule: the first seeds of the table "burst" (acts on the layout a moment apart, moments in which no copy looks), and of every table with one rest more in the middle of the walk',
+  { timeout: LIMIT },
+  async t => {
+    await walked(t, range(1, 400), BURST, 6000, 40);
+    await walked(t, range(1, 200), { ...BURST, acts: 14 }, 3000, 10);
+    for (const how of [
+      { acts: 14 },
+      { acts: 16, mode: 'twins' },
+      P26,
+      TWINS26,
+      BURST,
+    ])
+      await walked(t, range(401, 100), { ...how, rest: true }, 2500, 6);
+  }
+);
+
+test(
+  'the layout’s rule, its plants: the first order a copy sees is not looked into (26A7’s fault: flagged at the walk’s end, and at a rest in its middle where the acts after it hide it); a trade asked twice for one document (flagged as the write is made, also where the walk’s end is clean)',
+  { timeout: LIMIT },
+  async () => {
+    for (const [plant, seeds, how, kind] of [
+      ['first', [72, 92, 111], { acts: 16, mode: 'twins' }, 'layout'],
+      ['first', [19, 169, 178], BURST, 'layout'],
+      ['twice', [9, 30, 45], { acts: 16, mode: 'twins' }, 'write'],
+      ['twice', [111, 136, 156], BURST, 'write'],
+    ])
+      for (const seed of seeds) {
+        const fails = await once(
+          plan(seed, how.acts, how.mode),
+          howOf(seed, { ...how, plant })
+        );
+        assert.ok(
+          fails.some(f => kindOf(f) === kind),
+          `${plant}, seed ${seed}: ${fails.join(' ;; ') || 'no flag'}`
+        );
+        const clean = await once(
+          plan(seed, how.acts, how.mode),
+          howOf(seed, how)
+        );
+        assert.deepEqual(clean, [], `seed ${seed} without the plant`);
+      }
+    // What the clause "write" alone finds: the walk's end is clean.
+    for (const seed of [111, 156]) {
+      const fails = await once(
+        plan(seed, BURST.acts, BURST.mode),
+        howOf(seed, { ...BURST, plant: 'twice' })
+      );
+      assert.deepEqual([...new Set(fails.map(kindOf))], ['write'], `seed ${seed}`);
+    }
+    // What the rest in the middle alone finds.
+    const how = { drop: false, lag: null, plant: 'first' };
+    assert.deepEqual(await once(HIDDEN, how), [], 'hidden at the walk’s end');
+    const rested = await once(HIDDEN, { ...how, restAt: 7 });
+    assert.ok(
+      rested.some(f => kindOf(f) === 'layout' && f.includes('act 7, close')),
+      rested.join(' ;; ') || 'no flag'
+    );
+    assert.deepEqual(
+      await once(HIDDEN, { drop: false, lag: null, restAt: 7 }),
+      [],
+      'without the plant'
+    );
+  }
+);
+
 // -- fresh seeds ----------------------------------------------------------------------------
 
 test(
@@ -442,6 +547,21 @@ test(
     ran += await walked(t, range(FROM + 5000, 400), P26, 2000, 5);
     ran += await walked(t, range(FROM + 6000, 400), TWINS26, 2000, 5);
     ran += await keyed(t, range(FROM + 7000, 400), 1500, 10, { away: true });
+    ran += await walked(t, range(FROM + 8000, 400), BURST, 3000, 10);
+    ran += await walked(
+      t,
+      range(FROM + 9000, 400),
+      { acts: 16, mode: 'twins', rest: true },
+      1500,
+      3
+    );
+    ran += await walked(
+      t,
+      range(FROM + 10000, 400),
+      { ...BURST, rest: true },
+      1500,
+      3
+    );
     t.diagnostic(`${ran} fresh walks from ${FROM}`);
   }
 );
@@ -449,7 +569,7 @@ test(
 if (MORE)
   test(
     `${MORE} fresh walks of each kind from ${FROM}`,
-    { timeout: 1300000 },
+    { timeout: 1600000 },
     async t => {
       await walked(t, range(FROM, MORE), {}, 250000, 0);
       await walked(
@@ -464,5 +584,7 @@ if (MORE)
       await walked(t, range(FROM, MORE), P26, 150000, 0);
       await walked(t, range(FROM, MORE), TWINS26, 150000, 0);
       await keyed(t, range(FROM, MORE), 100000, 0, { away: true });
+      await walked(t, range(FROM, MORE), BURST, 150000, 0);
+      await walked(t, range(FROM, MORE), { ...BURST, rest: true }, 100000, 0);
     }
   );

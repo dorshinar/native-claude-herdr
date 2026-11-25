@@ -105,7 +105,10 @@ test('26A4: the same beside the tab’s only pane: the block goes to the tab’s
   assert.equal(layoutWrites(), before + 1);
 });
 
-test('26A4: a block in its own place is looked into no more than before: nothing is read or written for it', async () => {
+// (It was "looked into no more than before: nothing is read for it", one read in
+// all. The first order of its tab that a copy sees is looked into by the document
+// now, whatever the copy read as it began: twice, two seconds apart.)
+test('26A4: a block in its own place: the first order is looked into twice, and nothing is written for it', async () => {
   const block = { ...strayBlock(), size: { px: 0 } };
   const at = world.open(null, 1, {
     blocks: [native(1, { slot: SLOT }), block],
@@ -116,5 +119,9 @@ test('26A4: a block in its own place is looked into no more than before: nothing
   assert.equal(copy.agent.address, 't5');
   assert.equal(copy.agent.cramped, 0);
   assert.equal(layoutWrites(), before);
-  assert.equal(world.count('doc.get'), 1, 'the one read of its first look');
+  assert.equal(
+    world.count('doc.get'),
+    3,
+    'the read of its first look, and two of the first order of its tab'
+  );
 });

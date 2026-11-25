@@ -180,6 +180,28 @@ test("the link is down: ssh's own words, at once, neither answered nor unanswere
   assert.equal(w.sent.length, 2);
 });
 
+test("a sender's own word is no word of a daemon that is going, whatever its sentence holds: it fails at once, and nothing is sent again", async t => {
+  const w = far(t);
+  const s = session();
+  // (An error's text of the socket's, as unlikely as it is: only the field counts.)
+  const word =
+    "the pane's helper did not answer: this conversation is being put to sleep";
+  w.link = () =>
+    Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify({ ok: false, error: word, unanswered: true }),
+      stderr: '',
+    });
+  const said = await Promise.race([
+    failed(s.send(STOP)),
+    new Promise(resolve => setTimeout(() => resolve('still waiting'), 1500)),
+  ]);
+  // (Taken for the daemon's "being put to sleep", the send waited for a daemon to
+  // be gone, a second apart, and sent the command again.)
+  assert.deepEqual(said, { message: word, answered: false, unanswered: true });
+  assert.equal(w.sent.length, 1);
+});
+
 test("`going` (a daemon on its last word) is said of the daemon's own answer alone", () => {
   const word = 'this conversation is being put to sleep: send that again';
   const own = Object.assign(new Error(word), { answered: true });

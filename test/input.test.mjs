@@ -134,7 +134,7 @@ test('how well a query names a command', () => {
   assert.equal(input.rank('add-dir', 'ADD_D'), 1);
 });
 
-test('the commands a query names: best first, then their own order, then by name', () => {
+test('the commands a query names: best first (a name of its own before another name), then their own order, then by name', () => {
   const commands = [
     { name: 'review' },
     { name: 'security-review' },
@@ -143,12 +143,14 @@ test('the commands a query names: best first, then their own order, then by name
     { name: 'clear', aliases: ['reset', 'new'] },
   ];
   const names = q => input.matches(commands, q).map(c => c.name);
+  // (/clear is there for "reset": behind every row that has the word in its own name.
+  // It stood second: 26H5.)
   assert.deepEqual(names('re'), [
     'resume',
-    'clear',
     'review',
     'rewind',
     'security-review',
+    'clear',
   ]);
   assert.deepEqual(names('review'), ['review', 'security-review']);
   assert.deepEqual(names('check'), ['rewind']);

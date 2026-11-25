@@ -86,6 +86,25 @@ const NAMES_FILE = new RegExp(`^\\s*\\/|(^|[\\s(\\["'${NAME_MARKS}])@\\S`);
 const ROWS = 8; // rows of a list before it scrolls
 const MAX_ROWS = 14; // rows the box grows to
 const SEARCH_MS = 90; // typing pauses this long before a file search goes out
+// What the line under the "/" list's rows says of Enter (`keysSay`), by what Enter
+// does there (`onEnter`): on the row that is picked, and, with no row picked, on his
+// word as he typed it.
+const ENTER_ON_ROW = {
+  completes: '↵ or tab completes',
+  runs: '↵ runs · tab completes',
+  terminal: '↵ opens a terminal · tab completes',
+  stays: '↵ says why it cannot run now · tab completes',
+  trust: '↵ asks about the folder first · tab completes',
+  file: '↵ sends it to Claude with the file · tab completes',
+};
+const ENTER_ON_WORD = {
+  runs: word => `runs ${word} as typed`,
+  terminal: word => `opens a terminal for ${word}`,
+  stays: word => `says why ${word} cannot run now`,
+  trust: () => 'asks about the folder first',
+  file: word => `sends ${word} to Claude with the file`,
+  sends: word => `sends ${word} as typed`,
+};
 const LIMBO_MS = 60000; // how long a paste whose token was deleted is there for an undo of that
 // How long an Enter waits for a paste that is still being read (`submit`). The Mac's
 // clipboard script takes a tenth of a second, half a second at its worst; an Enter that
@@ -1407,12 +1426,21 @@ export class Composer {
     this.v.errorPassed(cx);
     if (this.past && text !== this.past.text) this.past = null;
     const mode = modeOf(text);
-    if (mode === 'slash') this.picks.turn(`slash|${text}`);
+    // (A list that opens anew picks by itself: a row he had moved to came back as
+    // the pick when a blank was typed behind the word and taken off again. Asked
+    // where the list comes, not where it goes: Enter's own line break takes it off
+    // for a moment, and Enter then asks for his pick, `submitText`.)
+    if (mode === 'slash') {
+      if (this.mode !== 'slash') this.picks.forget();
+      this.picks.turn(`slash|${text}`);
+    }
     this.mode = mode;
     const cursor = Math.min(this.range()?.start ?? text.length, text.length);
     const mention = mentionAt(text, cursor) ?? folderArgAt(text, cursor);
     if (mention) {
       this.fileKey = `${this.v.cwd ?? ''}|${mention.dir ? 'dir:' : ''}${mention.query}`;
+      // (The "@" list too, by the same rule.)
+      if (!this.mention) this.picks.forget();
       this.picks.turn(`file|${this.fileKey}`);
       this.mention = mention;
       this.searchFiles(cx);
@@ -1894,7 +1922,7 @@ export class Composer {
   listed(kind, of, items, first, take) {
     const id = `${kind}|${of}`;
     if (this.picks.closed === id) return null;
-    return { kind, id, items, take, ...this.picks.at(id, items.length, first) };
+    return { kind, id, items, take, ...this.picks.at(id, items, first) };
   }
 
   // The "/" list for a text, or null.
@@ -1902,7 +1930,8 @@ export class Composer {
   // highlighted: the best row for the word typed (input.js `highlighted`). Not where
   // that word is the whole name of ANOTHER command (`namesOther`): no row is picked
   // then, Enter does what the name says, as with the list closed, ↓ moves to the first
-  // row and Tab completes to it. A pick he moved to himself stands (`Picks.at`).
+  // row, and Tab keeps his word (`listKey`). A pick he moved to himself stands
+  // (`Picks.at`).
   slash(text) {
     const query = slashQuery(text);
     if (query === null) return null;
@@ -2078,10 +2107,72 @@ export class Composer {
     this.input.focus();
   }
 
+  // Whether Enter on the picked row only writes its name, for what the command takes:
+  // one that takes arguments and is not typed whole (one of the pane's only where it
+  // must have them: "<folder>"). `submitText` asks the same of the row it takes.
+  completes(picked, typed) {
+    return Boolean(
+      picked.hint &&
+        (picked.source !== 'pane' || picked.hint.startsWith('<')) &&
+        typed.trim() !== `/${picked.name}`
+    );
+  }
+
+  // What Enter does on the "/" list `m` as it stands, for the line under its rows
+  // (`keysSay`): { does, name }. Enter itself is `submitText`: these are its
+  // questions in its order, asked of the picked row's name, or with no row picked of
+  // his word (the walk and the table of test/list26-*.test.mjs hold the two together:
+  // what the line said, and what Enter then did).
+  //   completes  the row's name is written, for what it takes (`completes`)
+  //   runs       the pane runs it, or it goes to Claude Code, which has it
+  //   terminal   a terminal opens for it (`terminalFor`); `stays`: it would, and
+  //              Enter says why not now: a login it lacks, Claude asks, Claude works
+  //              (`inTerminal`)
+  //   trust      the folder's question comes back first (main.js `askTrust`)
+  //   file       something is attached: the line goes to Claude with it
+  //   sends      a word no command is called: to Claude Code as typed
+  onEnter(m) {
+    const typed = this.text();
+    const picked = m.pick >= 0 ? m.items[m.pick] : null;
+    if (picked && this.completes(picked, typed)) return { does: 'completes', name: picked.name };
+    const s = this.session.state;
+    const files = this.files.length > 0;
+    const read = reads(picked ? `/${picked.name}` : typed, { files, commands: s.commands ?? [] });
+    const name = read.name ?? '';
+    if (read.kind === 'pane') return { does: 'runs', name };
+    const row = this.terminalFor(read);
+    if (row) {
+      const stays = Boolean(needsLogin(name, s.session.account, row)) || s.asks.length > 0 || isBusy(s);
+      return { does: stays ? 'stays' : 'terminal', name };
+    }
+    if (s.run?.untrusted && !this.v.p.fixture) return { does: 'trust', name };
+    if (files) return { does: 'file', name };
+    // (A row is a command somebody has. His word: one Claude Code said, by its list
+    // or at its start.)
+    const known = Boolean(picked) || read.known || this.named().some(c => c.name === name);
+    return { does: known ? 'runs' : 'sends', name };
+  }
+
+  // The line under the "/" list's rows: what the keys do as the list stands.
+  // With a row picked, Enter and Tab are that row's. With none (`slash`), Enter is
+  // his word's, which the line names, Tab keeps the word (`listKey`), ↓ takes the
+  // first row. ("↵ runs · tab completes · esc closes" stood under every state: under
+  // a row that Enter only completes, under one that opens a terminal, and under no
+  // pick, where Enter sent his word.)
+  keysSay(m) {
+    const { does, name } = this.onEnter(m);
+    if (m.pick >= 0) return `${ENTER_ON_ROW[does]} · esc closes`;
+    return `↵ ${ENTER_ON_WORD[does](`/${plainLine(name, 24)}`)} · ↓ picks a row · esc closes`;
+  }
+
   // -- keys -----------------------------------------------------------------------------------
 
   // ↑, ↓ and Tab, the same in every list: a row up or down, round; Tab takes the pick.
   // With no list on, they walk the earlier prompts and take the suggested one.
+  // The "/" list with no row picked (`slash`): Tab takes none. His word stands, with
+  // the blank Tab puts behind a name, as Enter there does what the word says. (It
+  // took the first row: "/doctor", typed whole beside the program's /skill-doctor,
+  // became "/skill-doctor ".)
   listKey(key, cx) {
     const m = this.menu();
     if (!m) {
@@ -2089,9 +2180,20 @@ export class Composer {
       return this.walkHistory(key === 'up' ? 1 : -1, cx);
     }
     if (!m.items.length) return; // (a list that only says what it left out)
-    if (key === 'tab') return m.take(m.items[Math.max(m.pick, 0)], cx);
+    if (key === 'tab') {
+      if (m.kind === 'slash' && m.pick < 0) return this.keepWord(cx);
+      return m.take(m.items[Math.max(m.pick, 0)], cx);
+    }
     this.picks.move(m, key === 'down' ? 1 : -1);
     cx.notify();
+  }
+
+  // His word behind the "/" as he typed it, and a blank: what Tab makes of a list
+  // that picks no row (`listKey`).
+  keepWord(cx) {
+    const typed = this.text();
+    this.setText(`${typed} `, cx, undefined, { at: typed.length, del: 0, ins: ' ' });
+    this.input.focus();
   }
 
   // Ctrl+J: a line break, as in the terminal. The search for earlier prompts is one line:
@@ -3526,6 +3628,20 @@ export class Composer {
             .text_color(t.foreground)
             .child(`/${item.name}`)
         )
+        // (The other name the row is there for, where its own would not put it as
+        // high: input.js `matches`. Without it the row was there, and was run, by a
+        // name nobody saw. Claude Code's list names it for a plugin's command: one
+        // plain line.)
+        .when(Boolean(item.via), el =>
+          el.child(
+            div()
+              .flex_none()
+              .font_family(v.font)
+              .text_size(SIZE.code - 0.5)
+              .text_color(t.dim)
+              .child(`(${plainLine(item.via, 40)})`)
+          )
+        )
         .when(Boolean(item.hint), el =>
           el.child(
             div()
@@ -3574,7 +3690,7 @@ export class Composer {
         ? [m.items.length ? '↵ or tab to pick' : '', m.unlisted]
             .filter(Boolean)
             .join(' · ')
-        : '↵ runs · tab completes · esc closes';
+        : this.keysSay(m);
     return v_flex()
       .id(`${v.key}-menu`)
       .w_full()
@@ -3591,11 +3707,13 @@ export class Composer {
           .px(8)
           .pt(4)
           .pb(2)
+          .gap(10)
           .justify_between()
           .text_size(SIZE.tiny)
           .text_color(t.dim)
-          .child(div().child(hint))
-          .child(div().child(count ?? ''))
+          // (One line in a narrow pane too: the words give way, the count stays.)
+          .child(div().flex_1().min_w(0).truncate().child(hint))
+          .child(div().flex_none().child(count ?? ''))
       );
   }
 

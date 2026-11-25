@@ -27,6 +27,8 @@ Run: timeout 120 python3 -m unittest discover -s test -p 'test_d26_table.py' -v
 import json
 import os
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -246,6 +248,10 @@ class Hold:
         self.op = None  # the thread that answers the command
         self.seen, self.counts = [], {}
         self.held, self.go = threading.Event(), threading.Event()
+        # (The daemon's own end, on its own thread, waits at `put_down` while this is
+        # shut: see `shut`.)
+        self.runner, self.gate = None, threading.Event()
+        self.gate.set()
         self.local = threading.local()
         self.lock = threading.Lock()
         self.threads = set()
@@ -253,6 +259,25 @@ class Hold:
             if hasattr(d, name):
                 self.wrap(d, name, name)
         self.wrap(d.log, "append", "row")
+
+    def shut(self, runner):
+        """The daemon's own end stands before its `put_down` until `gate` is set. A
+        stop's own thread and the daemon's race for that step (whichever comes first
+        ends Claude Code and writes where the conversation goes): at load the daemon's
+        thread won, and the command's then passed three places where it passes eight.
+        The places of a command are those of its own thread when it comes first, and a
+        place is held with the end still before it, as for every other command (whose
+        end the test starts once the place is held)."""
+        self.runner = runner
+        self.gate.clear()
+
+    def settled(self):
+        """Whether every step that was entered was left, and no "!" line that was
+        answered yes is still on its way (its thread may not have come to its first
+        step when the command is answered)."""
+        with self.lock:
+            entered = [key for key in self.counts if key[2] == "in" and self.counts.get((key[0], key[1], "out"), 0) != self.counts[key]]
+        return not entered and not self.d.shell_asked
 
     def role(self, label):
         if threading.current_thread() is self.op:
@@ -275,6 +300,8 @@ class Hold:
         def step(_self, *args, **kwargs):
             role = hold.role(label)
             if role is None:
+                if name == "put_down" and threading.current_thread() is hold.runner:
+                    hold.gate.wait(30)
                 return real(*args, **kwargs)
             outer = getattr(hold.local, "role", None)
             hold.local.role = role
@@ -421,18 +448,29 @@ def ending(op):
 
 
 def steps_of(op):
-    """Every place the command's threads pass, by a run with nothing held."""
+    """Every place the command's threads pass, by a run with nothing held: the whole
+    of it, whatever the machine's load. The command is answered, what goes on behind
+    its answer (a "!" line's own thread: its shell, its end, its saves) is waited for
+    until it is over, and the places are read once the daemon has ENDED and its threads
+    are joined. Read when the command was answered, a line's later steps were among
+    them only where the line was quick (13 places of 21 in eleven rounds of twelve at
+    load), and the count's own assertion went red on a tree nobody had changed."""
     w = World(op).begin()
     hold = Hold(w.d)
+    hold.shut(w.run)
     hold.op = threading.current_thread()
     w.ask(op.cmd(w))
-    if op.name == "bash":
-        tb.until(lambda: any(w.u in json.dumps(line) for line in w.lines()), 10)
+    over = tb.until(hold.settled, 30)
     hold.op = None
-    seen = list(hold.seen)
+    hold.gate.set()
     w.end()
     w.over()
+    for thread in list(hold.threads):
+        if thread is not threading.current_thread():
+            thread.join(10)
     w.away()
+    assert over, "%s: what the command started never came to its end: %r" % (op.name, hold.seen)
+    seen = list(hold.seen)
     # (Behind one step and before the next, with no step between, is one place: held
     # before the next. Each thread's own way: the reader's and the line's are their own.)
     places = []
@@ -445,6 +483,7 @@ def steps_of(op):
 def between(op, target):
     w = World(op).begin()
     hold = Hold(w.d, target)
+    hold.shut(w.run)
     out = []
 
     def asks():
@@ -457,15 +496,20 @@ def between(op, target):
     # (A place of the command's own thread is reached before its answer or never; one
     # of the reader's or the line's own thread may come behind the answer: waited for.)
     began = time.time()
-    while not hold.held.wait(0.01) and time.time() < began + 20 and (asker.is_alive() or (target[0] != "op" and time.time() < began + 5)):
+    while not hold.held.wait(0.01) and time.time() < began + 30 and (asker.is_alive() or (target[0] != "op" and not hold.settled())):
         pass
     if not hold.held.is_set():
-        # (The command never came there this time: it is over, and the daemon ends as before it.)
+        # (The command never came there: every place is one that a whole run of the
+        # command passes, see steps_of, so this is a finding of its own.)
         asker.join(20)
-        where += ", not reached"
+        where += ", NOT REACHED"
+        missed = ["%s, %s: THE PLACE WAS NOT REACHED: %r" % (op.name, where, hold.seen)]
+    else:
+        missed = []
     # A thread held with a lock the daemon's end takes holds that end: the daemon is
     # given a moment to come to the lock. Any other is held until the daemon has ended.
     lock = has_a_lock(w.d) if hold.held.is_set() else None
+    hold.gate.set()
     w.end()
     returned = ended(w, 0.15 if lock else 20)
     if not returned and not lock:
@@ -488,12 +532,43 @@ def between(op, target):
         return ["%s, %s: THE COMMAND WAS NEVER ANSWERED" % (op.name, where)]
     answer = out[0]
     where += ", the daemon %s" % ("had ended" if returned else "waited for it (%s)" % lock)
-    bad = judged(w, answer, where)
+    bad = missed + judged(w, answer, where)
     if returned and w.slot_now() != was:
         bad.append("%s, %s: WRITTEN BEHIND THE DAEMON'S END (%s)" % (op.name, where, said(answer)))
     table(op, where, answer, w)
     w.away()
     return bad
+
+
+# How many places a whole run of each command passes (see steps_of): the same in every
+# run, on any machine at any load. A count that changes is a step added to or taken from
+# a command's way (then this table changes with it) or a place found by luck again.
+PLACES = {"user": 7, "bash": 21, "adddir": 13, "cd": 13, "mode": 11, "model": 11, "trust": 23, "restart": 25, "stop": 2, "stop --wait": 3,
+          "stop --handoff": 8, "status": 0, "detach": 0, "interrupt": 5, "respond": 4}
+ROUNDS = int(os.environ.get("MC_D26_ROUNDS") or 20)
+SPIN = "import time\nend = time.time() + 120\nwhile time.time() < end:\n    sum(range(20000))\n"
+
+
+class Load:
+    """A load of the test's own: this thread, and every thread and process started from
+    it meanwhile, on ONE processor, with three busy loops beside them there (processes
+    of the test's own, ended as it ends; each ends by itself after two minutes). Where
+    the system pins nothing (a Mac) the loops run all the same."""
+
+    def __enter__(self):
+        self.was = os.sched_getaffinity(0) if hasattr(os, "sched_setaffinity") else None
+        if self.was:
+            os.sched_setaffinity(0, {max(self.was)})
+        self.loops = [subprocess.Popen([sys.executable, "-I", "-S", "-c", SPIN]) for _ in range(3)]
+        return self
+
+    def __exit__(self, *_exc):
+        for loop in self.loops:
+            loop.kill()
+        for loop in self.loops:
+            loop.wait(10)
+        if self.was:
+            os.sched_setaffinity(0, self.was)
 
 
 class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
@@ -543,12 +618,21 @@ class EveryCommandAtTheDaemonsEnd(unittest.TestCase):
 
     def test_held_at_every_line_between_the_answer_and_the_slot_agree(self):
         places = [(op, target) for op in OPS for target in steps_of(op)]
-        # (Every command that keeps something passes the lines that keep it.)
-        for name in ("user", "bash", "adddir", "cd", "mode", "model", "trust", "restart", "stop --handoff", "interrupt", "respond"):  # (26D1's first)
-            self.assertGreaterEqual(len([1 for op, _target in places if op.name == name]), 4, name)
+        # (Every command passes every line of its way: 146 places.)
+        self.assertEqual({op.name: len([1 for other, _target in places if other is op]) for op in OPS}, PLACES)
         with ThreadPoolExecutor(16) as pool:
             bad = [one for some in pool.map(lambda place: between(*place), places) for one in some]
         self.assertEqual(bad, [], "%d of %d places" % (len(set(one.split(":")[0] for one in bad)), len(places)))
+
+    def test_the_places_of_every_command_are_the_same_round_after_round_at_load(self):
+        """Twenty rounds (MC_D26_ROUNDS) on one processor shared with three busy loops:
+        the very same places each time, not only as many."""
+        rounds = []
+        with Load():
+            for _ in range(ROUNDS):
+                rounds.append({op.name: steps_of(op) for op in OPS})
+        self.assertEqual([{name: len(places) for name, places in one.items()} for one in rounds], [PLACES] * ROUNDS)
+        self.assertEqual([one for one in rounds if one != rounds[0]], [])
 
 
 if __name__ == "__main__":

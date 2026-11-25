@@ -87,7 +87,8 @@ test("his row is no row any more (the program's /doctor once Claude Code's start
   KEYS.down(m);
   KEYS.up(m);
   assert.equal(seen(m).high.name, 'doctor');
-  assert.equal(seen(m).high.source, 'terminal');
+  // (The program gates /doctor's row by a function the scan cannot run: "terminal?".)
+  assert.equal(seen(m).high.source, 'terminal?');
   m.arrive('init');
   const now = seen(m);
   assert.deepEqual(now.listed, ['skill-doctor']);

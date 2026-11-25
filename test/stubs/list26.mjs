@@ -669,7 +669,9 @@ export async function walk(t, seed, { plant = null, steps = 18 } = {}) {
           const says =
             high.source === 'pane'
               ? 'pane'
-              : high.source === 'terminal'
+              : // ("terminal?": a command the program gates: Enter opens the terminal
+                // all the same; only its being there is a "may". builtins.js MAY_BE_TERMINAL.)
+                high.source === 'terminal' || high.source === 'terminal?'
                 ? 'terminal'
                 : 'claude';
           if (kind !== says)

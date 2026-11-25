@@ -3882,3 +3882,413 @@ The seventeenth install waits (the ledger, "Pass 25 closed"):
   mended by docs25c in MORNING.md); `/update`'s row where 2.1.331 hides
   `restart` behind a gate; the "to judge" list; each "Left by" section's own
   list; Herdr 0.1.18 not yet looked at (PLAN.md, "Where the loop stands").
+
+## 2026-11-24 to 25, night: the window is a row and a count of children, a hand-over goes by the fact and not the memory, one namer and one table, a list's line says what its keys do, what a command keeps is kept with its answer, where a conversation is has one decider (pass 26's first wave, the seventeenth install still waits)
+
+Hours are UTC, read from the commits. The first wave's eight lenses read
+b24d673 and are in the ledger at 20:20 on 2026-11-24 (13be713; the ledger's
+section says "written at 20:25"). Six fixers from 13be713, merged at 00:21 on
+2026-11-25 (57e91c9 to 0c31cc7; fc16a5f at 00:27 teaches the list's tests the
+mark "terminal?"); the ledger's "Pass 26's first wave merged" is 7b342b2, at
+00:42 (it is headed "00:55 UTC" and says "seen … 00:45 UTC": the commit is the
+earlier, and the documents go by it). Not clean, no high: nine mediums, all in
+the window of the conversation, the hand-over to a terminal and the box. All by
+tests: no fixer ran the app. Seen live means the test app on 0.1.17: the agent
+lens' looks for 25A6 at 20:20 (main at 615b43e), and the main session's after
+the merges.
+
+Two files were rewritten around a design, and each design is written at the
+head of its file. Read those heads before changing either file: this section
+only says what they are and why.
+
+The window (`mod/scroll.js`, scroll26; the account is the file's head, "THE
+WINDOW", "ONE UNIT", "THE RULES by which every act moves it", "THE VIEW"):
+
+- **`start` is a ROW, `limit` is CHILDREN, `skip` is never kept.** `start`: the
+  row the window begins at while it stays; null while it goes with the end
+  (then it is the last `tail` children, plus `more`). `limit`: the children it
+  holds at most while it stays, what a frame can draw (`MAX_ROWS`, 80); only a
+  find makes it less. `skip`, the rows left out after it, is worked out from
+  those at every frame and every act (`fit`). `floor` marks a kept window (a
+  find's row; a run folded from a later page of it) and changes nothing that is
+  drawn. Gone: `whole`, `base`, `span`, the shrunk `limit`. New: `more` (what
+  the end's window is more by after "Show earlier" or a run unfolded there,
+  until `follow`).
+- **One unit, both ways.** The frame hands over two counts, `transcript.js`
+  `heldFrom` (the children from a row on) and the new `heldBack` (the children
+  before a row); `scroll.js` asks them as `held(row, most, upTo)` and
+  `back(row, most)`. Rows and children are never added to each other. They
+  were, twice: 25C1 (a pager that turned by rows), and 26B1 (w25's `whole`
+  held `limit` at 79 children, and "Show earlier" raised it to 80 and drew the
+  same 79, for good).
+- **While the window stays, nothing but the person moves `start`.** Rows that
+  come, answers that grow, calls that end, runs that form change what stands
+  UNDER it. This is the rule 26B2 broke: an answer's row exists before its
+  first word and shows nothing; at the first word it became a child with no
+  row having come, the held count did not grow, and each streamed answer
+  dropped the page's first row. There is no count to hold the window by any
+  more.
+- **Every act is one rule.** A page turned moves `start` up, or the window's
+  end down, by `WINDOW` (40) children (`turn`: the two lines and the keys).
+  Ctrl+O and "/tools" put the window around the row he reads (`around`: `ABOVE`,
+  forty, children over it; `main.js` `toggleDetails` only called `reshaped`:
+  26H2). A fold clicked leaves `start` (`put`). A find puts `start` at its row
+  with a `limit` of its own, so nothing shrunk outlives anything (26H1).
+  Reaching the end, "Latest" and the end key let go (`follow`).
+- **Decided against the fixer's first reading: Ctrl+O at the END keeps the row
+  at the top edge too.** F41 (pass 24, `test/fold24-gaps`) holds it: the look
+  changed under his hand. So that frame is a full window: 84 children where it
+  was 43, with "Latest" showing. Left for the performance lens: a window put
+  around a row could be `tail` children.
+- **The walk** (`test/stubs/scroll26-walk.mjs`, `test/scroll26-walk.test.mjs`): a
+  real pane, its rows through the store from a log in Claude Code's shapes, a
+  person who reads, wheels, pages by the two lines and the keys, clicks runs
+  and calls, presses Ctrl+O, says "/tools", finds, has the pane loaded anew.
+  The oracle knows what he wrote and what he sees, to the px the stand-in
+  knows, and nothing of `limit`, `skip`, `floor`. On the tree of before: 77 of
+  its 80 seeds. It does not find 26P1 (0 of 80; a hand test does). Three
+  faults no walk finds are not kept as plants, and two of them have no test
+  ("Show later"'s number one too many; `laid` not asking for the end again).
+  Its stream has the recorded order: 24 of 113 recorded results arrive while
+  the message's next block still streams, which the fold's walk never drew.
+- **Not backed by `ref/`:** "Show earlier" clicked at the page's top keeps the
+  row under the button where it is by giving that row a box less tall than
+  the view and trusting the kit to move by the least that shows it. If the kit
+  puts the box's top at the edge, the row jumps up by the pad and the button,
+  as before. And `test/drive.mjs` had the empty pane's greeting and the top
+  pad under one id and one height: a pane opened empty believed its view 16 px
+  off (the stand-in's fault).
+- **Pins that turned say the design**: a folded run a window begins inside is
+  its line (it was drawn row by row there: a second shape of one page); a
+  find's window is 17 children; "Show later" keeps the page.
+
+The hand-over (`mod/builtins.js`, `mod/commands.js`, `mod/transport.js`,
+`mod/composer.js`; term26; the account is at the head of the hand-over's part
+of `builtins.js`, "BY THE FACT, NOT THE MEMORY"):
+
+- **Two facts outlive a pane**: the app's list of terminals (`commands.js`
+  `resumedIn`), and the daemon (its log's word `handed_off`, which every pane
+  of the slot reads, and `holder_of`, by which it refuses a start beside a
+  Claude Code that has the conversation). What a pane remembers is lost at a
+  reload of the mod, unknown to a second pane, and wrong after an answer the
+  link lost. It used to decide, and 26R1 to 26R4 were four ways of that.
+- **THE WAY BACK** (`Builtins.back`): a pane that says "in a terminal" with no
+  terminal with the conversation in the list for `LISTED_MS` (20 s), and that
+  is looked at, asks the daemon for the start, whatever it remembers. The
+  daemon judges. Refused, or lost on the link, it asks again: `RETAKE_MS` (10
+  s), doubled each time, to `RETAKE_MOST_MS` (an hour) where the daemon
+  refused, to `LINK_MOST_MS` (a minute) where the asking itself failed. Before
+  every such asking it asks the daemon's `status` whether Claude Code runs
+  here already (an answer the link lost started a second one otherwise), and
+  starts nothing where that gets no answer. `RETAKES` (six tries, then never)
+  is gone.
+- **THE DOOR** (`commands.js` `openInTerminal`) opens a terminal only for a
+  conversation that is here, or asleep and never handed off. It asks the slot
+  first (`transport.js` `startedWith`: `meta.handed_off`). For one "in a
+  terminal" with none listed it opens nothing, says so (`NOT_HERE`), and
+  hurries the way back (`sooner`: `SOON_MS`, 5 s).
+- **A MESSAGE** to a daemon that is gone asks the slot's status first where the
+  pane has read no word of a hand-over (26R5: `handedOff` is the asking pane's
+  own reading of the log).
+- **What the memory still decides, each with the fact that corrects it**: his
+  line and its box (kept beside the draft now, 26H12); "a terminal was asked
+  for a moment ago" (`asked` until `settled`); which terminal is the one asked
+  for, for the typing alone; `there`; `early`; `bare`, the one conversation "in
+  a terminal" the door goes on with, because the pane told him to press Enter
+  again, corrected by the list only. `heard` and `wasOpened` are gone (a
+  comment at `SOON_MS` still names `wasOpened`). 26R1 is closed by the way
+  back: the lens' fix, `handOverBegins` carrying `left` and `notBefore` over,
+  was not made.
+- **The sentences say what is known.** A stop with no answer is "…no answer came
+  when Claude Code was asked to end here. If it has ended, the pane tries to
+  take the conversation back." (`NO_ANSWER`); a call that failed with no word
+  of the daemon's, "…could not be asked to end here (WHY). If it has ended all
+  the same, …"; "could not be stopped here (WHY)" only for a refusal the
+  daemon answered (`transport.js` marks the three: `answered`, `unanswered`,
+  neither).
+- **`hint` and the row's mark** (26Q1). `builtins.py` (`SCAN` 3) says `gated` on
+  a command whose literal has an `isEnabled` or `isHidden` that is no constant
+  (67 of 2.1.331's 115; 27 of its 45 terminal names, `/update` among them) and
+  `off` for the names the program switches off for everybody (eight in
+  2.1.331). A gated row is marked `MAY_BE_TERMINAL` ("terminal?"); the hint
+  says "may run" for a gated row and for a name without a row, "runs only"
+  where the program's list gives the name as a command nothing gates, and
+  nothing for an `off` name. `TERMINAL_ONLY` is 38 names, a terminal's in
+  2.1.327 AND 2.1.331: Enter on one ends Claude Code here, which a guess does
+  not pay for.
+- **The box's table** (`test/term26-box.test.mjs`, its head): sixteen refusals of
+  `submitText`, `inTerminal` and `toTerminal`'s door walked for one behaviour:
+  the box as he pressed Enter on it, a folded paste whole behind its token, no
+  "/" list over the sentence, the sentence gone with his next key, nothing
+  sent or opened. One column differs on purpose: ↑ has the line only where the
+  words left the box. 26H3 is a row of it: the box's Enter with words answered
+  a card in its first `FRESH_MS` (600), drawn or not, where every other "yes"
+  door refuses that. Left: under a card never drawn the moment has not begun,
+  so Enter with words is refused at any age.
+- **For a26: `meta.handed_off`** in what `bridge.py status SLOT` answers is
+  `"terminal"` from the answer to the stop that hands over, through every
+  start the daemon refuses beside the terminal's Claude Code, until the start
+  that runs Claude Code here again (`test/test_term26_a6.py`). As the code is,
+  that field is `self.handed_off or self.held_by`, and `held_by` is cleared
+  nowhere in a daemon that lives (a26's reading): harmless to `awayIn`, whose
+  second condition decides.
+- **The walk** (`test/stubs/term25.mjs` `planWith`, `test/term25-walk`): the
+  robustness lens' three acts are in the repo's walk: the mod loaded anew, a
+  second pane on the slot, a link that drops calls or their answers. On the
+  tree of before, 64 of the suite's 300 seeds; 26R1 by none (its scenario is
+  in `test/term26-facts`). Found by it and fixed: with no conversation yet a
+  hand-over was forgotten as soon as the app was asked (`HandOver.end` forgets
+  only what has settled).
+
+One namer, one table (`mod/format.js`, `mod/tools.js`; rows26):
+
+- **THE ONE NAMER OF A TOOL**: `format.js` `toolNamed(name, most, serverMost)` →
+  `{ tool, server }`, and `toolSaid` → "Read" / "notion search (notion)".
+  `tools.js` `callKind` is `toolSaid` at `NAMED_PART` (32). A built-in, and any
+  name that is no server's tool, is its name (64 at least); an MCP tool is
+  "tool (server)", each part cut on its own; never `display_name`; a name that
+  is no text is written out as the value it is; a name past its room is cut
+  WITH A COUNT (`plainName`: "xxxxxxx…+9,937"). `NAMED_WHOLE` (128) in a row's
+  head and a card's heading: Claude Code holds a name to
+  `^[a-zA-Z0-9_-]{1,128}$` by its text, so no name that can be called is cut
+  there. The doors are tabled in the ledger ("Left by rows26", item 1): a
+  row's head, a run's line, the look before's line, find, the tools a search
+  found, the card's heading both ways, the notification, "now: …" of a task
+  and of a workflow's agent. The namer is in `format.js` because `workflow.js`
+  says a tool too and `tools.js` reads `workflow.js`.
+- **ONE TABLE OF WHO DECIDED**: `tools.js` `DECIDED`, by `decision_reason_type`:
+  `says` (the card's line before the quoted text; `askwords.js` `whySaid`
+  reads it, its own `WHO` is gone), `refused` (the refused row's words),
+  `alone` / `unsaid` (the sandbox). The refused row is the pane's words, then
+  what was said between quotation marks, one plain line of 220
+  (`deniedReason`, `quotedLine`). `subcommandResults` is "Claude Code's check
+  of a part of this command", not "a permission rule"; `asyncAgent` is sent
+  for a headless session too ("Refused where Claude Code could not ask");
+  `sandboxOverride` carries only the bare word `dangerouslyDisableSandbox`, or
+  nothing, and is set only where the call's own input asks for it: the pane's
+  whole sentence, nothing quoted. Not "Claude asks to run this outside the
+  sandbox", as the lens had it: a plugin's own call is not Claude's.
+- **`Asks.waits` before any change** of what a card holds or sends (26H10): the
+  kit calls a spawned body at once (`ref/gpui-kit.d.ts` `spawn`), so the first
+  click's answer is on its way at the second, and the second toggled the pick
+  off in the card's state. `st.sending` holds the pick while its answer is out.
+- **`Rows.tell` counts a view whose row changed STATE** (`rec.was`) at
+  `UNKNOWN_MS` (26P2): 23 edits ending in one read of the log were one paint of
+  42,090 kit calls; 8 paints of at most 5,490 now.
+- Not backed by anything live: a `permission_denied` of type `hook`,
+  `safetyCheck`, `asyncAgent`, `workingDir` or `sandboxOverride` (the recordings
+  hold `rule`, `mode`, `subcommandResults`, `classifier`); a tool name with a
+  line break or a hidden character (Claude Code may refuse one before it
+  reaches the log). Nothing of rows26 was seen drawn.
+
+The "/" list (`mod/input.js`, `mod/composer.js`; list26):
+
+- **The order** (`matches`): a name typed whole (the command's own, then another
+  name of one); then the rows whose own name begins with the word, then those
+  with a word of their own name that does; then the rows that only another
+  name puts there; last, the word inside a name. A row carries `via`, the
+  other name it is there for, drawn dim beside the name: `/clear (reset)`.
+  Wider than the lens' "name matches first within a rank": "/rese" has /clear
+  by "reset" at one rank and /deep-research by a word of its own name at the
+  next, and within-a-rank still ran /clear.
+- **Decided, and kept for Dor:** where the first row is one that only another
+  name puts there ("/qui"), it is the pick, and Enter runs it. The stronger
+  guard is one condition in `completes` (the ledger writes it out).
+- **The footers** (`keysSay` by `onEnter`; `ENTER_ON_ROW`, `ENTER_ON_WORD`).
+  With a row picked: "↵ or tab completes", "↵ runs · tab completes", "↵ opens
+  a terminal · tab completes", "↵ says why it cannot run now · tab completes",
+  "↵ asks about the folder first · tab completes", "↵ sends it to Claude with
+  the file · tab completes", each then " · esc closes". With none: "↵ runs /x
+  as typed", "↵ opens a terminal for /x", "↵ says why /x cannot run now", "↵
+  asks about the folder first", "↵ sends /x to Claude with the file", "↵ sends
+  /x as typed", each then " · ↓ picks a row · esc closes" (the word cut at 24).
+  Two deciders for one thing, said plainly: `onEnter` says before the key what
+  `submitText` does at it; the walk's FOOT clause and the 72 cells of
+  `test/list26-keys` hold the two together.
+- **The pick is the ROW** (`Picks`): found again wherever it stands when the
+  list is asked. And a list that opens anew picks by itself. **Enter's own
+  line break goes through `changed`** (the box is "/x⏎", no "/" list) before
+  `submit`: nothing of the list may be forgotten where a list GOES, only where
+  one COMES. The first form forgot the pick wherever the box asked for no
+  list, and "/", ↓, Enter completed /add-dir instead of /agent.
+- **Tab with no row picked keeps his word** (`keepWord`). Read, not run, not
+  list26's: Enter on an "@" list takes its pick from `fileLists.get(key)`
+  while the list drawn is `fileItems`, the word before's until the search
+  answers.
+
+Where a conversation is (`mod/agentlists.js`, `mod/agent.js`,
+`mod/agentabsent.js`; a26; 25A6 built):
+
+- **`awayIn(handedOff, id)` is the one decider**, three words: null (here);
+  "there" (the slot says handed off AND the app lists a live terminal that
+  picks the conversation up, reports a state and has a pane: what Herdr lists
+  as an agent); "going" (handed off with no such agent: its prompt is not up,
+  no terminal came, or it ended and nobody took the conversation back). Only
+  "there" retires the stand-in. Both doors go by it: a pane that runs
+  (`main.js` `report()`, by the log's `handed_off`; `agent.js` `elsewhere`,
+  `keepAway`), and a pane that does not (`agentabsent.js` `standFor`: its
+  daemon's `status` once, then the app's list every five seconds, `awayFor`).
+  A third door is a pane in a tab not shown whose stand-in says "idle": the
+  copy that RUNS the conversation ends it with its own (`awayStandIns`).
+- **Nothing is started for a handed-off conversation until "going" has lasted
+  `BACK_MS`** (a second; one clock, `goingAt`): a list that misses a terminal
+  at one look is no end. Two guards for this hid each other's plant for 305
+  walks; they are one now.
+- **Seen in the test app for it** (the agent lens, 20:20 UTC, before it was
+  built). With the conversation in a terminal at its prompt the app listed TWO
+  agents for the tab, the pane's stand-in and the terminal; `status.agent` was
+  the terminal; at the terminal's trust question, before its prompt, it was no
+  agent yet (the status bar: 7, then 8). The stand-in ended by hand (`hc
+  kill`) while the terminal was zoomed: the app listed the terminal alone at
+  once, AND THE ZOOM AND THE KEYBOARD STAYED ON THE TERMINAL; within two
+  seconds the mod made a new stand-in and wrote the layout: they still stayed.
+  After `/exit` in the terminal: the native pane focused, the new stand-in the
+  tab's agent. And after it was built (the main session, after the merges):
+  `/statusline`, Enter, "Yes" at the question: ONE agent for the tab.
+- **No write where none is needed.** Retiring is `hc kill`; the app takes the
+  dead terminal's block out itself; the block is no longer moved while the
+  pane says "going" or "there" (`heldMove`). By a26's count in the stand-in
+  app, layout writes per hand-over and back: 2 before, 1 after.
+- 26A1 (`crowd`, `crowded`: a copy that shares a pane looks again when its
+  conversation's copies hold other panes, once per change), 26A2 (`missing`: a
+  pane gone from the list is looked into at the next look, not at the sweep),
+  26A4 (`attach` looks into its block's place), 26A5 (`standin.js`
+  `traded(…, pane)`), 26A6 (the order looked into once more two seconds after
+  the mod moved its block). Nothing in `mod/` reads Herdr's `agents()`:
+  `awayIn` goes by `terminals()` and `panes()`.
+
+The daemon (`mod/bridge.py`, `mod/store.js`; d26):
+
+- **`Daemon.keeps(change, line)`**: what a command keeps in the slot's file is
+  kept in ONE step with the look at the last word, under `last_word`: `change`
+  is run and `line` written, or behind that word neither is, and the command
+  is told GOING. Through it: `/add-dir`, `/cd` (`moved_to`), a mode and a model
+  Claude Code took (`mode_chosen`, `model_chosen`). Beside it: `Log.append`
+  answers None for a line it refuses (a message with no row is told GOING);
+  `last_look` (a "!" line answered yes has its row or "… was not run" before
+  `bridge_exit`); the folder's yes is written under the starts' lock. `stop`
+  and a card's answer keep nothing in the slot: "ok" says Claude Code was
+  told. The op table is `test/test_d26_table.py`: fifteen commands at four
+  places, 146 held places; `MC_D26_TABLE=path` writes every row; add a command
+  there.
+- **The socket's door.** The loop takes callers until `door_shut`, not until
+  `stopping`: a daemon that ends answers each as `handle` does (a message:
+  GOING, at once; it waited 1.2 to 1.5 s for "Connection reset by peer").
+  Behind the closing save the socket's NAME goes (a sender finds none:
+  `dead`), `last_callers` takes whoever had connected (`DOOR_S`, 0.05 s;
+  `DOOR_MOST`, 64), and only then is it closed. A command that needs Claude
+  Code is told GOING in a daemon that ends. `test_bridge.py` sets `DOOR_S` to
+  0 for the tests' daemons.
+- **The mode's table** (`test/d26-modes.json`, 35 argument lists; `bridge.py`
+  `mode_given` and `store.js` `modeGiven` each read it in a test of its own):
+  `--dangerously-skip-permissions` is `bypassPermissions` and wins wherever it
+  stands (the program tries the flag first); `manual` is `default`; of two
+  modes the last; a value that is no mode, or none: the program does not
+  start, and NO mode is named; behind `--` is the prompt; behind one of the
+  daemon's eleven options that take a value (`VALUED`) is that value. Each row
+  says `by`: `read` (nine, read in 2.1.331's text by the protocol lens) or
+  `rule` (26, by the same rules, NOT run against the program). The `bridge`
+  line says `mode` as `reset` does. Add a flag there.
+- `LOOK_S` names the daemon's own clock. `stop_other_holders` asks whether a
+  daemon lives in a slot before it reads the slot's meta (56.6 s of a whole
+  test run to 13.5 s; in a person's state folder, milliseconds either way),
+  and a folder under `slots` whose name is no slot's no longer ends the start.
+
+The tests:
+
+- **The python suite's cut classes hold no less.** `test_d24`'s two classes run
+  the daemon's clock at a quarter and wait in tenths (47 s to 25 s): the tests
+  lens' thirteen mutants of pass 24 against the cut file: seven killed, and
+  the other six live against the UNCUT file too. `test_d17`'s walk puts
+  twenty-five odd lines into one file (10.3 s to 5.6 s): d26's four mutants
+  die on it as on the uncut. `test_d18.EveryOddLine` and
+  `test_d19.NumbersJsonHasNoWordFor` are not cut: at their floor. The tests'
+  daemons no longer walk the whole state folder as they start (`test_bridge.py`
+  `TIDY`, `TIDIED`; `test_d26_time.py` holds the real tidying by name): 58 such
+  threads lived on behind one test file. Whole run: 583.9 s to 434.4 s, two
+  runs at different load (some 80 s either way).
+- **What never to plant** (d26's own word). A mutant of the sweep in a copy of
+  `tools/test.sh` that widened its prefix to every run's folder
+  (`/tmp/mc-t-`) ran for one run of four tests, 21:26:40 to 21:26:55 UTC on
+  2026-11-24, and ended every process on the machine that worked under a
+  `/tmp/mc-t-*` folder: other fixers' runs of that minute. A red run of that
+  minute is run again before it is believed. Mutants of a sweep stay inside
+  this run's own name; the decoy test kills the wide one. And two mutants of
+  the same length planted in the same second run the kept bytecode of the
+  first (the loader knows a source by its second and its size): give each
+  planted file a time of its own.
+- **The stand-in far side has the real one's shapes** (`test/stubs/far.mjs`,
+  held by `test/test_d26_far.py`, which runs the real `bridge.py status`,
+  `send.py` and `tail.py`): `status` is `{alive, meta, log, start}`, always
+  `start`; a send to no daemon says "the pane's helper is not running: [Errno
+  2] No such file or directory"; a read's header is `{from, o, n, alive, g,
+  c}`; a daemon that is going answers GOING to `user`, `bash`, `cd`,
+  `control`, `trust`, `restart`, `rewind`, `interrupt` and `ok` to `status`,
+  `detach`, `stop`. Left: `meta` of a dead slot (some twenty fields in the
+  real one), a living daemon's `status` (`{ok, meta}`), a going daemon's
+  hand-over.
+- `tools/test.sh`: a signal between the start of what it runs and the keeping
+  of its number still ends the run (`launching`); every end sweeps (`sweep`).
+
+Live facts added (seen in the test app unless said):
+
+- A terminal at its trust question, before its prompt, is no agent in the
+  app's list; at its prompt it is.
+- `hc kill` of a pane's stand-in while a terminal is zoomed over the tab leaves
+  the zoom and the keyboard on the terminal; so does the mod's write of the
+  layout within two seconds.
+- A reload of the mod while a terminal has the conversation: the terminal
+  stays over the tab, one agent, the slot's daemon gone; thirty seconds later
+  the same; `/exit` there: the native pane focused, a new stand-in the tab's
+  agent, the conversation here and idle, "accept edits". The app's `errors`
+  empty throughout.
+- The list: "/res" shows `/restart`, `/resume`, `/deep-research`, then `/clear
+  (reset)` last; "/up" shows `/update` and `/upgrade` marked "terminal?" and
+  `/powerup` "terminal".
+- Read in 2.1.331's text, not run: `version`, `wellbeing` and `pause-memory`
+  say `isEnabled:()=>!1`; 67 of its 115 commands carry an `isEnabled` or
+  `isHidden` function; it runs `/doctor` headless and has no `/vim`;
+  `--dangerously-skip-permissions` is tried before `--permission-mode`;
+  `manual` is its word for default; `rule` and `permissionPromptTool` never
+  carry a text.
+- Not known: whether a far terminal dies with the ssh link (then 26R3 is the
+  usual case after the Mac sleeps); whether the app's `terminals()` ever
+  misses a live terminal for a look (`endedBy` and `BACK_MS` are built for
+  it); which of `init` and the commands' list a real start says first.
+
+Working:
+
+- **One owner for a ground, the walk first, the design written down.** Four of
+  the wave's nine mediums were made by the patches before it (26B1, 26H1,
+  26R1: w25; 26B2: fold25b). The wider walks said how much was wrong before a
+  line was changed: 77 of 80, 64 of 300. PLAN.md, "Rules of the loop", has the
+  wave's lessons.
+- **One conflict by meaning** at the merges: list26's oracle did not know
+  term26's mark "terminal?" (3 red in the first whole run, two of them that).
+- **Whole runs** (the ledger, "Pass 26's first wave merged"): node 6,020 tests,
+  6,020 pass, 0 fail, 0 todo; python 1,764 OK in 431 s, no traceback; lint 0.
+  The first with nothing red and nothing put off. Open from it: 26A7
+  (`test/a24-walk.test.mjs` fresh seed 67103061, twins: "layout: a stand-in's
+  block has room (undefined, max 0)"; once, not in the second run).
+- **Which of the wave's faults are in the installed build** (docs26, by the
+  reviewers' probes run on a copy of c2e9892's tree under `/tmp/mc-docs26`):
+  `p26f-ctrlo` shows 26H2 there (Ctrl+O takes the row read off the page; a
+  second Ctrl+O brings it back, where b24d673 landed him at the end);
+  `p26b-slide` shows no 26B2 there (the page keeps its first row and grows 40
+  to 70 children, the view sent 30 times: w25's finding); `p26b-dead` shows no
+  26B1 (0 dead clicks of 5 in every case). 26H1, 26P1, 26B4 and 26S4 rest on
+  w25's code, which was never installed.
+
+The seventeenth install still waits:
+
+- The Mac had not answered at 00:40 UTC on 2026-11-25. Dor's panes keep the
+  sixteenth install (c2e9892).
+- What waits in `mod/` since c2e9892: 23 files, 2,950 lines added, 608 removed
+  (`git diff --stat c2e9892..HEAD -- mod`): the eleven of before and
+  `agent.js`, `agentabsent.js`, `agentlists.js`, `asks.js`, `findbar.js`,
+  `format.js`, `input.js`, `sheets.js`, `standin.js`, `store.js`, `tools.js`,
+  `workflow.js`. The biggest since the fifteenth (35 files; the sixteenth was
+  14).
+- Pass 26's second wave (thermo, the tests lens twice, then words) runs over
+  the six fixers' work, by the main session's word; the ledger has nothing of
+  it yet.

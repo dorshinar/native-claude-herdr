@@ -49,10 +49,11 @@ test("the stand-in's daemon says bridge.py's own sentences", () => {
     new URL('../mod/bridge.py', import.meta.url),
     'utf8'
   );
-  const stub = readFileSync(
-    new URL('./stubs/term25.mjs', import.meta.url),
-    'utf8'
-  );
+  // (Both worlds: the refusal's sentence is term24.mjs's since 26C3, which the
+  // small world's daemon says too, and term25.mjs imports it from there.)
+  const stub = ['./stubs/term25.mjs', './stubs/term24.mjs']
+    .map(name => readFileSync(new URL(name, import.meta.url), 'utf8'))
+    .join('\n');
   const going = /^GOING = "([^"]+)"$/m.exec(bridge)[1];
   assert.equal(
     going,

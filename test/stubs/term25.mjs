@@ -61,7 +61,13 @@
 // clock's own moment, whoever asks.
 import { LOST } from './far.mjs';
 import { logged, realPane, settled, storage } from './pane.mjs';
-import { GONE, PROGRAM, terminalPane } from './term24.mjs';
+import {
+  GONE,
+  PROGRAM,
+  elsewhere,
+  picksUp,
+  terminalPane,
+} from './term24.mjs';
 
 const { builtinsOf, scanned } = await import('../../mod/builtins.js');
 
@@ -81,29 +87,14 @@ const START = {
   cwd: '/w',
   meta: {},
 };
-// What a daemon that is being stopped answers (bridge.py GOING), and one whose start
-// found the conversation in a terminal's Claude Code (bridge.py `start`, `elsewhere`).
+// What a daemon that is being stopped answers (bridge.py GOING). (One whose start
+// found the conversation in a terminal's Claude Code: term24.mjs `elsewhere`.)
 const GOING = 'this conversation is being put to sleep: send that again';
-const elsewhere = pid =>
-  `this conversation is open in a terminal (claude, pid ${pid}): quit Claude Code there, then send that again`;
 const KEY = { space: ' ' };
 const spelled = keys =>
   keys
     .map(k => KEY[k] ?? (k.startsWith('shift+') ? k.slice(6).toUpperCase() : k))
     .join('');
-
-// Whether a terminal's words pick the conversation up, as the daemon reads them
-// (bridge.py `names_session`), a copy aside.
-const picksUp = (argv, id) =>
-  Boolean(id) &&
-  !argv.includes('--fork-session') &&
-  argv.some(
-    (word, i) =>
-      (['--resume', '-r', '--session-id'].includes(word) &&
-        argv[i + 1] === id) ||
-      word === `--resume=${id}` ||
-      word === `--session-id=${id}`
-  );
 
 const list = (name, get) =>
   Object.defineProperty(globalThis, name, {

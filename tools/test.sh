@@ -20,8 +20,11 @@ what=${1:-all}
 # Nothing is removed under a run: a signal ends what runs here first (see `ended`).
 tmp=/tmp
 [ -d "$tmp" ] || tmp=${TMPDIR:-.}
-mark=$(mktemp -d "$tmp/mc-t-XXXXXXXX")
-export MC_TEST_RUN="${mark##*/mc-t-}"
+# (Made further down, behind the traps: see `got`. Until then there is nothing of this
+# run's to remove or to sweep, and `name`, by which both go, is this script's own word:
+# never one that came with the environment, which may be another run's.)
+mark=
+name=
 out=
 # What a run started in sessions of its own (a "!" line's job of a daemon's test, thirty
 # seconds of `sleep`) is in no group of this script's, and outlived a run that was ended.
@@ -42,17 +45,26 @@ for name in os.listdir("/proc"):
             pass'
 swept=
 sweep() {
-  if [ -z "$swept" ] && [ -d /proc/self ] && command -v python3 > /dev/null; then
+  if [ -z "$swept" ] && [ -n "$name" ] && [ -d /proc/self ] && command -v python3 > /dev/null; then
     swept=1
-    python3 -I -S -c "$strays" "$tmp/mc-t-$MC_TEST_RUN-" || :
+    python3 -I -S -c "$strays" "$tmp/mc-t-$name-" || :
   fi
 }
+# The script's last step, however it ends. No signal ends it half-way: one that came
+# while it swept or removed ran the signal's trap, which left at once, and the rest of
+# this was skipped (the run's folder and its pid file stayed; signalled as a group, the
+# sweep itself was ended and the stray lived on). Ignored from its first line, and so by
+# what it starts: the sweep and `rm` take a group's signal no more either.
 over() {
+  trap '' HUP INT QUIT TERM
+  if [ -z "$mark" ]; then return 0; fi
+  # (By the folder itself: a signal for the whole group ends `mktemp` too, and the
+  # script leaves at that line, the folder made and `name` not yet said.)
+  name=${mark##*/mc-t-}
   sweep
   if [ -n "$out" ]; then rm -f "$out"; fi
-  rm -rf "$mark" "$tmp"/mc-t-"$MC_TEST_RUN"-*
+  rm -rf "$mark" "$tmp"/mc-t-"$name"-*
 }
-trap over EXIT
 # What this script runs (the lint, node, python) runs beside it, in a process group of
 # its own, and is waited for with `wait`: a signal for the script is then taken at once.
 # With the command in the foreground sh takes a signal only once that command has ended,
@@ -119,6 +131,22 @@ ended() {
   fi
   exit "$1"
 }
+# The traps first, the run's folder behind them. Made before any trap stood, a signal
+# while `mktemp` ran left an empty folder (TERM, HUP: the script died of it with no last
+# step), or was not taken at all (INT, QUIT under bash: it waits for the command in its
+# foreground and goes on where that one did not die of the signal: the whole run
+# followed). While the folder is made a signal is only noted (`got`): the shell takes it
+# once `mktemp` is back, and the script leaves by it as soon as the folder has its name
+# here, so `over` removes it.
+got=
+trap 'got=129' HUP
+trap 'got=130' INT
+trap 'got=143' TERM
+trap 'got=131' QUIT
+trap over EXIT
+mark=$(mktemp -d "$tmp/mc-t-XXXXXXXX")
+name=${mark##*/mc-t-}
+export MC_TEST_RUN="$name"
 trap 'ended 129' HUP
 trap 'ended 130' INT
 trap 'ended 143' TERM
@@ -126,6 +154,7 @@ trap 'ended 143' TERM
 # QUIT as it is by default, see `group`, so the terminal's does not reach it. Untrapped,
 # bash went on with the run and dash died and left it.)
 trap 'ended 131' QUIT
+if [ -n "$got" ]; then ended "$got"; fi
 # A loop inside the code under test that never lets go of the thread is beyond node's own
 # limit for a test: the whole run is ended after 15 minutes (MC_NODE_LIMIT_S seconds).
 # Test files run six at a time (MC_NODE_JOBS), not one for each core: several runs at once

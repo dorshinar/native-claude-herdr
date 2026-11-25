@@ -113,3 +113,61 @@ for (const [plant, what, mix, least, by] of FAULTS)
       `${found.flagged} of 16: ${JSON.stringify(found.kinds)}`
     );
   });
+
+// -- the four sentences of the oracle that pass 26 loosened (26T6) -------------------------------
+//
+// Each with the fault its STRICT form caught, planted, by the walks of the suite (seeds 1
+// to 80 of the first mix and 1 to 48 of the keys mix, each to its end): as the sentence
+// stood loosened, and as it stands now.
+//   1. ca0f229, "after a key that put none of his messages at the edge he cannot say
+//      whether the view is held" (also after every key with the end in view). STRICT
+//      AGAIN: he can say, but with the find bar open or a run's line keeping the page.
+//      The fault: the next-message key past his last message goes to the end and lets
+//      go of nothing (`endkeeps`). Loosened: 9 of 128 walks, each by the press itself
+//      (KD, KN, L); strict: 10, seed 75 of the first mix by E alone: he was at the end,
+//      the log went on, and the end left the view.
+//   2. ca0f229, "the last line of a full page went behind 'Show later'" told by the
+//      line being there. STRICT AGAIN: told by the list: the line he read is AFTER the
+//      page. The fault: rows that come move the window's first row (`slide`).
+//      Loosened: Mfull in 64 of 128 walks; strict: in 75.
+//   3. e53d622, "after the previous-message key to the start, with the find bar open,
+//      he cannot say". LEFT loosened: with the bar open a find's room under the end may
+//      hold the view, and nothing on screen tells. The fault its strict form caught (the
+//      keys' message is held still at the conversation's start) is found by neither
+//      form in the suite's walks; by hand: test/scroll26b-keys.test.mjs, "the top key
+//      lets go".
+//   4. e53d622, "a row that went behind its run's line has that line beside it".
+//      STRICT AGAIN, as ML (26T2): the line stands at the top edge. The fault: the view
+//      keeps its offset (`gone`, the tests lens' R4). Loosened: 0 of 128; strict: seed
+//      40 of the first mix, and three tests by hand (test/scroll26b-lived.test.mjs).
+test('26T6, the first sentence, strict again: the next-message key that lets go of nothing is found by E (seed 75 of the first mix)', () => {
+  const found = walked('endkeeps', ['these=75']);
+  assert.ok(found.flagged === 1 && found.kinds.E === 1, JSON.stringify(found.kinds));
+});
+
+test('26T6, the second sentence, strict again: rows that move the window’s first row are found in 16 of 16 walks, 13 of them by Mfull (15 and 10 as it stood)', () => {
+  const found = walked('slide', ['from=1', 'seeds=16']);
+  assert.ok(
+    found.flagged === 16 && found.kinds.Mfull >= 13,
+    `${found.flagged} of 16: ${JSON.stringify(found.kinds)}`
+  );
+});
+
+test('26T6, the fourth sentence, strict again (ML): the view that keeps its offset when the row he reads goes behind a line is found by seed 40 of the first mix', () => {
+  const found = walked('gone', ['these=40']);
+  assert.ok(found.flagged === 1 && found.kinds.ML === 1, JSON.stringify(found.kinds));
+});
+
+// -- "/tools open" ------------------------------------------------------------------------------
+//
+// 26T6: in the look before, A1, A2, P5 and T rested, and so did the clicks on lines and
+// heads. The list is kept there too now (the walk's `runsOpen`), and in the keys mix
+// he clicks there. That the clauses HOLD there: the walks above (0 flagged). That they
+// would FIND something there: a fault planted in what the look before folds.
+test('26T6: in "/tools open" the page is held to the list: Bash calls that fold there as quiet steps are found by A1 or A2', () => {
+  const found = walked('openbash', ['from=1', 'seeds=16', 'mix=keys']);
+  assert.ok(
+    found.flagged >= 3 && (found.kinds.A1 ?? 0) + (found.kinds.A2 ?? 0) > 0,
+    `${found.flagged} of 16: ${JSON.stringify(found.kinds)}`
+  );
+});

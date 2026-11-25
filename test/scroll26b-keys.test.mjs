@@ -259,3 +259,22 @@ test('26T2: the walk waits for a frame its time cut short: the page that came is
   assert.equal(last, TOP);
   assert.equal(frames, 9);
 });
+
+test('26T6: the top key lets go of the message the keys were on: no room is kept under the end, and at the end the view goes with the rows that come', async () => {
+  // (The fault the oracle's strict sentence caught and no walk of the suite finds.)
+  const d = drive(conversation(4));
+  d.run(2000);
+  assert.equal(d.atEnd(), true, 'four rows: all of it is in view');
+  await press(d, 'prev');
+  assert.equal(d.v.pos.kept, true, 'the keys hold his message');
+  await press(d, 'top');
+  assert.equal(d.v.pos.kept, false, 'nothing holds the view');
+  assert.equal(d.seen.end, 20, 'no room under the end');
+  assert.equal(d.atEnd(), true);
+  for (let n = 0; n < 8; n += 1) {
+    d.news([{ id: `more${n}`, kind: 'text', rev: 1, text: `answer ${n}` }]);
+    d.run(500);
+    assert.equal(d.atEnd(), true, `after ${n + 1} rows more the end is in view`);
+  }
+  void d.v.close(d.cx);
+});

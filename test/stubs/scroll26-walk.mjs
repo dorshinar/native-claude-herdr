@@ -43,16 +43,26 @@
 //       call whose head he clicked
 //   F   a find's hit is drawn, in view, and the one the bar says it stands on
 //   B   the pane is never left nearly empty over "Show earlier (N more)"
-// What is NOT asked: in "/tools open" (the look before) the list is not kept, so A1, A2,
-// P5 and T rest there; nothing of what a row shows (the fold's walk: stubs/fold24-walk).
+// In "/tools open" (the look before) the list is kept too (26T6: A1, A2, P5 and T rested
+// there, 825 of 4,800 acts): the quiet steps of the turns before his last message fold,
+// three of them and more, under a line named by the first row of their stretch
+// (`runsOpen`: mod/transcript.js OPEN). In the keys mix he clicks lines and heads there
+// as well; in the first mix those clicks rest, as when its seeds were named.
+// What is NOT asked: nothing of what a row shows (the fold's walk: stubs/fold24-walk).
 // And what he CANNOT SAY, where either is his page (`keyed` null): whether the keys or a
 // find still hold the view once he turned a page, clicked a fold, closed the bar or
 // turned the wheel towards the end without reaching it (rows that come may then keep
 // the view or take it along); the same after a run folded by the line that stood over
-// the page's first row (the page is kept at that line). Three things are let pass: a
-// view that came within 4 px of the end goes there; a call he folded again inside a
-// folded run is behind the run's line wherever that stands; the last line of a page that
-// holds all a frame can draw (80) may go behind "Show later" when a line comes over it.
+// the page's first row (the page is kept at that line: `lined`). What he CAN say (26T6,
+// two sentences that pass 26 had loosened, strict again): a message key that put none of
+// his messages at the top edge holds nothing, unless the find bar is open or such a line
+// keeps the page; the next-message key that went to the end lets go of everything; and
+// a message key that put his message at the top edge holds the view there, the end in
+// view or not. Three things are let pass: a view that came within 4 px of the end goes
+// there; a call he folded again inside a folded run is behind the run's line wherever
+// that stands; the last line of a page that holds all a frame can draw (80) may go
+// behind "Show later" when a line comes over it: it is then AFTER the page, by the list
+// (26T6: any "Show later" was taken for that).
 // The view is 500 px: "Show earlier" is never in view at the end here (by hand:
 // test/fold25b-click.test.mjs 25C5, test/scroll.test.mjs "Clicked with the end in view").
 //
@@ -169,6 +179,19 @@ export const PLANTS = {
     '    else at = dir < 0 ? above - 1 : above;\n',
     '    else at = dir < 0 ? ids.length - 1 : above;\n',
   ],
+  // 26T6: the next-message key past his last message goes to the end and lets go of
+  // nothing: what the keys or a find held is held still.
+  endkeeps: [
+    'scroll.js',
+    '    } else this.follow();\n    return null;\n  }\n',
+    '    } else {\n      this.following = true;\n      this.start = null;\n      this.skip = 0;\n      this.wantEnd = true;\n      this.pinned = false;\n    }\n    return null;\n  }\n',
+  ],
+  // 26T6: in the look before ("/tools open") a Bash call folds as a quiet step does.
+  openbash: [
+    'transcript.js',
+    "const QUIET = new Set([\n  'Read', 'Glob',",
+    "const QUIET = new Set([\n  'Read', 'Bash', 'Glob',",
+  ],
   // The tests lens' R4 (26T2): the row he reads is drawn no longer as the log goes on,
   // and the view keeps its offset.
   gone: [
@@ -236,6 +259,7 @@ function world() {
     look: 'folded', // "/tools open": 'open'
     finding: null, // the find bar: { query }
     keyed: false, // the keys walk his messages: they keep the view
+    lined: false, // a run folded by the line over the page's first row may keep the page
     script: null, // a turn being written
     flags: [],
   };
@@ -660,11 +684,81 @@ function before(w, rand) {
 const doneWith = x =>
   x.what === 'call' ? x.st === 'done' : x.st === 'thought';
 const byHand = (w, x) => x.what === 'call' && w.heads.get(x.id) === true;
+// Whether a call shows what it did: as he left it by a click on its head; else with
+// everything open (Ctrl+O), and in the look before where it opens by itself
+// (mod/tools.js `describe`, `open`: an Edit; a Bash that printed or failed; not a Read
+// nor a Grep). (The walk took every call for open in that look: a click on a Read's
+// head was then "folded", where the pane had unfolded it, and the row stood under
+// its run's line in the other look.)
+const opened = (w, x) =>
+  w.heads.get(x.id) ??
+  (w.all ||
+    (w.look === 'open' && (x.name === 'Edit' || (x.name === 'Bash' && x.st !== 'open'))));
+
+// The look before ("/tools open"): which rows fold, as mod/transcript.js OPEN has it. Of
+// the walk's tools Read and Grep are quiet steps; so is a thought that was thought. A
+// run: quiet steps in a row, three and more, among the rows before his last message.
+// Its fold is kept under the first row of its STRETCH (the thoughts and the Read and
+// Grep calls in a row, whatever state each is in); a run that does not begin its
+// stretch has a line named by both. Folded, nothing of it stands under its line but
+// what he unfolded himself. Ctrl+O unfolds no run there.
+const QUIET = new Set(['Read', 'Grep']);
+const quiet = x =>
+  x.what === 'thought' ? x.st === 'thought' : x.what === 'call' && QUIET.has(x.name) && x.st === 'done';
+const kin = x => x.what === 'thought' || (x.what === 'call' && QUIET.has(x.name));
+// → Map: an item of a run that folds → { id, name, open, n }.
+function runsOpen(w) {
+  const { items } = w;
+  const runs = new Map();
+  let last = -1;
+  items.forEach((x, i) => {
+    if (x.what === 'user') last = i;
+  });
+  let stretch = -1;
+  let start = -1;
+  const close = end => {
+    if (start >= 0 && end - start + 1 >= 3) {
+      const id = `fold:${items[stretch].row}`;
+      const name = stretch < start ? `${id}+${items[start].row}` : id;
+      const run = { id, name, open: w.said.get(id) === true, n: end - start + 1 };
+      for (let k = start; k <= end; k += 1) runs.set(items[k], run);
+    }
+    start = -1;
+  };
+  for (let i = 0; i < last; i += 1) {
+    const akin = kin(items[i]);
+    if (akin && stretch < 0) stretch = i;
+    if (quiet(items[i])) {
+      if (start < 0) start = i;
+    } else close(i - 1);
+    if (!akin) stretch = -1;
+  }
+  close(last - 1);
+  return runs;
+}
+function linesOpen(w) {
+  const runs = runsOpen(w);
+  const L = [];
+  let at = null;
+  for (const x of w.items) {
+    const run = runs.get(x) ?? null;
+    if (run) {
+      if (run !== at) L.push({ name: run.name, line: true, run, item: x });
+      if (run.open || byHand(w, x)) L.push({ name: x.row, run, item: x });
+    } else if (x.what !== 'silent' && x.st !== 'empty')
+      L.push({ name: x.row, run: null, item: x });
+    at = run;
+  }
+  return L;
+}
+// What a run's fold is kept under, by its line's name.
+const foldOf = name => name.split('+')[0];
 
 // [{ name, line: a run's line, run, item }]: every call folds (the default look). A run:
 // the calls and thoughts between two of anything else; it folds from three rows done
 // with, two of them calls that ended well; its line is named by its first call.
 function linesOf(w) {
+  if (w.look !== 'folded') return linesOpen(w);
   const L = [];
   let S = [];
   const close = () => {
@@ -698,6 +792,7 @@ function linesOf(w) {
 
 // The line of the run a call is of, where its run folds; else null.
 function lineOver(w, item) {
+  if (w.look !== 'folded') return runsOpen(w).get(item)?.name ?? null;
   let S = [];
   let name = null;
   const close = () => {
@@ -726,8 +821,9 @@ function found(w, item) {
     if (had.was === undefined) w.said.delete(had.name);
     else w.said.set(had.name, had.was);
   }
-  const name = item ? lineOver(w, item) : null;
-  if (!name) return;
+  const line = item ? lineOver(w, item) : null;
+  if (!line) return;
+  const name = foldOf(line);
   w.found = { name, was: w.said.get(name) };
   w.said.set(name, true);
 }
@@ -740,8 +836,7 @@ function sizes(w) {
     if (x.what === 'user') h = 50;
     else if (x.what === 'words') h = x.h;
     else if (x.what === 'thought') h = 24;
-    else if (x.what === 'call')
-      h = (w.heads.get(x.id) ?? (w.all || w.look === 'open')) ? 150 : 30;
+    else if (x.what === 'call') h = opened(w, x) ? 150 : 30;
     heights.set(x.row, h);
   }
 }
@@ -835,16 +930,6 @@ function judge(w, why) {
     flags.push(
       `B the pane shows ${now.kids.length} lines, ${Math.round(now.filled)} px of them, over "Show earlier (${now.earlier} more)" (${why})`
     );
-  if (w.look !== 'folded') {
-    // (Every run is open: its line stands over its first row; where the page begins
-    // inside the run, over a later one, and it is no place in the conversation.)
-    const k = now.kids;
-    if (k.length > 1 && k[0].startsWith('fold:') && k[1] !== k[0].slice(5)) {
-      page.edge = true;
-      if (page.eye?.name === k[0]) page.eye = eyeOf(d, k[0]);
-    }
-    return { flags, page };
-  }
   const L = linesOf(w);
   page.L = L;
   const at = new Map(L.map((x, i) => [x.name, i]));
@@ -937,6 +1022,7 @@ const MIXES = {
       ['find', 0.96], ['unfind', 0.975], ['reload', 0.985], ['prevs', 0.99], ['latest', 1],
     ],
     keys: ['prev', 'prev', 'next', 'top', 'bottom'],
+    openClicks: false, // in "/tools open" the clicks on lines and heads rest
   },
   keys: {
     upTo: [
@@ -945,6 +1031,7 @@ const MIXES = {
       ['find', 0.9], ['unfind', 0.925], ['reload', 0.935], ['prevs', 0.975], ['latest', 1],
     ],
     keys: ['prev', 'prev', 'prev', 'next', 'next', 'next', 'top', 'bottom'],
+    openClicks: true,
   },
 };
 function draw(rand, mix) {
@@ -959,7 +1046,9 @@ function draw(rand, mix) {
 // stand at the top edge, null where there is none that way; drawn: it is on the page;
 // here: where he reads, among everything said; from: the line at the top edge }.
 // Null where he cannot say (nothing is drawn).
-const placeOf = (order, name) => order.get(name.replace(/^fold:/, '').split('+')[0]);
+// (A run's line: where its run begins; in the look before a line may be named by its
+// stretch's first row and its own.)
+const placeOf = (order, name) => order.get(name.replace(/^fold:/, '').split('+').at(-1));
 function keyGoes(w, b, what) {
   const eye = b.eye;
   if (!eye) return null;
@@ -1216,7 +1305,7 @@ export async function walk(
           const lines = b.kids.filter(
             id => id.startsWith('fold:') && clickable(d, id)
           );
-          if (!lines.length || w.look !== 'folded') {
+          if (!lines.length || (w.look !== 'folded' && !mixed.openClicks)) {
             did = 'none';
             break;
           }
@@ -1226,11 +1315,13 @@ export async function walk(
           // (The line over the page's first row: the page is kept at it, under his
           // pointer, as at a find's row.)
           if (w.keyed || (b.edge && name === b.kids[0])) w.keyed = null;
+          if (b.edge && name === b.kids[0]) w.lined = true;
           const y = yOf(d, name);
           const i = b.kids.indexOf(name);
           const over = i > 0 ? b.kids[i - 1] : null;
-          const open = w.said.get(name) ?? w.all;
-          w.said.set(name, !open);
+          // (Ctrl+O unfolds every run where every call folds, and none in the look before.)
+          const open = w.said.get(foldOf(name)) ?? (w.look === 'folded' ? w.all : false);
+          w.said.set(foldOf(name), !open);
           sizes(w);
           d.click(name);
           peek('the frame after a click on a line');
@@ -1255,7 +1346,7 @@ export async function walk(
           const heads = b.kids.filter(
             id => id.startsWith('tool:') && clickable(d, id)
           );
-          if (!heads.length || w.look !== 'folded') {
+          if (!heads.length || (w.look !== 'folded' && !mixed.openClicks)) {
             did = 'none';
             break;
           }
@@ -1263,7 +1354,7 @@ export async function walk(
           const row = heads[Math.floor(a.x * heads.length)];
           const item = w.items.find(x => x.row === row);
           const y = yOf(d, row);
-          const open = w.heads.get(item.id) ?? (w.all || w.look === 'open');
+          const open = opened(w, item);
           w.heads.set(item.id, !open);
           sizes(w);
           did = `head ${row}`;
@@ -1305,8 +1396,7 @@ export async function walk(
           // or after it.)
           const mine = w.items.filter(x => x.what === 'user').map(x => x.row);
           const order = new Map(w.items.map((x, i) => [x.row, i]));
-          const eyeRow = b.eye?.name.replace(/^fold:/, '');
-          const here = order.get(eyeRow);
+          const here = b.eye ? placeOf(order, b.eye.name) : undefined;
           const more =
             here === undefined
               ? false
@@ -1322,16 +1412,26 @@ export async function walk(
           // The keys hold the view where they put one of his messages at the top edge.
           // (The end key lets go of everything; so does the next-message key past his
           // last message. The others, while a find holds the view: he cannot say.)
+          // (26T6, strict again. It was "cannot say" after every key that put none of
+          // his messages at the edge once anything had held the view, and after
+          // every key with the end in view: a key that left the keys' hold in place
+          // was let pass. He CAN say: the key put his message at the top edge, and
+          // holds the view there, the end in view or not; the next-message key with
+          // none of his below went to the end and let go of everything; any other
+          // key that put none there holds nothing, unless the find bar is open or a
+          // run's line keeps the page.)
+          const put =
+            going !== null &&
+            going.to !== null &&
+            Math.abs(yOf(d, going.to) ?? VIEW) <= 1;
+          const toEnd = what === 'next' && going !== null && going.to === null && d.atEnd();
+          if (what === 'bottom' || toEnd) w.lined = false;
           w.keyed =
-            what === 'bottom'
+            what === 'bottom' || toEnd
               ? false
-              : what !== 'top' && keyedNow(w)
-                ? // (With the end in view he cannot say: the next-message key past
-                  // his last message goes to the end, where one may stand so.)
-                  d.atEnd()
-                  ? null
-                  : true
-                : w.finding || w.keyed !== false
+              : put
+                ? true
+                : w.finding || w.lined || (going === null && what !== 'top')
                   ? null
                   : false;
           break;
@@ -1353,7 +1453,7 @@ export async function walk(
               flags.push(...landed(w, want, judge(w, 'after a press').page));
             reached = !d.seen.earlier && d.area.top < 2;
           }
-          w.keyed = keyedNow(w) ? true : w.finding ? null : false;
+          w.keyed = keyedNow(w) ? true : w.finding || w.lined ? null : false;
           if (!reached)
             flags.push(
               `KR ${most} presses of the previous-message key did not reach the conversation's start ("Show earlier" ${d.seen.earlier}, ${Math.round(d.area.top)} px down)`
@@ -1406,7 +1506,7 @@ export async function walk(
           settle(d);
           const says = barSays(d);
           const rows = holding(w, w.finding.query);
-          found(w, says && w.look === 'folded' ? rows[says[0] - 1] : null);
+          found(w, says ? rows[says[0] - 1] : null);
           if (!says && !rows.length) void says;
           else if (!says)
             flags.push(
@@ -1449,6 +1549,7 @@ export async function walk(
             break;
           }
           w.keyed = false;
+          w.lined = false;
           d.click('latest');
           settle(d);
           if (!d.atEnd())
@@ -1466,6 +1567,7 @@ export async function walk(
           w.finding = null;
           w.found = null;
           w.keyed = false;
+          w.lined = false;
           w.open();
           for (const env of w.lines) apply(w.d.state, env);
           drawn(w);
@@ -1479,6 +1581,7 @@ export async function walk(
       settle(w.d);
       // (At the end by his own move: nothing holds the view any more.)
       if (down) w.keyed = w.d.atEnd() ? false : w.keyed ? null : w.keyed;
+      if (down && w.d.atEnd()) w.lined = false;
       const after = judge(w, `after ${did}`);
       const p = after.page;
       flags.push(...first, ...after.flags, ...landed(w, going, p));
@@ -1506,10 +1609,15 @@ export async function walk(
             b.kids.indexOf(b.eye.name) > b.kids.indexOf(did.slice(5));
           // (A page that holds all a frame can draw, and he read its last line: a
           // line that comes over it leaves it out, behind "Show later".)
+          // (26T6, strict again: it is AFTER the page now, by the list. It was "the
+          // line 'Show later' is there", which is there too where the page moved
+          // on past the line he read.)
+          const placed = p.L ? p.L.findIndex(x => x.name === b.eye.name) : -1;
+          const behind = p.L && p.last !== null ? placed > p.last : p.later > 0;
           const pushed =
             b.kids.length >= FULL &&
             b.kids.indexOf(b.eye.name) >= b.kids.length - 2 &&
-            p.later > 0;
+            behind;
           if (under || (y1 === null && pushed)) void y1;
           else if (y1 === null && p.L?.some(x => x.name === b.eye.name))
             flags.push(
@@ -1522,7 +1630,7 @@ export async function walk(
             const i = b.kids.indexOf(b.eye.name);
             const beside = [...b.kids.slice(Math.max(0, i - 3), i + 4)];
             const order = new Map(w.items.map((x, n) => [x.row, n]));
-            const mine = order.get(b.eye.name.replace(/^fold:/, ''));
+            const mine = placeOf(order, b.eye.name);
             // (The line of the run it is of now.)
             const its = w.items.find(x => x.row === b.eye.name);
             const line = its ? lineOver(w, its) : null;
@@ -1538,7 +1646,7 @@ export async function walk(
               // (In the look before the list is not kept: a row that stands within
               // three rows of it in the conversation.)
               for (const name of p.kids) {
-                const n = order.get(name.replace(/^fold:/, ''));
+                const n = placeOf(order, name);
                 if (n !== undefined && Math.abs(n - mine) <= 3)
                   beside.push(name);
               }
